@@ -2,4 +2,4 @@
 # Runs `just check` on each pushed commit (skipped when that commit already
 # passed). Same command as agents and ship. Enable once per clone:
 # ./scripts/setup-hooks.sh
-exec .ci/bin/ci-pre-push
+exec ci hooks run pre-push
