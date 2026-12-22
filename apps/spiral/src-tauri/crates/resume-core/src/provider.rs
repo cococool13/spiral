@@ -19,9 +19,9 @@ use serde_json::{json, Value};
 
 /// Headroom over the answer itself, because thinking is billed against the same
 /// budget. A dozen tightened bullets is a few hundred tokens; the rest is slack.
-const MAX_TOKENS: u32 = 8192;
+const MAX_TOKENS: u32 = 16_000;
 
-pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-opus-5";
+pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-opus-5-6";
 pub const OPENAI_DEFAULT_MODEL: &str = "gpt-5";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,6 +237,8 @@ struct AnthropicBlock {
 struct AnthropicReply {
     #[serde(default)]
     content: Vec<AnthropicBlock>,
+    #[serde(default)]
+    stop_reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -257,15 +259,28 @@ struct OpenAiReply {
 }
 
 /// Pull the answer text out of a reply. On the Anthropic shape the response can
-/// carry thinking blocks before the text block — take the text, skip the rest.
+/// carry other blocks before the answer, so take the last text block. A refusal
+/// or a cut-off reply is reported as such, because its JSON may be partial.
 pub fn text_of(provider: &Provider, raw: &str) -> Result<String, String> {
     let missing = "That service replied with something this app could not read. Try again.";
     match provider {
         Provider::Anthropic => {
             let reply: AnthropicReply = serde_json::from_str(raw).map_err(|_| missing)?;
+            match reply.stop_reason.as_deref() {
+                Some("refusal") => {
+                    return Err("Claude declined this request. Edit the text and try again.".into())
+                }
+                Some("max_tokens" | "model_context_window_exceeded") => {
+                    return Err(
+                        "Claude ran out of room before finishing. Try a shorter resume.".into(),
+                    )
+                }
+                _ => {}
+            }
             reply
                 .content
                 .into_iter()
+                .rev()
                 .find(|block| block.kind == "text")
                 .map(|block| block.text)
                 .ok_or_else(|| missing.to_string())
@@ -402,7 +417,7 @@ mod tests {
     #[test]
     fn the_anthropic_body_carries_no_sampling_parameters() {
         let body = Provider::Anthropic
-            .body("claude-opus-5", "sys", "user")
+            .body("claude-opus-5-6", "sys", "user")
             .to_string();
         for banned in ["temperature", "top_p", "top_k"] {
             assert!(
@@ -414,7 +429,7 @@ mod tests {
 
     #[test]
     fn the_anthropic_body_leaves_headroom_for_thinking() {
-        let body = Provider::Anthropic.body("claude-opus-5", "sys", "user");
+        let body = Provider::Anthropic.body("claude-opus-5-6", "sys", "user");
         assert!(body["max_tokens"].as_u64().unwrap() >= 4096);
     }
 
@@ -428,7 +443,7 @@ mod tests {
 
     #[test]
     fn the_anthropic_body_asks_for_the_same_schema() {
-        let body = Provider::Anthropic.body("claude-opus-5", "sys", "user");
+        let body = Provider::Anthropic.body("claude-opus-5-6", "sys", "user");
         assert_eq!(body["output_config"]["format"]["type"], "json_schema");
         assert_eq!(body["output_config"]["format"]["schema"], reply_schema());
         assert_eq!(body["output_config"]["effort"], "low");
@@ -447,6 +462,24 @@ mod tests {
     fn a_text_block_is_found_past_any_thinking_blocks() {
         let raw = r#"{"content":[{"type":"thinking","thinking":""},{"type":"text","text":"the answer"}]}"#;
         assert_eq!(text_of(&Provider::Anthropic, raw).unwrap(), "the answer");
+    }
+
+    #[test]
+    fn the_last_text_block_is_the_answer() {
+        let raw = r#"{"stop_reason":"end_turn","content":[{"type":"text","text":"working"},{"type":"thinking","thinking":""},{"type":"text","text":"the answer"}]}"#;
+        assert_eq!(text_of(&Provider::Anthropic, raw).unwrap(), "the answer");
+    }
+
+    #[test]
+    fn a_refusal_or_cut_off_reply_is_an_error() {
+        for (reason, says) in [("refusal", "declined"), ("max_tokens", "ran out of room")] {
+            let raw = format!(
+                r#"{{"stop_reason":"{reason}","content":[{{"type":"text","text":"{{"}}]}}"#
+            );
+            assert!(text_of(&Provider::Anthropic, &raw)
+                .unwrap_err()
+                .contains(says));
+        }
     }
 
     #[test]
