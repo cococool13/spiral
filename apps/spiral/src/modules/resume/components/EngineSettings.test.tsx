@@ -5,7 +5,7 @@ import { EngineSettings } from "./EngineSettings";
 
 const base: EngineInfo = {
   provider: "anthropic",
-  model: "claude-opus-5",
+  model: "claude-opus-5-6",
   baseUrl: "",
   hasKey: false,
   host: "api.anthropic.com",
