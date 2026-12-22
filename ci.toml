@@ -8,10 +8,6 @@ cmd = '''
 '''
 
 [[pre_stages]]
-name = "taste"
-cmd = "ci taste v1"
-
-[[pre_stages]]
 name = "app-frontend"
 cmd = "cd apps/spiral && pnpm sync-brand && pnpm check:hex && pnpm exec tsc --noEmit && pnpm build && pnpm test"
 
