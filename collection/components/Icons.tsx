@@ -26,11 +26,10 @@ const PATHS = {
     </>
   ),
   plus: <path d="M12 4.5v15M4.5 12h15" />,
-  down: <path d="M12 4.5v11M7 11l5 5 5-5M5 19.5h14" />,
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
 } as const;
 
-export type IconName = keyof typeof PATHS;
+type IconName = keyof typeof PATHS;
 
 export default function Icon({ name }: { name: IconName }) {
   return (

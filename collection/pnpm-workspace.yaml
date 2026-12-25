@@ -12,6 +12,3 @@ overrides:
 
 allowBuilds:
   sharp: true
-
-onlyBuiltDependencies:
-  - sharp

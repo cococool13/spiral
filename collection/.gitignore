@@ -1,16 +1,9 @@
-node_modules/
 .next/
 out/
 next-env.d.ts
 *.tsbuildinfo
 # synced from /brand at build time — never edit or commit the copy
 public/brand/
-
-# wrangler local state
-.wrangler/
-
-# Agent UI session output
-.uizze/
 
 # Written by `next dev`. Not project instructions.
 AGENTS.md

@@ -9,13 +9,8 @@ interface UADataNavigator extends Navigator {
 }
 
 function detectOS(): OS {
-  if (typeof navigator === "undefined") return "other";
   const nav = navigator as UADataNavigator;
-  const platform = (
-    nav.userAgentData?.platform ??
-    nav.platform ??
-    nav.userAgent
-  ).toLowerCase();
+  const platform = (nav.userAgentData?.platform ?? nav.platform).toLowerCase();
   if (platform.includes("mac")) return "mac";
   if (platform.includes("win")) return "windows";
   return "other";

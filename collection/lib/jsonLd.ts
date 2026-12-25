@@ -7,8 +7,8 @@ import { CHECKOUT_URL } from "@/lib/checkout";
 
 const SITE = "https://spiralcc.tech";
 
-const COLLECTION_DESCRIPTION =
-  "Spiral. Wallpaper and Resume. One $15 license. Anonymous, privacy-safe usage stats only: no personal data or content, IP discarded, and you can turn it off in Settings. The app quits when you close the window. Mac and Windows.";
+export const DESCRIPTION =
+  "Spiral. Wallpaper and Resume. One $15 license. Anonymous, privacy-safe usage stats only: no personal data or content, IP discarded, and you can turn it off in Settings. The app quits when you close the window. For Mac.";
 
 const OFFER = {
   "@type": "Offer",
@@ -21,8 +21,7 @@ const OFFER = {
 };
 
 export function homeJsonLd(): Record<string, unknown> {
-  const product = apps.find((entry) => entry.slug === "spiral");
-  if (!product) throw new Error('JSON-LD: catalogue is missing "spiral".');
+  const product = apps[0];
 
   return {
     "@context": "https://schema.org",
@@ -32,7 +31,7 @@ export function homeJsonLd(): Record<string, unknown> {
         "@id": `${SITE}/#website`,
         url: `${SITE}/`,
         name: "Spiral",
-        description: COLLECTION_DESCRIPTION,
+        description: DESCRIPTION,
         publisher: { "@id": `${SITE}/#org` },
       },
       {
@@ -47,11 +46,11 @@ export function homeJsonLd(): Record<string, unknown> {
         "@id": `${SITE}/#spiral`,
         name: "Spiral",
         url: `${SITE}/`,
-        description: COLLECTION_DESCRIPTION,
+        description: DESCRIPTION,
         applicationCategory: "DesktopApplication",
-        operatingSystem: "macOS, Windows",
+        operatingSystem: "macOS",
         softwareVersion: product.version,
-        downloadUrl: product.downloads?.mac.url,
+        downloadUrl: product.downloads.mac.url,
         offers: OFFER,
         featureList: [
           "Wallpaper",

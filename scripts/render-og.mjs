@@ -37,7 +37,7 @@ const page = `<!doctype html><html lang="en"><head><meta charset="utf-8">${css}
 </style></head><body>
 <div class="hero og">${grid}
   <div class="bezel">${brand}<div class="og-slot">${nav}</div></div>
-  <p class="hero-foot"><span>Wallpaper and Resume</span><span>Mac and Windows</span></p>
+  <p class="hero-foot"><span>Wallpaper and Resume</span><span>For Mac</span></p>
 </div></body></html>`;
 
 const name = "__og.html";

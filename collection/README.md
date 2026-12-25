@@ -17,8 +17,7 @@ pnpm sync-brand   # re-copy assets from /brand (runs automatically on dev/build)
 ```
 
 Lint and format are **Biome 2**, not ESLint + Prettier — one tool, one pass,
-config in `biome.json`. (The old `next lint` script was removed: Next 15 dropped
-it, and it fell through to an interactive prompt and exited 1.)
+config in `biome.json`.
 
 CI runs `lint` → `typecheck` → `build` on every PR. Keep it green; `pnpm format`
 fixes almost everything it flags.
@@ -37,8 +36,8 @@ would be a mistake.
 ### Carries over — non-negotiable
 
 - **Tokens.** Every colour, font, radius, and easing curve comes from `/brand`.
-  No hex outside the token file. Identity 03 uses `--spiral-radius-ctl: 0` and
-  no stadium CTAs. Sharp rectangles for controls and actions.
+  No hex outside the token file. The site uses Identity 04 (Red Glass), at the
+  end of `brand/tokens.css`.
 - **The mark.** The original three-band helix. One colour at a time — red, ink,
   or paper. Never gradients, shadows, rotation, a stroke redraw, or other hues.
 - **Red discipline.** Red is the mark, interaction, and warnings. If a screen is
@@ -54,23 +53,13 @@ would be a mistake.
 | "Static only, no video"                                        | That is the wallpaper app's product scope, not a brand rule. Video belongs here.                                                        |
 | Binary-size and idle-RAM budgets                               | Meaningless for a static site. The budgets that matter here are the ones below.                                                         |
 
-The website is an Instrument Utility catalogue: dark Cron palette, Control-sharp
-chrome (0° radius, mono labels, parts-sheet index), selectable real-output
-preview, ownership cells, and a license close. Lock:
-`../docs/reference/spiral-redesign-lock.md`. Sleeve informs the product selector
-only. Helix stays the sole chromatic CTA.
+Do not present illustrations as application screenshots; sample images say so.
 
-`ProductVisual` shows Resume exports and a labelled illustrative wallpaper.
-Do not present illustrations as application screenshots. `HeroShowcase` changes
-only on selection. There is no automatic carousel, canvas, or scroll animation
-on the home page.
+Wallpaper and Resume are sections on the home page. `public/_redirects` sends
+`/wallpaper/` and `/resume/` there. Clean and Slim are not offered.
 
-Wallpaper and Resume are sections on the home page. `/wallpaper/` and `/resume/`
-redirect there. Clean and Slim are not offered.
-
-The main navigation has a mobile disclosure with Escape and outside-click
-closing. Purchase goes to Stripe checkout. Downloads use the catalogue's
-platform-aware offer.
+Purchase goes to Stripe checkout. Downloads use the catalogue's platform-aware
+offer. There is no Windows build, so Windows visitors see no buy or download button.
 
 ### The budgets that do apply
 
@@ -91,17 +80,17 @@ These exist so it stays fast.
 
 ## Layout
 
-| Path                                     | What                                                                                                                                                                                         |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app/`                                   | App Router entry — `layout.tsx`, `page.tsx`, `globals.css` (the `@theme` token bridge, nav bar, footer close, shared motion), `home.css` (observatory hero, app frames, rules board, letter) |
-| `components/`                            | Flat, one file per component. Not shadcn — no `ui/` subfolder.                                                                                                                               |
-| `lib/`                                   | `apps.ts` (the app catalogue — edit this to add an app), `checkout.ts` (checkout and lost-key URLs), `otherWork.ts`, `useOS.ts`                                                              |
-| Root `scripts/sync-brand.mjs collection` | Copies `/brand` → `public/brand/` (gitignored); allowlist in `scripts/brand-manifest.mjs`                                                                                                    |
-| `public/brand/`                          | **Generated. Never edit** — deleted and rewritten on every build.                                                                                                                            |
+| Path                                     | What                                                                                                                            |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `app/`                                   | App Router entry — `layout.tsx`, `page.tsx`, `globals.css` (the `@theme` token bridge and every section's styles)               |
+| `components/`                            | Flat, one file per component. Not shadcn — no `ui/` subfolder.                                                                  |
+| `lib/`                                   | `apps.ts` (the app catalogue — edit this to add an app), `checkout.ts` (checkout and lost-key URLs), `otherWork.ts`, `useOS.ts` |
+| Root `scripts/sync-brand.mjs collection` | Copies `/brand` → `public/brand/` (gitignored); allowlist in `scripts/brand-manifest.mjs`                                       |
+| `public/brand/`                          | **Generated. Never edit** — deleted and rewritten on every build.                                                               |
 
 Tokens reach Tailwind through `@theme` in `app/globals.css`, which maps
 `--spiral-*` custom properties to Tailwind colour names (`text-paper`,
-`bg-black`, `text-red`). There is no `tailwind.config` — v4 is config-less.
+`bg-black`, `text-ink`). There is no `tailwind.config` — v4 is config-less.
 
 ## Deploying
 
