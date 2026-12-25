@@ -8,22 +8,16 @@ use super::headings::{all_caps_needles, heading_key, heading_of};
 use regex::Regex;
 use std::sync::OnceLock;
 
-/// Lines are the unit of everything below. Blank lines are dropped here so no
-/// later stage has to keep checking for them.
-///
-/// One repair happens at this level: PDF extraction often puts the bullet glyph
-/// on a line of its own and the sentence on the next one. Left alone that is an
-/// empty bullet followed by a line the entry splitter reads as a new role, so
-/// the glyph is folded onto the line it belongs to. Only the glyphs that are
-/// unambiguously bullets do this — a row of dashes is a rule, not a marker.
-pub(super) const LONE_MARKS: [char; 8] = ['•', '▪', '▫', '◦', '●', '‣', '∙', '\u{f0b7}'];
+/// Marks that are a bullet even alone on a line — a row of dashes is a rule,
+/// not a marker.
+pub(super) const LONE_MARKS: [char; 10] = ['•', '▸', '►', '▪', '▫', '◦', '●', '‣', '∙', '\u{f0b7}'];
 
 /// Glyphs that are a bullet wherever they appear. A PDF laid out in columns
 /// hands back "Analyst • Wrote the first algorithm• Cut turnaround to 2 days"
 /// as one line, because the two columns share a baseline. Cutting at these
 /// puts the bullets back. A hyphen and an interpunct are deliberately absent:
 /// both appear inside ordinary sentences.
-pub(super) const INLINE_MARKS: [char; 5] = ['•', '▪', '‣', '●', '\u{f0b7}'];
+pub(super) const INLINE_MARKS: [char; 7] = ['•', '▸', '►', '▪', '‣', '●', '\u{f0b7}'];
 
 pub(super) fn split_inline_bullets(line: &str) -> Vec<String> {
     if !line.chars().skip(1).any(|c| INLINE_MARKS.contains(&c)) {
@@ -48,11 +42,26 @@ pub(super) fn split_inline_bullets(line: &str) -> Vec<String> {
     out
 }
 
+/// A capital letter that starts an ordinary word, as in "University". "USA"
+/// has none, which is what keeps "SkillsUSA" whole.
+fn starts_a_word(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some_and(char::is_uppercase) && chars.next().is_some_and(char::is_lowercase)
+}
+
+fn is_all_caps(text: &str) -> bool {
+    !text.contains(char::is_lowercase)
+}
+
 /// "EDUCATIONUniversity of London" — a heading in a left rail, extracted onto
-/// the same line as the entry beside it, with no space at the join. Nobody
-/// types that, so a heading immediately followed by a capital is always the
-/// artifact and never the text.
-pub(super) fn split_glued_heading(line: &str) -> Option<(String, String)> {
+/// the same line as the entry beside it, with no space at the join. A title-case
+/// heading is less certain, because names are written that way too ("SkillsUSA",
+/// "SkillsBridge"), so it is only cut in a resume with no heading on a line of
+/// its own.
+pub(super) fn split_glued_heading(
+    line: &str,
+    headings_stand_alone: bool,
+) -> Option<(String, String)> {
     let mut previous = '\0';
     for (index, c) in line.char_indices() {
         // No heading is longer than this, and the cap is what keeps a very long
@@ -65,7 +74,11 @@ pub(super) fn split_glued_heading(line: &str) -> Option<(String, String)> {
             && (c.is_uppercase() || c.is_numeric())
             && heading_of(&line[..index]).is_some()
         {
-            return Some((line[..index].to_string(), line[index..].to_string()));
+            let (heading, rest) = line.split_at(index);
+            let clear_cut = c.is_numeric() || starts_a_word(rest);
+            if clear_cut && (is_all_caps(heading) || !headings_stand_alone) {
+                return Some((heading.to_string(), rest.to_string()));
+            }
         }
         previous = c;
     }
@@ -74,11 +87,15 @@ pub(super) fn split_glued_heading(line: &str) -> Option<(String, String)> {
 
 /// "EXPERIENCE Analyst, Admiralty" — a section rail extracted onto the same
 /// line as the entry, with a space at the join. The heading is all caps; a job
-/// titled "Experience Designer" is title case and must not split.
+/// titled "Experience Designer" is title case and must not split. Neither must
+/// "EDUCATION DIRECTOR, ACME" when the headings have lines of their own.
 /// The whole line is tried first: "SKILLS AND INTERESTS" is one heading, not
 /// "SKILLS" plus leftover "AND INTERESTS".
-pub(super) fn split_caps_heading(line: &str) -> Option<(String, String)> {
-    if heading_of(line).is_some() {
+pub(super) fn split_caps_heading(
+    line: &str,
+    headings_stand_alone: bool,
+) -> Option<(String, String)> {
+    if heading_of(line).is_some() || (headings_stand_alone && is_all_caps(line)) {
         return None;
     }
     let mut last = None;
@@ -87,16 +104,13 @@ pub(super) fn split_caps_heading(line: &str) -> Option<(String, String)> {
             continue;
         }
         let prefix = &line[..index];
-        if prefix.chars().any(|ch| ch.is_lowercase()) {
+        if !is_all_caps(prefix) {
             break;
         }
         if heading_of(prefix).is_none() {
             continue;
         }
         let rest = line[index..].trim();
-        if rest.is_empty() {
-            continue;
-        }
         let starts_like_an_entry = rest
             .chars()
             .next()
@@ -111,7 +125,10 @@ pub(super) fn split_caps_heading(line: &str) -> Option<(String, String)> {
 /// "programmer.EXPERIENCE" — PDF extraction often concatenates the last
 /// sentence of a section with the next heading, with no space at the join.
 /// The heading is the suffix; a job titled "Experience Designer" is not.
-pub(super) fn split_glued_heading_tail(line: &str) -> Option<Vec<String>> {
+pub(super) fn split_glued_heading_tail(
+    line: &str,
+    headings_stand_alone: bool,
+) -> Option<Vec<String>> {
     let mut previous = '\0';
     for (index, c) in line.char_indices() {
         if index > 0 {
@@ -121,10 +138,13 @@ pub(super) fn split_glued_heading_tail(line: &str) -> Option<Vec<String>> {
                 let tail = &line[index..];
                 let body = line[..index].trim();
                 if !body.is_empty() {
-                    if heading_of(tail).is_some() {
+                    // "MyEducation" is a name; "programmer.Education" is not.
+                    let is_name =
+                        headings_stand_alone && previous.is_lowercase() && !is_all_caps(tail);
+                    if heading_of(tail).is_some() && !is_name {
                         return Some(vec![body.to_string(), tail.to_string()]);
                     }
-                    if let Some((heading, rest)) = split_caps_heading(tail) {
+                    if let Some((heading, rest)) = split_caps_heading(tail, headings_stand_alone) {
                         return Some(vec![body.to_string(), heading, rest]);
                     }
                 }
@@ -159,9 +179,6 @@ pub(super) fn split_embedded_headings(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut at = 0;
     for (start, end) in spans {
-        if start < at {
-            continue;
-        }
         let before = line[at..start].trim();
         if !before.is_empty() {
             out.push(before.to_string());
@@ -176,33 +193,56 @@ pub(super) fn split_embedded_headings(line: &str) -> Vec<String> {
     out
 }
 
+/// The heading has to be glued to a word on at least one side. With ordinary
+/// spaces around it, as in "DIRECTOR OF EDUCATION, ACME", it is just a word.
 fn heading_cut_ok(line: &str, start: usize, end: usize) -> bool {
-    let before_ok = start == 0
-        || line[..start]
-            .chars()
-            .next_back()
-            .is_some_and(|c| !c.is_uppercase());
-    let after_ok = end == line.len()
-        || line[end..]
-            .chars()
-            .next()
-            .is_some_and(|c| !c.is_lowercase());
-    before_ok && after_ok
+    let mut before = line[..start].chars().rev();
+    let previous = before.next();
+    let glued_before = previous.is_some_and(|c| {
+        matches!(c, '.' | '!' | '?' | ')') || c.is_ascii_digit() || {
+            c.is_lowercase() && before.next().is_some_and(char::is_alphabetic)
+        }
+    });
+    let glued_after = starts_a_word(&line[end..]);
+    let before_ok = previous.is_none_or(|c| !c.is_uppercase());
+    let after_ok = !line[end..].starts_with(char::is_lowercase);
+    before_ok && after_ok && (glued_before || glued_after)
 }
 
-/// A resume kept in a text editor is kept in markdown. The emphasis markers
-/// are formatting, not content — and `*` is also a bullet, so "**Analyst**,
-/// Admiralty" was read as a bullet and the role heading disappeared.
-///
-/// Numbered lists become bullets for the same reason: "1. Wrote it" is an
-/// achievement, and read as a plain line it would be an employer's name.
+/// Numbered lists become bullets: "1. Wrote it" is an achievement, and read as
+/// a plain line it would be an employer's name.
 pub(super) fn number_marker_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"^\(?\d{1,2}[.)]\s+").unwrap())
 }
 
+/// Drops the "__" pairs that mark bold text. They sit on the edges of words;
+/// the ones inside "ada__l@example.com" are part of the address.
+fn without_bold_underscores(line: &str) -> String {
+    let strip = |word: &str| -> (String, usize) {
+        if !word.contains(char::is_alphanumeric) {
+            return (word.replace("__", ""), 0);
+        }
+        let end = word.trim_end_matches(|c: char| c.is_ascii_punctuation() && c != '_');
+        let (core, tail) = word.split_at(end.len());
+        let opened = core.strip_prefix("__").unwrap_or(core);
+        let closed = opened.strip_suffix("__").unwrap_or(opened);
+        let marks = (core.len() - closed.len()) / 2;
+        (format!("{closed}{tail}"), marks)
+    };
+    let words: Vec<(String, usize)> = line.split(' ').map(strip).collect();
+    if words.iter().map(|(_, marks)| marks).sum::<usize>() % 2 != 0 {
+        return line.to_string();
+    }
+    let words: Vec<String> = words.into_iter().map(|(word, _)| word).collect();
+    words.join(" ")
+}
+
+/// A resume kept in a text editor is kept in markdown. The emphasis markers
+/// are formatting, not content — and `*` is also a bullet, so they have to go
+/// before "**Analyst**, Admiralty" is read as one.
 pub(super) fn unmarkdown(line: &str) -> String {
-    let line = line.replace("**", "").replace("__", "");
+    let line = without_bold_underscores(&line.replace("**", ""));
     // "# Ada Lovelace" is a name with a markdown heading marker in front of it.
     let line = line
         .trim_start_matches('>')
@@ -263,9 +303,19 @@ pub(super) fn is_skip_heading(line: &str) -> bool {
     )
 }
 
+/// Lines are the unit of everything below. Blank lines are dropped here so no
+/// later stage has to keep checking for them.
+///
+/// One repair happens at this level: PDF extraction often puts the bullet glyph
+/// on a line of its own and the sentence on the next one. Left alone that is an
+/// empty bullet followed by a line the entry splitter reads as a new role, so
+/// the glyph is folded onto the line it belongs to.
 pub(super) fn lines_of(input: &str) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut pending: Option<char> = None;
+    let headings_stand_alone = input
+        .lines()
+        .any(|line| heading_of(&unmarkdown(&untrack(line.trim()))).is_some());
     for line in input.lines().flat_map(split_inline_bullets) {
         let line = line.trim();
         if line.is_empty() {
@@ -293,21 +343,17 @@ pub(super) fn lines_of(input: &str) -> Vec<String> {
             continue;
         }
         for piece in split_embedded_headings(&line) {
-            if let Some((heading, rest)) =
-                split_glued_heading(&piece).or_else(|| split_caps_heading(&piece))
+            if let Some((heading, rest)) = split_glued_heading(&piece, headings_stand_alone)
+                .or_else(|| split_caps_heading(&piece, headings_stand_alone))
             {
                 lines.push(heading);
                 lines.push(rest.trim().to_string());
-            } else if let Some(parts) = split_glued_heading_tail(&piece) {
+            } else if let Some(parts) = split_glued_heading_tail(&piece, headings_stand_alone) {
                 lines.extend(parts);
             } else {
                 lines.push(piece);
             }
         }
-    }
-    // A glyph with nothing under it is still text the user had on the page.
-    if let Some(mark) = pending {
-        lines.push(mark.to_string());
     }
     lines
 }
@@ -319,10 +365,8 @@ pub(super) fn lines_of(input: &str) -> Vec<String> {
 /// every letter reads as a word. Whole sections disappear this way, because a
 /// heading like "E D U C A T I O N" matches nothing.
 ///
-/// This lived in `import/pdf.rs`, which meant the same heading survived a PDF
-/// and was lost from a paste or a `.docx`. It belongs here, where all three
-/// doors reach it, and it must run before the whitespace collapse — the wider
-/// gap is the word boundary, and the collapse is what erases it.
+/// It must run before the whitespace collapse: the wider gap is the word
+/// boundary.
 fn untrack(line: &str) -> String {
     split_on_wide_gaps(line)
         .into_iter()
@@ -365,8 +409,8 @@ fn split_on_wide_gaps(line: &str) -> Vec<String> {
 /// Every character a resume uses to mark a bullet. `\u{f0b7}` is the one Word
 /// writes: its bullets are a Symbol-font glyph in the private-use area, and
 /// both Word export and PDF extraction hand it over unchanged.
-pub(super) const BULLET_MARKS: [char; 12] = [
-    '-', '•', '*', '–', '—', '▪', '▫', '◦', '●', '‣', '∙', '\u{f0b7}',
+pub(super) const BULLET_MARKS: [char; 14] = [
+    '-', '•', '▸', '►', '*', '–', '—', '▪', '▫', '◦', '●', '‣', '∙', '\u{f0b7}',
 ];
 
 /// Word's second bullet level is a lowercase o set in Courier, so a sub-bullet
@@ -399,8 +443,7 @@ mod tests {
     }
 
     /// Letter-spaced headings and names are how a designed resume loses whole
-    /// sections on the way in. These assertions used to sit in `import/pdf`,
-    /// which is exactly why a paste and a `.docx` did not get the repair.
+    /// sections on the way in.
     #[test]
     fn tracking_is_read_back_as_words() {
         assert_eq!(one("A D A   L O V E L A C E"), "ADA LOVELACE");
@@ -428,7 +471,7 @@ mod tests {
     }
 
     /// Every mark in `BULLET_MARKS` is a bullet, and the mark is stripped from
-    /// the text. The `.docx` importer used to know three of these twelve.
+    /// the text.
     #[test]
     fn every_bullet_mark_is_recognised_and_stripped() {
         for mark in BULLET_MARKS {

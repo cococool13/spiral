@@ -1,7 +1,9 @@
 //! Which section a line names, in the several languages and many spellings
 //! resumes use — and the split of a document into those sections.
 
+use super::dates::parse_date_range;
 use super::lines::is_bullet;
+use super::wrap::is_wrapped_heading_word;
 use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,7 +121,6 @@ pub(super) const FOREIGN_HEADINGS: &[(&str, Section)] = &[
     ("intereses", Section::Interests),
     // French
     ("profil", Section::Summary),
-    ("experience", Section::Experience),
     ("experience professionnelle", Section::Experience),
     ("experiences professionnelles", Section::Experience),
     ("parcours professionnel", Section::Experience),
@@ -132,6 +133,7 @@ pub(super) const FOREIGN_HEADINGS: &[(&str, Section)] = &[
     ("distinctions", Section::Awards),
     ("benevolat", Section::Leadership),
     ("centres d interet", Section::Interests),
+    ("centres d interets", Section::Interests),
     ("loisirs", Section::Interests),
     // German
     ("kurzprofil", Section::Summary),
@@ -143,6 +145,7 @@ pub(super) const FOREIGN_HEADINGS: &[(&str, Section)] = &[
     ("studium", Section::Education),
     ("kenntnisse", Section::Skills),
     ("faehigkeiten", Section::Skills),
+    ("fahigkeiten", Section::Skills),
     ("sprachen", Section::Skills),
     ("projekte", Section::Projects),
     ("auszeichnungen", Section::Awards),
@@ -177,7 +180,6 @@ pub(super) fn all_caps_needles() -> &'static [String] {
             .collect();
         out.extend(ampersand);
         out.sort_by_key(|name| std::cmp::Reverse(name.len()));
-        out.dedup();
         out
     })
 }
@@ -187,6 +189,8 @@ pub(super) fn all_caps_needles() -> &'static [String] {
 /// tables above stay ASCII, which is what makes them readable.
 pub(super) fn without_accents(key: &str) -> String {
     key.chars()
+        // Some PDFs store an accent as a mark of its own after the letter.
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
         .map(|c| match c {
             'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' => 'a',
             'é' | 'è' | 'ê' | 'ë' => 'e',
@@ -204,10 +208,13 @@ pub(super) fn without_accents(key: &str) -> String {
 }
 
 /// One spelling for the many ways a heading arrives: any case, wrapped in
-/// punctuation, `&` or "and", and the double spaces PDF extraction leaves
-/// behind.
+/// punctuation, `&` or "and", either apostrophe, and the double spaces PDF
+/// extraction leaves behind.
 pub(super) fn heading_key(line: &str) -> String {
-    let lowered = line.to_lowercase().replace('&', " and ");
+    let lowered = line
+        .to_lowercase()
+        .replace('&', " and ")
+        .replace(['\'', '’'], " ");
     lowered
         .split_whitespace()
         // A word of pure punctuation is the rule Word draws under a heading —
@@ -272,16 +279,55 @@ pub(super) fn heading_with_text(line: &str) -> Option<(Section, String)> {
     Some((section_named(&heading_key(head))?, rest.to_string()))
 }
 
+/// Whether "Activities: Chess Club" says something about the entry above it
+/// rather than opening a section. Clubs, honours and projects are what people
+/// list under a school or a job; any other label is one when entries carry on
+/// below it.
+fn is_a_label_in(current: Section, section: Section, line: &str, following: &[String]) -> bool {
+    use Section::*;
+    if !matches!(current, Experience | Education | Projects | Leadership) {
+        // "Languages: French" among the skills is a group with a name.
+        return current == Skills && section == Skills;
+    }
+    let key = heading_key(line);
+    let is_a_licence = key.contains("certific") || key.starts_with("licen");
+    match section {
+        Leadership | Projects => true,
+        Awards if !is_a_licence => true,
+        Skills | Interests | Awards => following
+            .iter()
+            .take_while(|line| heading_of(line).is_none())
+            .any(|line| parse_date_range(line).is_some()),
+        Summary | Experience | Education => false,
+    }
+}
+
 pub fn split_sections(lines: &[String]) -> (Vec<String>, Vec<(Section, Vec<String>)>) {
     let mut header = Vec::new();
     let mut sections: Vec<(Section, Vec<String>)> = Vec::new();
-    for line in lines {
+    // Whether this resume writes "Heading: text" for the section it is in. In
+    // one that does, the next such line is a heading too.
+    let mut labelled_style = false;
+    for (index, line) in lines.iter().enumerate() {
+        let previous = index.checked_sub(1).map(|i| lines[i].as_str());
+        let current = sections.last().map(|(section, _)| *section);
         let opened = match heading_of(line) {
+            Some(_) if previous.is_some_and(|above| is_wrapped_heading_word(above, line)) => None,
             Some(section) => Some((section, None)),
-            None => heading_with_text(line).map(|(section, rest)| (section, Some(rest))),
+            None => heading_with_text(line)
+                .filter(|(section, _)| {
+                    current.is_none_or(|current| {
+                        (labelled_style && current != *section)
+                            || !is_a_label_in(current, *section, line, &lines[index + 1..])
+                    })
+                })
+                .map(|(section, rest)| (section, Some(rest))),
         };
         match opened {
-            Some((section, first)) => sections.push((section, first.into_iter().collect())),
+            Some((section, first)) => {
+                labelled_style = first.is_some();
+                sections.push((section, first.into_iter().collect()));
+            }
             None => match sections.last_mut() {
                 Some((_, body)) => body.push(line.clone()),
                 None => header.push(line.clone()),

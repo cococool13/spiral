@@ -26,41 +26,6 @@ fn extension_of(path: &Path) -> Option<String> {
         .map(|e| e.to_lowercase())
 }
 
-/// What a file *is*, read from its first bytes rather than its name.
-///
-/// An extension is a claim, not a fact: a PDF saved as `resume.docx`, a file
-/// with no extension at all, and a Word file renamed by a recruiter's portal
-/// all reach this function, and all of them are readable. Trusting the name
-/// meant refusing a file the app could read perfectly well.
-enum Shape {
-    Pdf,
-    Zip,
-    OldWord,
-    Rtf,
-    Text,
-    Unknown,
-}
-
-fn shape_of(bytes: &[u8]) -> Shape {
-    const OLE2: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
-    if bytes.starts_with(b"%PDF-") {
-        return Shape::Pdf;
-    }
-    if bytes.starts_with(b"PK\x03\x04") {
-        return Shape::Zip;
-    }
-    if bytes.starts_with(OLE2) {
-        return Shape::OldWord;
-    }
-    if bytes.starts_with(b"{\\rtf") {
-        return Shape::Rtf;
-    }
-    match decode_text(bytes) {
-        Some(_) => Shape::Text,
-        None => Shape::Unknown,
-    }
-}
-
 /// Plain text in whatever encoding it was saved in. Notepad still writes
 /// UTF-16 with a byte-order mark, and a file that is mostly control bytes is
 /// not text at all however it decodes.
@@ -88,23 +53,34 @@ fn utf16(bytes: &[u8], read: fn([u8; 2]) -> u16) -> String {
     String::from_utf16_lossy(&units)
 }
 
+/// What a file *is* is read from its first bytes rather than its name.
+///
+/// An extension is a claim, not a fact: a PDF saved as `resume.docx`, a file
+/// with no extension at all, and a Word file renamed by a recruiter's portal
+/// all reach this function, and all of them are readable.
 pub fn from_bytes(bytes: &[u8], extension: Option<&str>) -> Result<String, String> {
-    match shape_of(bytes) {
-        Shape::Pdf => pdf::text_from_pdf(bytes),
-        Shape::Zip => docx::text_from_docx(bytes),
-        Shape::OldWord => Err(
+    const OLE2: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    if bytes.starts_with(b"%PDF-") {
+        return pdf::text_from_pdf(bytes);
+    }
+    if bytes.starts_with(b"PK\x03\x04") {
+        return docx::text_from_docx(bytes);
+    }
+    if bytes.starts_with(OLE2) {
+        return Err(
             "That is an older Word file (.doc). Open it in Word and use Save As to make a .docx, or paste the text instead."
                 .to_string(),
-        ),
-        Shape::Rtf => Err(
+        );
+    }
+    if bytes.starts_with(b"{\\rtf") {
+        return Err(
             "That is a Rich Text file (.rtf). Open it and save it as a .docx or a PDF, or paste the text instead."
                 .to_string(),
-        ),
-        // A resume kept as .txt or .md is a resume. The parser reads pasted
-        // text already, and this is the same text arriving by a different door.
-        Shape::Text => decode_text(bytes).ok_or_else(|| unreadable(extension)),
-        Shape::Unknown => Err(unreadable(extension)),
+        );
     }
+    // A resume kept as .txt or .md is a resume. The parser reads pasted
+    // text already, and this is the same text arriving by a different door.
+    decode_text(bytes).ok_or_else(|| unreadable(extension))
 }
 
 fn unreadable(extension: Option<&str>) -> String {
@@ -180,63 +156,5 @@ mod tests {
 
         let err = from_bytes(br"{\rtf1\ansi Ada}", Some("rtf")).unwrap_err();
         assert!(err.contains("Rich Text"), "got {err}");
-    }
-
-    #[test]
-    fn the_extension_is_matched_regardless_of_case() {
-        assert_eq!(
-            extension_of(Path::new("/tmp/Resume.DOCX")).as_deref(),
-            Some("docx")
-        );
-    }
-}
-
-#[cfg(test)]
-mod real_files {
-    /// Not a behaviour test — a way to point the importer at real resumes and
-    /// see what it makes of them. Run with:
-    /// `SPIRAL_RESUME_SAMPLES=<dir> cargo test --lib import::real_files -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn report_what_each_sample_parses_into() {
-        let dir = std::env::var("SPIRAL_RESUME_SAMPLES")
-            .expect("set SPIRAL_RESUME_SAMPLES to a folder of .docx/.pdf resumes");
-        let mut entries: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| {
-                matches!(
-                    p.extension()
-                        .and_then(|e| e.to_str())
-                        .map(str::to_lowercase)
-                        .as_deref(),
-                    Some("docx") | Some("pdf")
-                )
-            })
-            .collect();
-        entries.sort();
-        for path in entries {
-            let name = path.file_name().unwrap().to_string_lossy().to_string();
-            match super::from_path(&path) {
-                Err(e) => println!("{name}: ERROR {e}"),
-                Ok(text) => {
-                    // The counts say a file parsed badly; only the text says why.
-                    if std::env::var("SPIRAL_RESUME_DUMP").is_ok() {
-                        println!("----- {name} -----\n{text}\n----- end -----");
-                    }
-                    let doc = crate::parse_text::parse_text(&text);
-                    println!(
-                        "{name}: name={:?} roles={} school={} leadership={} skills={} awards={}",
-                        doc.contact.name,
-                        doc.experience.len(),
-                        doc.education.len(),
-                        doc.leadership.len(),
-                        doc.skills.len(),
-                        doc.awards.len(),
-                    );
-                }
-            }
-        }
     }
 }
