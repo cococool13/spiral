@@ -7,12 +7,13 @@ use windows_sys::Win32::Security::Credentials::{
 };
 
 use crate::vault::{
-    password_blob, password_from_blob, windows_credential_target, CredentialStore, DeleteOutcome,
-    Existence, Interaction, Secret, VaultError,
+    password_blob, password_from_blob, windows_credential_target as target, wipe, CredentialStore,
+    DeleteOutcome, Existence, Interaction, Secret, VaultError,
 };
 
 static VAULT: Mutex<()> = Mutex::new(());
 
+#[derive(Default)]
 pub struct WinStore;
 
 impl CredentialStore for WinStore {
@@ -20,9 +21,8 @@ impl CredentialStore for WinStore {
         &self,
         service: &str,
         account: &str,
-        interaction: Interaction,
+        _interaction: Interaction,
     ) -> Result<Option<Secret>, VaultError> {
-        let _ = interaction;
         with_vault(|| match cred_read(&target(account, service), true)? {
             CredHit::Missing => Ok(None),
             CredHit::Present(Some(secret)) => Ok(Some(secret)),
@@ -32,30 +32,24 @@ impl CredentialStore for WinStore {
         })
     }
 
-    fn exists(
-        &self,
-        service: &str,
-        account: &str,
-        interaction: Interaction,
-    ) -> Result<Existence, VaultError> {
-        let _ = interaction;
+    fn exists(&self, service: &str, account: &str) -> Result<Existence, VaultError> {
         with_vault(|| match cred_read(&target(account, service), false)? {
             CredHit::Missing => Ok(Existence::Absent),
             CredHit::Present(_) => Ok(Existence::Present),
         })
     }
 
-    fn set(&self, service: &str, account: &str, secret: &Secret) -> Result<(), VaultError> {
-        with_vault(|| cred_write(&target(account, service), account, secret.expose()))
-    }
-
-    fn delete(
+    fn set(
         &self,
         service: &str,
         account: &str,
-        interaction: Interaction,
-    ) -> Result<DeleteOutcome, VaultError> {
-        let _ = interaction;
+        secret: &Secret,
+        _interaction: Interaction,
+    ) -> Result<(), VaultError> {
+        with_vault(|| cred_write(&target(account, service), account, secret.expose()))
+    }
+
+    fn delete(&self, service: &str, account: &str) -> Result<DeleteOutcome, VaultError> {
         with_vault(|| cred_delete(&target(account, service)))
     }
 }
@@ -65,10 +59,6 @@ fn with_vault<T>(body: impl FnOnce() -> Result<T, VaultError>) -> Result<T, Vaul
         .lock()
         .map_err(|_| VaultError::Unavailable("The credential lock was poisoned.".into()))?;
     body()
-}
-
-fn target(account: &str, service: &str) -> String {
-    windows_credential_target(account, service)
 }
 
 enum CredHit {
@@ -96,16 +86,13 @@ fn cred_read(target: &str, copy_secret: bool) -> Result<CredHit, VaultError> {
         let copied = if copy_secret && !raw.CredentialBlob.is_null() && raw.CredentialBlobSize > 0 {
             let bytes =
                 std::slice::from_raw_parts(raw.CredentialBlob, raw.CredentialBlobSize as usize);
-            Some(password_from_blob(bytes).map(Secret::new).ok())
+            password_from_blob(bytes).map(Secret::new).ok()
         } else {
             None
         };
-        wipe(raw);
+        wipe_credential(raw);
         CredFree(credential.cast());
-        match copied {
-            Some(secret) => CredHit::Present(secret),
-            None => CredHit::Present(None),
-        }
+        CredHit::Present(copied)
     };
     Ok(hit)
 }
@@ -134,7 +121,7 @@ fn cred_write(target: &str, account: &str, secret: &str) -> Result<(), VaultErro
         UserName: user.as_mut_ptr(),
     };
     let ok = unsafe { CredWriteW(&mut credential, 0) };
-    blob.fill(0);
+    wipe(&mut blob);
     if ok == 0 {
         let code = unsafe { GetLastError() };
         return Err(VaultError::Unavailable(format!("credential error {code}")));
@@ -154,7 +141,7 @@ fn cred_delete(target: &str) -> Result<DeleteOutcome, VaultError> {
     Ok(DeleteOutcome::Removed)
 }
 
-fn wipe(credential: &CREDENTIALW) {
+fn wipe_credential(credential: &CREDENTIALW) {
     if credential.CredentialBlob.is_null() || credential.CredentialBlobSize == 0 {
         return;
     }

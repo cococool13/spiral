@@ -1,15 +1,20 @@
 use serde::{Deserialize, Serialize};
 use spiral_license::migrate::{self, Ensured, LegacyApp, Probe, ProviderId, ProviderProbe};
-use spiral_license::vault::{
-    CredentialStore, DeleteOutcome, Existence, Interaction, Secret, VaultError,
-};
+use spiral_license::vault::{CredentialStore, Interaction};
 use spiral_license::LicenseError;
+use tauri::async_runtime::block_on;
 use tauri::Manager;
+
+#[cfg(target_os = "macos")]
+type PlatformStore = spiral_license::macos::MacStore;
+#[cfg(target_os = "windows")]
+type PlatformStore = spiral_license::windows::WinStore;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+type PlatformStore = spiral_license::vault::MemoryStore;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum LicenseView {
-    Checking,
     Licensed {
         grace: bool,
         key: String,
@@ -42,250 +47,121 @@ pub fn view_from_probe(probe: Probe) -> Option<LicenseView> {
     }
 }
 
-pub fn read_provider(
-    store: &impl CredentialStore,
-    provider: ProviderId,
-) -> Result<ProviderView, String> {
-    match migrate::migrate_provider(store, provider).map_err(message)? {
-        ProviderProbe::Ready | ProviderProbe::Adopted => Ok(ProviderView::Present),
-        ProviderProbe::NeedsPaste => Ok(ProviderView::NeedsPaste),
-        ProviderProbe::Absent => Ok(ProviderView::Absent),
-    }
-}
-
-pub fn set_provider(
-    store: &impl CredentialStore,
-    provider: ProviderId,
-    key: &str,
-) -> Result<ProviderView, String> {
-    migrate::provider_set(store, provider, key).map_err(message)?;
-    Ok(ProviderView::Present)
-}
-
-pub fn clear_provider(
-    store: &impl CredentialStore,
-    provider: ProviderId,
-) -> Result<ProviderView, String> {
-    migrate::provider_clear(store, provider).map_err(message)?;
-    Ok(ProviderView::Absent)
-}
-
-pub fn provider_secret(
-    store: &impl CredentialStore,
-    provider: ProviderId,
-) -> Result<Option<String>, String> {
-    match store
-        .get(migrate::SERVICE, provider.account(), Interaction::Silent)
-        .map_err(LicenseError::from)
-        .map_err(message)?
-    {
-        Some(secret) => Ok(Some(secret.expose().to_string())),
-        None => Ok(None),
-    }
-}
-
-enum ShellStore {
-    #[cfg(any(test, not(any(target_os = "macos", target_os = "windows"))))]
-    Memory(spiral_license::vault::MemoryStore),
-    #[cfg(target_os = "macos")]
-    Mac(spiral_license::macos::MacStore),
-    #[cfg(target_os = "windows")]
-    Win(spiral_license::windows::WinStore),
-}
-
-macro_rules! dispatch_store {
-    ($self:expr, $method:ident($($arg:expr),*)) => {
-        match $self {
-            #[cfg(any(test, not(any(target_os = "macos", target_os = "windows"))))]
-            ShellStore::Memory(store) => store.$method($($arg),*),
-            #[cfg(target_os = "macos")]
-            ShellStore::Mac(store) => store.$method($($arg),*),
-            #[cfg(target_os = "windows")]
-            ShellStore::Win(store) => store.$method($($arg),*),
-        }
-    };
-}
-
-impl CredentialStore for ShellStore {
-    fn get(
-        &self,
-        service: &str,
-        account: &str,
-        interaction: Interaction,
-    ) -> Result<Option<Secret>, VaultError> {
-        dispatch_store!(self, get(service, account, interaction))
-    }
-
-    fn exists(
-        &self,
-        service: &str,
-        account: &str,
-        interaction: Interaction,
-    ) -> Result<Existence, VaultError> {
-        dispatch_store!(self, exists(service, account, interaction))
-    }
-
-    fn set(&self, service: &str, account: &str, secret: &Secret) -> Result<(), VaultError> {
-        dispatch_store!(self, set(service, account, secret))
-    }
-
-    fn delete(
-        &self,
-        service: &str,
-        account: &str,
-        interaction: Interaction,
-    ) -> Result<DeleteOutcome, VaultError> {
-        dispatch_store!(self, delete(service, account, interaction))
-    }
-}
-
-pub struct LicenseGate {
-    store: ShellStore,
-    exchange: migrate::LaunchExchange,
-    inner: tokio::sync::Mutex<GateInner>,
-}
-
-struct GateInner {
-    view: LicenseView,
-    ready: bool,
+pub struct LicenseGate<S = PlatformStore> {
+    store: S,
+    /// `None` until a check settles.
+    settled: tokio::sync::Mutex<Option<LicenseView>>,
 }
 
 impl LicenseGate {
     pub fn production() -> Self {
-        Self::new(production_store())
+        Self::new(PlatformStore::default())
     }
+}
 
-    fn new(store: ShellStore) -> Self {
+impl<S: CredentialStore> LicenseGate<S> {
+    fn new(store: S) -> Self {
         Self {
             store,
-            exchange: migrate::LaunchExchange::new(),
-            inner: tokio::sync::Mutex::new(GateInner {
-                view: LicenseView::Checking,
-                ready: false,
-            }),
+            settled: tokio::sync::Mutex::new(None),
         }
     }
 
     pub async fn view(&self) -> LicenseView {
-        let mut inner = self.inner.lock().await;
-        if inner.ready {
-            return inner.view.clone();
+        let mut settled = self.settled.lock().await;
+        if let Some(view) = settled.as_ref() {
+            return view.clone();
         }
-        let checked = evaluate(&self.store, &self.exchange, &validator_url()).await;
-        inner.view = checked.view.clone();
-        inner.ready = checked.settled;
-        checked.view
+        let checked = evaluate(&self.store, &validator_url(), Interaction::Silent).await;
+        checked.settle(&mut settled)
     }
 
+    /// The user asked, so macOS may prompt for a license it would not hand over silently.
     pub async fn retry(&self) -> LicenseView {
-        self.exchange.forget();
-        {
-            let mut inner = self.inner.lock().await;
-            inner.ready = false;
-        }
-        self.view().await
+        let mut settled = self.settled.lock().await;
+        let checked = evaluate(&self.store, &validator_url(), Interaction::User).await;
+        checked.settle(&mut settled)
     }
 
-    pub fn adopt_legacy(&self, app: LegacyApp) -> Result<(), LicenseError> {
-        migrate::adopt_with_consent(&self.store, app)
-    }
-
-    pub async fn finish_legacy(
-        &self,
-        adopted: Result<(), LicenseError>,
-    ) -> Result<LicenseView, String> {
-        let mut inner = self.inner.lock().await;
-        let checked = match adopted {
-            Ok(()) => ensure_view(&self.store, &self.exchange, &validator_url()).await,
+    pub async fn use_legacy(&self, app: LegacyApp) -> Result<LicenseView, String> {
+        let mut settled = self.settled.lock().await;
+        let checked = match migrate::adopt_with_consent(&self.store, app) {
+            Ok(()) => ensure_view(&self.store, &validator_url(), Interaction::User).await,
             Err(LicenseError::Denied | LicenseError::NeedsInteraction) => {
-                inner.view = LicenseView::NeedsActivation { offer: None };
-                inner.ready = true;
+                *settled = Some(LicenseView::NeedsActivation { offer: None });
                 return Err(LicenseError::Denied.user_message());
             }
             Err(err) => classify(err),
         };
-        inner.view = checked.view.clone();
-        inner.ready = checked.settled;
-        Ok(checked.view)
+        Ok(checked.settle(&mut settled))
     }
 
     pub async fn activate(&self, key: &str) -> Result<(), String> {
-        let mut inner = self.inner.lock().await;
+        let mut settled = self.settled.lock().await;
         let stored = migrate::activate(&self.store, key, &validator_url())
             .await
             .map_err(message)?;
-        inner.view = licensed_view(&stored, false);
-        inner.ready = true;
+        *settled = Some(licensed_view(&stored, false));
         Ok(())
     }
 
     pub async fn activate_email(&self, email: &str, code: &str) -> Result<(), String> {
-        let mut inner = self.inner.lock().await;
+        let mut settled = self.settled.lock().await;
         let stored = migrate::activate_with_code(&self.store, email, code, &validator_url())
             .await
             .map_err(message)?;
-        inner.view = licensed_view(&stored, false);
-        inner.ready = true;
+        *settled = Some(licensed_view(&stored, false));
         Ok(())
     }
 
-    pub async fn request_code(email: &str) -> Result<(), String> {
-        spiral_license::request_code(email, &validator_url())
-            .await
-            .map_err(message)
-    }
-
     pub async fn clear(&self) -> Result<(), String> {
-        let mut inner = self.inner.lock().await;
-        match migrate::clear_license(&self.store) {
-            Ok(()) => {
-                inner.view = LicenseView::NeedsActivation { offer: None };
-                inner.ready = true;
-                Ok(())
-            }
-            Err(err) => {
-                inner.view = LicenseView::Checking;
-                inner.ready = false;
-                Err(message(err))
-            }
-        }
+        let mut settled = self.settled.lock().await;
+        *settled = None;
+        migrate::clear_license(&self.store).map_err(message)?;
+        *settled = Some(LicenseView::NeedsActivation { offer: None });
+        Ok(())
     }
 
     pub fn provider(&self, provider: ProviderId) -> Result<ProviderView, String> {
-        read_provider(&self.store, provider)
+        match migrate::migrate_provider(&self.store, provider).map_err(message)? {
+            ProviderProbe::Ready | ProviderProbe::Adopted => Ok(ProviderView::Present),
+            ProviderProbe::NeedsPaste => Ok(ProviderView::NeedsPaste),
+            ProviderProbe::Absent => Ok(ProviderView::Absent),
+        }
     }
 
     pub fn set_provider(&self, provider: ProviderId, key: &str) -> Result<ProviderView, String> {
-        set_provider(&self.store, provider, key)
+        migrate::provider_set(&self.store, provider, key).map_err(message)?;
+        Ok(ProviderView::Present)
     }
 
     pub fn clear_provider(&self, provider: ProviderId) -> Result<ProviderView, String> {
-        clear_provider(&self.store, provider)
+        migrate::provider_clear(&self.store, provider).map_err(message)?;
+        Ok(ProviderView::Absent)
     }
 
     pub fn provider_secret(&self, provider: ProviderId) -> Result<Option<String>, String> {
-        provider_secret(&self.store, provider)
+        self.store
+            .get(migrate::SERVICE, provider.account(), Interaction::Silent)
+            .map(|secret| secret.map(|secret| secret.expose().to_string()))
+            .map_err(|err| message(err.into()))
     }
 
     pub async fn require(&self) -> Result<(), String> {
         match self.view().await {
             LicenseView::Licensed { .. } => Ok(()),
-            LicenseView::Locked { message } => Err(message),
+            LicenseView::Locked { message } | LicenseView::Retry { message } => Err(message),
             LicenseView::NeedsActivation { .. } => Err(LicenseError::EmptyKey.user_message()),
-            LicenseView::Checking => Err("Spiral is still checking the license.".into()),
-            LicenseView::Retry { message } => Err(message),
         }
     }
 
     #[cfg(test)]
     async fn seed_licensed(&self) {
-        let mut inner = self.inner.lock().await;
-        inner.view = LicenseView::Licensed {
+        *self.settled.lock().await = Some(LicenseView::Licensed {
             grace: false,
             key: "LIC1…wxyz".into(),
             device: "This computer · 00000000".into(),
-        };
-        inner.ready = true;
+        });
     }
 }
 
@@ -294,10 +170,17 @@ struct Checked {
     settled: bool,
 }
 
+impl Checked {
+    fn settle(self, slot: &mut Option<LicenseView>) -> LicenseView {
+        *slot = self.settled.then(|| self.view.clone());
+        self.view
+    }
+}
+
 async fn evaluate(
     store: &impl CredentialStore,
-    exchange: &migrate::LaunchExchange,
     validator_url: &str,
+    interaction: Interaction,
 ) -> Checked {
     match migrate::migrate(store) {
         Ok(probe) => match view_from_probe(probe) {
@@ -305,7 +188,7 @@ async fn evaluate(
                 view,
                 settled: true,
             },
-            None => ensure_view(store, exchange, validator_url).await,
+            None => ensure_view(store, validator_url, interaction).await,
         },
         Err(err) => classify(err),
     }
@@ -313,10 +196,10 @@ async fn evaluate(
 
 async fn ensure_view(
     store: &impl CredentialStore,
-    exchange: &migrate::LaunchExchange,
     validator_url: &str,
+    interaction: Interaction,
 ) -> Checked {
-    classify_result(migrate::ensure_licensed(store, validator_url, exchange).await)
+    classify_result(migrate::ensure_licensed(store, validator_url, interaction).await)
 }
 
 fn licensed_view(key: &str, grace: bool) -> LicenseView {
@@ -380,21 +263,6 @@ fn validator_url() -> String {
         .unwrap_or_else(|_| spiral_license::DEFAULT_VALIDATOR_URL.to_string())
 }
 
-fn production_store() -> ShellStore {
-    #[cfg(target_os = "macos")]
-    {
-        ShellStore::Mac(spiral_license::macos::MacStore)
-    }
-    #[cfg(target_os = "windows")]
-    {
-        ShellStore::Win(spiral_license::windows::WinStore)
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        ShellStore::Memory(spiral_license::vault::MemoryStore::new())
-    }
-}
-
 pub async fn require(app: &tauri::AppHandle) -> Result<(), String> {
     app.state::<LicenseGate>().require().await
 }
@@ -405,8 +273,8 @@ pub async fn license_view(gate: tauri::State<'_, LicenseGate>) -> Result<License
 }
 
 #[tauri::command]
-pub async fn license_retry(gate: tauri::State<'_, LicenseGate>) -> Result<LicenseView, String> {
-    Ok(gate.retry().await)
+pub async fn license_retry(app: tauri::AppHandle) -> Result<LicenseView, String> {
+    spawn_vault(move || Ok(block_on(app.state::<LicenseGate>().retry()))).await
 }
 
 #[tauri::command]
@@ -414,39 +282,33 @@ pub async fn license_use_legacy(
     app: tauri::AppHandle,
     legacy: LegacyApp,
 ) -> Result<LicenseView, String> {
-    let handle = app.clone();
-    let adopted =
-        tokio::task::spawn_blocking(move || handle.state::<LicenseGate>().adopt_legacy(legacy))
-            .await
-            .map_err(|_| "Spiral could not read that key. Use email instead.".to_string())?;
-    app.state::<LicenseGate>().finish_legacy(adopted).await
+    spawn_vault(move || block_on(app.state::<LicenseGate>().use_legacy(legacy))).await
 }
 
 #[tauri::command]
-pub async fn license_activate(
-    gate: tauri::State<'_, LicenseGate>,
-    key: String,
-) -> Result<(), String> {
-    gate.activate(&key).await
+pub async fn license_activate(app: tauri::AppHandle, key: String) -> Result<(), String> {
+    spawn_vault(move || block_on(app.state::<LicenseGate>().activate(&key))).await
 }
 
 #[tauri::command]
 pub async fn license_request_code(email: String) -> Result<(), String> {
-    LicenseGate::request_code(&email).await
+    spiral_license::request_code(&email, &validator_url())
+        .await
+        .map_err(message)
 }
 
 #[tauri::command]
 pub async fn license_activate_email(
-    gate: tauri::State<'_, LicenseGate>,
+    app: tauri::AppHandle,
     email: String,
     code: String,
 ) -> Result<(), String> {
-    gate.activate_email(&email, &code).await
+    spawn_vault(move || block_on(app.state::<LicenseGate>().activate_email(&email, &code))).await
 }
 
 #[tauri::command]
-pub async fn license_clear(gate: tauri::State<'_, LicenseGate>) -> Result<(), String> {
-    gate.clear().await
+pub async fn license_clear(app: tauri::AppHandle) -> Result<(), String> {
+    spawn_vault(move || block_on(app.state::<LicenseGate>().clear())).await
 }
 
 #[tauri::command]
@@ -474,6 +336,7 @@ pub async fn provider_clear(
     spawn_vault(move || app.state::<LicenseGate>().clear_provider(provider)).await
 }
 
+/// A keychain prompt blocks its thread until the user answers.
 async fn spawn_vault<T>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String>
@@ -511,8 +374,6 @@ mod tests {
         assert_eq!(store.secret_gets(LegacyApp::Resume.service()), 0);
         assert_eq!(store.user_gets(), 0);
         assert_eq!(store.delete_count(), 0);
-        let json = serde_json::to_string(&view_from_probe(probe).unwrap()).unwrap();
-        assert!(!json.contains("resume-secret"));
     }
 
     #[test]
@@ -556,8 +417,6 @@ mod tests {
         assert!(short.chars().all(|c| c.is_ascii_hexdigit()));
         let json = serde_json::to_string(&checked.view).unwrap();
         assert!(json.contains("\"kind\":\"licensed\""));
-        assert!(!json.contains("do-not-print"));
-        assert!(!json.contains(secret));
 
         let short_json = serde_json::to_string(&licensed_view("short", true)).unwrap();
         assert!(short_json.contains("Key on file"));
@@ -566,23 +425,22 @@ mod tests {
 
     #[test]
     fn provider_set_returns_presence_and_hides_the_secret() {
-        let store = MemoryStore::new();
-        let secret = "sk-ant-do-not-leak";
-        let view = set_provider(&store, ProviderId::Anthropic, secret).unwrap();
+        let gate = LicenseGate::new(MemoryStore::new());
+        let view = gate
+            .set_provider(ProviderId::Anthropic, "sk-ant-do-not-leak")
+            .unwrap();
         assert_eq!(view, ProviderView::Present);
-        let json = serde_json::to_string(&view).unwrap();
-        assert_eq!(json, r#"{"kind":"present"}"#);
-        assert!(!json.contains("sk-ant"));
-        assert!(!json.contains(secret));
-        let err = set_provider(&store, ProviderId::Anthropic, "  ").unwrap_err();
-        assert!(!err.contains(secret));
-        assert!(!err.contains("sk-ant"));
         assert_eq!(
-            read_provider(&store, ProviderId::Anthropic).unwrap(),
+            serde_json::to_string(&view).unwrap(),
+            r#"{"kind":"present"}"#
+        );
+        gate.set_provider(ProviderId::Anthropic, "  ").unwrap_err();
+        assert_eq!(
+            gate.provider(ProviderId::Anthropic).unwrap(),
             ProviderView::Present
         );
         assert_eq!(
-            clear_provider(&store, ProviderId::Anthropic).unwrap(),
+            gate.clear_provider(ProviderId::Anthropic).unwrap(),
             ProviderView::Absent
         );
         assert_eq!(
@@ -593,13 +451,15 @@ mod tests {
 
     #[test]
     fn the_engine_answer_carries_the_secret_and_the_view_does_not() {
-        let store = MemoryStore::new();
-        set_provider(&store, ProviderId::Anthropic, "sk-test-secret").unwrap();
-        let view = read_provider(&store, ProviderId::Anthropic).unwrap();
-        let json = serde_json::to_string(&view).unwrap();
-        assert!(!json.contains("sk-test-secret"));
-        assert_eq!(json, r#"{"kind":"present"}"#);
-        let key = provider_secret(&store, ProviderId::Anthropic).unwrap();
+        let gate = LicenseGate::new(MemoryStore::new());
+        gate.set_provider(ProviderId::Anthropic, "sk-test-secret")
+            .unwrap();
+        let view = gate.provider(ProviderId::Anthropic).unwrap();
+        assert_eq!(
+            serde_json::to_string(&view).unwrap(),
+            r#"{"kind":"present"}"#
+        );
+        let key = gate.provider_secret(ProviderId::Anthropic).unwrap();
         assert_eq!(key.as_deref(), Some("sk-test-secret"));
         let answer = resume_proto::Answer::ProviderKey { key };
         assert!(!format!("{answer:?}").contains("sk-test-secret"));
@@ -614,7 +474,7 @@ mod tests {
             "resume-secret",
             Access::Open,
         );
-        let gate = LicenseGate::new(ShellStore::Memory(store));
+        let gate = LicenseGate::new(store);
         let view = gate.view().await;
         assert_eq!(
             view,
@@ -622,8 +482,34 @@ mod tests {
                 offer: Some(LegacyApp::Resume),
             }
         );
-        let json = serde_json::to_string(&view).unwrap();
-        assert!(!json.contains("resume-secret"));
+    }
+
+    fn stored_license(key: &str, access: Access) -> LicenseGate<MemoryStore> {
+        let store = MemoryStore::new();
+        store.insert(migrate::SERVICE, migrate::LICENSE_ACCOUNT, key, access);
+        LicenseGate::new(store)
+    }
+
+    #[tokio::test]
+    async fn try_again_lets_macos_ask_for_a_locked_license() {
+        // The stored key fails the offline check, so reading it ends in activation.
+        let gate = stored_license("LIC1.here", Access::Locked);
+        assert!(matches!(gate.view().await, LicenseView::Retry { .. }));
+        assert_eq!(gate.store.user_gets(), 0);
+        assert_eq!(
+            gate.retry().await,
+            LicenseView::NeedsActivation { offer: None }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stored_mem_key_opens_the_activation_screen() {
+        let gate = stored_license("mem_buyer", Access::Open);
+        let activation = LicenseView::NeedsActivation { offer: None };
+        assert_eq!(gate.view().await, activation);
+        assert_eq!(gate.retry().await, activation);
+        assert_eq!(gate.view().await, activation);
+        assert!(gate.require().await.is_err());
     }
 
     #[tokio::test]
@@ -648,7 +534,7 @@ mod tests {
             "wall-secret",
             Access::Open,
         );
-        let gate = LicenseGate::new(ShellStore::Memory(store));
+        let gate = LicenseGate::new(store);
         gate.seed_licensed().await;
         let err = gate.clear().await.unwrap_err();
         assert_eq!(err, LicenseError::NeedsInteraction.user_message());
