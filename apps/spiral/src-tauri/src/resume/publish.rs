@@ -12,9 +12,6 @@ pub fn absolutize(resume_dir: &Path, value: &mut Value) {
             rewrite_cache(resume_dir, page);
         }
     }
-    if let Some(file) = object.get_mut("file") {
-        rewrite_cache(resume_dir, file);
-    }
     if let Some(Value::Array(thumbs)) = object.get_mut("thumbs") {
         for thumb in thumbs {
             if let Some(file) = thumb.get_mut("file") {
@@ -43,7 +40,6 @@ mod tests {
         let dir = Path::new("/tmp/resume");
         let mut value = serde_json::json!({
             "pages": ["cache/preview/a.svg"],
-            "file": "cache/build/a.pdf",
             "notes": ["cache/not-a-file"],
             "source": "cache/in-the-document",
             "path": "cache/should-stay",
@@ -53,10 +49,6 @@ mod tests {
         assert_eq!(
             Path::new(value["pages"][0].as_str().unwrap()),
             dir.join("cache/preview/a.svg")
-        );
-        assert_eq!(
-            Path::new(value["file"].as_str().unwrap()),
-            dir.join("cache/build/a.pdf")
         );
         assert_eq!(
             Path::new(value["thumbs"][0]["file"].as_str().unwrap()),

@@ -4885,7 +4885,6 @@ name = "resume-core"
 version = "2.0.2"
 dependencies = [
  "docx-rs",
- "futures-util",
  "pdf-extract",
  "regex",
  "reqwest 0.13.5",
@@ -5715,6 +5714,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+ "tempfile",
  "tokio",
  "windows-sys 0.60.2",
  "winreg 0.55.0",

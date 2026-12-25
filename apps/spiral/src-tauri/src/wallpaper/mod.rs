@@ -596,7 +596,8 @@ mod tests {
     async fn undo_walks_back_through_applies_and_restore_puts_back_the_original() {
         let dir = scratch("undo");
         seed(&dir.0, 3);
-        let original = dir.0.dir().join("beach.jpg");
+        let pictures = scratch("pictures");
+        let original = pictures.0.dir().join("beach.jpg");
         fs::write(&original, b"mine").unwrap();
         let desktop = FakeDesktop::showing(&original);
         let (engine, _) = jpeg_engine(&dir);

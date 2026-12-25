@@ -7,9 +7,11 @@ use std::time::{Duration, Instant};
 
 use resume_proto::{
     cache_relative, decode_from, encode_to, Call, Event, FromEngine, ProviderId, ToEngine,
-    DOCUMENT_MAX, PROTO,
 };
 use serde_json::Value;
+
+#[cfg(unix)]
+use super::pidfile::libc_kill;
 
 pub const STOPPED: &str = "Resume's engine stopped. Try again.";
 pub const MISMATCH: &str =
@@ -39,7 +41,6 @@ pub enum Phase {
     Spawning,
     Idle,
     Busy { inflight: u32 },
-    Draining { inflight: u32 },
     Crashed { at: Instant },
 }
 
@@ -47,9 +48,7 @@ pub enum Phase {
 pub enum Effect {
     Spawn,
     Cancel,
-    Shutdown { drain: bool },
-    Kill,
-    DropReply,
+    Shutdown,
     Tell(&'static str),
 }
 
@@ -97,29 +96,23 @@ impl Clock for ManualClock {
 pub struct Machine<C> {
     clock: C,
     phase: Phase,
-    epoch: u64,
     idle_at: Option<Instant>,
-    spawn_at: Option<Instant>,
     crashes: Vec<Instant>,
     drain: bool,
     pending: Option<bool>,
     hard_stop: bool,
-    expected: String,
 }
 
 impl<C: Clock> Machine<C> {
-    pub fn new(clock: C, expected: impl Into<String>) -> Self {
+    pub fn new(clock: C) -> Self {
         Self {
             clock,
             phase: Phase::Stopped,
-            epoch: 0,
             idle_at: None,
-            spawn_at: None,
             crashes: Vec::new(),
             drain: false,
             pending: None,
             hard_stop: false,
-            expected: expected.into(),
         }
     }
 
@@ -128,40 +121,24 @@ impl<C: Clock> Machine<C> {
         &self.phase
     }
 
-    pub fn epoch(&self) -> u64 {
-        self.epoch
-    }
-
     #[cfg(test)]
     pub fn clock_mut(&mut self) -> &mut C {
         &mut self.clock
     }
 
-    pub fn activate(&mut self) -> Vec<Effect> {
-        self.epoch = self.epoch.saturating_add(1);
-        self.pending = None;
+    /// Forgives old crashes. The first call starts the engine, and one that is still
+    /// running, such as a download, is left alone.
+    pub fn activate(&mut self) {
         self.hard_stop = false;
         self.crashes.clear();
-        self.spawn()
     }
 
-    pub fn hello(&mut self, version: &str, proto: u32) -> Vec<Effect> {
-        if version != self.expected || proto != PROTO {
-            self.phase = Phase::Stopped;
-            self.pending = None;
-            return vec![Effect::Kill, Effect::Tell(MISMATCH)];
-        }
-        if let Some(at) = self.spawn_at {
-            if self.clock.now().saturating_duration_since(at) > HELLO_LIMIT {
-                return self.note_crash();
-            }
-        }
+    pub fn hello(&mut self) {
         self.phase = Phase::Idle;
         self.idle_at = Some(self.clock.now());
         if let Some(keeps) = self.pending.take() {
             self.begin(keeps);
         }
-        Vec::new()
     }
 
     pub fn call(&mut self, keeps_engine: bool) -> Vec<Effect> {
@@ -181,85 +158,56 @@ impl<C: Clock> Machine<C> {
                 self.pending = Some(keeps_engine);
                 Vec::new()
             }
-            Phase::Draining { .. } => vec![Effect::Tell(STOPPED)],
         }
     }
 
-    pub fn reply(&mut self, epoch: u64) -> Vec<Effect> {
-        if epoch < self.epoch {
-            return vec![Effect::DropReply];
-        }
-        let inflight = match self.phase {
-            Phase::Busy { inflight } | Phase::Draining { inflight } => inflight,
-            _ => return Vec::new(),
+    pub fn reply(&mut self) {
+        let Phase::Busy { inflight } = self.phase else {
+            return;
         };
-        let left = inflight.saturating_sub(1);
-        if left == 0 {
-            let draining = matches!(self.phase, Phase::Draining { .. });
-            self.drain = false;
-            if draining {
-                self.phase = Phase::Stopped;
-                self.idle_at = None;
-            } else {
-                self.phase = Phase::Idle;
-                self.idle_at = Some(self.clock.now());
-            }
-            Vec::new()
-        } else if matches!(self.phase, Phase::Draining { .. }) {
-            self.phase = Phase::Draining { inflight: left };
-            Vec::new()
+        if inflight > 1 {
+            self.phase = Phase::Busy {
+                inflight: inflight - 1,
+            };
         } else {
-            self.phase = Phase::Busy { inflight: left };
-            Vec::new()
+            self.drain = false;
+            self.phase = Phase::Idle;
+            self.idle_at = Some(self.clock.now());
         }
     }
 
+    /// A download keeps its engine; `tick` stops it once the download is done.
     pub fn leave(&mut self) -> Vec<Effect> {
-        match self.phase {
-            Phase::Busy { .. } | Phase::Spawning if self.drain => {
-                let inflight = match self.phase {
-                    Phase::Busy { inflight } => inflight,
-                    _ => 1,
-                };
-                self.phase = Phase::Draining { inflight };
-                vec![Effect::Shutdown { drain: true }]
-            }
-            Phase::Busy { .. } | Phase::Spawning | Phase::Idle => {
-                self.phase = Phase::Stopped;
-                self.idle_at = None;
-                self.drain = false;
-                self.pending = None;
-                vec![Effect::Cancel, Effect::Shutdown { drain: false }]
-            }
-            Phase::Draining { .. } | Phase::Stopped | Phase::Crashed { .. } => Vec::new(),
+        let downloading = match self.phase {
+            Phase::Stopped | Phase::Crashed { .. } => return Vec::new(),
+            Phase::Busy { .. } => self.drain,
+            Phase::Spawning => self.pending == Some(true),
+            Phase::Idle => false,
+        };
+        if downloading {
+            return Vec::new();
         }
+        self.stop();
+        vec![Effect::Cancel, Effect::Shutdown]
     }
 
-    pub fn child_exit(&mut self) -> Vec<Effect> {
-        self.note_crash()
+    pub fn stop(&mut self) {
+        self.phase = Phase::Stopped;
+        self.idle_at = None;
+        self.drain = false;
+        self.pending = None;
     }
 
     pub fn tick(&mut self) -> Vec<Effect> {
-        let now = self.clock.now();
-        if let Phase::Idle = self.phase {
-            if let Some(since) = self.idle_at {
-                if now.saturating_duration_since(since) >= IDLE {
-                    self.phase = Phase::Stopped;
-                    self.idle_at = None;
-                    return vec![Effect::Shutdown { drain: false }];
-                }
-            }
+        let idle = self.phase == Phase::Idle
+            && self
+                .idle_at
+                .is_some_and(|since| self.clock.now().saturating_duration_since(since) >= IDLE);
+        if !idle {
+            return Vec::new();
         }
-        if let Phase::Spawning = self.phase {
-            if let Some(at) = self.spawn_at {
-                if now.saturating_duration_since(at) >= HELLO_LIMIT {
-                    let mut effects = vec![Effect::Kill];
-                    effects.extend(self.note_crash());
-                    return effects;
-                }
-            }
-        }
-        Vec::new()
+        self.stop();
+        vec![Effect::Shutdown]
     }
 
     fn spawn(&mut self) -> Vec<Effect> {
@@ -267,7 +215,6 @@ impl<C: Clock> Machine<C> {
             return vec![Effect::Tell(STOPPED)];
         }
         self.phase = Phase::Spawning;
-        self.spawn_at = Some(self.clock.now());
         self.idle_at = None;
         self.drain = false;
         vec![Effect::Spawn]
@@ -304,7 +251,7 @@ impl<C: Clock> Machine<C> {
         }
     }
 
-    fn note_crash(&mut self) -> Vec<Effect> {
+    pub fn child_exit(&mut self) -> Vec<Effect> {
         let at = self.clock.now();
         self.phase = Phase::Crashed { at };
         self.crashes.push(at);
@@ -323,22 +270,9 @@ impl<C: Clock> Machine<C> {
 
 pub fn accept_hello(line: &str, expected: &str) -> Result<(), String> {
     match decode_from(line.trim_end()).map_err(|err| err.message)? {
-        FromEngine::Hello { version, proto } => {
-            if version != expected || proto != PROTO {
-                Err(MISMATCH.into())
-            } else {
-                Ok(())
-            }
-        }
+        FromEngine::Hello { version } if version == expected => Ok(()),
         _ => Err(MISMATCH.into()),
     }
-}
-
-pub struct Exchange<'a> {
-    pub id: u64,
-    pub epoch: u64,
-    pub licensed: bool,
-    pub call: &'a Call,
 }
 
 #[derive(Debug)]
@@ -363,45 +297,7 @@ impl ExchangeError {
     }
 }
 
-#[cfg(test)]
-fn exchange<R: BufRead, W: Write>(
-    input: &mut R,
-    output: &mut W,
-    request: &Exchange<'_>,
-    answer_key: &mut dyn FnMut(ProviderId) -> Result<Option<String>, String>,
-    on_event: &mut dyn FnMut(Event),
-) -> Result<Value, ExchangeError> {
-    write_frame(
-        output,
-        &ToEngine::Request {
-            id: request.id,
-            epoch: request.epoch,
-            licensed: request.licensed,
-            call: request.call.clone(),
-        },
-    )
-    .map_err(ExchangeError::protocol)?;
-    loop {
-        let mut line = String::new();
-        let read = input
-            .read_line(&mut line)
-            .map_err(|err| ExchangeError::protocol(err.to_string()))?;
-        if read == 0 {
-            return Err(ExchangeError::failed(STOPPED));
-        }
-        if line.len() > DOCUMENT_MAX {
-            return Err(ExchangeError::protocol(BAD_REPLY));
-        }
-        match classify_line(line.trim_end(), request, answer_key, on_event)? {
-            LineStep::Continue => {}
-            LineStep::Write(message) => {
-                write_frame(output, &message).map_err(ExchangeError::protocol)?;
-            }
-            LineStep::Done(body) => return Ok(body),
-        }
-    }
-}
-
+#[derive(Debug)]
 enum LineStep {
     Continue,
     Write(ToEngine),
@@ -410,28 +306,27 @@ enum LineStep {
 
 fn classify_line(
     line: &str,
-    request: &Exchange<'_>,
+    request: u64,
     answer_key: &mut dyn FnMut(ProviderId) -> Result<Option<String>, String>,
     on_event: &mut dyn FnMut(Event),
 ) -> Result<LineStep, ExchangeError> {
     let message = decode_from(line).map_err(|_| ExchangeError::protocol(BAD_REPLY))?;
     match message {
         FromEngine::Event { id, event } => {
-            if id != request.id {
+            if id != request {
                 return Err(ExchangeError::protocol(BAD_REPLY));
             }
             on_event(event);
             Ok(LineStep::Continue)
         }
-        FromEngine::Ask { id, ask, question } => {
-            if id != request.id {
+        FromEngine::Ask { id, question } => {
+            if id != request {
                 return Err(ExchangeError::protocol(BAD_REPLY));
             }
             let resume_proto::Ask::ProviderKey { provider } = question;
             let key = answer_key(provider).map_err(ExchangeError::protocol)?;
             Ok(LineStep::Write(ToEngine::Answer {
-                id: request.id,
-                ask,
+                id,
                 answer: resume_proto::Answer::ProviderKey { key },
             }))
         }
@@ -441,7 +336,7 @@ fn classify_line(
             body,
             message,
         } => {
-            if id != request.id {
+            if id != request {
                 return Err(ExchangeError::protocol(BAD_REPLY));
             }
             if !ok {
@@ -465,9 +360,6 @@ fn check_cache_paths(body: &Value) -> Result<(), String> {
             }
         }
     }
-    if let Some(file) = body.get("file").and_then(Value::as_str) {
-        cache_relative(file).map_err(|err| err.message)?;
-    }
     if let Some(thumbs) = body.get("thumbs").and_then(Value::as_array) {
         for thumb in thumbs {
             if let Some(path) = thumb.get("file").and_then(Value::as_str) {
@@ -481,20 +373,10 @@ fn check_cache_paths(body: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn write_frame(output: &mut impl Write, message: &ToEngine) -> Result<(), String> {
-    let bytes = encode_to(message).map_err(|err| err.message)?;
-    output
-        .write_all(&bytes)
-        .and_then(|_| output.write_all(b"\n"))
-        .and_then(|_| output.flush())
-        .map_err(|err| err.to_string())
-}
-
 pub struct Link {
     state: Mutex<ProcessState>,
     stdin: Mutex<Option<Box<dyn Write + Send>>>,
     exchange: Mutex<()>,
-    spawn: Mutex<()>,
 }
 
 struct ProcessState {
@@ -505,25 +387,22 @@ struct ProcessState {
     next_id: u64,
     inflight: Option<u64>,
     resume_dir: Option<PathBuf>,
-    binary: Option<PathBuf>,
 }
 
 impl Link {
     pub fn new() -> Self {
         Self {
             state: Mutex::new(ProcessState {
-                machine: Machine::new(SystemClock, env!("CARGO_PKG_VERSION")),
+                machine: Machine::new(SystemClock),
                 child: None,
                 incoming: None,
                 reader: None,
                 next_id: 1,
                 inflight: None,
                 resume_dir: None,
-                binary: None,
             }),
             stdin: Mutex::new(None),
             exchange: Mutex::new(()),
-            spawn: Mutex::new(()),
         }
     }
 
@@ -531,16 +410,26 @@ impl Link {
         self.state.lock().expect("resume")
     }
 
-    pub fn activate(&self) -> Vec<Effect> {
-        let effects = self.lock().machine.activate();
-        self.apply(&effects);
-        effects
+    pub fn activate(&self) {
+        self.lock().machine.activate();
     }
 
-    pub fn leave(&self) -> Vec<Effect> {
+    pub fn leave(&self) {
         let effects = self.lock().machine.leave();
         self.apply(&effects);
-        effects
+    }
+
+    fn send(&self, message: &ToEngine) -> Result<(), String> {
+        let bytes = encode_to(message).map_err(|err| err.message)?;
+        let mut stdin = self.stdin.lock().expect("resume stdin");
+        let Some(stdin) = stdin.as_mut() else {
+            return Err(STOPPED.into());
+        };
+        stdin
+            .write_all(&bytes)
+            .and_then(|_| stdin.write_all(b"\n"))
+            .and_then(|_| stdin.flush())
+            .map_err(|err| err.to_string())
     }
 
     pub fn poll(&self) {
@@ -569,159 +458,104 @@ impl Link {
         mut on_event: impl FnMut(Event),
     ) -> Result<Value, String> {
         let _exchange = self.exchange.lock().expect("resume exchange");
-        let request = {
-            {
-                let mut state = self.lock();
-                if take_exit(&mut state) {
-                    let crashed = state.machine.child_exit();
-                    drop(state);
-                    if crashed
-                        .iter()
-                        .any(|effect| matches!(effect, Effect::Tell(STOPPED)))
-                    {
-                        return Err(STOPPED.into());
-                    }
-                }
-            }
-            let mut state = self.lock();
-            let tick = state.machine.tick();
-            let stopped = tick
-                .iter()
-                .any(|effect| matches!(effect, Effect::Tell(STOPPED)));
-            drop(state);
-            self.apply(&tick);
-            if stopped {
-                return Err(STOPPED.into());
-            }
-            let mut state = self.lock();
-            let effects = state.machine.call(call.keeps_engine());
-            if effects
-                .iter()
-                .any(|effect| matches!(effect, Effect::Tell(_)))
-            {
-                return Err(STOPPED.into());
-            }
-            drop(state);
-            self.ensure(resume_dir)?;
-            let mut state = self.lock();
-            let id = state.next_id;
-            state.next_id = state.next_id.saturating_add(1);
-            state.inflight = Some(id);
-            let epoch = state.machine.epoch().max(1);
-            let incoming = state.incoming.take();
-            Exchange {
-                id,
-                epoch,
-                licensed,
-                call,
-            }
-            .pipe(incoming)
-        };
-        let ExchangeHold { request, incoming } = request;
+        let mut state = self.lock();
+        if take_exit(&mut state) {
+            state.machine.child_exit();
+        }
+        let refused = state
+            .machine
+            .call(call.keeps_engine())
+            .iter()
+            .any(|effect| matches!(effect, Effect::Tell(_)));
+        drop(state);
+        if refused {
+            return Err(STOPPED.into());
+        }
+        if let Err(err) = self.ensure(resume_dir) {
+            self.lock().machine.stop();
+            return Err(err);
+        }
+        let mut state = self.lock();
+        let id = state.next_id;
+        state.next_id = state.next_id.saturating_add(1);
+        state.inflight = Some(id);
+        let incoming = state.incoming.take();
+        drop(state);
         let Some(incoming) = incoming else {
-            self.fail_protocol(request.epoch);
+            self.fail_protocol();
             return Err(MISSING.into());
         };
-        let wrote = {
-            let mut stdin = self.stdin.lock().expect("resume stdin");
-            match stdin.as_mut() {
-                Some(stdin) => write_frame(
-                    stdin,
-                    &ToEngine::Request {
-                        id: request.id,
-                        epoch: request.epoch,
-                        licensed: request.licensed,
-                        call: request.call.clone(),
-                    },
-                ),
-                None => Err(MISSING.to_string()),
-            }
-        };
-        if let Err(err) = wrote {
-            self.fail_protocol(request.epoch);
+        if let Err(err) = self.send(&ToEngine::Request {
+            id,
+            licensed,
+            call: call.clone(),
+        }) {
+            self.fail_protocol();
             return Err(err);
         }
         let started = Instant::now();
         let mut heard = started;
         let body = loop {
-            if exchange_expired(
-                request.call.keeps_engine(),
-                started.elapsed(),
-                heard.elapsed(),
-            ) {
-                self.fail_protocol(request.epoch);
+            if exchange_expired(call.keeps_engine(), started.elapsed(), heard.elapsed()) {
+                self.fail_protocol();
                 return Err(TOO_SLOW.into());
             }
             if self.lock().child.is_none() {
-                self.finish(request.epoch, None);
+                self.finish(None);
                 return Err(STOPPED.into());
             }
             match incoming.recv_timeout(WAIT_SLICE) {
                 Ok(Ok(line)) => {
                     heard = Instant::now();
-                    if line.len() > DOCUMENT_MAX {
-                        self.fail_protocol(request.epoch);
-                        return Err(BAD_REPLY.into());
-                    }
-                    let step =
-                        classify_line(line.trim_end(), &request, &mut answer_key, &mut on_event);
-                    match step {
+                    match classify_line(&line, id, &mut answer_key, &mut on_event) {
                         Ok(LineStep::Done(body)) => break body,
                         Ok(LineStep::Continue) => {}
                         Ok(LineStep::Write(message)) => {
-                            let wrote = {
-                                let mut stdin = self.stdin.lock().expect("resume stdin");
-                                match stdin.as_mut() {
-                                    Some(stdin) => write_frame(stdin, &message),
-                                    None => Err(STOPPED.to_string()),
-                                }
-                            };
-                            if let Err(err) = wrote {
-                                self.fail_protocol(request.epoch);
+                            if let Err(err) = self.send(&message) {
+                                self.fail_protocol();
                                 return Err(err);
                             }
                         }
                         Err(err) if err.protocol => {
-                            self.fail_protocol(request.epoch);
+                            self.fail_protocol();
                             return Err(err.message);
                         }
                         Err(err) => {
-                            self.finish(request.epoch, Some(incoming));
+                            self.finish(Some(incoming));
                             return Err(err.message);
                         }
                     }
                 }
                 Ok(Err(_)) => {
-                    self.fail_protocol(request.epoch);
+                    self.fail_protocol();
                     return Err(BAD_REPLY.into());
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    self.finish(request.epoch, None);
+                    self.finish(None);
                     return Err(STOPPED.into());
                 }
             }
         };
-        self.finish(request.epoch, Some(incoming));
+        self.finish(Some(incoming));
         Ok(body)
     }
 
-    fn finish(&self, epoch: u64, incoming: Option<mpsc::Receiver<Result<String, String>>>) {
+    fn finish(&self, incoming: Option<mpsc::Receiver<Result<String, String>>>) {
         let mut state = self.lock();
         if let Some(incoming) = incoming {
             state.incoming = Some(incoming);
         }
         state.inflight = None;
-        let _ = state.machine.reply(epoch);
+        state.machine.reply();
     }
 
-    fn fail_protocol(&self, epoch: u64) {
-        self.finish(epoch, None);
+    fn fail_protocol(&self) {
+        self.lock().machine.stop();
         self.stop_child();
     }
 
     fn ensure(&self, resume_dir: &Path) -> Result<(), String> {
-        let _spawn = self.spawn.lock().expect("resume spawn");
         if self.lock().child.is_some() {
             return Ok(());
         }
@@ -744,7 +578,8 @@ impl Link {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0000_0200);
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
         }
         let mut child = command.spawn().map_err(|err| err.to_string())?;
         let stdout = child.stdout.take().ok_or_else(|| MISSING.to_string())?;
@@ -752,32 +587,27 @@ impl Link {
         let (tx, rx) = mpsc::channel();
         let reader = std::thread::spawn(move || read_stdout(stdout, tx));
         let hello = match rx.recv_timeout(HELLO_LIMIT) {
-            Ok(Ok(line)) => line,
+            Ok(Ok(line)) => accept_hello(&line, env!("CARGO_PKG_VERSION")),
             _ => {
-                let _ = child.kill();
-                kill_group(child.id());
-                let _ = child.wait();
-                let _ = reader.join();
-                return Err(TOO_SLOW.into());
+                self.lock().machine.child_exit();
+                Err(TOO_SLOW.into())
             }
         };
-        if let Err(err) = accept_hello(&hello, env!("CARGO_PKG_VERSION")) {
+        let mut state = self.lock();
+        // The person can leave while the engine is starting.
+        let hello = hello.and_then(|()| match state.machine.phase {
+            Phase::Spawning => Ok(()),
+            _ => Err(STOPPED.into()),
+        });
+        if let Err(err) = hello {
+            drop(state);
             let _ = child.kill();
             kill_group(child.id());
             let _ = child.wait();
             let _ = reader.join();
             return Err(err);
         }
-        let mut state = self.lock();
-        let hello = state.machine.hello(env!("CARGO_PKG_VERSION"), PROTO);
-        if hello.iter().any(|effect| matches!(effect, Effect::Tell(_))) {
-            drop(state);
-            let _ = child.kill();
-            kill_group(child.id());
-            let _ = child.wait();
-            let _ = reader.join();
-            return Err(MISMATCH.into());
-        }
+        state.machine.hello();
         let _ = std::fs::write(
             resume_dir.join("engine.pid"),
             resume_proto::format_pid(child.id(), &binary),
@@ -786,7 +616,6 @@ impl Link {
         state.incoming = Some(rx);
         state.reader = Some(reader);
         state.resume_dir = Some(resume_dir.to_path_buf());
-        state.binary = Some(binary);
         drop(state);
         *self.stdin.lock().expect("resume stdin") = Some(Box::new(stdin));
         Ok(())
@@ -795,29 +624,17 @@ impl Link {
     fn apply(&self, effects: &[Effect]) {
         for effect in effects {
             match effect {
-                Effect::Shutdown { drain } => {
-                    let alive = self.lock().child.is_some();
-                    if alive {
-                        let mut stdin = self.stdin.lock().expect("resume stdin");
-                        if let Some(stdin) = stdin.as_mut() {
-                            let _ = write_frame(stdin, &ToEngine::Shutdown { drain: *drain });
-                        }
-                    }
-                    if !drain {
-                        self.stop_child();
-                    }
+                Effect::Shutdown => {
+                    let _ = self.send(&ToEngine::Shutdown);
+                    self.stop_child();
                 }
                 Effect::Cancel => {
                     let id = self.lock().inflight;
                     if let Some(id) = id {
-                        let mut stdin = self.stdin.lock().expect("resume stdin");
-                        if let Some(stdin) = stdin.as_mut() {
-                            let _ = write_frame(stdin, &ToEngine::Cancel { id });
-                        }
+                        let _ = self.send(&ToEngine::Cancel { id });
                     }
                 }
-                Effect::Kill => self.stop_child(),
-                Effect::Spawn | Effect::DropReply | Effect::Tell(_) => {}
+                Effect::Spawn | Effect::Tell(_) => {}
             }
         }
     }
@@ -869,24 +686,10 @@ impl Link {
     }
 }
 
-struct ExchangeHold<'a> {
-    request: Exchange<'a>,
-    incoming: Option<mpsc::Receiver<Result<String, String>>>,
-}
-
-impl<'a> Exchange<'a> {
-    fn pipe(self, incoming: Option<mpsc::Receiver<Result<String, String>>>) -> ExchangeHold<'a> {
-        ExchangeHold {
-            request: self,
-            incoming,
-        }
-    }
-}
-
 impl Drop for Link {
     fn drop(&mut self) {
         if self.state.lock().expect("resume").child.is_some() {
-            self.apply(&[Effect::Shutdown { drain: false }]);
+            self.apply(&[Effect::Shutdown]);
         }
     }
 }
@@ -935,7 +738,6 @@ fn read_stdout(stdout: std::process::ChildStdout, tx: mpsc::Sender<Result<String
 }
 
 #[cfg(test)]
-#[cfg(test)]
 thread_local! {
     static TEST_ENGINE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
@@ -974,46 +776,117 @@ fn kill_group(pid: u32) {
     }
 }
 
-#[cfg(unix)]
-unsafe extern "C" {
-    #[link_name = "kill"]
-    fn libc_kill(pid: i32, sig: i32) -> i32;
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::BufReader;
+    use std::sync::Arc;
 
     use resume_proto::{every_call, Answer, FromEngine, ToEngine};
 
     use super::*;
 
     fn ready() -> Machine<ManualClock> {
-        let mut machine = Machine::new(ManualClock::new(), "2.0.0");
-        machine.activate();
-        assert!(machine.hello("2.0.0", PROTO).is_empty());
+        let mut machine = Machine::new(ManualClock::new());
+        machine.hello();
         machine
     }
 
+    /// A link whose engine is a sleeping process; the test plays the engine's two pipes.
+    fn fake_engine() -> (
+        Arc<Link>,
+        mpsc::Sender<Result<String, String>>,
+        BufReader<std::io::PipeReader>,
+    ) {
+        let link = Arc::new(Link::new());
+        let child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        let (read, write) = std::io::pipe().unwrap();
+        {
+            let mut state = link.lock();
+            state.machine.hello();
+            state.child = Some(child);
+            state.incoming = Some(rx);
+        }
+        *link.stdin.lock().expect("stdin") = Some(Box::new(write));
+        (link, tx, BufReader::new(read))
+    }
+
+    fn engine_info(link: &Link) -> Result<Value, String> {
+        link.dispatch(
+            Path::new("."),
+            true,
+            &Call::EngineInfo {},
+            |_| Ok(None),
+            |_| {},
+        )
+    }
+
+    fn line(message: &FromEngine) -> String {
+        String::from_utf8(resume_proto::encode_from(message).unwrap()).unwrap()
+    }
+
+    fn next(read: &mut impl BufRead) -> ToEngine {
+        let mut line = String::new();
+        assert!(read.read_line(&mut line).unwrap() > 0, "the pipe closed");
+        resume_proto::decode_to(line.trim_end()).unwrap()
+    }
+
     #[test]
-    fn only_download_model_sets_drain() {
+    fn only_a_download_outlives_leaving() {
         for call in every_call() {
             let mut machine = ready();
             assert!(machine.call(call.keeps_engine()).is_empty());
             let effects = machine.leave();
             if call.keeps_engine() {
-                assert!(
-                    effects.contains(&Effect::Shutdown { drain: true }),
-                    "{call:?}"
-                );
-                assert!(!effects.contains(&Effect::Cancel));
-                assert!(matches!(machine.phase(), Phase::Draining { .. }));
+                assert!(effects.is_empty(), "{call:?}");
+                assert!(matches!(machine.phase(), Phase::Busy { .. }));
             } else {
-                assert!(effects.contains(&Effect::Shutdown { drain: false }));
-                assert!(effects.contains(&Effect::Cancel));
+                assert_eq!(effects, vec![Effect::Cancel, Effect::Shutdown]);
                 assert!(matches!(machine.phase(), Phase::Stopped));
             }
         }
+    }
+
+    #[test]
+    fn coming_back_does_not_stop_a_running_download() {
+        let mut machine = ready();
+        machine.call(true);
+        assert!(machine.leave().is_empty());
+        machine.activate();
+        machine.clock_mut().advance(Duration::from_secs(6));
+        assert!(machine.tick().is_empty());
+        assert!(matches!(machine.phase(), Phase::Busy { .. }));
+        machine.reply();
+        machine.clock_mut().advance(IDLE);
+        assert_eq!(machine.tick(), vec![Effect::Shutdown]);
+    }
+
+    #[test]
+    fn waiting_before_the_first_call_is_not_a_crash() {
+        let mut machine = Machine::new(ManualClock::new());
+        machine.activate();
+        machine.clock_mut().advance(Duration::from_secs(6));
+        assert!(machine.tick().is_empty());
+        assert_eq!(machine.call(false), vec![Effect::Spawn]);
+        machine.hello();
+        assert!(machine.child_exit().is_empty());
+        assert_eq!(machine.call(false), vec![Effect::Spawn]);
+    }
+
+    #[test]
+    fn a_bad_reply_leaves_the_engine_stopped() {
+        let (link, tx, _read) = fake_engine();
+        tx.send(Ok("not a frame".into())).unwrap();
+        assert_eq!(engine_info(&link).unwrap_err(), BAD_REPLY);
+        let state = link.lock();
+        assert!(state.child.is_none());
+        assert!(matches!(state.machine.phase(), Phase::Stopped));
     }
 
     #[test]
@@ -1023,7 +896,7 @@ mod tests {
         assert!(machine.tick().is_empty());
         assert!(matches!(machine.phase(), Phase::Idle));
         machine.clock_mut().advance(Duration::from_millis(1));
-        assert_eq!(machine.tick(), vec![Effect::Shutdown { drain: false }]);
+        assert_eq!(machine.tick(), vec![Effect::Shutdown]);
         assert!(matches!(machine.phase(), Phase::Stopped));
     }
 
@@ -1053,7 +926,8 @@ mod tests {
         again.child_exit();
         again.call(false);
         again.child_exit();
-        assert_eq!(again.activate(), vec![Effect::Spawn]);
+        again.activate();
+        assert_eq!(again.call(false), vec![Effect::Spawn]);
     }
 
     #[test]
@@ -1071,147 +945,62 @@ mod tests {
 
     #[test]
     fn a_hello_mismatch_is_the_reinstall_sentence() {
-        let mut machine = Machine::new(ManualClock::new(), "2.0.0");
-        machine.activate();
         assert_eq!(
-            machine.hello("1.0.0", PROTO),
-            vec![Effect::Kill, Effect::Tell(MISMATCH)]
-        );
-        assert_eq!(
-            accept_hello(
-                r#"{"v":1,"type":"hello","version":"1.0.0","proto":1}"#,
-                "2.0.0"
-            )
-            .unwrap_err(),
+            accept_hello(r#"{"v":1,"type":"hello","version":"1.0.0"}"#, "2.0.0").unwrap_err(),
             MISMATCH
         );
     }
 
     #[test]
-    fn an_old_epoch_is_dropped() {
-        let mut machine = ready();
-        let first = machine.epoch();
-        machine.call(false);
-        machine.activate();
-        assert!(machine.epoch() > first);
-        assert_eq!(machine.reply(first), vec![Effect::DropReply]);
-    }
-
-    #[test]
-    fn a_provider_answer_goes_to_the_engine_and_a_cache_escape_is_rejected() {
-        let (engine_read, mut shell_write) = std::io::pipe().unwrap();
-        let (shell_read, mut engine_write) = std::io::pipe().unwrap();
-        let call = Call::EngineInfo {};
-        let worker = std::thread::spawn(move || {
-            let mut engine_read = BufReader::new(engine_read);
-            let mut line = String::new();
-            engine_read.read_line(&mut line).unwrap();
-            let request = resume_proto::decode_to(line.trim_end()).unwrap();
-            let ToEngine::Request { id, licensed, .. } = request else {
-                panic!("request");
-            };
-            assert!(licensed);
-            send_from(
-                &mut engine_write,
-                &FromEngine::Ask {
-                    id,
-                    ask: 0,
-                    question: resume_proto::Ask::ProviderKey {
-                        provider: ProviderId::Anthropic,
-                    },
-                },
-            );
-            line.clear();
-            engine_read.read_line(&mut line).unwrap();
-            let answer = resume_proto::decode_to(line.trim_end()).unwrap();
-            assert!(!format!("{answer:?}").contains("sk-test-secret"));
-            let ToEngine::Answer {
-                answer: Answer::ProviderKey { key },
-                ..
-            } = answer
-            else {
-                panic!("answer");
-            };
-            assert_eq!(key.as_deref(), Some("sk-test-secret"));
-            send_from(
-                &mut engine_write,
-                &FromEngine::reply(id, Ok(serde_json::json!({ "hasKey": true }))),
-            );
-        });
-        let mut shell_read = BufReader::new(shell_read);
-        let body = exchange(
-            &mut shell_read,
-            &mut shell_write,
-            &Exchange {
-                id: 4,
-                epoch: 1,
-                licensed: true,
-                call: &call,
+    fn a_provider_answer_carries_the_key_and_never_prints_it() {
+        let ask = line(&FromEngine::Ask {
+            id: 4,
+            question: resume_proto::Ask::ProviderKey {
+                provider: ProviderId::Anthropic,
             },
+        });
+        let step = classify_line(
+            &ask,
+            4,
             &mut |_| Ok(Some("sk-test-secret".into())),
             &mut |_| {},
         )
         .unwrap();
-        assert_eq!(body["hasKey"], true);
-        worker.join().unwrap();
-
-        let (engine_read, mut shell_write) = std::io::pipe().unwrap();
-        let (shell_read, mut engine_write) = std::io::pipe().unwrap();
-        let worker = std::thread::spawn(move || {
-            let mut engine_read = BufReader::new(engine_read);
-            let mut line = String::new();
-            engine_read.read_line(&mut line).unwrap();
-            send_from(
-                &mut engine_write,
-                &FromEngine::reply(
-                    1,
-                    Ok(serde_json::json!({ "pages": ["cache/../resume.json"] })),
-                ),
-            );
-        });
-        let mut shell_read = BufReader::new(shell_read);
-        let call = Call::Preview {
-            doc: Value::Null,
-            look: "classic".into(),
-            accent: String::new(),
+        let LineStep::Write(answer) = step else {
+            panic!("{step:?}");
         };
-        let err = exchange(
-            &mut shell_read,
-            &mut shell_write,
-            &Exchange {
-                id: 1,
-                epoch: 1,
-                licensed: true,
-                call: &call,
-            },
-            &mut |_| Ok(None),
-            &mut |_| {},
-        )
-        .unwrap_err();
-        assert!(err.message.contains("cache"), "{err:?}");
-        worker.join().unwrap();
+        assert!(!format!("{answer:?}").contains("sk-test-secret"));
+        let ToEngine::Answer {
+            id: 4,
+            answer: Answer::ProviderKey { key },
+        } = answer
+        else {
+            panic!("answer");
+        };
+        assert_eq!(key.as_deref(), Some("sk-test-secret"));
     }
 
     #[test]
-    fn poll_does_not_stop_an_engine_that_has_not_started() {
-        let link = Link::new();
-        link.activate();
-        link.poll();
-        assert!(matches!(link.lock().machine.phase(), Phase::Spawning));
-        assert!(link.lock().child.is_none());
+    fn a_reply_outside_the_cache_or_for_another_request_is_rejected() {
+        let escape = line(&FromEngine::reply(
+            4,
+            Ok(serde_json::json!({ "pages": ["cache/../resume.json"] })),
+        ));
+        let err = classify_line(&escape, 4, &mut |_| Ok(None), &mut |_| {}).unwrap_err();
+        assert!(err.protocol);
+        assert!(err.message.contains("cache"), "{err:?}");
+
+        let other = line(&FromEngine::reply(9, Ok(Value::Null)));
+        let err = classify_line(&other, 4, &mut |_| Ok(None), &mut |_| {}).unwrap_err();
+        assert!(err.protocol);
+        assert_eq!(err.message, BAD_REPLY);
     }
 
     #[test]
     fn poll_shuts_the_child_down_about_two_seconds_after_the_last_reply() {
         let link = Link::new();
-        link.activate();
-        assert!(link
-            .lock()
-            .machine
-            .hello(env!("CARGO_PKG_VERSION"), PROTO)
-            .is_empty());
-        let dir = std::env::temp_dir().join(format!("spiral-resume-poll-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        link.lock().machine.hello();
+        let dir = tempfile::tempdir().unwrap();
         let mut child = Command::new("sleep")
             .arg("30")
             .stdin(Stdio::piped())
@@ -1223,7 +1012,7 @@ mod tests {
         {
             let mut state = link.lock();
             state.child = Some(child);
-            state.resume_dir = Some(dir.clone());
+            state.resume_dir = Some(dir.path().to_path_buf());
         }
         *link.stdin.lock().expect("stdin") = Some(Box::new(stdin));
         let started = Instant::now();
@@ -1240,53 +1029,17 @@ mod tests {
         let elapsed = started.elapsed();
         assert!(elapsed >= Duration::from_millis(1_500), "{elapsed:?}");
         assert!(elapsed < Duration::from_secs(4), "{elapsed:?}");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_reply_for_another_request_is_rejected() {
-        let (engine_read, mut shell_write) = std::io::pipe().unwrap();
-        let (shell_read, mut engine_write) = std::io::pipe().unwrap();
-        let worker = std::thread::spawn(move || {
-            let mut engine_read = BufReader::new(engine_read);
-            let mut line = String::new();
-            engine_read.read_line(&mut line).unwrap();
-            send_from(
-                &mut engine_write,
-                &FromEngine::reply(9, Ok(serde_json::json!({ "hasKey": true }))),
-            );
-        });
-        let mut shell_read = BufReader::new(shell_read);
-        let call = Call::EngineInfo {};
-        let err = exchange(
-            &mut shell_read,
-            &mut shell_write,
-            &Exchange {
-                id: 4,
-                epoch: 1,
-                licensed: true,
-                call: &call,
-            },
-            &mut |_| Ok(None),
-            &mut |_| {},
-        )
-        .unwrap_err();
-        assert!(err.protocol);
-        assert!(err.message.contains("could not use"), "{}", err.message);
-        worker.join().unwrap();
     }
 
     #[test]
     fn cancel_uses_the_request_that_is_running() {
         let link = Link::new();
-        let (mut read, write) = std::io::pipe().unwrap();
+        let (read, write) = std::io::pipe().unwrap();
         *link.stdin.lock().expect("stdin") = Some(Box::new(write));
         link.lock().inflight = Some(7);
         link.lock().next_id = 40;
         link.apply(&[Effect::Cancel]);
-        let mut line = String::new();
-        std::io::BufRead::read_line(&mut std::io::BufReader::new(&mut read), &mut line).unwrap();
-        match resume_proto::decode_to(line.trim_end()).unwrap() {
+        match next(&mut BufReader::new(read)) {
             ToEngine::Cancel { id } => assert_eq!(id, 7),
             other => panic!("{other:?}"),
         }
@@ -1294,53 +1047,10 @@ mod tests {
 
     #[test]
     fn leave_returns_while_a_job_is_waiting() {
-        let link = std::sync::Arc::new(Link::new());
-        link.activate();
-        assert!(link
-            .lock()
-            .machine
-            .hello(env!("CARGO_PKG_VERSION"), PROTO)
-            .is_empty());
-        let child = Command::new("sleep")
-            .arg("30")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        let (tx, rx) = mpsc::channel();
-        let (read, write) = std::io::pipe().unwrap();
-        let seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let flag = std::sync::Arc::clone(&seen);
-        std::thread::spawn(move || {
-            let mut read = BufReader::new(read);
-            let mut line = String::new();
-            let _ = read.read_line(&mut line);
-            flag.store(true, std::sync::atomic::Ordering::SeqCst);
-            std::thread::sleep(Duration::from_secs(5));
-        });
-        {
-            let mut state = link.lock();
-            state.child = Some(child);
-            state.incoming = Some(rx);
-        }
-        *link.stdin.lock().expect("stdin") = Some(Box::new(write));
-        let worker_link = std::sync::Arc::clone(&link);
-        let worker = std::thread::spawn(move || {
-            let _ = worker_link.dispatch(
-                std::path::Path::new("."),
-                true,
-                &Call::EngineInfo {},
-                |_| Ok(None),
-                |_| {},
-            );
-        });
-        let ready = Instant::now();
-        while !seen.load(std::sync::atomic::Ordering::SeqCst) {
-            if ready.elapsed() > Duration::from_secs(2) {
-                panic!("the job did not start");
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        let (link, _tx, mut read) = fake_engine();
+        let worker_link = Arc::clone(&link);
+        let worker = std::thread::spawn(move || engine_info(&worker_link));
+        next(&mut read);
         let started = Instant::now();
         link.leave();
         assert!(
@@ -1348,8 +1058,7 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
-        worker.join().unwrap();
-        drop(tx);
+        assert_eq!(worker.join().unwrap().unwrap_err(), STOPPED);
     }
 
     #[test]
@@ -1378,58 +1087,20 @@ mod tests {
 
     #[test]
     fn two_threads_can_dispatch_without_stopping_the_engine() {
-        let link = std::sync::Arc::new(Link::new());
-        link.activate();
-        assert!(link
-            .lock()
-            .machine
-            .hello(env!("CARGO_PKG_VERSION"), PROTO)
-            .is_empty());
-        let child = Command::new("sleep")
-            .arg("30")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let (tx, rx) = mpsc::channel();
-        let (read, write) = std::io::pipe().unwrap();
-        {
-            let mut state = link.lock();
-            state.child = Some(child);
-            state.incoming = Some(rx);
-        }
-        *link.stdin.lock().expect("stdin") = Some(Box::new(write));
+        let (link, tx, mut read) = fake_engine();
         let engine = std::thread::spawn(move || {
-            let mut read = BufReader::new(read);
             for _ in 0..2 {
-                let mut line = String::new();
-                assert!(read.read_line(&mut line).unwrap() > 0, "request");
-                let ToEngine::Request { id, .. } =
-                    resume_proto::decode_to(line.trim_end()).unwrap()
-                else {
+                let ToEngine::Request { id, .. } = next(&mut read) else {
                     panic!("request");
                 };
-                let bytes = resume_proto::encode_from(&FromEngine::reply(
-                    id,
-                    Ok(serde_json::json!({ "n": id })),
-                ))
-                .unwrap();
-                tx.send(Ok(String::from_utf8(bytes).unwrap())).unwrap();
+                let reply = FromEngine::reply(id, Ok(serde_json::json!({ "n": id })));
+                tx.send(Ok(line(&reply))).unwrap();
             }
         });
         let mut workers = Vec::new();
         for _ in 0..2 {
-            let worker_link = std::sync::Arc::clone(&link);
-            workers.push(std::thread::spawn(move || {
-                worker_link.dispatch(
-                    std::path::Path::new("."),
-                    true,
-                    &Call::EngineInfo {},
-                    |_| Ok(None),
-                    |_| {},
-                )
-            }));
+            let worker_link = Arc::clone(&link);
+            workers.push(std::thread::spawn(move || engine_info(&worker_link)));
         }
         let mut ids = Vec::new();
         for worker in workers {
@@ -1452,31 +1123,10 @@ mod tests {
 
     #[test]
     fn a_key_prompt_does_not_hold_stdin() {
-        let link = std::sync::Arc::new(Link::new());
-        link.activate();
-        assert!(link
-            .lock()
-            .machine
-            .hello(env!("CARGO_PKG_VERSION"), PROTO)
-            .is_empty());
-        let child = Command::new("sleep")
-            .arg("30")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let (tx, rx) = mpsc::channel();
-        let (mut read, write) = std::io::pipe().unwrap();
-        {
-            let mut state = link.lock();
-            state.child = Some(child);
-            state.incoming = Some(rx);
-        }
-        *link.stdin.lock().expect("stdin") = Some(Box::new(write));
-        let worker_link = std::sync::Arc::clone(&link);
+        let (link, tx, mut read) = fake_engine();
+        let worker_link = Arc::clone(&link);
         let worker = std::thread::spawn(move || {
-            let held = std::sync::Arc::clone(&worker_link);
+            let held = Arc::clone(&worker_link);
             worker_link.dispatch(
                 std::path::Path::new("."),
                 true,
@@ -1491,31 +1141,21 @@ mod tests {
                 |_| {},
             )
         });
-        let mut line = String::new();
-        std::io::BufRead::read_line(&mut BufReader::new(&mut read), &mut line).unwrap();
-        let ToEngine::Request { id, .. } = resume_proto::decode_to(line.trim_end()).unwrap() else {
+        let ToEngine::Request { id, .. } = next(&mut read) else {
             panic!("request");
         };
-        let ask = resume_proto::encode_from(&FromEngine::Ask {
+        let ask = FromEngine::Ask {
             id,
-            ask: 0,
             question: resume_proto::Ask::ProviderKey {
                 provider: ProviderId::Anthropic,
             },
-        })
-        .unwrap();
-        tx.send(Ok(String::from_utf8(ask).unwrap())).unwrap();
-        line.clear();
-        std::io::BufRead::read_line(&mut BufReader::new(&mut read), &mut line).unwrap();
-        let ToEngine::Answer { .. } = resume_proto::decode_to(line.trim_end()).unwrap() else {
+        };
+        tx.send(Ok(line(&ask))).unwrap();
+        let ToEngine::Answer { .. } = next(&mut read) else {
             panic!("answer");
         };
-        let reply = resume_proto::encode_from(&FromEngine::reply(
-            id,
-            Ok(serde_json::json!({ "hasKey": true })),
-        ))
-        .unwrap();
-        tx.send(Ok(String::from_utf8(reply).unwrap())).unwrap();
+        let reply = FromEngine::reply(id, Ok(serde_json::json!({ "hasKey": true })));
+        tx.send(Ok(line(&reply))).unwrap();
         assert_eq!(worker.join().unwrap().unwrap()["hasKey"], true);
         link.leave();
     }
@@ -1523,16 +1163,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn two_calls_start_one_engine() {
-        let dir = std::env::temp_dir().join(format!(
-            "spiral-one-engine-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path().to_path_buf();
         let script = dir.join("engine.py");
         let pidfile = dir.join("pids");
         let version = env!("CARGO_PKG_VERSION");
@@ -1543,7 +1175,7 @@ mod tests {
 import json, os, sys
 with open({pidfile:?}, "a") as handle:
     handle.write(str(os.getpid()) + "\n")
-print(json.dumps({{"type": "hello", "version": {version:?}, "proto": 1, "v": 1}}), flush=True)
+print(json.dumps({{"type": "hello", "version": {version:?}, "v": 1}}), flush=True)
 while True:
     line = sys.stdin.readline()
     if not line:
@@ -1561,11 +1193,11 @@ while True:
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let link = std::sync::Arc::new(Link::new());
+        let link = Arc::new(Link::new());
         link.activate();
         let mut workers = Vec::new();
         for _ in 0..2 {
-            let worker_link = std::sync::Arc::clone(&link);
+            let worker_link = Arc::clone(&link);
             let resume_dir = dir.clone();
             let engine = script.clone();
             workers.push(std::thread::spawn(move || {
@@ -1590,13 +1222,5 @@ while True:
         let lines: Vec<_> = pids.lines().filter(|line| !line.is_empty()).collect();
         assert_eq!(lines.len(), 1, "{pids}");
         link.leave();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    fn send_from(output: &mut impl std::io::Write, message: &FromEngine) {
-        let bytes = resume_proto::encode_from(message).unwrap();
-        output.write_all(&bytes).unwrap();
-        output.write_all(b"\n").unwrap();
-        output.flush().unwrap();
     }
 }

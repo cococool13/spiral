@@ -6,35 +6,12 @@ use std::io::{self, ErrorKind};
 use std::path::Component;
 use std::path::{Path, PathBuf};
 
-use resume_proto::ModelRefs;
+use resume_proto::{same_file, ModelRef, ModelRefs};
 use serde::Deserialize;
 
 use crate::paths::{LegacyRoots, Root};
 
 const CATALOGUE: &str = include_str!("../../assets/model-catalogue.json");
-
-#[derive(Debug)]
-pub enum MigrateError {
-    BenchRefused,
-    Io(io::Error),
-}
-
-impl std::fmt::Display for MigrateError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BenchRefused => {
-                formatter.write_str("Resume data was not moved. The benchmark is pointed at the installed Resume folder.")
-            }
-            Self::Io(err) => write!(formatter, "Could not move the resume: {err}."),
-        }
-    }
-}
-
-impl From<io::Error> for MigrateError {
-    fn from(err: io::Error) -> Self {
-        Self::Io(err)
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileOutcome {
@@ -61,47 +38,39 @@ pub struct Report {
     pub resume: FileOutcome,
     pub engine: FileOutcome,
     pub models: ModelOutcome,
-    pub copied_model_bytes: u64,
 }
 
-pub fn resolve_bench_legacy(
-    explicit: Option<&Path>,
-    isolated: &Path,
-    real: &Path,
-) -> Result<PathBuf, MigrateError> {
-    let chosen = explicit.unwrap_or(isolated);
-    if same_dir(chosen, real) {
-        Err(MigrateError::BenchRefused)
-    } else {
-        Ok(chosen.to_path_buf())
+/// Moves the old Resume app's data in. A root chosen with `SPIRAL_ROOT` is a
+/// test or a second copy, so the real data stays where it is.
+pub fn adopt_app(root: &Root, real: &LegacyRoots) -> io::Result<()> {
+    let overridden = std::env::var_os("SPIRAL_ROOT").is_some_and(|dir| !dir.is_empty());
+    adopt_unless(overridden, root, real)
+}
+
+fn adopt_unless(overridden: bool, root: &Root, real: &LegacyRoots) -> io::Result<()> {
+    if overridden {
+        return Ok(());
     }
+    let _lock = lock(&root.lock_file())?;
+    adopt(&mut OsFs, &root.resume_dir(), real.dir()).map(|_| ())
 }
 
-pub fn adopt_app(root: &Root, real: &LegacyRoots) -> Result<Report, MigrateError> {
-    let _lock = MigrationLock::acquire(&root.lock_file())?;
-    let bench = std::env::var("SPIRAL_BENCH").ok().as_deref() == Some("1");
-    let legacy = if bench {
-        let explicit = std::env::var_os("SPIRAL_LEGACY_RESUME").map(PathBuf::from);
-        let isolated = root.dir().join("bench-legacy");
-        fs::create_dir_all(&isolated)?;
-        resolve_bench_legacy(explicit.as_deref(), &isolated, real.dir())?
-    } else {
-        real.dir().to_path_buf()
-    };
-    let mut fs = OsFs { copied: 0 };
-    adopt(&mut fs, &root.resume_dir(), &legacy, bench, real.dir())
-}
-
-pub fn adopt(
-    fs: &mut impl Fs,
-    dest: &Path,
-    legacy: &Path,
-    bench: bool,
-    real_legacy: &Path,
-) -> Result<Report, MigrateError> {
-    if bench && same_dir(legacy, real_legacy) {
-        return Err(MigrateError::BenchRefused);
+/// Held until the returned file is dropped.
+fn lock(path: &Path) -> io::Result<File> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
     }
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)?;
+    file.lock()?;
+    Ok(file)
+}
+
+pub fn adopt(fs: &mut impl Fs, dest: &Path, legacy: &Path) -> io::Result<Report> {
     fs.create_dir_all(dest)?;
     let resume = adopt_doc(fs, &legacy.join("resume.json"), &dest.join("resume.json"))?;
     let engine = adopt_doc(fs, &legacy.join("engine.json"), &dest.join("engine.json"))?;
@@ -118,41 +87,38 @@ pub fn adopt(
         resume,
         engine,
         models,
-        copied_model_bytes: fs.copied_bytes(),
     })
 }
 
-fn adopt_doc(fs: &mut impl Fs, from: &Path, to: &Path) -> Result<FileOutcome, MigrateError> {
+fn adopt_doc(fs: &mut impl Fs, from: &Path, to: &Path) -> io::Result<FileOutcome> {
+    if same_file(from, to) {
+        return Ok(FileOutcome::Absent);
+    }
     let source = fs.is_file(from);
     let dest = fs.is_file(to);
     match (dest, source) {
         (_, false) => Ok(FileOutcome::Absent),
-        (false, true) => {
-            if let Some(parent) = to.parent() {
-                fs.create_dir_all(parent)?;
-            }
-            match relocate_file(fs, from, to) {
-                Ok(()) => Ok(FileOutcome::Moved),
-                Err(err) if sharing_violation(&err) => Ok(FileOutcome::Busy),
-                Err(err) => Err(err.into()),
-            }
-        }
+        (false, true) => match relocate_file(fs, from, to) {
+            Ok(()) => Ok(FileOutcome::Moved),
+            Err(err) if sharing_violation(&err) => Ok(FileOutcome::Busy),
+            Err(err) => Err(err),
+        },
         (true, true) => {
             let left = match fs.read(to) {
                 Ok(bytes) => bytes,
                 Err(err) if sharing_violation(&err) => return Ok(FileOutcome::Busy),
-                Err(err) => return Err(err.into()),
+                Err(err) => return Err(err),
             };
             let right = match fs.read(from) {
                 Ok(bytes) => bytes,
                 Err(err) if sharing_violation(&err) => return Ok(FileOutcome::Busy),
-                Err(err) => return Err(err.into()),
+                Err(err) => return Err(err),
             };
             if left == right {
                 match fs.remove_file(from) {
                     Ok(()) => Ok(FileOutcome::Identical),
                     Err(err) if sharing_violation(&err) => Ok(FileOutcome::Busy),
-                    Err(err) => Err(err.into()),
+                    Err(err) => Err(err),
                 }
             } else {
                 Ok(FileOutcome::Conflict)
@@ -161,7 +127,7 @@ fn adopt_doc(fs: &mut impl Fs, from: &Path, to: &Path) -> Result<FileOutcome, Mi
     }
 }
 
-fn adopt_temp(fs: &mut impl Fs, tmp: &Path, dest: &Path) -> Result<FileOutcome, MigrateError> {
+fn adopt_temp(fs: &mut impl Fs, tmp: &Path, dest: &Path) -> io::Result<FileOutcome> {
     if fs.is_file(dest) || !fs.is_file(tmp) {
         return Ok(FileOutcome::Absent);
     }
@@ -169,18 +135,15 @@ fn adopt_temp(fs: &mut impl Fs, tmp: &Path, dest: &Path) -> Result<FileOutcome, 
     if serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes).is_err() {
         return Ok(FileOutcome::LeftTemp);
     }
-    if let Some(parent) = dest.parent() {
-        fs.create_dir_all(parent)?;
-    }
     match relocate_file(fs, tmp, dest) {
         Ok(()) => Ok(FileOutcome::RecoveredTemp),
         Err(err) if sharing_violation(&err) => Ok(FileOutcome::Busy),
-        Err(err) => Err(err.into()),
+        Err(err) => Err(err),
     }
 }
 
 fn relocate_file(fs: &mut impl Fs, from: &Path, to: &Path) -> io::Result<()> {
-    match fs.rename_file(from, to) {
+    match fs.rename(from, to) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == ErrorKind::CrossesDevices => {
             let bytes = fs.read(from)?;
@@ -191,7 +154,7 @@ fn relocate_file(fs: &mut impl Fs, from: &Path, to: &Path) -> io::Result<()> {
             let tmp = to.with_file_name(format!(".{name}.moving"));
             fs.write(&tmp, &bytes)?;
             fs.sync_file(&tmp)?;
-            fs.rename_file(&tmp, to)?;
+            fs.rename(&tmp, to)?;
             fs.remove_file(from)?;
             Ok(())
         }
@@ -199,29 +162,21 @@ fn relocate_file(fs: &mut impl Fs, from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-fn adopt_models(
-    fs: &mut impl Fs,
-    legacy: &Path,
-    dest: &Path,
-) -> Result<ModelOutcome, MigrateError> {
+fn adopt_models(fs: &mut impl Fs, legacy: &Path, dest: &Path) -> io::Result<ModelOutcome> {
     let dest_models = dest.join("models");
     let refs = dest.join("models.ref.json");
     if !fs.is_dir(legacy) {
         return Ok(ModelOutcome::Absent);
     }
-    if fs.is_file(&refs) && !fs.is_dir(&dest_models) && valid_refs(fs, &refs) {
-        let count = fs
-            .read(&refs)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<ModelRefs>(&bytes).ok())
-            .map(|parsed| parsed.models.len())
-            .unwrap_or(0);
-        return Ok(ModelOutcome::Referenced { count });
-    }
     if fs.is_dir(&dest_models) {
         return merge_models(fs, legacy, &dest_models, &refs);
     }
-    match fs.rename_dir(legacy, &dest_models) {
+    if let Some(models) = read_refs(fs, &refs) {
+        return Ok(ModelOutcome::Referenced {
+            count: models.len(),
+        });
+    }
+    match fs.rename(legacy, &dest_models) {
         Ok(()) => Ok(ModelOutcome::Moved),
         Err(err) if err.kind() == ErrorKind::CrossesDevices => {
             let files = fs.files_in(legacy)?;
@@ -230,7 +185,7 @@ fn adopt_models(
             Ok(ModelOutcome::Referenced { count: files.len() })
         }
         Err(err) if sharing_violation(&err) => Ok(ModelOutcome::Busy),
-        Err(err) => Err(err.into()),
+        Err(err) => Err(err),
     }
 }
 
@@ -239,7 +194,7 @@ fn merge_models(
     legacy: &Path,
     dest_models: &Path,
     refs: &Path,
-) -> Result<ModelOutcome, MigrateError> {
+) -> io::Result<ModelOutcome> {
     let mut moved = 0usize;
     let mut referenced = Vec::new();
     let mut busy = false;
@@ -251,33 +206,32 @@ fn merge_models(
             continue;
         };
         let target = dest_models.join(&name);
+        if same_file(&path, &target) {
+            continue;
+        }
         if fs.is_file(&target) {
-            if fs.file_len(&path)? == fs.file_len(&target)? {
+            let installed = fs.file_len(&target)?;
+            let whole = catalogued(&name).is_some_and(|model| model.bytes == installed);
+            if whole || fs.file_len(&path)? == installed {
+                // Left behind, it would come back once the installed copy is removed.
+                match fs.remove_file(&path) {
+                    Ok(()) => {}
+                    Err(err) if sharing_violation(&err) => busy = true,
+                    Err(err) => return Err(err),
+                }
                 continue;
             }
-            match fs.remove_file(&target) {
-                Ok(()) => {}
-                Err(err) if sharing_violation(&err) => {
-                    busy = true;
-                    continue;
-                }
-                Err(err) => return Err(err.into()),
-            }
         }
-        match fs.rename_file(&path, &target) {
+        // Replaces a target of another size only once the move succeeds.
+        match fs.rename(&path, &target) {
             Ok(()) => moved += 1,
-            Err(err) if err.kind() == ErrorKind::CrossesDevices => {
-                referenced.push(resume_proto::ModelRef {
-                    id: model_id(&name),
-                    path: path.display().to_string(),
-                })
-            }
+            Err(err) if err.kind() == ErrorKind::CrossesDevices => referenced.push(path),
             Err(err) if sharing_violation(&err) => busy = true,
-            Err(err) => return Err(err.into()),
+            Err(err) => return Err(err),
         }
     }
     if !referenced.is_empty() {
-        store_refs(fs, refs, &referenced)?;
+        store_refs(fs, refs, model_refs(&referenced))?;
     }
     if busy && moved == 0 && referenced.is_empty() {
         return Ok(ModelOutcome::Busy);
@@ -294,50 +248,38 @@ fn merge_models(
     }
 }
 
-fn model_refs(files: &[PathBuf]) -> Vec<resume_proto::ModelRef> {
+fn model_refs(files: &[PathBuf]) -> Vec<ModelRef> {
     files
         .iter()
         .filter_map(|path| {
             let name = path.file_name()?.to_string_lossy();
-            Some(resume_proto::ModelRef {
-                id: model_id(&name),
+            Some(ModelRef {
+                id: catalogued(&name).map_or_else(|| name.to_string(), |model| model.id),
                 path: path.display().to_string(),
             })
         })
         .collect()
 }
 
-fn valid_refs(fs: &impl Fs, path: &Path) -> bool {
-    fs.read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<ModelRefs>(&bytes).ok())
-        .is_some()
+fn read_refs(fs: &impl Fs, path: &Path) -> Option<Vec<ModelRef>> {
+    let bytes = fs.read(path).ok()?;
+    let refs: ModelRefs = serde_json::from_slice(&bytes).ok()?;
+    Some(refs.models)
 }
 
-fn load_refs(fs: &impl Fs, path: &Path) -> Vec<resume_proto::ModelRef> {
-    if !fs.is_file(path) || !valid_refs(fs, path) {
-        return Vec::new();
-    }
-    fs.read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<ModelRefs>(&bytes).ok())
-        .map(|parsed| parsed.models)
-        .unwrap_or_default()
-}
-
-fn store_refs(fs: &mut impl Fs, path: &Path, extra: &[resume_proto::ModelRef]) -> io::Result<()> {
-    let mut models = load_refs(fs, path);
+fn store_refs(fs: &mut impl Fs, path: &Path, extra: Vec<ModelRef>) -> io::Result<()> {
+    let mut models = read_refs(fs, path).unwrap_or_default();
     for model in extra {
         if let Some(found) = models.iter_mut().find(|item| item.id == model.id) {
-            found.path = model.path.clone();
+            found.path = model.path;
         } else {
-            models.push(model.clone());
+            models.push(model);
         }
     }
     write_refs(fs, path, &models)
 }
 
-fn write_refs(fs: &mut impl Fs, path: &Path, models: &[resume_proto::ModelRef]) -> io::Result<()> {
+fn write_refs(fs: &mut impl Fs, path: &Path, models: &[ModelRef]) -> io::Result<()> {
     let body = serde_json::to_vec_pretty(&ModelRefs {
         models: models.to_vec(),
     })
@@ -345,39 +287,28 @@ fn write_refs(fs: &mut impl Fs, path: &Path, models: &[resume_proto::ModelRef]) 
     let tmp = path.with_extension("json.tmp");
     fs.write(&tmp, &body)?;
     fs.sync_file(&tmp)?;
-    fs.rename_file(&tmp, path)?;
+    fs.rename(&tmp, path)?;
     Ok(())
 }
 
-fn model_id(file_name: &str) -> String {
-    #[derive(Deserialize)]
-    struct File {
-        models: Vec<Model>,
-    }
-    #[derive(Deserialize)]
-    struct Model {
-        id: String,
-        file: String,
-    }
-    serde_json::from_str::<File>(CATALOGUE)
-        .ok()
-        .and_then(|file| {
-            file.models
-                .into_iter()
-                .find(|model| model.file == file_name)
-                .map(|model| model.id)
-        })
-        .unwrap_or_else(|| file_name.to_string())
+#[derive(Deserialize)]
+struct Catalogued {
+    id: String,
+    file: String,
+    bytes: u64,
 }
 
-fn same_dir(left: &Path, right: &Path) -> bool {
-    if left == right {
-        return true;
+/// The catalogue's entry for a model file, by file name.
+fn catalogued(file_name: &str) -> Option<Catalogued> {
+    #[derive(Deserialize)]
+    struct Catalogue {
+        models: Vec<Catalogued>,
     }
-    match (left.canonicalize(), right.canonicalize()) {
-        (Ok(left), Ok(right)) => left == right,
-        _ => false,
-    }
+    serde_json::from_str::<Catalogue>(CATALOGUE)
+        .ok()?
+        .models
+        .into_iter()
+        .find(|model| model.file == file_name)
 }
 
 pub trait Fs {
@@ -387,17 +318,13 @@ pub trait Fs {
     fn write(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()>;
     fn remove_file(&mut self, path: &Path) -> io::Result<()>;
     fn create_dir_all(&mut self, path: &Path) -> io::Result<()>;
-    fn rename_file(&mut self, from: &Path, to: &Path) -> io::Result<()>;
-    fn rename_dir(&mut self, from: &Path, to: &Path) -> io::Result<()>;
+    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()>;
     fn files_in(&self, dir: &Path) -> io::Result<Vec<PathBuf>>;
     fn file_len(&self, path: &Path) -> io::Result<u64>;
     fn sync_file(&mut self, path: &Path) -> io::Result<()>;
-    fn copied_bytes(&self) -> u64;
 }
 
-pub struct OsFs {
-    copied: u64,
-}
+pub struct OsFs;
 
 impl Fs for OsFs {
     fn is_file(&self, path: &Path) -> bool {
@@ -413,9 +340,6 @@ impl Fs for OsFs {
     }
 
     fn write(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         fs::write(path, bytes)
     }
 
@@ -427,12 +351,8 @@ impl Fs for OsFs {
         fs::create_dir_all(path)
     }
 
-    fn rename_file(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-        map_cross_device(fs::rename(from, to))
-    }
-
-    fn rename_dir(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-        map_cross_device(fs::rename(from, to))
+    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        fs::rename(from, to)
     }
 
     fn files_in(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
@@ -452,37 +372,13 @@ impl Fs for OsFs {
     }
 
     fn sync_file(&mut self, path: &Path) -> io::Result<()> {
-        fs::File::open(path)?.sync_all()
-    }
-
-    fn copied_bytes(&self) -> u64 {
-        self.copied
-    }
-}
-
-fn map_cross_device(result: io::Result<()>) -> io::Result<()> {
-    match result {
-        Ok(()) => Ok(()),
-        Err(err) if crosses_devices(&err) => Err(io::Error::new(ErrorKind::CrossesDevices, err)),
-        Err(err) => Err(err),
+        // Windows flushes only a file opened for writing.
+        OpenOptions::new().write(true).open(path)?.sync_all()
     }
 }
 
 fn sharing_violation(err: &io::Error) -> bool {
     err.raw_os_error() == Some(32)
-}
-
-fn crosses_devices(err: &io::Error) -> bool {
-    if err.kind() == ErrorKind::CrossesDevices {
-        return true;
-    }
-    match err.raw_os_error() {
-        #[cfg(unix)]
-        Some(18) => true,
-        #[cfg(windows)]
-        Some(17) => true,
-        _ => false,
-    }
 }
 
 #[cfg(test)]
@@ -497,7 +393,6 @@ pub struct MemFs {
     nodes: BTreeMap<String, Node>,
     cross_dir: bool,
     busy: bool,
-    pub copied: u64,
     fail_rename_at: Option<u32>,
     renames: u32,
 }
@@ -509,7 +404,6 @@ impl MemFs {
             nodes: BTreeMap::new(),
             cross_dir: false,
             busy: false,
-            copied: 0,
             fail_rename_at: None,
             renames: 0,
         }
@@ -531,22 +425,11 @@ impl MemFs {
     }
 
     pub fn file(&mut self, path: &Path, bytes: &[u8]) {
-        if let Some(parent) = path.parent() {
-            self.create_dir_all(parent).expect("parent");
-        }
-        self.nodes.insert(key(path), Node::File(bytes.to_vec()));
+        self.write(path, bytes).expect("file");
     }
 
     pub fn dir(&mut self, path: &Path) {
         self.create_dir_all(path).expect("dir");
-    }
-
-    pub fn copy_file(&mut self, from: &Path, to: &Path) -> io::Result<u64> {
-        let bytes = self.read(from)?;
-        let len = bytes.len() as u64;
-        self.write(to, &bytes)?;
-        self.copied += len;
-        Ok(len)
     }
 }
 
@@ -595,7 +478,7 @@ impl Fs for MemFs {
         Ok(())
     }
 
-    fn rename_file(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
         self.renames += 1;
         if self.busy {
             return Err(io::Error::from_raw_os_error(32));
@@ -609,28 +492,12 @@ impl Fs for MemFs {
                 "cross-device rename",
             ));
         }
-        let bytes = self.read(from)?;
-        self.write(to, &bytes)?;
-        self.remove_file(from)?;
-        Ok(())
-    }
-
-    fn rename_dir(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-        if self.busy {
-            return Err(io::Error::from_raw_os_error(32));
-        }
-        if self.cross_dir {
-            return Err(io::Error::new(
-                ErrorKind::CrossesDevices,
-                "cross-device rename",
-            ));
-        }
         let prefix = key(from);
         let dest = key(to);
         let moved = self
             .nodes
-            .range(prefix.clone()..)
-            .take_while(|(name, _)| {
+            .iter()
+            .filter(|(name, _)| {
                 name.as_str() == prefix || name.starts_with(&(prefix.clone() + "/"))
             })
             .map(|(name, node)| (name.clone(), node.clone()))
@@ -683,10 +550,6 @@ impl Fs for MemFs {
     fn sync_file(&mut self, _path: &Path) -> io::Result<()> {
         Ok(())
     }
-
-    fn copied_bytes(&self) -> u64 {
-        self.copied
-    }
 }
 
 #[cfg(test)]
@@ -711,130 +574,6 @@ fn key(path: &Path) -> String {
     }
 }
 
-pub struct MigrationLock {
-    file: File,
-}
-
-impl MigrationLock {
-    pub fn acquire(path: &Path) -> io::Result<Self> {
-        Self::open(path, false)
-    }
-
-    #[cfg(test)]
-    pub fn try_acquire(path: &Path) -> io::Result<Self> {
-        Self::open(path, true)
-    }
-
-    fn open(path: &Path, nonblock: bool) -> io::Result<Self> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(path)?;
-        lock_file(&file, nonblock)?;
-        Ok(Self { file })
-    }
-}
-
-impl Drop for MigrationLock {
-    fn drop(&mut self) {
-        unlock_file(&self.file);
-    }
-}
-
-fn lock_file(file: &File, nonblock: bool) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd;
-        let mut op = 2;
-        if nonblock {
-            op |= 4;
-        }
-        let rc = unsafe { flock(file.as_raw_fd(), op) };
-        if rc == 0 {
-            Ok(())
-        } else {
-            let err = io::Error::last_os_error();
-            if nonblock {
-                Err(io::Error::new(ErrorKind::WouldBlock, err))
-            } else {
-                Err(err)
-            }
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        let mut flags = 0x2u32;
-        if nonblock {
-            flags |= 0x1;
-        }
-        let mut overlapped: windows_sys::Win32::System::IO::OVERLAPPED =
-            unsafe { std::mem::zeroed() };
-        let rc = unsafe {
-            windows_sys::Win32::Storage::FileSystem::LockFileEx(
-                file.as_raw_handle(),
-                flags,
-                0,
-                u32::MAX,
-                u32::MAX,
-                &mut overlapped,
-            )
-        };
-        if rc == 0 {
-            let err = io::Error::last_os_error();
-            if nonblock {
-                Err(io::Error::new(ErrorKind::WouldBlock, err))
-            } else {
-                Err(err)
-            }
-        } else {
-            Ok(())
-        }
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = (file, nonblock);
-        Ok(())
-    }
-}
-
-fn unlock_file(file: &File) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd;
-        unsafe { flock(file.as_raw_fd(), 8) };
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        let mut overlapped: windows_sys::Win32::System::IO::OVERLAPPED =
-            unsafe { std::mem::zeroed() };
-        unsafe {
-            windows_sys::Win32::Storage::FileSystem::UnlockFileEx(
-                file.as_raw_handle(),
-                0,
-                u32::MAX,
-                u32::MAX,
-                &mut overlapped,
-            );
-        }
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = file;
-    }
-}
-
-#[cfg(unix)]
-unsafe extern "C" {
-    fn flock(fd: i32, op: i32) -> i32;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -853,10 +592,8 @@ mod tests {
         fs.dir(&legacy().join("models"));
         fs.file(&legacy().join("models/one.gguf"), b"one-model-bytes");
         fs.file(&legacy().join("models/two.gguf"), b"two-model-bytes");
-        let report = adopt(&mut fs, &dest(), &legacy(), false, Path::new("/real")).unwrap();
+        let report = adopt(&mut fs, &dest(), &legacy()).unwrap();
         assert_eq!(report.models, ModelOutcome::Referenced { count: 2 });
-        assert_eq!(report.copied_model_bytes, 0);
-        assert_eq!(fs.copied_bytes(), 0);
         assert!(!fs.is_file(&dest().join("models/one.gguf")));
         assert_eq!(
             fs.read(&legacy().join("models/one.gguf")).unwrap(),
@@ -883,7 +620,7 @@ mod tests {
     fn a_cross_device_document_arrives_through_a_temp_file() {
         let mut fs = MemFs::new().cross_devices();
         fs.file(&legacy().join("resume.json"), br#"{"doc":{}}"#);
-        let report = adopt(&mut fs, &dest(), &legacy(), false, Path::new("/real")).unwrap();
+        let report = adopt(&mut fs, &dest(), &legacy()).unwrap();
         assert_eq!(report.resume, FileOutcome::Moved);
         assert_eq!(
             fs.read(&dest().join("resume.json")).unwrap(),
@@ -900,11 +637,76 @@ mod tests {
         fs.file(&dest().join("models/one.gguf"), b"one");
         fs.file(&legacy().join("models/one.gguf"), b"one");
         fs.file(&legacy().join("models/two.gguf"), b"two");
-        let report = adopt(&mut fs, &dest(), &legacy(), false, Path::new("/real")).unwrap();
+        let report = adopt(&mut fs, &dest(), &legacy()).unwrap();
         assert_eq!(report.models, ModelOutcome::Moved);
         assert_eq!(fs.read(&dest().join("models/one.gguf")).unwrap(), b"one");
         assert_eq!(fs.read(&dest().join("models/two.gguf")).unwrap(), b"two");
-        assert_eq!(report.copied_model_bytes, 0);
+        assert!(
+            !fs.is_file(&legacy().join("models/one.gguf")),
+            "a second copy would come back after the model is removed"
+        );
+    }
+
+    #[test]
+    fn a_model_that_cannot_be_moved_leaves_the_installed_one() {
+        let mut fs = MemFs::new().sharing_violation();
+        fs.file(&dest().join("models/one.gguf"), b"short");
+        fs.file(&legacy().join("models/one.gguf"), b"the full model");
+        let report = adopt(&mut fs, &dest(), &legacy()).unwrap();
+        assert_eq!(report.models, ModelOutcome::Busy);
+        assert_eq!(fs.read(&dest().join("models/one.gguf")).unwrap(), b"short");
+        assert!(fs.is_file(&legacy().join("models/one.gguf")));
+    }
+
+    #[test]
+    fn a_whole_installed_model_is_not_replaced_by_a_broken_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (dest, legacy) = (dir.path().join("resume"), dir.path().join("legacy"));
+        let name = "Qwen3.5-2B-Q4_K_M.gguf";
+        let whole = catalogued(name).unwrap().bytes;
+        for root in [&dest, &legacy] {
+            fs::create_dir_all(root.join("models")).unwrap();
+        }
+        // Sparse, so it takes no space.
+        File::create(dest.join("models").join(name))
+            .unwrap()
+            .set_len(whole)
+            .unwrap();
+        fs::write(legacy.join("models").join(name), b"truncated").unwrap();
+        adopt(&mut OsFs, &dest, &legacy).unwrap();
+        let kept = fs::metadata(dest.join("models").join(name)).unwrap();
+        assert_eq!(kept.len(), whole);
+        assert!(!legacy.join("models").join(name).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_folder_that_links_to_the_new_one_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (dest, legacy) = (dir.path().join("resume"), dir.path().join("legacy"));
+        fs::create_dir_all(dest.join("models")).unwrap();
+        fs::write(dest.join("resume.json"), b"{}").unwrap();
+        fs::write(dest.join("models/one.gguf"), b"one").unwrap();
+        std::os::unix::fs::symlink(&dest, &legacy).unwrap();
+        adopt(&mut OsFs, &dest, &legacy).unwrap();
+        assert!(dest.join("resume.json").is_file());
+        assert!(dest.join("models/one.gguf").is_file());
+    }
+
+    #[test]
+    fn an_overridden_root_leaves_the_real_resume_folder_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Root::at(dir.path().join("spiral"));
+        let old = dir.path().join("app.spiral.resume");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("resume.json"), b"{}").unwrap();
+        adopt_unless(true, &root, &LegacyRoots::at(&old)).unwrap();
+        assert!(old.join("resume.json").is_file());
+        assert!(!root.resume_dir().join("resume.json").exists());
+
+        adopt_unless(false, &root, &LegacyRoots::at(&old)).unwrap();
+        assert!(!old.join("resume.json").exists());
+        assert!(root.resume_dir().join("resume.json").is_file());
     }
 
     #[test]
@@ -913,7 +715,7 @@ mod tests {
         fs.dir(&dest().join("models"));
         fs.file(&dest().join("models/one.gguf"), b"short");
         fs.file(&legacy().join("models/one.gguf"), b"the full model");
-        let report = adopt(&mut fs, &dest(), &legacy(), false, Path::new("/real")).unwrap();
+        let report = adopt(&mut fs, &dest(), &legacy()).unwrap();
         assert_eq!(report.models, ModelOutcome::Moved);
         assert_eq!(
             fs.read(&dest().join("models/one.gguf")).unwrap(),
@@ -932,7 +734,7 @@ mod tests {
             &dest().join("models.ref.json"),
             br#"{"models":[{"id":"old","path":"/legacy/old.gguf"}]}"#,
         );
-        let report = adopt(&mut fs, &dest(), &legacy(), false, Path::new("/real")).unwrap();
+        let report = adopt(&mut fs, &dest(), &legacy()).unwrap();
         assert!(matches!(
             report.models,
             ModelOutcome::Referenced { count: 1 }
@@ -954,7 +756,7 @@ mod tests {
         fs.file(&legacy().join("resume.json"), br#"{"doc":{}}"#);
         fs.dir(&legacy().join("models"));
         fs.file(&legacy().join("models/one.gguf"), b"one");
-        let report = adopt(&mut fs, &dest(), &legacy(), false, Path::new("/real")).unwrap();
+        let report = adopt(&mut fs, &dest(), &legacy()).unwrap();
         assert_eq!(report.resume, FileOutcome::Busy);
         assert_eq!(report.models, ModelOutcome::Busy);
         assert_eq!(
@@ -971,7 +773,7 @@ mod tests {
         let mut fs = MemFs::new();
         fs.file(&dest().join("models.ref.json"), b"not json");
         fs.file(&legacy().join("models/one.gguf"), b"one");
-        let report = adopt(&mut fs, &dest(), &legacy(), false, Path::new("/real")).unwrap();
+        let report = adopt(&mut fs, &dest(), &legacy()).unwrap();
         assert_eq!(report.models, ModelOutcome::Moved);
         assert_eq!(fs.read(&dest().join("models/one.gguf")).unwrap(), b"one");
     }
@@ -981,14 +783,14 @@ mod tests {
         let mut fs = MemFs::new().fail_rename_at(2);
         fs.file(&legacy().join("resume.json"), b"{\"name\":\"Ada\"}");
         fs.file(&legacy().join("engine.json"), b"{\"provider\":\"local\"}");
-        let err = adopt(&mut fs, &dest(), &legacy(), false, Path::new("/real")).unwrap_err();
-        assert!(matches!(err, MigrateError::Io(_)));
+        let err = adopt(&mut fs, &dest(), &legacy()).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Interrupted);
         assert!(fs.is_file(&dest().join("resume.json")));
         assert!(fs.is_file(&legacy().join("engine.json")));
         assert!(!fs.is_file(&dest().join("engine.json")));
 
         fs.fail_rename_at = None;
-        let report = adopt(&mut fs, &dest(), &legacy(), false, Path::new("/real")).unwrap();
+        let report = adopt(&mut fs, &dest(), &legacy()).unwrap();
         assert_eq!(report.resume, FileOutcome::Absent);
         assert_eq!(report.engine, FileOutcome::Moved);
         assert_eq!(
@@ -1009,7 +811,7 @@ mod tests {
             &legacy().join("engine.json"),
             b"{\"provider\":\"compatible\"}",
         );
-        let report = adopt(&mut fs, &dest(), &legacy(), false, Path::new("/real")).unwrap();
+        let report = adopt(&mut fs, &dest(), &legacy()).unwrap();
         assert_eq!(report.resume, FileOutcome::Absent);
         assert_eq!(report.engine, FileOutcome::Moved);
         assert!(!fs.is_file(&dest().join("resume.json")));
@@ -1026,7 +828,7 @@ mod tests {
         conflict.file(&legacy().join("resume.json"), b"bbbb");
         conflict.file(&dest().join("engine.json"), b"same");
         conflict.file(&legacy().join("engine.json"), b"same");
-        let report = adopt(&mut conflict, &dest(), &legacy(), false, Path::new("/real")).unwrap();
+        let report = adopt(&mut conflict, &dest(), &legacy()).unwrap();
         assert_eq!(report.resume, FileOutcome::Conflict);
         assert_eq!(report.engine, FileOutcome::Identical);
         assert_eq!(conflict.read(&dest().join("resume.json")).unwrap(), b"aaaa");
@@ -1038,65 +840,29 @@ mod tests {
     }
 
     #[test]
-    fn a_benchmark_refuses_the_real_resume_folder_and_does_not_rename_it() {
-        let real = Path::new("/Users/example/Library/Application Support/app.spiral.resume");
-        let isolated = Path::new("/spiral/bench-legacy");
-        assert!(resolve_bench_legacy(Some(real), isolated, real).is_err());
-        assert_eq!(
-            resolve_bench_legacy(None, isolated, real).unwrap(),
-            isolated
-        );
-
-        let mut fs = MemFs::new();
-        fs.file(&real.join("resume.json"), b"{\"kept\":true}");
-        let err = adopt(&mut fs, &dest(), real, true, real).unwrap_err();
-        assert!(matches!(err, MigrateError::BenchRefused));
-        assert_eq!(
-            fs.read(&real.join("resume.json")).unwrap(),
-            b"{\"kept\":true}"
-        );
-        assert!(!fs.is_file(&dest().join("resume.json")));
-        assert_eq!(fs.copied_bytes(), 0);
-    }
-
-    #[test]
     fn a_valid_temp_file_fills_a_missing_resume_and_a_corrupt_one_stays() {
         let mut fs = MemFs::new();
         fs.file(&legacy().join("resume.json.tmp"), b"{\"contact\":{}}");
-        let report = adopt(&mut fs, &dest(), &legacy(), false, Path::new("/real")).unwrap();
+        let report = adopt(&mut fs, &dest(), &legacy()).unwrap();
         assert_eq!(report.resume, FileOutcome::RecoveredTemp);
         assert!(fs.is_file(&dest().join("resume.json")));
 
         let mut broken = MemFs::new();
         broken.file(&legacy().join("resume.json.tmp"), b"not json");
-        let report = adopt(&mut broken, &dest(), &legacy(), false, Path::new("/real")).unwrap();
+        let report = adopt(&mut broken, &dest(), &legacy()).unwrap();
         assert_eq!(report.resume, FileOutcome::LeftTemp);
         assert!(broken.is_file(&legacy().join("resume.json.tmp")));
         assert!(!broken.is_file(&dest().join("resume.json")));
     }
 
     #[test]
-    fn copy_file_counts_bytes_and_adoption_does_not_call_it() {
-        let mut fs = MemFs::new();
-        fs.file(Path::new("/from"), b"abcd");
-        assert_eq!(
-            fs.copy_file(Path::new("/from"), Path::new("/to")).unwrap(),
-            4
-        );
-        assert_eq!(fs.copied_bytes(), 4);
-    }
-
-    #[test]
     fn the_migration_lock_is_exclusive() {
-        let dir = std::env::temp_dir().join(format!("spiral-lock-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("spiral.lock");
-        let held = MigrationLock::acquire(&path).unwrap();
-        let second = MigrationLock::try_acquire(&path);
-        assert!(second.is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new/spiral.lock");
+        let held = lock(&path).unwrap();
+        let second = File::open(&path).unwrap();
+        assert!(second.try_lock().is_err());
         drop(held);
-        assert!(MigrationLock::try_acquire(&path).is_ok());
-        let _ = fs::remove_dir_all(&dir);
+        assert!(second.try_lock().is_ok());
     }
 }

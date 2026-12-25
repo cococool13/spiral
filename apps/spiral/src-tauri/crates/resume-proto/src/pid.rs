@@ -12,7 +12,7 @@ pub fn may_signal(pid: u64) -> bool {
 }
 
 pub fn format_pid(pid: u32, exe: &Path) -> String {
-    let started = live_start(pid).unwrap_or(0);
+    let started = live_process(pid).map_or(0, |live| live.started);
     format!("{pid}\n{}\n{started}\n", exe.display())
 }
 
@@ -37,11 +37,11 @@ pub fn live_matches(pid: u32, expected: &Path, started: u64) -> bool {
     live.started == started && same_file(&live.exe, expected)
 }
 
-pub fn same_file(live: &Path, expected: &Path) -> bool {
-    if live == expected {
+pub fn same_file(left: &Path, right: &Path) -> bool {
+    if left == right {
         return true;
     }
-    match (live.canonicalize(), expected.canonicalize()) {
+    match (left.canonicalize(), right.canonicalize()) {
         (Ok(left), Ok(right)) => left == right,
         _ => false,
     }
@@ -50,10 +50,6 @@ pub fn same_file(live: &Path, expected: &Path) -> bool {
 struct Live {
     exe: PathBuf,
     started: u64,
-}
-
-fn live_start(pid: u32) -> Option<u64> {
-    live_process(pid).map(|live| live.started)
 }
 
 #[cfg(target_os = "macos")]
@@ -70,14 +66,7 @@ fn pid_path(pid: u32) -> Option<PathBuf> {
     if wrote <= 0 {
         return None;
     }
-    let end = buf
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(wrote as usize);
-    let bytes = &buf[..end.min(buf.len())];
-    if bytes.is_empty() {
-        return None;
-    }
+    let bytes = &buf[..wrote as usize];
     Some(PathBuf::from(
         <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(bytes),
     ))

@@ -36,7 +36,7 @@ async fn module_activate(
     if id == ModuleId::Resume {
         let data_dir = app.path().data_dir().map_err(|err| err.to_string())?;
         resume::migrate::adopt_app(shell.root(), &paths::LegacyRoots::detect(&data_dir))
-            .map_err(|err| err.to_string())?;
+            .map_err(|err| format!("Could not move the resume: {err}."))?;
         shell.resume_link().activate();
     }
     shell.set_active(id);
@@ -98,12 +98,6 @@ async fn resume(
                 tighten,
                 dir,
                 replace,
-            }
-        }
-        resume_proto::Call::SaveBuilt { path } => {
-            match resume::dialog::pick_save(&app, &suggested_save_name(&path))? {
-                None => return Ok(serde_json::Value::Null),
-                Some(path) => resume_proto::Call::SaveBuilt { path },
             }
         }
         other => other,
@@ -367,18 +361,6 @@ async fn wallpaper_pin_resume(
     tokio::task::spawn_blocking(move || live::resume(&root))
         .await
         .map_err(|_| "pin_failed".to_string())?
-}
-
-fn suggested_save_name(path: &str) -> String {
-    let name = std::path::Path::new(path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("");
-    if name.is_empty() || name == "." || name == ".." {
-        "resume.pdf".to_string()
-    } else {
-        name.to_string()
-    }
 }
 
 #[tauri::command]

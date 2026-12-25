@@ -59,17 +59,8 @@ resume_calls! {
     ParseText { text: String } => Licensed, Cancel;
     Preview { doc: Value, look: String, accent: String } => Licensed, Cancel;
     Thumbnails { doc: Value, accent: String } => Licensed, Cancel;
-    Build {
-        doc: Value,
-        look: String,
-        accent: String,
-        aim: String,
-        tighten: bool,
-        format: String
-    } => Licensed, Cancel;
     Check { doc: Value, text: String } => Free, Cancel;
     ReviewWording { doc: Value } => Licensed, Cancel;
-    SaveBuilt { path: String } => Licensed, Cancel;
     ExportBoth {
         doc: Value,
         look: String,
@@ -81,8 +72,6 @@ resume_calls! {
     } => Licensed, Cancel;
     SaveDocument { stored: Value } => Licensed, Cancel;
     LoadDocument {} => Free, Cancel;
-    StorageInfo {} => Free, Cancel;
-    DeleteStoredData {} => Free, Cancel;
     EngineInfo {} => Free, Cancel;
     SaveEngine {
         provider: String,
@@ -107,14 +96,6 @@ pub enum ProviderId {
 }
 
 impl ProviderId {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Anthropic => "anthropic",
-            Self::OpenAi => "openai",
-            Self::Compatible => "compatible",
-        }
-    }
-
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "anthropic" => Some(Self::Anthropic),
@@ -170,23 +151,10 @@ impl UserError {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ToEngine {
-    Request {
-        id: u64,
-        epoch: u64,
-        licensed: bool,
-        call: Call,
-    },
-    Answer {
-        id: u64,
-        ask: u32,
-        answer: Answer,
-    },
-    Cancel {
-        id: u64,
-    },
-    Shutdown {
-        drain: bool,
-    },
+    Request { id: u64, licensed: bool, call: Call },
+    Answer { id: u64, answer: Answer },
+    Cancel { id: u64 },
+    Shutdown,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -194,7 +162,6 @@ pub enum ToEngine {
 pub enum FromEngine {
     Hello {
         version: String,
-        proto: u32,
     },
     Event {
         id: u64,
@@ -210,7 +177,6 @@ pub enum FromEngine {
     },
     Ask {
         id: u64,
-        ask: u32,
         question: Ask,
     },
 }
@@ -234,19 +200,6 @@ impl FromEngine {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProtocolError {
-    pub message: String,
-}
-
-impl ProtocolError {
-    fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelRef {
     pub id: String,
@@ -258,44 +211,41 @@ pub struct ModelRefs {
     pub models: Vec<ModelRef>,
 }
 
-pub fn cache_relative(path: &str) -> Result<(), ProtocolError> {
-    if path.is_empty()
-        || path.starts_with('/')
-        || path.starts_with('\\')
-        || !path.starts_with("cache/")
+pub fn cache_relative(path: &str) -> Result<(), UserError> {
+    if !path.starts_with("cache/")
         || path
             .split(['/', '\\'])
             .any(|part| part.is_empty() || part == "." || part == "..")
     {
-        return Err(ProtocolError::new(
+        return Err(UserError::new(
             "Resume's engine returned a file outside its cache.",
         ));
     }
     Ok(())
 }
 
-pub fn encode_to(message: &ToEngine) -> Result<Vec<u8>, ProtocolError> {
+pub fn encode_to(message: &ToEngine) -> Result<Vec<u8>, UserError> {
     encode(message)
 }
 
-pub fn encode_from(message: &FromEngine) -> Result<Vec<u8>, ProtocolError> {
+pub fn encode_from(message: &FromEngine) -> Result<Vec<u8>, UserError> {
     encode(message)
 }
 
-pub fn decode_to(line: &str) -> Result<ToEngine, ProtocolError> {
+pub fn decode_to(line: &str) -> Result<ToEngine, UserError> {
     decode(line)
 }
 
-pub fn decode_from(line: &str) -> Result<FromEngine, ProtocolError> {
+pub fn decode_from(line: &str) -> Result<FromEngine, UserError> {
     decode(line)
 }
 
-fn encode<T: Serialize>(message: &T) -> Result<Vec<u8>, ProtocolError> {
+fn encode<T: Serialize>(message: &T) -> Result<Vec<u8>, UserError> {
     let mut value = serde_json::to_value(message)
-        .map_err(|err| ProtocolError::new(format!("could not encode a frame: {err}")))?;
+        .map_err(|err| UserError::new(format!("could not encode a frame: {err}")))?;
     let object = value
         .as_object_mut()
-        .ok_or_else(|| ProtocolError::new("a frame is an object"))?;
+        .ok_or_else(|| UserError::new("a frame is an object"))?;
     object.insert("v".into(), json!(PROTO));
     let kind = object
         .get("type")
@@ -303,40 +253,41 @@ fn encode<T: Serialize>(message: &T) -> Result<Vec<u8>, ProtocolError> {
         .unwrap_or("")
         .to_string();
     let bytes = serde_json::to_vec(&value)
-        .map_err(|err| ProtocolError::new(format!("could not encode a frame: {err}")))?;
+        .map_err(|err| UserError::new(format!("could not encode a frame: {err}")))?;
     check_len(&kind, bytes.len())?;
     Ok(bytes)
 }
 
-fn decode<T: DeserializeOwned>(line: &str) -> Result<T, ProtocolError> {
+fn decode<T: DeserializeOwned>(line: &str) -> Result<T, UserError> {
     if line.len() > DOCUMENT_MAX {
-        return Err(ProtocolError::new(
+        return Err(UserError::new(
             "Resume's engine sent a message that is too large.",
         ));
     }
     let value: Value = serde_json::from_str(line)
-        .map_err(|_| ProtocolError::new("Resume's engine sent a message Spiral could not read."))?;
-    let kind = value.get("type").and_then(Value::as_str).ok_or_else(|| {
-        ProtocolError::new("Resume's engine sent a message Spiral could not read.")
-    })?;
+        .map_err(|_| UserError::new("Resume's engine sent a message Spiral could not read."))?;
+    let kind = value
+        .get("type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| UserError::new("Resume's engine sent a message Spiral could not read."))?;
     check_len(kind, line.len())?;
     let version = value.get("v").and_then(Value::as_u64);
     if version != Some(u64::from(PROTO)) {
-        return Err(ProtocolError::new(
+        return Err(UserError::new(
             "Resume's engine does not match this version of Spiral. Reinstall Spiral.",
         ));
     }
     serde_json::from_value(value)
-        .map_err(|_| ProtocolError::new("Resume's engine sent a message Spiral could not read."))
+        .map_err(|_| UserError::new("Resume's engine sent a message Spiral could not read."))
 }
 
-fn check_len(kind: &str, len: usize) -> Result<(), ProtocolError> {
+fn check_len(kind: &str, len: usize) -> Result<(), UserError> {
     let max = match kind {
         "request" | "reply" => DOCUMENT_MAX,
         _ => CONTROL_MAX,
     };
     if len > max {
-        return Err(ProtocolError::new(match kind {
+        return Err(UserError::new(match kind {
             "request" | "reply" => "that resume is larger than Spiral can transfer",
             _ => "Resume's engine sent a control message that is too large",
         }));
@@ -382,7 +333,6 @@ mod tests {
 
         let hello = FromEngine::Hello {
             version: "x".repeat(CONTROL_MAX),
-            proto: PROTO,
         };
         let err = encode_from(&hello).expect_err("control frame");
         assert!(err.message.contains("control"));
@@ -393,7 +343,6 @@ mod tests {
         let call = Call::LoadDocument {};
         let frame = ToEngine::Request {
             id: 7,
-            epoch: 2,
             licensed: false,
             call,
         };
@@ -410,6 +359,7 @@ mod tests {
     fn a_path_outside_the_cache_is_rejected() {
         assert!(cache_relative("cache/preview/ab-p1.svg").is_ok());
         assert!(cache_relative("cache/../resume.json").is_err());
+        assert!(cache_relative("").is_err());
         assert!(cache_relative("/tmp/x.svg").is_err());
         assert!(cache_relative("resume.json").is_err());
         assert!(cache_relative("cache/preview/../build/x.pdf").is_err());

@@ -140,7 +140,8 @@ async fn resume_pdf(app: &tauri::AppHandle) -> Result<(), String> {
     let shell = app.state::<crate::shell::Shell>();
     shell.set_active(ModuleId::Resume);
     shell.resume_link().activate();
-    let dir = shell.root().resume_dir();
+    // Its own folder, so no real resume, setting or file is read or replaced.
+    let dir = std::env::temp_dir().join(format!("spiral-resume-smoke-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
     let fixture = std::env::temp_dir().join(format!("spiral-smoke-{}.txt", std::process::id()));
     let text = "Ada Lovelace\nada@example.com\n555-0100\nLondon\n\nEXPERIENCE\nAnalyst, Admiralty\nJan 2021 - Present\n- Wrote the first algorithm and filed the notes.\n";
@@ -170,7 +171,7 @@ async fn resume_pdf(app: &tauri::AppHandle) -> Result<(), String> {
         link.dispatch(
             &dir,
             true,
-            &Call::Build {
+            &Call::ExportBoth {
                 doc: json!({
                     "contact": imported["contact"],
                     "headline": imported["headline"],
@@ -187,7 +188,8 @@ async fn resume_pdf(app: &tauri::AppHandle) -> Result<(), String> {
                 accent: "ink".into(),
                 aim: "one_page".into(),
                 tighten: false,
-                format: "pdf".into(),
+                dir: dir.display().to_string(),
+                replace: false,
             },
             |_| Ok(None),
             |_| {},
@@ -197,20 +199,18 @@ async fn resume_pdf(app: &tauri::AppHandle) -> Result<(), String> {
         "SMOKE resume build {} ms",
         build_started.elapsed().as_millis()
     );
-    let file = built["file"]
+    let path = built["files"][0]
         .as_str()
-        .ok_or("build did not return a file")?;
-    let path = if file.starts_with("cache/") {
-        dir.join(file)
-    } else {
-        std::path::PathBuf::from(file)
-    };
+        .map(std::path::PathBuf::from)
+        .ok_or("the export did not return a file")?;
     let bytes =
         std::fs::read(&path).map_err(|err| format!("could not read {}: {err}", path.display()))?;
     if !bytes.starts_with(b"%PDF") {
         return Err(format!("{} is not a PDF", path.display()));
     }
     println!("SMOKE resume pdf {} bytes {}", path.display(), bytes.len());
+    shell.resume_link().leave();
+    let _ = std::fs::remove_dir_all(&dir);
     println!("SMOKE OK");
     Ok(())
 }

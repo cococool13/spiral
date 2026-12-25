@@ -2,13 +2,14 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use resume_core::engine_run::{rewrite_wording, ProviderKey, Rewritten, WordingJob};
 use resume_core::model::ResumeDoc;
 use resume_core::model_host::ModelHost;
 use resume_core::settings::{self, EngineSettings};
 use resume_core::store::{Store, StoredDoc};
-use resume_core::{ats, build, intake, local, templates, thumbs};
+use resume_core::{ats, build, intake, local, parse_text, templates, thumbs};
 use resume_proto::{Call, Event, UserError};
 use serde_json::{json, Value};
 
@@ -20,7 +21,6 @@ pub struct Session {
     root: PathBuf,
     host: ModelHost,
     runtime: tokio::runtime::Runtime,
-    last_built: Option<Vec<u8>>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -29,27 +29,23 @@ struct BuildSpec<'a> {
     accent: &'a str,
     aim: &'a str,
     tighten: bool,
-    format: &'a str,
 }
 
 impl Session {
     pub fn open(root: &Path) -> Self {
+        local::clear_partials(root);
+        // Older versions kept every built file here.
+        let _ = std::fs::remove_dir_all(root.join("cache/build"));
         Self {
             root: root.to_path_buf(),
-            host: ModelHost::Off,
+            host: ModelHost::default(),
             runtime: tokio::runtime::Runtime::new().expect("the resume engine runtime starts"),
-            last_built: None,
             cancelled: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub fn watch(&mut self, cancel: Arc<AtomicBool>) {
         self.cancelled = cancel;
-    }
-
-    pub fn cancel(&mut self) {
-        self.cancelled.store(true, Ordering::SeqCst);
-        self.host.stop();
     }
 
     pub fn handle(
@@ -64,7 +60,6 @@ impl Session {
                 "Spiral needs a license before this can run.",
             ));
         }
-        self.cancelled.store(false, Ordering::SeqCst);
         let result = match call {
             Call::ImportFile { path } => {
                 let (doc, text) =
@@ -76,68 +71,16 @@ impl Session {
                 }
                 Ok(value)
             }
-            Call::ParseText { text } => Ok(serde_json::to_value(intake::parse_pasted(&text))
+            Call::ParseText { text } => Ok(serde_json::to_value(parse_text::parse_text(&text))
                 .map_err(|err| UserError::new(err.to_string()))?),
             Call::Preview { doc, look, accent } => self.preview(doc, &look, &accent),
-            Call::Thumbnails { doc, accent } => {
-                let doc = doc_from(doc)?;
-                let cards = thumbs::render_all_thumbnails(&doc, &accent);
-                let mut thumbs = Vec::new();
-                for (index, card) in cards.iter().enumerate() {
-                    let file = if card.svg.is_empty() {
-                        String::new()
-                    } else {
-                        let name = format!(
-                            "cache/preview/thumb-{}-{index}.svg",
-                            stamp(&doc, &card.id, &accent)
-                        );
-                        write_cache(&self.root, &name, card.svg.as_bytes())?;
-                        name
-                    };
-                    let error = if card.svg.is_empty() {
-                        if card.error.is_empty() {
-                            "Could not draw this style.".to_string()
-                        } else {
-                            card.error.clone()
-                        }
-                    } else {
-                        String::new()
-                    };
-                    thumbs.push(json!({
-                        "id": card.id,
-                        "name": card.name,
-                        "file": file,
-                        "error": error,
-                    }));
-                }
-                Ok(json!({ "thumbs": thumbs }))
-            }
-            Call::Build {
-                doc,
-                look,
-                accent,
-                aim,
-                tighten,
-                format,
-            } => self.build(
-                id,
-                doc,
-                BuildSpec {
-                    look: &look,
-                    accent: &accent,
-                    aim: &aim,
-                    tighten,
-                    format: &format,
-                },
-                host,
-            ),
+            Call::Thumbnails { doc, accent } => self.thumbnails(doc, &accent),
             Call::Check { doc, text } => {
                 let doc = doc_from(doc)?;
                 let findings = ats::check(&text, &doc, &[]);
                 Ok(json!({ "findings": findings }))
             }
-            Call::ReviewWording { doc } => self.review(id, doc, host),
-            Call::SaveBuilt { path } => self.save_built(Path::new(&path)),
+            Call::ReviewWording { doc } => review(doc),
             Call::ExportBoth {
                 doc,
                 look,
@@ -154,7 +97,6 @@ impl Session {
                     accent: &accent,
                     aim: &aim,
                     tighten,
-                    format: "",
                 },
                 Path::new(&dir),
                 replace,
@@ -176,19 +118,6 @@ impl Session {
                 })?;
                 Ok(json!({ "stored": stored }))
             }
-            Call::StorageInfo {} => {
-                let store = Store::new(self.root.clone());
-                Ok(json!({
-                    "path": store.path().display().to_string(),
-                    "exists": store.path().join("resume.json").is_file(),
-                }))
-            }
-            Call::DeleteStoredData {} => {
-                Store::new(self.root.clone()).delete_all().map_err(|err| {
-                    UserError::new(format!("Could not delete the saved resume: {err}."))
-                })?;
-                Ok(json!({ "deleted": true }))
-            }
             Call::EngineInfo {} => self.engine_info(host),
             Call::SaveEngine {
                 provider,
@@ -196,7 +125,7 @@ impl Session {
                 base_url,
                 offline_model,
                 rules_only,
-            } => self.save_engine(provider, model, base_url, offline_model, rules_only),
+            } => self.save_engine(provider, model, base_url, offline_model, rules_only, host),
             Call::OfflineModels {} => {
                 let chosen = settings::load(&self.root).offline_model;
                 Ok(serde_json::to_value(local::status(&self.root, &chosen))
@@ -225,7 +154,6 @@ impl Session {
         let doc = doc_from(doc)?;
         let template = templates::find(look)
             .ok_or_else(|| UserError::new("That style is no longer available."))?;
-        let accent = if accent.is_empty() { "ink" } else { accent };
         let pages = templates::to_svg_pages(template, &doc, accent).map_err(UserError::new)?;
         let stamp = stamp(&doc, look, accent);
         let mut paths = Vec::new();
@@ -234,7 +162,38 @@ impl Session {
             write_cache(&self.root, &name, page.as_bytes())?;
             paths.push(name);
         }
+        prune_previews(&self.root, &paths, false);
         Ok(json!({ "pages": paths }))
+    }
+
+    fn thumbnails(&self, doc: Value, accent: &str) -> Result<Value, UserError> {
+        let doc = doc_from(doc)?;
+        let mut files = Vec::new();
+        let mut thumbs = Vec::new();
+        for (index, card) in thumbs::render_all_thumbnails(&doc, accent)
+            .into_iter()
+            .enumerate()
+        {
+            let file = if card.svg.is_empty() {
+                String::new()
+            } else {
+                let name = format!(
+                    "cache/preview/{THUMB}{}-{index}.svg",
+                    stamp(&doc, &card.id, accent)
+                );
+                write_cache(&self.root, &name, card.svg.as_bytes())?;
+                files.push(name.clone());
+                name
+            };
+            thumbs.push(json!({
+                "id": card.id,
+                "name": card.name,
+                "file": file,
+                "error": card.error,
+            }));
+        }
+        prune_previews(&self.root, &files, true);
+        Ok(json!({ "thumbs": thumbs }))
     }
 
     /// The wording pass. Every model rewrite goes through the fact gate
@@ -252,11 +211,7 @@ impl Session {
         let stored = settings::load(&self.root);
         let provider = resume_core::provider::Provider::parse(&stored.provider, &stored.base_url)
             .map_err(UserError::new)?;
-        let key = if tighten
-            && !stored.rules_only
-            && stored.provider != "local"
-            && provider.needs_key()
-        {
+        let key = if tighten && !stored.rules_only && provider.needs_key() {
             host.key(provider.id()).map_err(UserError::new)?
         } else {
             None
@@ -264,17 +219,11 @@ impl Session {
         let cancel = Arc::clone(&self.cancelled);
         let rewritten = {
             let mut report = |step: resume_core::build::Progress| {
-                host.emit(
-                    id,
-                    Event::Progress {
-                        done: within(span, step.percent),
-                        total: 100,
-                    },
-                );
+                emit_progress(host, id, within(span, step.percent));
             };
-            self.runtime.block_on(async {
-                tokio::select! {
-                    result = rewrite_wording(WordingJob {
+            self.runtime
+                .block_on(finish_or_cancel(
+                    rewrite_wording(WordingJob {
                         root: &self.root,
                         stored: &stored,
                         provider: &provider,
@@ -284,15 +233,11 @@ impl Session {
                         key,
                         host: &mut self.host,
                         on_progress: &mut report,
-                    }) => result,
-                    _ = watch_cancel(cancel) => Err("Cancelled.".to_string()),
-                }
-            })
+                    }),
+                    cancel,
+                ))
+                .map_err(UserError::new)?
         };
-        if rewritten.is_err() || self.cancelled.load(Ordering::SeqCst) {
-            self.host.stop();
-        }
-        let rewritten = rewritten.map_err(UserError::new)?;
         if self.cancelled.load(Ordering::SeqCst) {
             return Err(UserError::new("Cancelled."));
         }
@@ -318,9 +263,7 @@ impl Session {
             accent,
             aim,
             tighten,
-            format: _,
         } = spec;
-        let accent = if accent.is_empty() { "ink" } else { accent };
         let doc = doc_from(doc)?;
         let template = templates::find(look)
             .ok_or_else(|| UserError::new("That style is no longer available."))?;
@@ -355,15 +298,7 @@ impl Session {
                 format,
                 accent,
                 tighten_rules,
-                |step| {
-                    host.emit(
-                        id,
-                        Event::Progress {
-                            done: within(span, step.percent),
-                            total: 100,
-                        },
-                    );
-                },
+                |step| emit_progress(host, id, within(span, step.percent)),
             )
             .map_err(UserError::new)?;
             if self.cancelled.load(Ordering::SeqCst) {
@@ -372,12 +307,8 @@ impl Session {
             built.push(file);
         }
 
-        // Both files land, or neither: write both beside their targets first,
-        // then move them into place.
-        let parts: Vec<PathBuf> = targets
-            .iter()
-            .map(|path| path.with_extension(format!("{}.part", ext_of(path))))
-            .collect();
+        // Both files land, or neither.
+        let parts: Vec<PathBuf> = targets.iter().map(|path| beside(path, "part")).collect();
         for (part, file) in parts.iter().zip(&built) {
             if let Err(err) = std::fs::write(part, &file.bytes) {
                 for part in &parts {
@@ -389,13 +320,11 @@ impl Session {
                 )));
             }
         }
-        for (part, target) in parts.iter().zip(&targets) {
-            std::fs::rename(part, target).map_err(|err| {
-                UserError::new(format!(
-                    "Could not save {}: {err}. Export again.",
-                    target.display()
-                ))
-            })?;
+        if let Err(message) = move_into_place(&parts, &targets) {
+            for part in &parts {
+                let _ = std::fs::remove_file(part);
+            }
+            return Err(UserError::new(message));
         }
 
         let mut notes = rewritten.notes;
@@ -412,114 +341,6 @@ impl Session {
             "engine": rewritten.engine,
             "notes": notes,
         }))
-    }
-
-    fn build(
-        &mut self,
-        id: u64,
-        doc: Value,
-        spec: BuildSpec<'_>,
-        host: &mut (impl ProviderKey + Events),
-    ) -> Result<Value, UserError> {
-        let BuildSpec {
-            look,
-            accent,
-            aim,
-            tighten,
-            format,
-        } = spec;
-        let accent = if accent.is_empty() { "ink" } else { accent };
-        let doc = doc_from(doc)?;
-        let template = templates::find(look)
-            .ok_or_else(|| UserError::new("That style is no longer available."))?;
-        let format = build::Format::parse(format).map_err(UserError::new)?;
-        let rewritten = self.rewrite(id, doc, aim, tighten, (0, 100), host)?;
-        let built = build::build(
-            &rewritten.doc,
-            template,
-            format,
-            accent,
-            tighten && !(rewritten.used_model && rewritten.parsed),
-            |step| {
-                host.emit(
-                    id,
-                    Event::Progress {
-                        done: u32::from(step.percent),
-                        total: 100,
-                    },
-                );
-            },
-        )
-        .map_err(UserError::new)?;
-        let file_name = format!("cache/build/{}", built.suggested_name);
-        write_cache(&self.root, &file_name, &built.bytes)?;
-        let manifest = serde_json::to_vec(&json!({
-            "file": file_name,
-            "len": built.bytes.len(),
-        }))
-        .map_err(|err| UserError::new(err.to_string()))?;
-        write_cache(&self.root, "cache/build/last.json", &manifest)?;
-        let stamp = stamp(&rewritten.doc, look, accent);
-        let mut pages = Vec::new();
-        for (index, page) in built.pages.iter().enumerate() {
-            let name = format!("cache/preview/{stamp}-p{}.svg", index + 1);
-            write_cache(&self.root, &name, page.as_bytes())?;
-            pages.push(name);
-        }
-        self.last_built = Some(built.bytes);
-        let mut notes = rewritten.notes;
-        notes.extend(built.notes);
-        Ok(json!({
-            "pages": pages,
-            "file": file_name,
-            "suggestedName": built.suggested_name,
-            "engine": rewritten.engine,
-            "notes": notes,
-        }))
-    }
-
-    fn review(
-        &mut self,
-        _id: u64,
-        doc: Value,
-        _host: &mut (impl ProviderKey + Events),
-    ) -> Result<Value, UserError> {
-        let doc = doc_from(doc)?;
-        let mut out = Vec::new();
-        for role in doc.roles() {
-            for bullet in &role.bullets {
-                if bullet.text.trim().is_empty() {
-                    continue;
-                }
-                let result = resume_core::tighten::tighten_bullet(&bullet.text, role.end.present);
-                if result.text != bullet.text || !result.notes.is_empty() {
-                    out.push(json!({
-                        "bulletId": bullet.id,
-                        "tightened": result.text,
-                        "notes": result.notes,
-                    }));
-                }
-            }
-        }
-        Ok(json!(out))
-    }
-
-    fn save_built(&mut self, path: &Path) -> Result<Value, UserError> {
-        let bytes = if let Some(bytes) = self.last_built.clone() {
-            bytes
-        } else {
-            self.cached_build()?
-        };
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent).map_err(|err| {
-                    UserError::new(format!("That folder could not be created: {err}."))
-                })?;
-            }
-        }
-        std::fs::write(path, bytes)
-            .map_err(|err| UserError::new(format!("Could not write {}: {err}.", path.display())))?;
-        Ok(json!({ "path": path.display().to_string() }))
     }
 
     fn engine_info(&self, keys: &mut impl ProviderKey) -> Result<Value, UserError> {
@@ -548,21 +369,6 @@ impl Session {
         }))
     }
 
-    fn cached_build(&self) -> Result<Vec<u8>, UserError> {
-        let missing = UserError::new("There is nothing built yet. Build the resume first.");
-        let raw =
-            std::fs::read(self.root.join("cache/build/last.json")).map_err(|_| missing.clone())?;
-        let manifest: Value = serde_json::from_slice(&raw).map_err(|_| missing.clone())?;
-        let file = manifest.get("file").and_then(Value::as_str).unwrap_or("");
-        let len = manifest.get("len").and_then(Value::as_u64).unwrap_or(0) as usize;
-        resume_proto::cache_relative(file).map_err(|_| missing.clone())?;
-        let bytes = std::fs::read(self.root.join(file)).map_err(|_| missing.clone())?;
-        if bytes.is_empty() || bytes.len() != len {
-            return Err(missing);
-        }
-        Ok(bytes)
-    }
-
     fn save_engine(
         &self,
         provider: String,
@@ -570,55 +376,38 @@ impl Session {
         base_url: String,
         offline_model: String,
         rules_only: bool,
+        keys: &mut impl ProviderKey,
     ) -> Result<Value, UserError> {
         let previous = settings::load(&self.root);
-        if rules_only {
-            let settings = EngineSettings {
-                provider: previous.provider,
-                model: previous.model,
-                base_url: previous.base_url,
-                offline_model: previous.offline_model,
+        let settings = if rules_only {
+            EngineSettings {
                 setup_done: true,
                 rules_only: true,
-            };
-            settings::save(&self.root, &settings)
-                .map_err(|err| UserError::new(format!("Could not save these settings: {err}.")))?;
-            return Ok(json!({
-                "provider": settings.provider,
-                "model": settings.model,
-                "baseUrl": settings.base_url,
-                "rulesOnly": true,
-            }));
-        }
-        resume_core::provider::Provider::parse(&provider, &base_url).map_err(UserError::new)?;
-        let model = if model.trim().is_empty() {
-            resume_core::provider::Provider::parse(&provider, &base_url)
-                .map_err(UserError::new)?
-                .default_model()
-                .to_string()
+                ..previous
+            }
         } else {
-            model.trim().to_string()
-        };
-        let settings = EngineSettings {
-            provider,
-            model,
-            base_url,
-            offline_model: if offline_model.is_empty() {
-                previous.offline_model
-            } else {
-                offline_model
-            },
-            setup_done: true,
-            rules_only: false,
+            let chosen = resume_core::provider::Provider::parse(&provider, &base_url)
+                .map_err(UserError::new)?;
+            let model = match model.trim() {
+                "" => chosen.default_model(),
+                model => model,
+            };
+            EngineSettings {
+                model: model.to_string(),
+                provider,
+                base_url,
+                offline_model: if offline_model.is_empty() {
+                    previous.offline_model
+                } else {
+                    offline_model
+                },
+                setup_done: true,
+                rules_only: false,
+            }
         };
         settings::save(&self.root, &settings)
             .map_err(|err| UserError::new(format!("Could not save these settings: {err}.")))?;
-        Ok(json!({
-            "provider": settings.provider,
-            "model": settings.model,
-            "baseUrl": settings.base_url,
-            "rulesOnly": false,
-        }))
+        self.engine_info(keys)
     }
 
     fn download(
@@ -635,19 +424,10 @@ impl Session {
         let cancel = Arc::clone(&self.cancelled);
         let fetched = self.runtime.block_on(finish_or_cancel(
             local::download(&self.root, &entry, |step| {
-                host.emit(
-                    request,
-                    Event::Progress {
-                        done: u32::from(step.percent),
-                        total: 100,
-                    },
-                );
+                emit_progress(host, request, u32::from(step.percent));
             }),
             cancel,
         ));
-        if fetched.is_err() || self.cancelled.load(Ordering::SeqCst) {
-            self.host.stop();
-        }
         fetched.map_err(UserError::new)?;
         if self.cancelled.load(Ordering::SeqCst) {
             return Err(UserError::new("Cancelled."));
@@ -670,10 +450,84 @@ fn within(span: (u32, u32), percent: u8) -> u32 {
     from + (to.saturating_sub(from) * u32::from(percent.min(100))) / 100
 }
 
-fn ext_of(path: &Path) -> String {
-    path.extension()
-        .map(|ext| ext.to_string_lossy().into_owned())
-        .unwrap_or_default()
+fn emit_progress(host: &mut impl Events, id: u64, done: u32) {
+    host.emit(id, Event::Progress { done, total: 100 });
+}
+
+/// `<file name>.<suffix>` in the same folder, so a rename stays on one disk.
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{suffix}"));
+    path.with_file_name(name)
+}
+
+/// Moves every part onto its target, or leaves every target as it was. The
+/// files being replaced are set aside first, so one that is locked is found
+/// before anything has changed.
+fn move_into_place(parts: &[PathBuf], targets: &[PathBuf]) -> Result<(), String> {
+    let old = format!("{}.old", std::process::id());
+    let mut set_aside = Vec::new();
+    let mut placed = Vec::new();
+    let mut step = || {
+        for target in targets.iter().filter(|target| target.exists()) {
+            if !target.is_file() {
+                return Err((target, "a folder has that name".to_string()));
+            }
+            let kept = beside(target, &old);
+            std::fs::rename(target, &kept).map_err(|err| (target, err.to_string()))?;
+            set_aside.push((kept, target));
+        }
+        for (part, target) in parts.iter().zip(targets) {
+            std::fs::rename(part, target).map_err(|err| (target, err.to_string()))?;
+            placed.push(target);
+        }
+        Ok(())
+    };
+    let moved = step();
+    let Err((target, why)) = moved else {
+        for (kept, _) in &set_aside {
+            let _ = std::fs::remove_file(kept);
+        }
+        return Ok(());
+    };
+    for target in placed {
+        let _ = std::fs::remove_file(target);
+    }
+    let mut message = format!(
+        "Could not save {}: {why}. Nothing was replaced. Close the file if it is open, then export again.",
+        target.display()
+    );
+    for (kept, target) in set_aside {
+        if std::fs::rename(&kept, target).is_err() {
+            message = format!(
+                "Could not finish the export. Your earlier {} is now at {}.",
+                target.display(),
+                kept.display()
+            );
+        }
+    }
+    Err(message)
+}
+
+fn review(doc: Value) -> Result<Value, UserError> {
+    let doc = doc_from(doc)?;
+    let mut out = Vec::new();
+    for role in doc.roles() {
+        for bullet in &role.bullets {
+            if bullet.text.trim().is_empty() {
+                continue;
+            }
+            let result = resume_core::tighten::tighten_bullet(&bullet.text, role.end.present);
+            if result.text != bullet.text || !result.notes.is_empty() {
+                out.push(json!({
+                    "bulletId": bullet.id,
+                    "tightened": result.text,
+                    "notes": result.notes,
+                }));
+            }
+        }
+    }
+    Ok(json!(out))
 }
 
 fn doc_from(value: Value) -> Result<ResumeDoc, UserError> {
@@ -711,12 +565,12 @@ async fn watch_cancel(flag: Arc<AtomicBool>) {
         if flag.load(Ordering::SeqCst) {
             break;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
 fn write_cache(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), UserError> {
-    resume_proto::cache_relative(relative).map_err(|err| UserError::new(err.message))?;
+    resume_proto::cache_relative(relative)?;
     let path = root.join(relative);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -724,6 +578,32 @@ fn write_cache(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), UserErro
     }
     std::fs::write(path, bytes)
         .map_err(|err| UserError::new(format!("Could not write the preview: {err}.")))
+}
+
+const THUMB: &str = "thumb-";
+
+/// The window may still be loading the set before this one.
+const PREVIEW_GRACE: Duration = Duration::from_secs(60);
+
+/// Drops the pages, or the thumbnails, of earlier versions of the resume.
+fn prune_previews(root: &Path, keep: &[String], thumbs: bool) {
+    let folder = "cache/preview";
+    let Ok(entries) = std::fs::read_dir(root.join(folder)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(THUMB) != thumbs || keep.contains(&format!("{folder}/{name}")) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > PREVIEW_GRACE));
+        if old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -745,17 +625,16 @@ mod tests {
 
     #[test]
     fn preview_names_change_when_the_accent_or_template_changes() {
-        let doc = ResumeDoc::empty();
+        let doc = ResumeDoc::default();
         assert_ne!(stamp(&doc, "column", "ink"), stamp(&doc, "column", "pine"));
         assert_ne!(stamp(&doc, "column", "ink"), stamp(&doc, "classic", "ink"));
     }
 
     #[test]
     fn rules_only_keeps_the_saved_provider() {
-        let dir = std::env::temp_dir().join(format!("spiral-rules-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut session = Session::open(&dir);
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path();
+        let mut session = Session::open(dir);
         let mut host = Silent;
         session
             .handle(
@@ -788,7 +667,12 @@ mod tests {
         assert_eq!(info["provider"], "openai");
         assert_eq!(info["model"], "gpt");
         assert_eq!(info["rulesOnly"], true);
-        let loaded = settings::load(&dir);
+        let shown = session
+            .handle(3, true, Call::EngineInfo {}, &mut host)
+            .unwrap();
+        assert_eq!(info, shown, "the settings screen shows this reply");
+        assert_eq!(info["host"], "api.openai.com");
+        let loaded = settings::load(dir);
         assert!(loaded.rules_only);
         assert_eq!(loaded.provider, "openai");
         session
@@ -805,10 +689,9 @@ mod tests {
                 &mut host,
             )
             .unwrap();
-        let chosen = settings::load(&dir);
+        let chosen = settings::load(dir);
         assert!(!chosen.rules_only);
         assert_eq!(chosen.offline_model, "qwen3.5-4b");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -836,52 +719,88 @@ mod tests {
         assert_eq!(err, "Cancelled.");
     }
 
+    fn file_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
     #[test]
-    fn a_cached_build_exports_after_the_engine_restarts() {
-        let dir = std::env::temp_dir().join(format!("spiral-export-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut host = Silent;
-        let mut session = Session::open(&dir);
-        session
+    fn a_failed_export_puts_back_the_file_it_had_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let targets = [dir.path().join("a.pdf"), dir.path().join("a.docx")];
+        let parts = targets.each_ref().map(|path| beside(path, "part"));
+        std::fs::write(&targets[0], b"old pdf").unwrap();
+        std::fs::write(&targets[1], b"old docx").unwrap();
+        std::fs::write(&parts[0], b"new pdf").unwrap();
+
+        let err = move_into_place(&parts, &targets).unwrap_err();
+        assert!(err.contains("Nothing was replaced"), "{err}");
+        assert_eq!(std::fs::read(&targets[0]).unwrap(), b"old pdf");
+        assert_eq!(std::fs::read(&targets[1]).unwrap(), b"old docx");
+        assert_eq!(file_names(dir.path()), ["a.docx", "a.pdf"]);
+    }
+
+    #[test]
+    fn an_export_that_cannot_replace_one_file_replaces_neither() {
+        let root = tempfile::tempdir().unwrap();
+        let out = root.path().join("out");
+        let folder = out.join("Ada Lovelace Resume.docx");
+        std::fs::create_dir_all(folder.join("inside")).unwrap();
+        let pdf = out.join("Ada Lovelace Resume.pdf");
+        std::fs::write(&pdf, b"mine").unwrap();
+        Session::open(root.path())
+            .handle(1, true, export_call(&out, true), &mut Silent)
+            .unwrap_err();
+        assert_eq!(std::fs::read(&pdf).unwrap(), b"mine");
+        assert_eq!(
+            file_names(&out),
+            ["Ada Lovelace Resume.docx", "Ada Lovelace Resume.pdf"]
+        );
+    }
+
+    #[test]
+    fn a_new_preview_removes_old_pages_and_leaves_the_thumbnails() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("cache/preview");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, age) in [
+            ("old-p1.svg", 600),
+            ("new-p1.svg", 1),
+            ("thumb-old-0.svg", 600),
+        ] {
+            let file = std::fs::File::create(folder.join(name)).unwrap();
+            file.set_modified(std::time::SystemTime::now() - Duration::from_secs(age))
+                .unwrap();
+        }
+        let mut doc = ResumeDoc::default();
+        doc.contact.name = "Ada".into();
+        let shown = Session::open(root.path())
             .handle(
                 1,
                 true,
-                Call::Build {
-                    doc: {
-                        let mut doc = ResumeDoc::empty();
-                        doc.contact.name = "Ada".into();
-                        serde_json::to_value(doc).unwrap()
-                    },
+                Call::Preview {
+                    doc: serde_json::to_value(doc).unwrap(),
                     look: "column".into(),
-                    accent: "ink".into(),
-                    aim: String::new(),
-                    tighten: false,
-                    format: "pdf".into(),
+                    accent: String::new(),
                 },
-                &mut host,
+                &mut Silent,
             )
             .unwrap();
-        drop(session);
-        let mut session = Session::open(&dir);
-        let out = dir.join("out.pdf");
-        session
-            .handle(
-                2,
-                true,
-                Call::SaveBuilt {
-                    path: out.display().to_string(),
-                },
-                &mut host,
-            )
-            .unwrap();
-        let bytes = std::fs::read(&out).unwrap();
-        assert!(bytes.starts_with(b"%PDF"), "export was not a pdf");
-        let _ = std::fs::remove_dir_all(dir);
+        for page in shown["pages"].as_array().unwrap() {
+            assert!(root.path().join(page.as_str().unwrap()).is_file());
+        }
+        assert!(!folder.join("old-p1.svg").exists());
+        assert!(folder.join("new-p1.svg").exists());
+        assert!(folder.join("thumb-old-0.svg").exists());
     }
 
     fn export_call(dir: &Path, replace: bool) -> Call {
-        let mut doc = ResumeDoc::empty();
+        let mut doc = ResumeDoc::default();
         doc.contact.name = "Ada Lovelace".into();
         Call::ExportBoth {
             doc: serde_json::to_value(doc).unwrap(),
