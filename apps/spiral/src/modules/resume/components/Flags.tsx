@@ -56,11 +56,6 @@ export function toFlag(finding: Finding, index: number): Flag {
         key: `heading-${finding.raw}-${index}`,
         text: `“${finding.raw}” is not a heading Spiral knows. Its lines stay as text.`,
       };
-    case "hiddenText":
-      return {
-        key: `hidden-${finding.page}-${index}`,
-        text: `Page ${finding.page ?? 1} of the original has hidden text${finding.sample ? `: “${finding.sample}”` : ""}. Delete it in the source file.`,
-      };
   }
 }
 

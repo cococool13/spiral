@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Field } from "../components/Field";
 import { ListEditor } from "../components/ListEditor";
 import { RoleEditor, type EntryWords } from "../components/RoleEditor";
@@ -50,6 +50,11 @@ const LEADERSHIP: RoleSection = {
   words: { title: "Role", organization: "Organisation", remove: "Remove this activity" },
 };
 
+const LISTS = [
+  { key: "awards", heading: "Awards", add: "Add an award" },
+  { key: "interests", heading: "Interests", add: "Add an interest" },
+] as const;
+
 function addRole(section: RoleSection, roles: Role[]): Role[] {
   const id = nextEntryId(section.idPrefix, roles.map((r) => r.id));
   const role = emptyRole(id);
@@ -59,10 +64,7 @@ function addRole(section: RoleSection, roles: Role[]): Role[] {
   return [...roles, role];
 }
 
-/** Experience and Leadership are the same shape, edited the same way. Writing
- *  the list twice would guarantee they drift. An empty optional section stays
- *  off the page until the person asks for it — Check is a review, not a blank
- *  form of every heading a resume might have. */
+/** An empty optional section stays hidden until its add button is pressed. */
 function roleSection(
   section: RoleSection,
   roles: Role[],
@@ -158,9 +160,16 @@ export function Details({
   }, [settled]);
 
   const shown = tighten ? reviews : [];
+  const adds: [string, unknown[], Partial<ResumeDoc>][] = [
+    [PROJECTS.add, doc.projects, { projects: addRole(PROJECTS, doc.projects) }],
+    ["Add a school", doc.education, { education: [emptySchool("edu-0")] }],
+    [LEADERSHIP.add, doc.leadership, { leadership: addRole(LEADERSHIP, doc.leadership) }],
+    ["Add a skill group", doc.skills, { skills: [{ label: "", items: [] }] }],
+    ...LISTS.map(({ key, add }): [string, unknown[], Partial<ResumeDoc>] => [add, doc[key], { [key]: [""] }]),
+  ];
 
   return (
-    <section className="panel panel--wide">
+    <section className="panel">
       {fromScratch ? (
         <h2 className="panel__title">Fill in the facts</h2>
       ) : (
@@ -243,7 +252,6 @@ export function Details({
           <h3 className="panel__heading">Skills</h3>
           {doc.skills.map((group, i) => (
             // Groups are positional; the whole list is replaced on every edit.
-            // biome-ignore lint/suspicious/noArrayIndexKey: groups are ordinal
             <div className="entry" key={i}>
               <Field
                 label="Category"
@@ -278,90 +286,28 @@ export function Details({
         </>
       ) : null}
 
-      {doc.awards.length > 0 ? (
-        <>
-          <h3 className="panel__heading">Awards</h3>
-          <ListEditor
-            label="Awards"
-            items={doc.awards}
-            addLabel="Add an award"
-            onChange={(awards) => onChange({ ...doc, awards })}
-          />
-        </>
-      ) : null}
-
-      {doc.interests.length > 0 ? (
-        <>
-          <h3 className="panel__heading">Interests</h3>
-          <ListEditor
-            label="Interests"
-            items={doc.interests}
-            addLabel="Add an interest"
-            onChange={(interests) => onChange({ ...doc, interests })}
-          />
-        </>
-      ) : null}
+      {LISTS.map(({ key, heading, add }) =>
+        doc[key].length > 0 ? (
+          <Fragment key={key}>
+            <h3 className="panel__heading">{heading}</h3>
+            <ListEditor
+              label={heading}
+              items={doc[key]}
+              addLabel={add}
+              onChange={(items) => onChange({ ...doc, [key]: items })}
+            />
+          </Fragment>
+        ) : null,
+      )}
 
       <div className="section-adds">
-        {doc.projects.length === 0 ? (
-          <button
-            type="button"
-            className="btn"
-            onClick={() => onChange({ ...doc, projects: addRole(PROJECTS, doc.projects) })}
-          >
-            Add a project
-          </button>
-        ) : null}
-        {doc.education.length === 0 ? (
-          <button
-            type="button"
-            className="btn"
-            onClick={() =>
-              onChange({
-                ...doc,
-                education: [emptySchool(nextEntryId("edu", doc.education.map((s) => s.id)))],
-              })
-            }
-          >
-            Add a school
-          </button>
-        ) : null}
-        {doc.leadership.length === 0 ? (
-          <button
-            type="button"
-            className="btn"
-            onClick={() => onChange({ ...doc, leadership: addRole(LEADERSHIP, doc.leadership) })}
-          >
-            Add an activity
-          </button>
-        ) : null}
-        {doc.skills.length === 0 ? (
-          <button
-            type="button"
-            className="btn"
-            onClick={() => onChange({ ...doc, skills: [{ label: "", items: [] }] })}
-          >
-            Add a skill group
-          </button>
-        ) : null}
-        {doc.awards.length === 0 ? (
-          <button
-            type="button"
-            className="btn"
-            onClick={() => onChange({ ...doc, awards: [""] })}
-          >
-            Add an award
-          </button>
-        ) : null}
-        {doc.interests.length === 0 ? (
-          <button
-            type="button"
-            className="btn"
-            onClick={() => onChange({ ...doc, interests: [""] })}
-          >
-            Add an interest
-          </button>
-        ) : null}
+        {adds
+          .filter(([, list]) => list.length === 0)
+          .map(([label, , patch]) => (
+            <button key={label} type="button" className="btn" onClick={() => onChange({ ...doc, ...patch })}>
+              {label}
+            </button>
+          ))}
       </div>
 
       <div className="panel__actions panel__actions--dock">

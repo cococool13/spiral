@@ -59,26 +59,53 @@ function schoolFacts(schools: School[]): Fact[] {
   });
 }
 
-export function facts(doc: ResumeDoc): Fact[] {
+/** For each line, the index of the line it was in `before`, or -1 for a new one.
+ *  Equal lines match first; a line left between the same neighbours is an edit. */
+function origins(before: string[], now: string[]): number[] {
+  const used = new Set<number>();
+  const from = now.map((value) => {
+    const index = before.findIndex((old, i) => old === value && !used.has(i));
+    if (index >= 0) used.add(index);
+    return index;
+  });
+  now.forEach((_, i) => {
+    if (from[i] >= 0) return;
+    const next = i === 0 ? 0 : from[i - 1] + 1;
+    if ((i > 0 && next === 0) || next >= before.length || used.has(next)) return;
+    from[i] = next;
+    used.add(next);
+  });
+  return from;
+}
+
+function lineFacts(name: string, word: string, now: string[], before: string[]): Fact[] {
+  return origins(before, now).map((from, i) => ({
+    key: from < 0 ? `${name}.new.${i}` : `${name}.${from}`,
+    label: `${word} ${i + 1}`,
+    value: now[i],
+  }));
+}
+
+/** Lines without an id are keyed by where they stood in `original`. */
+export function facts(doc: ResumeDoc, original = doc): Fact[] {
   const list: Fact[] = [
     { key: "name", label: "Name", value: doc.contact.name },
     { key: "email", label: "Email", value: doc.contact.email },
     { key: "phone", label: "Phone", value: doc.contact.phone },
     { key: "location", label: "Location", value: doc.contact.location },
-    ...doc.contact.links.map((link, i) => ({ key: `link.${i}`, label: `Link ${i + 1}`, value: link })),
+    ...lineFacts("link", "Link", doc.contact.links, original.contact.links),
     { key: "headline", label: "Headline", value: doc.headline },
     { key: "summary", label: "Summary", value: doc.summary },
     ...roleFacts("Role", doc.experience),
     ...roleFacts("Project", doc.projects),
     ...schoolFacts(doc.education),
     ...roleFacts("Activity", doc.leadership),
-    ...doc.skills.map((group, i) => ({
-      key: `skills.${i}`,
-      label: group.label || "Skills",
-      value: group.items.filter(Boolean).join(", "),
-    })),
-    ...doc.awards.map((award, i) => ({ key: `award.${i}`, label: `Award ${i + 1}`, value: award })),
-    ...doc.interests.map((item, i) => ({ key: `interest.${i}`, label: `Interest ${i + 1}`, value: item })),
+    ...doc.skills.flatMap((group, i) => [
+      { key: `skills.${i}.label`, label: `Skill group ${i + 1}`, value: group.label },
+      { key: `skills.${i}`, label: group.label || "Skills", value: group.items.filter(Boolean).join(", ") },
+    ]),
+    ...lineFacts("award", "Award", doc.awards, original.awards),
+    ...lineFacts("interest", "Interest", doc.interests, original.interests),
   ];
   return list.filter((fact) => fact.value.trim());
 }
@@ -87,7 +114,7 @@ export function facts(doc: ResumeDoc): Fact[] {
  *  difference here was typed by the person. */
 export function compareFacts(original: ResumeDoc, current: ResumeDoc): FactRow[] {
   const before = facts(original);
-  const after = facts(current);
+  const after = facts(current, original);
   const now = new Map(after.map((fact) => [fact.key, fact]));
   const was = new Set(before.map((fact) => fact.key));
   const rows: FactRow[] = before.map((fact) => {

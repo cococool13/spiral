@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { capabilities } from "../../capabilities";
 import { useDebounce } from "../../hooks/useDebounce";
 import { Button } from "../../ui/Button";
+import { commandShortcut } from "../../lib/shortcuts";
 import { cachedPage, largestDisplay, prefetchPage, search as searchWallpapers, sourcesList } from "./api";
 import { Activity } from "./Activity";
 import { errorCopy } from "./errors";
@@ -406,7 +407,7 @@ function Toast() {
     <div className="toast" role="status">
       <span>{toast.text}</span>
       {toast.undo ? (
-        <button type="button" className="toast__undo" aria-keyshortcuts="Meta+Z" onClick={() => void undo()}>
+        <button type="button" className="toast__undo" aria-keyshortcuts={commandShortcut("Z")} onClick={() => void undo()}>
           Undo
         </button>
       ) : null}

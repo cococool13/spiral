@@ -1,29 +1,28 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { Notice } from "../../../ui/Notice";
 import { importDroppedFile, importResumeFile, parsePastedText } from "../api";
-import { scratchDoc, type ResumeDoc } from "../lib/types";
-import { Notice } from "../components/Notice";
+import { scratchDoc } from "../lib/types";
+import type { Import } from "../lib/useImport";
+import { commandShortcut } from "../../../lib/shortcuts";
 
 /** The empty state is one drop zone. The whole window takes the drop; the
  *  buttons are for people who would rather click. */
 export function Input({
-  onReady,
+  imports,
   savedAt,
   onOpenSaved,
-  opening = false,
-  openError = "",
 }: {
-  onReady: (doc: ResumeDoc, how?: "scratch") => void;
+  imports: Import;
   savedAt?: string | null;
   onOpenSaved?: () => void;
-  opening?: boolean;
-  openError?: string;
 }) {
+  const { busy, error, run } = imports;
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const [over, setOver] = useState(false);
   const [paste, setPaste] = useState(false);
+  const runRef = useRef(run);
+  runRef.current = run;
 
   useEffect(() => {
     let cancelled = false;
@@ -37,7 +36,7 @@ export function Input({
     webview
       .onDragDropEvent(async (event) => {
         if (cancelled) return;
-        if (event.payload.type === "over") {
+        if (event.payload.type === "enter" || event.payload.type === "over") {
           setOver(true);
           return;
         }
@@ -50,11 +49,13 @@ export function Input({
         const path = paths[0];
         if (!path) return;
         if (paths.length > 1) {
-          setError("Drop one resume at a time. Spiral did not read any of these files.");
+          await runRef.current(() =>
+            Promise.reject("Drop one resume at a time. Spiral did not read any of these files."),
+          );
           return;
         }
         // The dropped file is read directly; the picker is only for Open a file.
-        await run(() => importDroppedFile(path));
+        await runRef.current(() => importDroppedFile(path));
       })
       .then((unlisten) => {
         if (cancelled) {
@@ -68,24 +69,7 @@ export function Input({
       cancelled = true;
       stop?.();
     };
-    // run only reads state setters and onReady.
-  }, [onReady]);
-
-  async function run(work: () => Promise<ResumeDoc | null>) {
-    setBusy(true);
-    setError("");
-    try {
-      const doc = await work();
-      if (doc) onReady(doc);
-    } catch (e) {
-      setError(`${e}`);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const working = busy || opening;
-  const problem = error || openError;
+  }, []);
 
   if (paste) {
     const empty = text.trim().length === 0;
@@ -97,14 +81,14 @@ export function Input({
           <textarea value={text} rows={16} autoFocus onChange={(e) => setText(e.target.value)} />
         </label>
         {empty ? <Notice>Paste the resume text to continue.</Notice> : null}
-        {working ? <Notice>Reading the pasted text on this Mac.</Notice> : null}
-        {problem ? <Notice tone="warn">{problem}</Notice> : null}
+        {busy ? <Notice>Reading the pasted text on this Mac.</Notice> : null}
+        {error ? <Notice tone="error">{error}</Notice> : null}
         <div className="drop__actions">
           <button
             type="button"
             className="btn btn--primary"
             aria-disabled={empty || undefined}
-            disabled={working}
+            disabled={busy}
             onClick={() => {
               if (empty) return;
               void run(() => parsePastedText(text));
@@ -112,7 +96,7 @@ export function Input({
           >
             Read the pasted text
           </button>
-          <button type="button" className="btn" disabled={working} onClick={() => setPaste(false)}>
+          <button type="button" className="btn" disabled={busy} onClick={() => setPaste(false)}>
             Back
           </button>
         </div>
@@ -121,7 +105,7 @@ export function Input({
   }
 
   return (
-    <section className="drop" data-over={over || undefined} aria-busy={working || undefined}>
+    <section className="drop" data-over={over || undefined} aria-busy={busy || undefined}>
       <div className="drop__body">
         <h2 className="drop__title">
           Drop a <em>resume</em>
@@ -134,19 +118,19 @@ export function Input({
             type="button"
             className="btn btn--primary"
             aria-describedby="import-file-note"
-            aria-keyshortcuts="Meta+O"
-            disabled={working}
+            aria-keyshortcuts={commandShortcut("O")}
+            disabled={busy}
             onClick={() => void run(importResumeFile)}
           >
             Open a file
           </button>
-          <button type="button" className="btn" disabled={working} onClick={() => setPaste(true)}>
+          <button type="button" className="btn" disabled={busy} onClick={() => setPaste(true)}>
             Paste text
           </button>
         </div>
         <p className="drop__quiet">
           No resume yet?{" "}
-          <button type="button" className="link" disabled={working} onClick={() => onReady(scratchDoc(), "scratch")}>
+          <button type="button" className="link" disabled={busy} onClick={() => void run(async () => scratchDoc(), "scratch")}>
             Start from scratch
           </button>
           {savedAt && onOpenSaved ? (
@@ -159,8 +143,8 @@ export function Input({
             </>
           ) : null}
         </p>
-        {working ? <Notice>Reading the file on this Mac.</Notice> : null}
-        {problem ? <Notice tone="warn">{problem}</Notice> : null}
+        {busy ? <Notice>Reading the file on this Mac.</Notice> : null}
+        {error ? <Notice tone="error">{error}</Notice> : null}
       </div>
     </section>
   );

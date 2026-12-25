@@ -4,12 +4,8 @@ import { styleName } from "../lib/styleHints";
 import type { Accent, ResumeDoc, Thumbnail } from "../lib/types";
 import { useDebounce } from "../../../hooks/useDebounce";
 import { useRadioGroup } from "../lib/useRadioGroup";
-
-function swatchFill(hex: string): string {
-  if (hex.startsWith("var(") || hex.startsWith("#")) return hex;
-  if (/^[0-9a-fA-F]{6}$/.test(hex)) return `#${hex}`;
-  return "var(--room)";
-}
+import { platform } from "../../../boot";
+import { commandShortcut } from "../../../lib/shortcuts";
 
 interface TemplatesProps {
   doc: ResumeDoc;
@@ -20,7 +16,7 @@ interface TemplatesProps {
   onList: (ids: string[]) => void;
 }
 
-/** Your own resume in every template. ⌘1 to ⌘9 pick one. */
+/** Your own resume in every template. The first nine have a shortcut. */
 export function Templates({ doc, chosen, accent, onChoose, onAccent, onList }: TemplatesProps) {
   const settled = useDebounce(doc, 900);
   const [thumbs, setThumbs] = useState<Thumbnail[] | null>(null);
@@ -62,17 +58,17 @@ export function Templates({ doc, chosen, accent, onChoose, onAccent, onList }: T
             key={thumb.id}
             type="button"
             className="strip__style"
-            aria-keyshortcuts={index < 9 ? `Meta+${index + 1}` : undefined}
+            aria-keyshortcuts={index < 9 ? commandShortcut(String(index + 1)) : undefined}
             {...styleProps(thumb.id)}
           >
             {thumb.error ? (
               <span className="strip__failed">{thumb.error}</span>
             ) : (
-              <img src={cacheSrc(thumb.file ?? "")} alt="" />
+              <img src={cacheSrc(thumb.file)} alt="" />
             )}
             <span className="strip__name">
               {thumb.name || styleName(thumb.id)}
-              {index < 9 ? <kbd>⌘{index + 1}</kbd> : null}
+              {index < 9 ? <kbd>{platform() === "windows" ? "Ctrl " : "⌘"}{index + 1}</kbd> : null}
             </span>
           </button>
         ))}
@@ -85,7 +81,7 @@ export function Templates({ doc, chosen, accent, onChoose, onAccent, onList }: T
               type="button"
               className="accent"
               aria-label={styleName(swatch.id)}
-              style={{ background: swatchFill(swatch.hex) }}
+              style={{ background: swatch.hex }}
               {...accentProps(swatch.id)}
             />
           ))}

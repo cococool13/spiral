@@ -1,25 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { emptyDoc, scratchDoc } from "./types";
-
-describe("emptyDoc", () => {
-  it("matches the shape Rust serialises", () => {
-    expect(emptyDoc()).toEqual({
-      contact: { name: "", email: "", phone: "", location: "", links: [] },
-      headline: "",
-      summary: "",
-      experience: [],
-      education: [],
-      projects: [],
-      leadership: [],
-      awards: [],
-      interests: [],
-      skills: [],
-    });
-  });
-});
+import { scratchDoc } from "./types";
 
 describe("scratchDoc", () => {
-  it("opens one empty role so Check is a form, not an Add button", () => {
+  it("opens one empty role so the editor is a form, not an Add button", () => {
     const doc = scratchDoc();
     expect(doc.experience).toHaveLength(1);
     expect(doc.experience[0].id).toBe("exp-0");

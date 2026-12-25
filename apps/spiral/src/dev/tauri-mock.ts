@@ -236,7 +236,7 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     if (call.type === "preview") return { pages: [pageArt(call.doc ?? {}, call.look ?? "", call.accent ?? "")] };
     if (call.type === "check") return { findings: mockFindings(call.doc) };
     if (call.type === "list_accents") {
-      return ACCENT_HEX.map(([id, hex]) => ({ id, hex }));
+      return ACCENT_HEX.map(([id, hex]) => ({ id, hex: `#${hex}` }));
     }
     if (call.type === "thumbnails") {
       return {
@@ -269,7 +269,7 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
       })();
     }
     if (call.type === "review_wording") return [];
-    if (call.type === "engine_info") {
+    if (call.type === "engine_info" || call.type === "save_engine") {
       return {
         provider: "local",
         model: "",
