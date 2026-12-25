@@ -11,7 +11,7 @@
 //! its own, and the UI must not claim otherwise.
 
 use crate::accent::{INK, QUIET};
-use crate::model::{ResumeDoc, Role, School};
+use crate::model::{Bullet, ResumeDoc, Role, School};
 use crate::present::{contact_line, date_range, role_heading};
 use docx_rs::*;
 use std::io::Cursor;
@@ -40,6 +40,22 @@ pub enum Part {
 pub struct SectionSpec {
     pub title: &'static str,
     pub parts: &'static [Part],
+    /// The bold words a part opens with when it shares a section or has no
+    /// heading: "Interests: Weaving, Music".
+    pub labels: &'static [(Part, &'static str)],
+}
+
+impl SectionSpec {
+    pub const fn labelled(self, labels: &'static [(Part, &'static str)]) -> Self {
+        Self { labels, ..self }
+    }
+
+    fn label(&self, part: Part) -> Option<&'static str> {
+        self.labels
+            .iter()
+            .find(|(labelled, _)| *labelled == part)
+            .map(|(_, label)| *label)
+    }
 }
 
 /// Everything that differs between the twelve templates, in Word's terms.
@@ -96,17 +112,10 @@ fn quiet(text: &str, style: &DocxStyle) -> Paragraph {
 /// one-cell borderless table carrying a bottom edge — which is also exactly how
 /// Word itself draws a heading rule.
 fn section(title: &str, style: &DocxStyle, accent: &str) -> Vec<DocumentChild> {
-    let heading = Paragraph::new().add_run(
-        Run::new()
-            .add_text(title.to_uppercase())
-            .fonts(RunFonts::new().ascii(style.font).hi_ansi(style.font))
-            .size(style.body_size)
-            .color(accent)
-            .bold(),
-    );
+    let heading = Paragraph::new().add_run(run(&title.to_uppercase(), style).color(accent).bold());
     let heading = spaced(heading, SECTION_BEFORE, 40);
     if !style.section_rule {
-        return vec![DocumentChild::Paragraph(Box::new(heading))];
+        return vec![para(heading)];
     }
     // `Table::new` draws a full box. The rule is one edge, so the table itself
     // must carry no borders and the cell supplies the single bottom line.
@@ -137,8 +146,7 @@ fn add_child(file: Docx, child: DocumentChild) -> Docx {
 
 /// Title flush left, dates flush right — the same row the Typst half draws.
 /// Word has no grid, so this is a two-cell borderless table. Location is a
-/// different field and sits on the next line, not in the date cell; putting
-/// both on the right is what used to crush a long heading into a dump.
+/// different field and sits on the next line, not in the date cell.
 fn heading_and_dates(heading: Paragraph, dates: &str, style: &DocxStyle) -> Vec<DocumentChild> {
     if dates.is_empty() {
         return vec![para(heading)];
@@ -158,102 +166,85 @@ fn heading_and_dates(heading: Paragraph, dates: &str, style: &DocxStyle) -> Vec<
     vec![DocumentChild::Table(Box::new(table))]
 }
 
-fn role_block(role: &Role, style: &DocxStyle) -> Vec<DocumentChild> {
+/// The first line of a role or a school: its name and its dates.
+fn entry_heading(heading: &str, dates: &str, style: &DocxStyle) -> Vec<DocumentChild> {
+    let heading = bold(heading, style);
+    if !style.date_rail {
+        return heading_and_dates(spaced(heading, ENTRY_BEFORE, 0), dates, style);
+    }
     let mut out = Vec::new();
-    let dates = date_range(&role.start.raw, &role.end.raw, role.end.present);
-    let heading = role_heading(role);
+    if !dates.is_empty() {
+        out.push(para(spaced(quiet(dates, style), ENTRY_BEFORE, 0)));
+    }
+    out.push(para(heading));
+    out
+}
 
-    if style.date_rail {
-        if !dates.is_empty() {
-            out.push(para(spaced(quiet(&dates, style), ENTRY_BEFORE, 0)));
-        }
-        out.push(para(bold(&heading, style)));
-        if !role.location.is_empty() {
-            out.push(para(quiet(&role.location, style)));
-        }
-    } else {
-        out.extend(heading_and_dates(
-            spaced(bold(&heading, style), ENTRY_BEFORE, 0),
-            &dates,
-            style,
-        ));
-        if !role.location.is_empty() {
-            out.push(para(quiet(&role.location, style)));
-        }
+fn bullet_lines<'a>(
+    items: &'a [Bullet],
+    style: &'a DocxStyle,
+) -> impl Iterator<Item = DocumentChild> + 'a {
+    items
+        .iter()
+        .filter(|item| !item.text.is_empty())
+        .map(|item| {
+            para(body(&format!("• {}", item.text), style).indent(Some(240), None, None, None))
+        })
+}
+
+fn role_block(role: &Role, style: &DocxStyle) -> Vec<DocumentChild> {
+    let dates = date_range(&role.start.raw, &role.end.raw, role.end.present);
+    let mut out = entry_heading(&role_heading(role), &dates, style);
+    if !role.location.is_empty() {
+        out.push(para(quiet(&role.location, style)));
     }
-    for bullet in role.bullets.iter().filter(|b| !b.text.is_empty()) {
-        out.push(para(body(&format!("• {}", bullet.text), style).indent(
-            Some(240),
-            None,
-            None,
-            None,
-        )));
-    }
+    out.extend(bullet_lines(&role.bullets, style));
     out
 }
 
 fn school_block(school: &School, style: &DocxStyle) -> Vec<DocumentChild> {
     let dates = date_range(&school.start.raw, &school.end.raw, school.end.present);
-    let mut out = if style.date_rail {
-        let mut rail = Vec::new();
-        if !dates.is_empty() {
-            rail.push(para(spaced(quiet(&dates, style), ENTRY_BEFORE, 0)));
-        }
-        rail.push(para(bold(&school.institution, style)));
-        rail
-    } else {
-        heading_and_dates(
-            spaced(bold(&school.institution, style), ENTRY_BEFORE, 0),
-            &dates,
-            style,
-        )
-    };
+    let mut out = entry_heading(&school.institution, &dates, style);
     if !school.credential.is_empty() {
         out.push(para(body(&school.credential, style)));
     }
     if !school.location.is_empty() {
         out.push(para(quiet(&school.location, style)));
     }
-    // A thesis, a GPA, a line of coursework: the Typst half has always shown
-    // these, and the Word half used to drop them on the floor.
-    for note in school.notes.iter().filter(|note| !note.text.is_empty()) {
-        out.push(para(body(&format!("• {}", note.text), style).indent(
-            Some(240),
-            None,
-            None,
-            None,
-        )));
-    }
+    out.extend(bullet_lines(&school.notes, style));
     out
 }
 
 /// Every block one part of the document contributes, already styled.
-fn children_for(part: Part, doc: &ResumeDoc, style: &DocxStyle) -> Vec<DocumentChild> {
-    match part {
-        Part::Summary if doc.summary.is_empty() => Vec::new(),
-        Part::Summary => vec![para(body(&doc.summary, style))],
-        Part::Experience => doc
-            .experience
-            .iter()
-            .flat_map(|r| role_block(r, style))
-            .collect(),
-        Part::Projects => doc
-            .projects
-            .iter()
-            .flat_map(|r| role_block(r, style))
-            .collect(),
-        Part::Leadership => doc
-            .leadership
-            .iter()
-            .flat_map(|r| role_block(r, style))
-            .collect(),
-        Part::Education => doc
+fn children_for(
+    part: Part,
+    label: Option<&str>,
+    doc: &ResumeDoc,
+    style: &DocxStyle,
+) -> Vec<DocumentChild> {
+    let roles = |roles: &[Role]| roles.iter().flat_map(|r| role_block(r, style)).collect();
+    let labelled = |label: &str, text: &str| {
+        let label = run(label, style).bold();
+        vec![para(
+            Paragraph::new().add_run(label).add_run(run(text, style)),
+        )]
+    };
+    match (part, label) {
+        (Part::Summary, _) if doc.summary.is_empty() => Vec::new(),
+        (Part::Summary, Some(label)) => labelled(label, &doc.summary),
+        (Part::Summary, None) => vec![para(body(&doc.summary, style))],
+        (Part::Experience, _) => roles(&doc.experience),
+        (Part::Projects, _) => roles(&doc.projects),
+        (Part::Leadership, _) => roles(&doc.leadership),
+        (Part::Education, _) => doc
             .education
             .iter()
             .flat_map(|s| school_block(s, style))
             .collect(),
-        Part::Awards => doc.awards.iter().map(|a| para(body(a, style))).collect(),
-        Part::Skills => doc
+        (Part::Awards, _) if doc.awards.is_empty() => Vec::new(),
+        (Part::Awards, Some(label)) => labelled(label, &doc.awards.join(", ")),
+        (Part::Awards, None) => doc.awards.iter().map(|a| para(body(a, style))).collect(),
+        (Part::Skills, _) => doc
             .skills
             .iter()
             .map(|group| {
@@ -265,8 +256,9 @@ fn children_for(part: Part, doc: &ResumeDoc, style: &DocxStyle) -> Vec<DocumentC
                 para(body(&line, style))
             })
             .collect(),
-        Part::Interests if doc.interests.is_empty() => Vec::new(),
-        Part::Interests => vec![para(body(&doc.interests.join(" · "), style))],
+        (Part::Interests, _) if doc.interests.is_empty() => Vec::new(),
+        (Part::Interests, Some(label)) => labelled(label, &doc.interests.join(", ")),
+        (Part::Interests, None) => vec![para(body(&doc.interests.join(" · "), style))],
     }
 }
 
@@ -279,15 +271,8 @@ pub fn to_docx(
     let accent = crate::accent::resolve(accent);
     let mut file = Docx::new();
 
-    // The name block.
-    let mut name = Paragraph::new().add_run(
-        Run::new()
-            .add_text(&doc.contact.name)
-            .fonts(RunFonts::new().ascii(style.font).hi_ansi(style.font))
-            .size(style.name_size)
-            .color(INK)
-            .bold(),
-    );
+    let mut name =
+        Paragraph::new().add_run(run(&doc.contact.name, style).size(style.name_size).bold());
     let mut contact = spaced(quiet(&contact_line(doc), style), 0, 60);
     if style.name_centered {
         name = name.align(AlignmentType::Center);
@@ -323,18 +308,11 @@ pub fn to_docx(
     // The sections, in the order this template puts them, under the names this
     // template gives them. Both come from the template's own declaration, which
     // `templates::sections_match_the_typst_source` binds to the `.typ` file.
-    //
-    // This used to be one hardcoded order with one set of headings, run for all
-    // twelve. Seven of them order their sections differently — `brief` leads
-    // with Education and calls Experience "Work Experience"; `lead` opens on
-    // "Core Competencies" — so for those seven the Word file was a different
-    // document from the PDF, and the FACTS test could not see it because it
-    // asserts membership rather than sequence.
     for spec in sections {
         let children: Vec<DocumentChild> = spec
             .parts
             .iter()
-            .flat_map(|part| children_for(*part, doc, style))
+            .flat_map(|part| children_for(*part, spec.label(*part), doc, style))
             .collect();
         if children.is_empty() {
             continue;
@@ -360,68 +338,15 @@ mod tests {
     use crate::fixtures::{sample_resume, FACTS};
     use crate::templates;
 
-    const SERIF: DocxStyle = DocxStyle {
-        font: "Times New Roman",
-        name_size: 38,
-        body_size: 21,
-        name_centered: true,
-        section_rule: false,
-        header_shading: None,
-        date_rail: false,
-    };
-
-    /// The order the five plainest templates use. Tests that are about the
-    /// writer rather than about one template's layout run against this.
-    const CLASSIC_FOR_TESTS: &[SectionSpec] = &[
-        SectionSpec {
-            title: "Summary",
-            parts: &[Part::Summary],
-        },
-        SectionSpec {
-            title: "Experience",
-            parts: &[Part::Experience],
-        },
-        SectionSpec {
-            title: "Projects",
-            parts: &[Part::Projects],
-        },
-        SectionSpec {
-            title: "Education",
-            parts: &[Part::Education],
-        },
-        SectionSpec {
-            title: "Leadership & Activities",
-            parts: &[Part::Leadership],
-        },
-        SectionSpec {
-            title: "Awards",
-            parts: &[Part::Awards],
-        },
-        SectionSpec {
-            title: "Skills",
-            parts: &[Part::Skills],
-        },
-        SectionSpec {
-            title: "Interests",
-            parts: &[Part::Interests],
-        },
-    ];
-
-    fn sample() -> ResumeDoc {
-        sample_resume()
-    }
-
-    /// A .docx is a zip, and every zip starts "PK".
-    #[test]
-    fn produces_a_file_word_would_recognise() {
-        let bytes = to_docx(&sample(), &SERIF, CLASSIC_FOR_TESTS, "ink").unwrap();
-        assert_eq!(&bytes[..2], b"PK", "not a zip archive");
-        assert!(bytes.len() > 2000, "suspiciously small: {}", bytes.len());
+    /// Tests about the writer rather than one template's layout use `column`.
+    fn column_docx(doc: &ResumeDoc, accent: &str) -> Vec<u8> {
+        let column = templates::find("column").unwrap();
+        to_docx(doc, &column.docx, column.sections, accent).unwrap()
     }
 
     #[test]
     fn an_empty_document_still_produces_a_valid_file() {
-        let bytes = to_docx(&ResumeDoc::empty(), &SERIF, CLASSIC_FOR_TESTS, "ink").unwrap();
+        let bytes = column_docx(&ResumeDoc::empty(), "ink");
         assert_eq!(&bytes[..2], b"PK");
     }
 
@@ -436,74 +361,45 @@ mod tests {
             .collect()
     }
 
-    /// The point of the whole exporter: nothing the user typed may be lost on
-    /// the way to Word. The document XML is inside the zip, so read it back.
-    #[test]
-    fn every_fact_reaches_the_word_file() {
-        let bytes = to_docx(&sample(), &SERIF, CLASSIC_FOR_TESTS, "ink").unwrap();
-        let text = squashed(&document_xml(&bytes));
-        for expected in FACTS {
-            assert!(
-                text.contains(&squashed(expected)),
-                "Word file is missing {expected:?}"
-            );
-        }
-    }
-
     /// The headings, in the order the template puts them, actually reach the
     /// Word file.
     ///
-    /// `FACTS` asserts membership after squashing case and whitespace, so
-    /// it could never see order — which is how seven templates came to write a
-    /// Word file whose sections ran in a different order, under different
-    /// names, from their own PDF. This reads the headings back out of the .docx
-    /// and holds them against the declaration.
+    /// `FACTS` asserts membership after squashing case and whitespace, so it
+    /// cannot see order. This reads the headings back out of the .docx and
+    /// holds them against the declaration.
     #[test]
     fn the_word_file_follows_the_template_order() {
-        let doc = sample();
+        let doc = sample_resume();
         for template in templates::all() {
             let xml =
                 document_xml(&to_docx(&doc, &template.docx, template.sections, "ink").unwrap());
-            // A section with nothing in it prints no heading — the sample
-            // carries no summary, so "SUMMARY" is legitimately absent. What is
-            // asserted is the order of the headings that are there.
             let mut at = 0usize;
             let mut seen: Vec<&str> = Vec::new();
             for spec in template.sections.iter().filter(|s| !s.title.is_empty()) {
                 // The heading is written into XML, where "&" is "&amp;" — half
                 // these titles contain one.
                 let title = spec.title.to_uppercase().replace('&', "&amp;");
-                let Some(found) = xml[at..].find(&title) else {
-                    assert!(
-                        !xml.contains(&title),
-                        "{}: heading {title:?} appears out of order — expected it after {seen:?}",
+                let found = xml[at..].find(&title).unwrap_or_else(|| {
+                    panic!(
+                        "{}: heading {title:?} is missing or out of order, expected after {seen:?}",
                         template.id
-                    );
-                    continue;
-                };
+                    )
+                });
                 at += found + title.len();
                 seen.push(spec.title);
             }
-            assert!(
-                seen.len() >= 5,
-                "{}: only {} headings found, so this asserted almost nothing",
-                template.id,
-                seen.len()
-            );
         }
     }
 
     /// Risk 1 in the spec: every template is built twice, by two engines, and
     /// "a test asserting the two carry the same content" is the only thing
-    /// stopping them drifting. Until this existed each half was only ever
-    /// checked against itself, so a template could drop a whole section from
-    /// one of them and stay green.
+    /// stopping them drifting.
     ///
     /// Mutation proof: delete the education block from any `.typ` template and
     /// only this test fails.
     #[test]
     fn every_template_carries_the_same_facts_in_both_halves() {
-        let doc = sample();
+        let doc = sample_resume();
         for template in templates::all() {
             let pdf = crate::templates::to_pdf(template, &doc, "ink")
                 .unwrap_or_else(|e| panic!("{} produced no PDF: {e}", template.id));
@@ -531,12 +427,33 @@ mod tests {
         }
     }
 
+    /// Mutation proof: pass `None` for the label in `to_docx` and only this
+    /// test fails.
     #[test]
-    fn every_template_declares_a_word_twin_that_builds() {
-        for template in templates::all() {
-            let bytes = to_docx(&sample(), &template.docx, template.sections, "ink")
-                .unwrap_or_else(|e| panic!("{} has no working Word twin: {e}", template.id));
-            assert_eq!(&bytes[..2], b"PK", "{} produced no zip", template.id);
+    fn the_word_file_prints_the_labels_the_pdf_prints() {
+        let doc = sample_resume();
+        for (id, lines) in [
+            (
+                "brief",
+                &[
+                    "Professional Summary: Analytical",
+                    "Honors: De Morgan Medal, Dean's List",
+                    "Interests: Weaving, Music",
+                ][..],
+            ),
+            ("bullet", &["Interests: Weaving, Music"]),
+            ("chronicle", &["Interests: Weaving, Music"]),
+        ] {
+            let template = templates::find(id).unwrap();
+            let pdf = templates::to_pdf(template, &doc, "ink").unwrap();
+            let pdf = squashed(&crate::import::pdf::text_from_pdf(&pdf).unwrap());
+            let word = to_docx(&doc, &template.docx, template.sections, "ink").unwrap();
+            let word = squashed(&text_of(&document_xml(&word)));
+            for line in lines {
+                let line = squashed(line);
+                assert!(pdf.contains(&line), "{id} PDF is missing {line:?}");
+                assert!(word.contains(&line), "{id} Word file is missing {line:?}");
+            }
         }
     }
 
@@ -552,7 +469,7 @@ mod tests {
     /// Mutation proof: drop `.color(INK)` from `run` and only this test fails.
     #[test]
     fn no_run_leaves_its_colour_to_word() {
-        let xml = document_xml(&to_docx(&sample(), &SERIF, CLASSIC_FOR_TESTS, "navy").unwrap());
+        let xml = document_xml(&column_docx(&sample_resume(), "navy"));
         for (index, block) in xml.split("<w:rPr>").skip(1).enumerate() {
             let properties = block.split("</w:rPr>").next().unwrap_or("");
             assert!(
@@ -566,10 +483,14 @@ mod tests {
     /// close to it.
     #[test]
     fn body_text_is_set_in_the_same_ink_as_the_pdf() {
-        let xml = document_xml(&to_docx(&sample(), &SERIF, CLASSIC_FOR_TESTS, "navy").unwrap());
+        let xml = document_xml(&column_docx(&sample_resume(), "navy"));
+        let bullet = xml
+            .split("<w:r>")
+            .find(|run| run.contains("Wrote the first algorithm"))
+            .expect("the bullet is not in the file");
         assert!(
-            xml.contains(&format!(r#"<w:color w:val="{INK}""#)),
-            "body text is not set in the PDF's ink"
+            bullet.contains(&format!(r#"<w:color w:val="{INK}""#)),
+            "body text is not set in the PDF's ink: {bullet}"
         );
     }
 
@@ -583,24 +504,31 @@ mod tests {
 
     #[test]
     fn the_declared_font_is_the_one_written_into_the_file() {
-        let bytes = to_docx(&sample(), &SERIF, CLASSIC_FOR_TESTS, "ink").unwrap();
+        let bytes = column_docx(&sample_resume(), "ink");
         assert!(document_xml(&bytes).contains("Times New Roman"));
     }
 
     /// Mutation proof: stack dates under the heading again (plain paragraphs,
-    /// no right-aligned cell) and only this fails. The dump that produced was
-    /// why a Word export looked like a different document from the PDF.
+    /// no right-aligned cell) and only this fails.
     #[test]
     fn dates_sit_flush_right_of_the_heading() {
-        let xml = document_xml(&to_docx(&sample(), &SERIF, CLASSIC_FOR_TESTS, "ink").unwrap());
+        let xml = document_xml(&column_docx(&sample_resume(), "ink"));
         assert!(
-            xml.contains(r#"<w:jc w:val="right""#) || xml.contains(r#"w:val="right""#),
+            xml.contains(r#"<w:jc w:val="right""#),
             "dates are not aligned to the right of the heading"
         );
         assert!(
-            xml.matches("<w:tc").count() >= 4,
+            xml.matches("</w:tc>").count() >= 4,
             "heading rows are not two-cell tables"
         );
+    }
+
+    fn text_of(xml: &str) -> String {
+        xml.split('<')
+            .filter_map(|tag| tag.split_once('>').map(|(_, text)| text))
+            .collect::<String>()
+            .replace("&apos;", "'")
+            .replace("&#39;", "'")
     }
 
     fn document_xml(bytes: &[u8]) -> String {

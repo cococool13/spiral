@@ -77,7 +77,7 @@ impl Session {
             Call::Thumbnails { doc, accent } => self.thumbnails(doc, &accent),
             Call::Check { doc, text } => {
                 let doc = doc_from(doc)?;
-                let findings = ats::check(&text, &doc, &[]);
+                let findings = ats::check(&text, &doc);
                 Ok(json!({ "findings": findings }))
             }
             Call::ReviewWording { doc } => review(doc),
@@ -218,8 +218,8 @@ impl Session {
         };
         let cancel = Arc::clone(&self.cancelled);
         let rewritten = {
-            let mut report = |step: resume_core::build::Progress| {
-                emit_progress(host, id, within(span, step.percent));
+            let mut report = |percent: u8| {
+                emit_progress(host, id, within(span, percent));
             };
             self.runtime
                 .block_on(finish_or_cancel(
@@ -298,7 +298,7 @@ impl Session {
                 format,
                 accent,
                 tighten_rules,
-                |step| emit_progress(host, id, within(span, step.percent)),
+                |percent| emit_progress(host, id, within(span, percent)),
             )
             .map_err(UserError::new)?;
             if self.cancelled.load(Ordering::SeqCst) {

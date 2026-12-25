@@ -1,4 +1,3 @@
-use crate::build::Progress;
 use crate::model::ResumeDoc;
 use crate::model_host::ModelHost;
 use crate::provider::Provider;
@@ -21,14 +20,6 @@ pub trait ProviderKey {
     fn key(&mut self, provider: &str) -> Result<Option<String>, String>;
 }
 
-fn stage(name: &str, percent: u8, engine: &str) -> Progress {
-    Progress {
-        stage: name.to_string(),
-        percent,
-        engine: engine.to_string(),
-    }
-}
-
 fn unchanged(doc: ResumeDoc, engine: &str) -> Rewritten {
     Rewritten {
         doc,
@@ -48,7 +39,7 @@ pub struct WordingJob<'a> {
     pub tighten: bool,
     pub key: Option<String>,
     pub host: &'a mut ModelHost,
-    pub on_progress: &'a mut dyn FnMut(Progress),
+    pub on_progress: &'a mut dyn FnMut(u8),
 }
 
 struct StopHost<'a> {
@@ -85,13 +76,13 @@ pub async fn rewrite_wording(job: WordingJob<'_>) -> Result<Rewritten, String> {
         };
         let binary = crate::model_host::beside_this_binary("llama-server")?;
         let model = crate::local::model_path(root, &entry);
-        on_progress(stage("Starting the offline engine", 5, LOCAL_ENGINE));
+        on_progress(5);
         let running = host.run(&binary, &model)?;
         let pid = root.join("llama.pid");
         let _ = std::fs::write(&pid, resume_proto::format_pid(running.pid, &binary));
         let guard = StopHost { host, pid };
         guard.host.wait_ready().await?;
-        on_progress(stage("Rewriting wording", 10, LOCAL_ENGINE));
+        on_progress(10);
         let local = Provider::Local {
             base_url: running.url,
         };
@@ -99,7 +90,7 @@ pub async fn rewrite_wording(job: WordingJob<'_>) -> Result<Rewritten, String> {
             crate::rewrite::rewrite_doc(&doc, &local, &running.api_key, &stored.model, aim).await;
         let (doc, outcome) = rewritten?;
         drop(guard);
-        on_progress(stage("Checking facts", 12, LOCAL_ENGINE));
+        on_progress(12);
         return Ok(Rewritten {
             doc,
             engine: LOCAL_ENGINE.to_string(),
@@ -119,10 +110,10 @@ pub async fn rewrite_wording(job: WordingJob<'_>) -> Result<Rewritten, String> {
         }
         None => return Ok(unchanged(doc, OFFLINE_ENGINE)),
     };
-    on_progress(stage("Rewriting wording", 10, &named));
+    on_progress(10);
     let (doc, outcome) =
         crate::rewrite::rewrite_doc(&doc, provider, &key, &stored.model, aim).await?;
-    on_progress(stage("Checking facts", 12, &named));
+    on_progress(12);
     Ok(Rewritten {
         doc,
         engine: named,
