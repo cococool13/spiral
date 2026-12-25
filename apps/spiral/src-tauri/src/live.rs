@@ -21,9 +21,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::activity;
-use crate::paths::Root;
+use crate::paths::{self, Root};
 use crate::settings::FitMode;
+use crate::wallpaper::{self, ActivityEntry, ActivityLog};
 
 pub const BUNDLE_ID: &str = "app.spiral.wallpaper.live";
 pub const JOB_CHANGED: &str = "app.spiral.wallpaper.live.job";
@@ -60,6 +60,20 @@ impl Job {
         }
     }
 
+    /// A pin of `file`. The login choice carries over from the previous job.
+    fn pin(previous: Option<&Job>, seq: u64, file: &Path, fit: FitMode) -> Self {
+        Self {
+            v: 1,
+            seq,
+            mode: MODE_PIN.into(),
+            still: Some(Still {
+                path: file.to_string_lossy().to_string(),
+                fit,
+            }),
+            keep_after_restart: previous.is_some_and(|job| job.keep_after_restart),
+        }
+    }
+
     pub fn pinned(&self) -> Option<&Still> {
         if self.v != 1 || self.mode != MODE_PIN {
             return None;
@@ -76,7 +90,6 @@ pub struct Status {
     pub pid: i32,
     pub running: bool,
     pub ack_seq: u64,
-    pub pinned: Option<String>,
     pub login_item: String,
     pub applied: u64,
     pub error: Option<String>,
@@ -108,9 +121,6 @@ impl LivePaths {
             dir: root.dir().join("live"),
         }
     }
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
     pub fn job(&self) -> PathBuf {
         self.dir.join("job.json")
     }
@@ -122,14 +132,8 @@ impl LivePaths {
     }
 }
 
-// ---- availability -------------------------------------------------------
-
 /// The nested helper, or where a development build put it.
 pub fn helper_app() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("SPIRAL_LIVE_APP") {
-        let path = PathBuf::from(path);
-        return path.is_dir().then_some(path);
-    }
     let exe = std::env::current_exe().ok()?;
     let contents = exe.parent()?.parent()?;
     let nested = contents.join("Library").join("LoginItems").join(HELPER_APP);
@@ -149,24 +153,20 @@ pub fn helper_app() -> Option<PathBuf> {
     None
 }
 
-pub fn unavailable_reason(macos: Option<(u64, u64)>, helper: bool) -> Option<&'static str> {
-    match macos {
-        None => Some("pin_mac_only"),
-        Some(version) if version < crate::boot::RESUME_MIN_MACOS => Some("pin_needs_macos13"),
-        Some(_) if !helper => Some("helper_missing"),
-        Some(_) => None,
-    }
-}
-
 pub fn availability() -> Result<PathBuf, &'static str> {
-    let helper = helper_app();
-    match unavailable_reason(crate::boot::macos_version_opt(), helper.is_some()) {
-        Some(reason) => Err(reason),
-        None => helper.ok_or("helper_missing"),
-    }
+    usable_helper(crate::boot::macos_version_opt(), helper_app())
 }
 
-// ---- files ---------------------------------------------------------------
+fn usable_helper(
+    macos: Option<(u64, u64)>,
+    helper: Option<PathBuf>,
+) -> Result<PathBuf, &'static str> {
+    match macos {
+        None => Err("pin_mac_only"),
+        Some(version) if version < crate::boot::RESUME_MIN_MACOS => Err("pin_needs_macos13"),
+        Some(_) => helper.ok_or("helper_missing"),
+    }
+}
 
 pub fn read_job(paths: &LivePaths) -> Option<Job> {
     let bytes = std::fs::read(paths.job()).ok()?;
@@ -174,11 +174,8 @@ pub fn read_job(paths: &LivePaths) -> Option<Job> {
 }
 
 fn write_job(paths: &LivePaths, job: &Job) -> Result<(), String> {
-    std::fs::create_dir_all(paths.dir()).map_err(|_| "pin_failed".to_string())?;
-    let tmp = paths.dir().join("job.json.tmp");
     let bytes = serde_json::to_vec(job).map_err(|_| "pin_failed".to_string())?;
-    std::fs::write(&tmp, bytes).map_err(|_| "pin_failed".to_string())?;
-    std::fs::rename(&tmp, paths.job()).map_err(|_| "pin_failed".to_string())
+    paths::write_atomic(&paths.job(), &bytes).map_err(|_| "pin_failed".to_string())
 }
 
 pub fn read_status(paths: &LivePaths) -> Option<Status> {
@@ -201,40 +198,79 @@ pub fn is_still(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Copies the picture into `live/pinned/` so clearing Spiral's caches can
-/// never pull it out from under the helper. One pinned file at a time.
-fn keep_copy(paths: &LivePaths, source: &Path) -> Result<PathBuf, String> {
-    if !source.is_file() || !is_still(source) {
-        return Err("pin_not_still".into());
-    }
-    let dir = paths.pinned_dir();
-    std::fs::create_dir_all(&dir).map_err(|_| "pin_failed".to_string())?;
-    if source.starts_with(&dir) {
-        return Ok(source.to_path_buf());
-    }
+/// Copies the picture into `live/pinned/<seq>/`, so clearing Spiral's caches
+/// can never pull it out from under the helper. Each pin gets a path of its
+/// own: the helper compares paths, so a new fit reaches every Space too.
+fn keep_copy(paths: &LivePaths, source: &Path, seq: u64) -> Result<PathBuf, String> {
     let name = source
         .file_name()
-        .map(|name| name.to_string_lossy().to_string())
+        .filter(|_| source.is_file() && is_still(source))
         .ok_or_else(|| "pin_not_still".to_string())?;
-    let target = dir.join(&name);
-    std::fs::copy(source, &target).map_err(|_| "pin_failed".to_string())?;
-    clear_pinned(paths, Some(&target));
+    let dir = paths.pinned_dir().join(seq.to_string());
+    std::fs::create_dir_all(&dir).map_err(|_| "pin_failed".to_string())?;
+    let target = dir.join(name);
+    if std::fs::copy(source, &target).is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err("pin_failed".into());
+    }
     Ok(target)
 }
 
-fn clear_pinned(paths: &LivePaths, keep: Option<&Path>) {
-    let Ok(entries) = std::fs::read_dir(paths.pinned_dir()) else {
-        return;
+/// Copies `source`, then makes it the pinned still.
+fn write_pin(
+    root: &Root,
+    previous: Option<&Job>,
+    source: &Path,
+    fit: FitMode,
+) -> Result<Job, String> {
+    let paths = LivePaths::new(root);
+    let seq = next_seq(previous);
+    let file = keep_copy(&paths, source, seq)?;
+    let job = Job::pin(previous, seq, &file, fit);
+    if let Err(err) = write_job(&paths, &job) {
+        let _ = std::fs::remove_dir_all(paths.pinned_dir().join(seq.to_string()));
+        return Err(err);
+    }
+    let mut keep = wallpaper::history_files(root);
+    keep.extend(
+        previous
+            .and_then(Job::pinned)
+            .map(|still| PathBuf::from(&still.path)),
+    );
+    recycle(&paths, &file, &keep);
+    Ok(job)
+}
+
+/// Frees the space of earlier pins without removing their paths. A Space not
+/// visited since may still use one, and macOS cannot list what other Spaces
+/// show, so each old path becomes a hard link to the new picture. `keep` names
+/// the pictures an undo may put back; those stay as they are.
+fn recycle(paths: &LivePaths, current: &Path, keep: &[PathBuf]) {
+    let keep: Vec<PathBuf> = keep
+        .iter()
+        .map(PathBuf::as_path)
+        .chain([current])
+        .filter_map(|path| path.canonicalize().ok())
+        .collect();
+    let list = |dir: &Path| {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect::<Vec<_>>()
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if Some(path.as_path()) != keep {
-            let _ = std::fs::remove_file(path);
+    // Earlier versions kept the picture directly in `pinned/`.
+    let (dirs, mut files): (Vec<_>, Vec<_>) = list(&paths.pinned_dir())
+        .into_iter()
+        .partition(|path| path.is_dir());
+    files.extend(dirs.iter().flat_map(|dir| list(dir)));
+    for old in files {
+        if old.canonicalize().is_ok_and(|path| !keep.contains(&path)) {
+            let _ = paths::replace_with(&old, |tmp| std::fs::hard_link(current, tmp));
         }
     }
 }
-
-// ---- process -----------------------------------------------------------
 
 #[cfg(target_os = "macos")]
 pub fn helper_running() -> bool {
@@ -291,12 +327,18 @@ fn launch(helper: &Path, root: &Root) -> Result<(), String> {
     }
 }
 
-/// Wait for the helper to say it read job `seq`, in the state we expect.
+/// The helper has no menu-bar item, so it exited instead of running.
+fn menu_bar_failed(status: &Status) -> bool {
+    status.error.as_deref() == Some("menu_bar_failed")
+}
+
+/// Wait for the helper to say it read job `seq`, in the state we expect, or
+/// that it could not start.
 fn wait_ack(paths: &LivePaths, seq: u64, running: bool) -> Option<Status> {
     let started = Instant::now();
     loop {
         if let Some(status) = read_status(paths) {
-            if status.ack_seq >= seq && status.running == running {
+            if status.ack_seq >= seq && (status.running == running || menu_bar_failed(&status)) {
                 return Some(status);
             }
         }
@@ -306,8 +348,6 @@ fn wait_ack(paths: &LivePaths, seq: u64, running: bool) -> Option<Status> {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
-
-// ---- commands ----------------------------------------------------------
 
 pub fn state(root: &Root) -> PinState {
     let paths = LivePaths::new(root);
@@ -336,24 +376,14 @@ pub fn pin(root: &Root, source: &Path, fit: FitMode) -> Result<PinState, String>
     let helper = availability().map_err(str::to_string)?;
     let paths = LivePaths::new(root);
     let previous = read_job(&paths);
-    let file = keep_copy(&paths, source)?;
-    let job = Job {
-        v: 1,
-        seq: next_seq(previous.as_ref()),
-        mode: MODE_PIN.into(),
-        still: Some(Still {
-            path: file.to_string_lossy().to_string(),
-            fit,
-        }),
-        keep_after_restart: previous.as_ref().is_some_and(|job| job.keep_after_restart),
-    };
-    write_job(&paths, &job)?;
+    let job = write_pin(root, previous.as_ref(), source, fit)?;
     start_or_tell(&helper, root)?;
-    activity::append(root, &activity::Entry::app("apply", "pin"));
+    ActivityLog::at(root.dir()).append(&ActivityEntry::app("apply", "pin"));
     finish(root, &paths, job.seq, true)
 }
 
-/// Unpins: the helper reads `mode: off`, removes its login item and exits.
+/// Unpins: the helper reads `mode: off`, removes its login item and exits. The
+/// pinned picture stays on disk, because it is still the desktop on each Space.
 pub fn unpin(root: &Root) -> Result<PinState, String> {
     let paths = LivePaths::new(root);
     let previous = read_job(&paths);
@@ -361,11 +391,10 @@ pub fn unpin(root: &Root) -> Result<PinState, String> {
     write_job(&paths, &job)?;
     let was_running = helper_running();
     post_job_changed();
-    activity::append(root, &activity::Entry::app("apply", "unpin"));
+    ActivityLog::at(root.dir()).append(&ActivityEntry::app("apply", "unpin"));
     if was_running {
         wait_ack(&paths, job.seq, false);
     }
-    clear_pinned(&paths, None);
     Ok(state(root))
 }
 
@@ -389,12 +418,15 @@ pub fn set_keep(root: &Root, keep: bool) -> Result<PinState, String> {
 pub fn resume(root: &Root) -> Result<PinState, String> {
     let helper = availability().map_err(str::to_string)?;
     let paths = LivePaths::new(root);
-    let Some(job) = read_job(&paths).filter(|job| job.pinned().is_some()) else {
+    let Some(mut job) = read_job(&paths).filter(|job| job.pinned().is_some()) else {
         return Ok(state(root));
     };
     if !helper_running() {
+        // A new number, so what the last run wrote is not taken for an answer.
+        job.seq = next_seq(Some(&job));
+        write_job(&paths, &job)?;
         launch(&helper, root)?;
-        activity::append(root, &activity::Entry::app("live", "resumed"));
+        ActivityLog::at(root.dir()).append(&ActivityEntry::app("live", "resumed"));
     }
     finish(root, &paths, job.seq, true)
 }
@@ -406,20 +438,7 @@ pub fn follow_apply(root: &Root, applied: &Path, fit: FitMode) {
     let Some(previous) = read_job(&paths).filter(|job| job.pinned().is_some()) else {
         return;
     };
-    let Ok(file) = keep_copy(&paths, applied) else {
-        return;
-    };
-    let job = Job {
-        v: 1,
-        seq: next_seq(Some(&previous)),
-        mode: MODE_PIN.into(),
-        still: Some(Still {
-            path: file.to_string_lossy().to_string(),
-            fit,
-        }),
-        keep_after_restart: previous.keep_after_restart,
-    };
-    if write_job(&paths, &job).is_ok() {
+    if write_pin(root, Some(&previous), applied, fit).is_ok() {
         post_job_changed();
     }
 }
@@ -435,15 +454,11 @@ fn start_or_tell(helper: &Path, root: &Root) -> Result<(), String> {
 
 fn finish(root: &Root, paths: &LivePaths, seq: u64, running: bool) -> Result<PinState, String> {
     match wait_ack(paths, seq, running) {
-        Some(status) if status.error.as_deref() == Some("menu_bar_failed") => {
-            Err("helper_menu_bar".into())
-        }
+        Some(status) if menu_bar_failed(&status) => Err("helper_menu_bar".into()),
         Some(_) => Ok(state(root)),
         None => Err("helper_silent".into()),
     }
 }
-
-// ---- the picture on this Space ------------------------------------------
 
 /// The desktop picture of the main screen on the Space in front.
 pub fn current_desktop(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -478,6 +493,7 @@ fn macos_current() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wallpaper::scratch;
 
     const FIXTURES: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -486,23 +502,6 @@ mod tests {
 
     fn fixture(name: &str) -> String {
         std::fs::read_to_string(format!("{FIXTURES}/{name}.json")).expect("fixture")
-    }
-
-    struct Dir(PathBuf);
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn scratch(name: &str) -> Dir {
-        let dir = std::env::temp_dir().join(format!(
-            "spiral-live-{name}-{}-{}",
-            std::process::id(),
-            next_seq(None)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        Dir(dir)
     }
 
     #[test]
@@ -549,16 +548,17 @@ mod tests {
 
     #[test]
     fn availability_names_why_pin_is_off() {
-        assert_eq!(unavailable_reason(None, true), Some("pin_mac_only"));
+        let helper = || Some(PathBuf::from("/A/Spiral Live.app"));
+        assert_eq!(usable_helper(None, helper()), Err("pin_mac_only"));
         assert_eq!(
-            unavailable_reason(Some((12, 7)), true),
-            Some("pin_needs_macos13")
+            usable_helper(Some((12, 7)), helper()),
+            Err("pin_needs_macos13")
         );
+        assert_eq!(usable_helper(Some((13, 0)), None), Err("helper_missing"));
         assert_eq!(
-            unavailable_reason(Some((13, 0)), false),
-            Some("helper_missing")
+            usable_helper(Some((27, 0)), helper()),
+            Ok(helper().unwrap())
         );
-        assert_eq!(unavailable_reason(Some((27, 0)), true), None);
     }
 
     #[test]
@@ -595,45 +595,115 @@ mod tests {
     }
 
     #[test]
-    fn a_pinned_copy_survives_and_replaces_the_previous_one() {
+    fn a_replaced_pin_keeps_every_old_path_showing_a_picture() {
         let dir = scratch("copy");
-        let root = Root::at(&dir.0);
+        let root = Root::at(&dir);
         let paths = LivePaths::new(&root);
-        let first = dir.0.join("w-one.jpg");
-        let second = dir.0.join("w-two.png");
-        std::fs::write(&first, b"one").unwrap();
-        std::fs::write(&second, b"two").unwrap();
-        let a = keep_copy(&paths, &first).unwrap();
-        assert_eq!(a, paths.pinned_dir().join("w-one.jpg"));
-        let b = keep_copy(&paths, &second).unwrap();
-        assert!(!a.exists());
-        assert_eq!(std::fs::read(&b).unwrap(), b"two");
-        assert_eq!(keep_copy(&paths, &b).unwrap(), b);
-        let movie = dir.0.join("x.mov");
+        // Where an earlier version put it.
+        let legacy = paths.pinned_dir().join("w-zero.jpg");
+        std::fs::create_dir_all(paths.pinned_dir()).unwrap();
+        std::fs::write(&legacy, b"zero").unwrap();
+        let mut previous = None;
+        let mut pinned = Vec::new();
+        for name in ["one", "two", "three"] {
+            let source = dir.join("w.jpg");
+            std::fs::write(&source, name).unwrap();
+            let job = write_pin(&root, previous.as_ref(), &source, FitMode::Fill).unwrap();
+            pinned.push(PathBuf::from(&job.pinned().unwrap().path));
+            previous = Some(job);
+        }
+        let shows = |path: &Path| std::fs::read_to_string(path).unwrap();
+        assert_eq!(shows(&legacy), "three");
+        assert_eq!(shows(&pinned[0]), "three");
+        assert_eq!(shows(&pinned[1]), "two", "the next undo may need it");
+        assert_eq!(shows(&pinned[2]), "three");
+
+        let movie = dir.join("x.mov");
         std::fs::write(&movie, b"m").unwrap();
-        assert_eq!(keep_copy(&paths, &movie).unwrap_err(), "pin_not_still");
+        assert_eq!(keep_copy(&paths, &movie, 1).unwrap_err(), "pin_not_still");
+    }
+
+    #[test]
+    fn a_pin_that_undo_points_at_keeps_its_picture() {
+        let dir = scratch("undo-pin");
+        let root = Root::at(&dir);
+        let source = dir.join("w.jpg");
+        std::fs::write(&source, "one").unwrap();
+        let first = write_pin(&root, None, &source, FitMode::Fill).unwrap();
+        let path = first.pinned().unwrap().path.clone();
+        let screen = serde_json::json!({ "name": "", "index": 0, "path": path });
+        std::fs::write(
+            dir.join("history.json"),
+            serde_json::json!({ "undo": [[screen]] }).to_string(),
+        )
+        .unwrap();
+        std::fs::write(&source, "two").unwrap();
+        let second = write_pin(&root, Some(&first), &source, FitMode::Fill).unwrap();
+        write_pin(&root, Some(&second), &source, FitMode::Fill).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "one");
+    }
+
+    #[test]
+    fn a_new_fit_for_the_same_picture_is_a_new_path() {
+        let dir = scratch("fit");
+        let root = Root::at(&dir);
+        let source = dir.join("w.jpg");
+        std::fs::write(&source, "one").unwrap();
+        let fill = write_pin(&root, None, &source, FitMode::Fill).unwrap();
+        let fit = write_pin(&root, Some(&fill), &source, FitMode::Fit).unwrap();
+        assert_ne!(fill.pinned().unwrap().path, fit.pinned().unwrap().path);
+    }
+
+    #[test]
+    fn a_failed_job_write_leaves_the_old_pin_whole() {
+        let dir = scratch("job-fails");
+        let root = Root::at(&dir);
+        let paths = LivePaths::new(&root);
+        let source = dir.join("w.jpg");
+        std::fs::write(&source, "one").unwrap();
+        let first = write_pin(&root, None, &source, FitMode::Fill).unwrap();
+        // A folder in the way makes the rename onto job.json fail.
+        std::fs::remove_file(paths.job()).unwrap();
+        std::fs::create_dir_all(paths.job().join("x")).unwrap();
+        std::fs::write(&source, "two").unwrap();
+        assert_eq!(
+            write_pin(&root, Some(&first), &source, FitMode::Fill).unwrap_err(),
+            "pin_failed"
+        );
+        let old = &first.pinned().unwrap().path;
+        assert_eq!(std::fs::read_to_string(old).unwrap(), "one");
+        assert_eq!(std::fs::read_dir(paths.pinned_dir()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_menu_bar_failure_is_an_answer() {
+        let dir = scratch("menu-bar");
+        let root = Root::at(&dir);
+        let paths = LivePaths::new(&root);
+        std::fs::create_dir_all(paths.pinned_dir()).unwrap();
+        std::fs::write(
+            paths.status(),
+            r#"{"pid":1,"running":false,"ackSeq":7,"loginItem":"off","applied":0,"error":"menu_bar_failed"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            finish(&root, &paths, 7, true).unwrap_err(),
+            "helper_menu_bar"
+        );
     }
 
     #[test]
     fn following_an_apply_moves_the_pin_only_when_pinned() {
         let dir = scratch("follow");
-        let root = Root::at(&dir.0);
+        let root = Root::at(&dir);
         let paths = LivePaths::new(&root);
-        let applied = dir.0.join("w-new.jpg");
+        let applied = dir.join("w-new.jpg");
         std::fs::write(&applied, b"new").unwrap();
         follow_apply(&root, &applied, FitMode::Fit);
         assert!(read_job(&paths).is_none(), "no pin, no job");
 
-        let job = Job {
-            v: 1,
-            seq: 5,
-            mode: MODE_PIN.into(),
-            still: Some(Still {
-                path: "/old.jpg".into(),
-                fit: FitMode::Fill,
-            }),
-            keep_after_restart: true,
-        };
+        let mut job = Job::pin(None, 5, Path::new("/old.jpg"), FitMode::Fill);
+        job.keep_after_restart = true;
         write_job(&paths, &job).unwrap();
         follow_apply(&root, &applied, FitMode::Fit);
         let moved = read_job(&paths).unwrap();
@@ -641,13 +711,14 @@ mod tests {
         assert!(moved.keep_after_restart);
         let still = moved.pinned().unwrap();
         assert_eq!(still.fit, FitMode::Fit);
-        assert!(still.path.ends_with("/live/pinned/w-new.jpg"));
+        assert!(still.path.ends_with("/w-new.jpg"));
+        assert!(Path::new(&still.path).starts_with(paths.pinned_dir()));
     }
 
     #[test]
     fn state_reads_the_job_and_status_files() {
         let dir = scratch("state");
-        let root = Root::at(&dir.0);
+        let root = Root::at(&dir);
         let paths = LivePaths::new(&root);
         let blank = state(&root);
         assert!(!blank.pinned);
@@ -676,14 +747,14 @@ mod tests {
     }
 
     #[test]
-    fn unpinning_without_a_running_helper_writes_off_and_clears_the_copy() {
+    fn unpinning_without_a_running_helper_writes_off_and_keeps_the_picture() {
         let dir = scratch("unpin");
-        let root = Root::at(&dir.0);
+        let root = Root::at(&dir);
         let paths = LivePaths::new(&root);
-        std::fs::create_dir_all(paths.pinned_dir()).unwrap();
-        std::fs::write(paths.pinned_dir().join("w-a.jpg"), b"a").unwrap();
-        let job: Job = serde_json::from_str(&fixture("job-pin")).unwrap();
-        write_job(&paths, &job).unwrap();
+        let source = dir.join("w-a.jpg");
+        std::fs::write(&source, b"a").unwrap();
+        let job = write_pin(&root, None, &source, FitMode::Fill).unwrap();
+        let desktop = PathBuf::from(&job.pinned().unwrap().path);
         if helper_running() {
             // A real Spiral Live on this Mac would get the notification; skip.
             return;
@@ -691,7 +762,9 @@ mod tests {
         let state = unpin(&root).unwrap();
         assert!(!state.pinned);
         assert!(read_job(&paths).unwrap().pinned().is_none());
-        assert_eq!(std::fs::read_dir(paths.pinned_dir()).unwrap().count(), 0);
+        assert_eq!(std::fs::read(&desktop).unwrap(), b"a");
+        let off = read_job(&paths);
+        assert!(write_pin(&root, off.as_ref(), &desktop, FitMode::Fill).is_ok());
         let log = std::fs::read_to_string(root.dir().join("activity.jsonl")).unwrap();
         assert!(log.contains("\"action\":\"unpin\""));
     }

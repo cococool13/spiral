@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::super::model::{ResolvedSearch, StoredItem, StoredPage, UserError, WallId};
 use super::super::net::{BoxFuture, Net, Rate};
-use super::{HostRule, Source, SourceMeta};
+use super::{resolution, HostRule, Source, SourceMeta};
 
 const API_SEARCH: &str = "https://wallhaven.cc/api/v1/search";
 
@@ -12,7 +12,6 @@ pub static META: SourceMeta = SourceMeta {
     id: "wallhaven",
     prefix: 'w',
     name: "Wallhaven",
-    group: "wallhaven",
     hosts: &[HostRule {
         host: "wallhaven.cc",
         subdomains: true,
@@ -20,7 +19,6 @@ pub static META: SourceMeta = SourceMeta {
     // Wallhaven allows 45 a minute; stay under it.
     rate: Rate::per_minute(40),
     licence: "Uploaded by Wallhaven members; rights stay with the creators. SFW only.",
-    optional_key: false,
 };
 
 pub struct Wallhaven;
@@ -37,8 +35,8 @@ impl Source for Wallhaven {
     ) -> BoxFuture<'a, Result<StoredPage, UserError>> {
         Box::pin(async move {
             let query = pairs(q);
-            let bytes = net.api(META.call(API_SEARCH, &query, "search")).await?;
-            parse_page(&bytes)
+            net.api(META.call(API_SEARCH, &query, "search"), parse_page)
+                .await
         })
     }
 }
@@ -55,7 +53,7 @@ pub fn pairs(search: &ResolvedSearch) -> Vec<(String, String)> {
         pairs.push(("topRange".into(), range.into()));
     }
     if let Some(size) = search.atleast {
-        pairs.push(("atleast".into(), size.atleast()));
+        pairs.push(("atleast".into(), resolution(size.width, size.height)));
     }
     if let Some(ratios) = search.ratios {
         pairs.push(("ratios".into(), ratios.into()));

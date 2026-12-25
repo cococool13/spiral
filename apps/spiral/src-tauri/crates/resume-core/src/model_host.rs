@@ -1,25 +1,17 @@
 //! The offline model's process.
 //!
-//! `llama-server` speaks an OpenAI-compatible API, which is why this milestone
-//! needed almost no new code in the rewrite path: the local model is reached
-//! through exactly the request shape M6 already built for a custom endpoint,
-//! and every answer goes through exactly the same fact gate. The only thing
-//! that differs is where the request goes — `127.0.0.1`, and nowhere else.
+//! `llama-server` speaks an OpenAI-compatible API on `127.0.0.1`, and every
+//! answer goes through the same fact gate as a paid model's.
 //!
 //! **The binary is not in this repository.** `scripts/build-sidecar.mjs` builds
-//! it from a pinned llama.cpp into `binaries/` before packaging — the release
-//! workflow runs that on each platform's own runner, because this is a native
-//! compile rather than a cross-compile. Until it is built, the app reports the
-//! offline model as unavailable rather than failing at run time. See
-//! `docs/offline-model.md`.
+//! it from a pinned llama.cpp into `binaries/` before packaging. Until it is
+//! built, the app reports the offline model as unavailable.
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// Where the sidecar is reachable. Loopback only — this is the whole point of
-/// the offline tier, and it is asserted in a test.
 static SPAWNS: AtomicU32 = AtomicU32::new(0);
 
 pub fn spawn_count() -> u32 {
@@ -28,57 +20,36 @@ pub fn spawn_count() -> u32 {
 
 pub struct Running {
     pub url: String,
-    pub port: u16,
     pub api_key: String,
     pub pid: u32,
 }
 
 #[derive(Default)]
-pub enum ModelHost {
-    #[default]
-    Off,
-    Spawning,
-    Ready(Sidecar),
-    Busy(Sidecar),
-    Failed {
-        reason: String,
-    },
-}
+pub struct ModelHost(Option<Sidecar>);
 
 impl ModelHost {
     pub fn run(&mut self, binary: &Path, model: &Path) -> Result<Running, String> {
         SPAWNS.fetch_add(1, Ordering::SeqCst);
-        *self = Self::Spawning;
-        let port = free_port()?;
-        let sidecar = match Sidecar::start(binary, model, port) {
-            Ok(sidecar) => sidecar,
-            Err(reason) => {
-                *self = Self::Failed {
-                    reason: reason.clone(),
-                };
-                return Err(reason);
-            }
-        };
+        // An earlier model leaves memory before the next one loads.
+        self.stop();
+        let sidecar = Sidecar::start(binary, model, free_port()?)?;
         let running = Running {
             url: sidecar.url(),
-            port: sidecar.port,
             api_key: sidecar.api_key.clone(),
             pid: sidecar.child.id(),
         };
-        *self = Self::Busy(sidecar);
+        self.0 = Some(sidecar);
         Ok(running)
     }
 
     pub fn stop(&mut self) {
-        *self = Self::Off;
+        self.0 = None;
     }
 
     pub async fn wait_ready(&mut self) -> Result<(), String> {
-        match self {
-            Self::Busy(sidecar) | Self::Ready(sidecar) => {
-                sidecar.wait_until_ready(READY_ATTEMPTS).await
-            }
-            _ => Err("The offline engine is not running.".to_string()),
+        match &mut self.0 {
+            Some(sidecar) => sidecar.wait_until_ready(READY_ATTEMPTS).await,
+            None => Err("The offline engine is not running.".to_string()),
         }
     }
 }
@@ -117,7 +88,6 @@ pub fn arguments(model: &Path, port: u16, api_key: &str) -> Vec<String> {
         // hold a whole resume — it holds one request.
         "--ctx-size".into(),
         "8192".into(),
-        // The whole document's bullets in one request, with room for the reply.
         "--n-predict".into(),
         "2048".into(),
         // Thinking off. Qwen3.5 reasons by default, and on this task it spent
@@ -136,22 +106,18 @@ pub fn arguments(model: &Path, port: u16, api_key: &str) -> Vec<String> {
 /// covers child processes too.
 pub struct Sidecar {
     child: Child,
-    finished: bool,
-    pub port: u16,
-    pub api_key: String,
+    port: u16,
+    api_key: String,
+    /// Closing it ends the child, even when this app dies first.
     #[cfg(windows)]
-    job: Option<KillJob>,
+    _job: KillJob,
 }
 
 /// Where Tauri puts an `externalBin` sidecar: **beside the app's own
 /// executable**, not under `Resources`. On macOS that is
 /// `Spiral Resume.app/Contents/MacOS/llama-server`; in `tauri dev` it is
-/// `target/debug/llama-server`. Resolving it as a resource found nothing, and
-/// the offline tier reported itself unbundled in a build that bundled it.
-/// On Windows the bundled sidecar is `llama-server.exe`, because Tauri keeps
-/// the extension the file was built with. Looking for it without one found
-/// nothing, and the app would have reported itself unbundled on the one
-/// platform where the file was actually there.
+/// `target/debug/llama-server`. On Windows the bundled sidecar is `llama-server.exe`, because Tauri keeps
+/// the extension the file was built with.
 pub fn beside_this_binary(name: &str) -> Result<PathBuf, String> {
     let exe = std::env::current_exe()
         .map_err(|e| format!("Could not find this application's own location: {e}."))?;
@@ -184,14 +150,15 @@ impl Sidecar {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0000_0200);
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
         }
         let child = command
             .spawn()
             .map_err(|e| format!("Could not start the offline engine: {e}."))?;
         #[cfg(windows)]
-        let job = match KillJob::contain(&child) {
-            Ok(job) => Some(job),
+        let _job = match KillJob::contain(&child) {
+            Ok(job) => job,
             Err(err) => {
                 let mut child = child;
                 let _ = child.kill();
@@ -201,26 +168,18 @@ impl Sidecar {
         };
         Ok(Self {
             child,
-            finished: false,
             port,
             api_key,
             #[cfg(windows)]
-            job,
+            _job,
         })
     }
 
     fn exited(&mut self) -> Result<bool, String> {
-        if self.finished {
-            return Ok(true);
-        }
-        match self.child.try_wait() {
-            Ok(Some(_)) => {
-                self.finished = true;
-                Ok(true)
-            }
-            Ok(None) => Ok(false),
-            Err(err) => Err(format!("Could not check the offline engine: {err}.")),
-        }
+        self.child
+            .try_wait()
+            .map(|status| status.is_some())
+            .map_err(|err| format!("Could not check the offline engine: {err}."))
     }
 
     pub async fn wait_until_ready(&mut self, attempts: u32) -> Result<(), String> {
@@ -252,10 +211,6 @@ impl Drop for Sidecar {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        #[cfg(windows)]
-        {
-            self.job.take();
-        }
     }
 }
 
@@ -275,10 +230,8 @@ fn fill_random(buf: &mut [u8]) -> Result<(), String> {
 }
 
 /// Half-second polls. A 2.5 GB model that is not in the page cache — the first
-/// build after a reboot — routinely takes longer than a minute to load, and the
-/// original one-minute budget failed those builds while the load was nearly
-/// done, throwing the work away. Three minutes covers a cold start on a slow
-/// disk and is still finite.
+/// build after a reboot — routinely takes longer than a minute to load. Three
+/// minutes covers a cold start on a slow disk and is still finite.
 pub const READY_ATTEMPTS: u32 = 360;
 
 /// Checked at compile time, because a runtime test of a constant asserts
@@ -307,36 +260,35 @@ struct KillJob(windows_sys::Win32::Foundation::HANDLE);
 impl KillJob {
     fn contain(child: &Child) -> Result<Self, String> {
         use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
             SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
             JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         };
-        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-        if job.is_null() {
-            return Err("Spiral could not keep the offline engine with this app.".to_string());
+        let failed = || "Spiral could not keep the offline engine with this app.".to_string();
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if handle.is_null() {
+            return Err(failed());
         }
+        let job = Self(handle);
         let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         let set = unsafe {
             SetInformationJobObject(
-                job,
+                job.0,
                 JobObjectExtendedLimitInformation,
                 &info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION as *const _,
                 std::mem::size_of_val(&info) as u32,
             )
         };
         if set == 0 {
-            unsafe { CloseHandle(job) };
-            return Err("Spiral could not keep the offline engine with this app.".to_string());
+            return Err(failed());
         }
-        let assigned = unsafe { AssignProcessToJobObject(job, child.as_raw_handle()) };
+        let assigned = unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle()) };
         if assigned == 0 {
-            unsafe { CloseHandle(job) };
-            return Err("Spiral could not keep the offline engine with this app.".to_string());
+            return Err(failed());
         }
-        Ok(Self(job))
+        Ok(job)
     }
 }
 
@@ -385,11 +337,6 @@ mod tests {
         assert!(first > 1024, "got a privileged port: {first}");
     }
 
-    /// Both missing-prerequisite cases must be sentences a person can act on,
-    /// not a spawn error. They are also the states this build is actually in.
-    /// Tauri puts an `externalBin` beside the app executable. Resolving it as a
-    /// resource pointed at `Contents/Resources/binaries/`, which the bundler
-    /// never writes — so a build that shipped the engine reported it missing.
     /// Left on, the model thinks until the context is gone and returns nothing.
     /// This flag is the difference between the offline tier working and the
     /// offline tier silently falling back to the free pass on every build.
@@ -440,10 +387,7 @@ mod tests {
     }
 }
 
-/// The offline tier, actually running. Every other test in this file tests the
-/// code *around* the engine — the flags, the paths, the error sentences — and
-/// none of them start it. This one does, which is what turns "it should work"
-/// into a command anyone can run.
+/// The offline tier, actually running. No other test here starts the engine.
 ///
 /// It is `#[ignore]` because it needs two artifacts that are deliberately not
 /// in this repository — a built sidecar and a 2.7 GB model — and because it
@@ -452,7 +396,7 @@ mod tests {
 /// ```text
 /// pnpm build-sidecar
 /// SPIRAL_RESUME_MODEL=/path/to/Qwen3.5-4B-Q4_K_M.gguf \
-///   cargo test --lib sidecar::live -- --ignored --nocapture
+///   cargo test --lib model_host::live -- --ignored --nocapture
 /// ```
 #[cfg(test)]
 mod live {
@@ -468,119 +412,6 @@ mod live {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../binaries")
             .join(format!("llama-server-{triple}"))
-    }
-
-    /// The same bullet through whichever model `SPIRAL_RESUME_MODEL` points at.
-    /// Run it once per catalogue entry to compare them on the actual task —
-    /// which is the only way to say one is better than another without making
-    /// it up.
-    ///
-    /// The bullets a comparison is made on. Each carries something the fact
-    /// gate will check — a number, a proper noun, an acronym — and each is
-    /// written the way people actually write them, which is the way that most
-    /// needs tightening.
-    const BULLETS: [&str; 6] = [
-        "Was responsible for cutting report turnaround from 9 days to 2 days across 6 teams at the Admiralty",
-        "Helped to build and then maintain the CI/CD pipeline that is used by 40 engineers on a daily basis",
-        "I was the person who led the migration of 12 TB of data from Oracle to PostgreSQL over 8 months",
-        "Worked closely with stakeholders in order to deliver a 23% reduction in AWS spend in Q3 2024",
-        "Responsible for mentoring 4 junior analysts and running the weekly review meeting every Thursday",
-        "Took ownership of the ISO 27001 audit and got it over the line with zero non-conformities",
-    ];
-
-    /// What each model actually does with the same six bullets, so that
-    /// "this one is better" is a measurement rather than an opinion. The
-    /// rejection count is the number that matters: a model that invents a fact
-    /// is refused by the gate, and a model that invents them often is one the
-    /// user would have to fight.
-    ///
-    /// ```text
-    /// pnpm pin-model "<url>" --id <id> --keep /tmp/candidate.gguf
-    /// SPIRAL_RESUME_MODEL=/tmp/candidate.gguf \
-    ///   cargo test --lib sidecar::live::compare -- --ignored --nocapture
-    /// ```
-    #[tokio::test]
-    #[ignore]
-    async fn compare() {
-        let model = PathBuf::from(
-            std::env::var("SPIRAL_RESUME_MODEL")
-                .expect("set SPIRAL_RESUME_MODEL to the downloaded .gguf"),
-        );
-        let binary = built_sidecar();
-        assert!(
-            binary.exists(),
-            "run `pnpm build-sidecar` first: {binary:?}"
-        );
-
-        let doc = ResumeDoc {
-            experience: vec![Role {
-                id: "exp-0".into(),
-                title: "Analyst".into(),
-                organization: "Admiralty".into(),
-                bullets: BULLETS
-                    .iter()
-                    .enumerate()
-                    .map(|(i, text)| Bullet {
-                        id: format!("exp-0-b-{i}"),
-                        text: (*text).into(),
-                    })
-                    .collect(),
-                ..Role::default()
-            }],
-            ..ResumeDoc::empty()
-        };
-
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let mut engine = Sidecar::start(&binary, &model, port).expect("the engine did not start");
-        let loading = std::time::Instant::now();
-        engine
-            .wait_until_ready(READY_ATTEMPTS)
-            .await
-            .expect("the engine never became ready");
-        let loaded = loading.elapsed();
-
-        let provider = crate::provider::Provider::Local {
-            base_url: engine.url(),
-        };
-        let writing = std::time::Instant::now();
-        let (out, outcome) =
-            crate::rewrite::rewrite_doc(&doc, &provider, &engine.api_key, "local", "")
-                .await
-                .expect("the offline rewrite failed");
-        let wrote = writing.elapsed();
-
-        println!("\n=== {} ===", model.display());
-        println!(
-            "load {:.1}s · rewrite {:.1}s",
-            loaded.as_secs_f32(),
-            wrote.as_secs_f32()
-        );
-        println!(
-            "rewritten {} · refused by the gate {}",
-            outcome.rewritten, outcome.rejected
-        );
-        for (before, after) in BULLETS.iter().zip(&out.experience[0].bullets) {
-            let changed = if *before == after.text {
-                "  ="
-            } else {
-                "  →"
-            };
-            println!("{changed} {}", after.text);
-        }
-        // Whatever the model wrote, the facts on the page are the user's.
-        for (before, after) in BULLETS.iter().zip(&out.experience[0].bullets) {
-            for number in crate::gate::digit_runs(before) {
-                assert!(
-                    after.text.contains(&number),
-                    "{number} left the page: {before} -> {}",
-                    after.text
-                );
-            }
-        }
     }
 
     /// A bullet with numbers and proper nouns in it, rewritten by a model that
@@ -600,13 +431,8 @@ mod live {
             "run `pnpm build-sidecar` first: {binary:?}"
         );
 
-        // Port 0 asks the OS for a free one, exactly as the build path does.
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let mut engine = Sidecar::start(&binary, &model, port).expect("the engine did not start");
+        let mut engine = Sidecar::start(&binary, &model, free_port().unwrap())
+            .expect("the engine did not start");
         engine
             .wait_until_ready(READY_ATTEMPTS)
             .await
@@ -623,7 +449,7 @@ mod live {
                 }],
                 ..Role::default()
             }],
-            ..ResumeDoc::empty()
+            ..ResumeDoc::default()
         };
 
         let provider = crate::provider::Provider::Local {

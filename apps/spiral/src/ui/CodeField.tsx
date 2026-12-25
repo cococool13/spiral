@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 
 interface CodeFieldProps {
   value: string;
@@ -9,28 +9,27 @@ interface CodeFieldProps {
 
 export function CodeField({ value, disabled, invalid, onChange }: CodeFieldProps) {
   const cells = useRef<Array<HTMLInputElement | null>>([]);
-  const digits = value.replace(/\D/g, "").slice(0, 6);
+  // Kept per cell, so clearing a middle digit leaves a gap instead of moving the rest.
+  const [typed, setTyped] = useState<string[]>([]);
+  const digits = typed.join("") === value ? typed : value.split("");
 
-  function write(next: string) {
-    onChange(next.replace(/\D/g, "").slice(0, 6));
+  function write(next: string[]) {
+    setTyped(next);
+    onChange(next.join(""));
   }
 
   function fill(index: number, digit: string) {
-    const chars = digits.split("");
-    chars[index] = digit;
-    const next = chars.join("").slice(0, 6);
-    write(next);
+    write(Array.from({ length: 6 }, (_, cell) => (cell === index ? digit : (digits[cell] ?? ""))));
     if (digit) cells.current[Math.min(index + 1, 5)]?.focus();
   }
 
   return (
     <div className={invalid ? "code code--invalid" : "code"} onPaste={(event) => {
-      const pasted = event.clipboardData.getData("text");
-      if (!/\d/.test(pasted)) return;
+      const pasted = event.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+      if (!pasted) return;
       event.preventDefault();
-      write(pasted);
-      const count = pasted.replace(/\D/g, "").slice(0, 6).length;
-      cells.current[Math.min(count, 5)]?.focus();
+      write(pasted.split(""));
+      cells.current[Math.min(pasted.length, 5)]?.focus();
     }}>
       {Array.from({ length: 6 }, (_, index) => (
         <input

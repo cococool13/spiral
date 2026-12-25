@@ -8,8 +8,7 @@
 //! Files that history points at are pinned: the wallpaper prune never deletes
 //! them, so an undo still has a picture to put back.
 
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -36,6 +35,9 @@ pub struct Screen {
     pub scaling: Option<i64>,
     #[serde(default)]
     pub clipping: Option<bool>,
+    /// Windows: the picture repeats across the screen (`TileWallpaper`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiled: Option<bool>,
 }
 
 /// The OS desktop, behind a trait so history can be tested without one.
@@ -88,11 +90,12 @@ pub struct Restored {
 
 impl History {
     /// Called after a successful apply with the desktop as it was just before.
+    /// `ours` is Spiral's data folder, which holds both set and pinned pictures.
     pub fn record(&mut self, before: Vec<Screen>, ours: &Path) {
         if before.is_empty() {
             return;
         }
-        if !before.iter().any(|screen| is_ours(&screen.path, ours)) {
+        if !before.iter().any(|screen| screen.path.starts_with(ours)) {
             self.original = Some(before.clone());
         }
         self.push_undo(before);
@@ -184,15 +187,8 @@ pub fn load(root: &Root) -> History {
 
 pub fn save(root: &Root, history: &History) -> Result<(), UserError> {
     let failed = || UserError::new("history_failed");
-    fs::create_dir_all(root.dir()).map_err(|_| failed())?;
     let bytes = serde_json::to_vec(history).map_err(|_| failed())?;
-    let tmp = root.dir().join("history.json.tmp");
-    {
-        let mut out = File::create(&tmp).map_err(|_| failed())?;
-        out.write_all(&bytes).map_err(|_| failed())?;
-        out.sync_all().map_err(|_| failed())?;
-    }
-    paths::replace_file(&tmp, &file(root)).map_err(|_| failed())
+    paths::write_atomic(&file(root), &bytes).map_err(|_| failed())
 }
 
 /// Puts `screens` back through `desktop`, skipping screens whose file is gone.
@@ -235,12 +231,8 @@ fn file(root: &Root) -> PathBuf {
     root.dir().join("history.json")
 }
 
-fn is_ours(path: &Path, ours: &Path) -> bool {
-    path.parent() == Some(ours)
-}
-
 fn our_id(path: &Path, ours: &Path) -> Option<WallId> {
-    if !is_ours(path, ours) {
+    if path.parent() != Some(ours) {
         return None;
     }
     WallId::parse(path.file_stem()?.to_str()?).ok()
@@ -263,18 +255,20 @@ mod tests {
             path: path.to_path_buf(),
             scaling: Some(3),
             clipping: Some(true),
+            tiled: None,
         }
     }
 
     #[test]
     fn the_first_non_spiral_desktop_becomes_the_original_and_spiral_files_never_replace_it() {
-        let ours = Path::new("/data/wallpapers");
+        let ours = Path::new("/data");
         let mut history = History::default();
         history.record(vec![screen(Path::new("/Users/me/beach.jpg"))], ours);
-        history.record(vec![screen(&ours.join("w-abc.jpg"))], ours);
+        history.record(vec![screen(&ours.join("wallpapers/w-abc.jpg"))], ours);
+        history.record(vec![screen(&ours.join("live/pinned/7/w-abc.jpg"))], ours);
         let original = history.original.clone().unwrap();
         assert_eq!(original[0].path, Path::new("/Users/me/beach.jpg"));
-        assert_eq!(history.undo.len(), 2);
+        assert_eq!(history.undo.len(), 3);
 
         history.record(vec![screen(Path::new("/Users/me/forest.png"))], ours);
         assert_eq!(

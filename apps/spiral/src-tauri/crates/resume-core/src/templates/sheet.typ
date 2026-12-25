@@ -53,7 +53,7 @@
       #linebreak()
       #text(size: 9pt)[#when-and-where(school)]
     ]
-    #for note in school.notes [ #linebreak() #note.text ]
+    #for note in notes-of(school) [ #linebreak() #note ]
     #v(3pt)
   ]
 ]

@@ -1,12 +1,5 @@
 // Render the social card (1200 × 630) from the built site's own markup and CSS.
-//
-//   cd collection && pnpm build            # writes collection/out
-//   PLAYWRIGHT_CORE=/path/to/playwright-core node scripts/render-og.mjs
-//   node scripts/sync-brand.mjs collection
-//
-// The toolbar, mark and grid are lifted from collection/out/index.html, so the
-// card is the live hero, recomposed. Output: brand/hero/og-card.png.
-// Chromium must run outside a sandboxed shell.
+// Steps: brand/hero/HERO.md.
 
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -44,7 +37,7 @@ const page = `<!doctype html><html lang="en"><head><meta charset="utf-8">${css}
 </style></head><body>
 <div class="hero og">${grid}
   <div class="bezel">${brand}<div class="og-slot">${nav}</div></div>
-  <p class="hero-foot"><span>Wallpaper and Resume</span><span>Mac and Windows</span></p>
+  <p class="hero-foot"><span>Wallpaper and Resume</span><span>For Mac</span></p>
 </div></body></html>`;
 
 const name = "__og.html";

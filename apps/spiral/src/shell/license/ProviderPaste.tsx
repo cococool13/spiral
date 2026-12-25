@@ -54,7 +54,6 @@ export function ProviderPaste({ provider, label }: ProviderPasteProps) {
     setBusy(true);
     setError(null);
     try {
-      setKey("");
       setView(await providerClear(provider));
     } catch (caught) {
       setError(typeof caught === "string" ? caught : "Spiral could not remove that key.");
@@ -78,12 +77,12 @@ export function ProviderPaste({ provider, label }: ProviderPasteProps) {
     <form className="set-row" onSubmit={(event) => void save(event)}>
       <div className="set-row__copy">
         <h2>{label}</h2>
-        {view?.kind === "needsPaste" ? (
+        {view.kind === "needsPaste" ? (
           <p className="notice notice--error">Spiral could not read the saved key. Paste it again.</p>
         ) : null}
-        {view?.kind === "present" ? <p className="notice">Saved.</p> : null}
+        {view.kind === "present" ? <p className="notice">Saved.</p> : null}
         {error ? <p className="notice notice--error" role="alert">{error}</p> : null}
-        {view?.kind !== "present" ? (
+        {view.kind !== "present" ? (
           <Field
             id={fieldId}
             label="API key"
@@ -97,7 +96,7 @@ export function ProviderPaste({ provider, label }: ProviderPasteProps) {
           />
         ) : null}
       </div>
-      {view?.kind === "present" ? (
+      {view.kind === "present" ? (
         <Button disabled={busy} onClick={() => void clear()}>
           Remove
         </Button>

@@ -24,7 +24,7 @@ function release(name) {
   return dir;
 }
 
-function manifest(dir) {
+function manifest(dir, ...flags) {
   execFileSync(
     process.execPath,
     [
@@ -34,21 +34,17 @@ function manifest(dir) {
       "--repo", "cococool13/spiral",
       "--notes", "n",
       "--date", "2026-10-23T14:00:00Z",
+      ...flags,
     ],
     { stdio: "pipe" },
   );
   return JSON.parse(readFileSync(join(dir, "latest.json"), "utf8"));
 }
 
-// Spiral Wallpaper 1.0.4 runs on macOS 10.13-10.15 (all Intel) and cannot be
-// told apart by OS version; 2.0.0 needs macOS 11. Any x86_64 mac key, bare or
-// installer-qualified, would hand those Macs an app that will not launch.
-// "darwin-universal" goes too, so no updater that falls back to
-// "{os}-universal" can reach 2.0.0 from an Intel Mac.
+// Either key would hand Wallpaper 1.0.4 on macOS 10.13-10.15 an app that will
+// not launch there.
 test("latest.json offers no darwin-x86_64 or darwin-universal entry", () => {
   const { platforms } = manifest(release("no-x86"));
-  assert.equal("darwin-x86_64" in platforms, false);
-  assert.equal("darwin-universal" in platforms, false);
   assert.deepEqual(
     Object.keys(platforms).filter((k) => k.startsWith("darwin-")),
     ["darwin-aarch64"],
@@ -84,15 +80,9 @@ test("a bundle without its signature still refuses to write a manifest", () => {
 });
 
 test("a macOS-only release writes no Windows key and needs no Windows bundle", () => {
-  const dir = mkdtempSync(join(tmpdir(), "manifest-mac-only-"));
-  writeFileSync(join(dir, "Spiral.app.tar.gz"), "mac");
-  writeFileSync(join(dir, "Spiral.app.tar.gz.sig"), "MACSIG\n");
-  writeFileSync(join(dir, "Spiral_2.0.0_universal.dmg"), "dmg");
-  execFileSync(
-    process.execPath,
-    [script, "--dir", dir, "--version", "2.0.0", "--repo", "cococool13/spiral", "--date", "2026-10-23T14:00:00Z", "--no-windows"],
-    { stdio: "pipe" },
-  );
-  const written = JSON.parse(readFileSync(join(dir, "latest.json"), "utf8"));
+  const dir = release("mac-only");
+  rmSync(join(dir, "Spiral_2.0.0_x64-setup.exe"));
+  rmSync(join(dir, "Spiral_2.0.0_x64-setup.exe.sig"));
+  const written = manifest(dir, "--no-windows");
   assert.deepEqual(Object.keys(written.platforms), ["darwin-aarch64"]);
 });

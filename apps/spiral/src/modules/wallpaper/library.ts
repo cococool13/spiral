@@ -7,9 +7,7 @@ export interface DisplayPixels {
   height: number;
 }
 
-/** The pixels of the screen this window is on. The native default gallery
- *  already asks Wallhaven for images at least as large as the largest display;
- *  this covers searches and categories, which it does not. */
+/** The screen this window is on, used until the native display answers. */
 export function displayPixels(): DisplayPixels {
   const ratio = window.devicePixelRatio || 1;
   return {
@@ -43,20 +41,9 @@ export function itemPage(item: GalleryItem): string {
 }
 
 export const RECENT_LIMIT = 12;
-const RECENT_KEY = "spiral.wallpaper.recent";
 
 export function addRecent(list: GalleryItem[], item: GalleryItem): GalleryItem[] {
   return [item, ...list.filter((entry) => entry.id !== item.id)].slice(0, RECENT_LIMIT);
-}
-
-/** Recent used to live in the webview's storage, without the URLs needed to
- *  set an item after a restart. Rust keeps it now; the old copy is removed. */
-export function forgetWebviewRecent(storage: Pick<Storage, "removeItem"> | null = safeStorage()): void {
-  try {
-    storage?.removeItem(RECENT_KEY);
-  } catch {
-    // A blocked store has nothing of ours to remove.
-  }
 }
 
 /** `[` steps back to an older wallpaper, `]` forward to a newer one. */
@@ -78,10 +65,10 @@ export function pickSurprise(
   return pool[Math.floor(random() * pool.length)] ?? null;
 }
 
-function safeStorage(): Storage | null {
-  try {
-    return typeof window === "undefined" ? null : window.localStorage;
-  } catch {
-    return null;
-  }
+/** True while the person types, so single-key shortcuts stay out of the way. */
+export function typing(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+  );
 }

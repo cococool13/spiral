@@ -14,6 +14,7 @@ const COPY: Record<string, (source: string) => string> = {
   nothing_to_undo: () => "There is nothing left to undo. Spiral keeps the last 20 wallpapers it changed.",
   no_original: () => "Spiral has not changed your wallpaper yet, so there is nothing to put back.",
   history_failed: () => "Spiral could not save its undo list. Check that the disk has free space, then try again.",
+  key_failed: () => "Spiral could not change the saved key. Check that the disk has free space, then try again.",
   restore_unsupported: () => "Spiral cannot read the desktop on this system, so it cannot put a wallpaper back.",
 };
 

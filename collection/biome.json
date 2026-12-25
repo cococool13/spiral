@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.8/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
   "files": {
     "includes": [
       "**",
@@ -7,19 +7,15 @@
       "!.next",
       "!.wrangler",
       "!public/brand",
-      "!public/resume",
       "!next-env.d.ts",
       "!pnpm-lock.yaml"
     ]
   },
   "formatter": {
-    "enabled": true,
     "indentStyle": "space",
-    "indentWidth": 2,
     "lineWidth": 90
   },
   "linter": {
-    "enabled": true,
     "rules": {
       "preset": "recommended",
       "correctness": {
@@ -28,29 +24,12 @@
       "style": {
         "noNonNullAssertion": "error",
         "useConst": "error"
-      },
-      "a11y": {
-        "preset": "recommended"
       }
-    }
-  },
-  "javascript": {
-    "formatter": {
-      "quoteStyle": "double",
-      "semicolons": "always",
-      "trailingCommas": "all"
     }
   },
   "css": {
     "parser": {
       "tailwindDirectives": true
-    }
-  },
-  "assist": {
-    "actions": {
-      "source": {
-        "organizeImports": "on"
-      }
     }
   }
 }

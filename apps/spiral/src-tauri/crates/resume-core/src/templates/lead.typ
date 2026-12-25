@@ -1,7 +1,7 @@
 // Lead — the name and a headline carried between two rules, then experience
 // written as outcomes rather than duties. Structure follows Jobscan's executive
 // template, for applicants with a long record. Spiral's own wording and
-// typography; see docs/template-lineage.md.
+// typography.
 
 #set page(paper: "us-letter", margin: (x: 58pt, y: 52pt))
 #set text(font: "Liberation Serif", size: 10pt, fill: ink)
@@ -19,10 +19,7 @@
   grid(
     columns: (1fr, auto),
     align: (left, right),
-    [#text(weight: "bold")[#role.organization]#{
-      let rest = (role.location, role.title).filter(p => p != "")
-      if rest.len() > 0 [, #rest.join(" • ")]
-    }],
+    [#text(weight: "bold")[#role.organization]#following(role.organization, ", ", join-parts((role.location, role.title), " • "))],
     text[#date-range(role.start, role.end)],
   )
   for bullet in bullets-of(role) {
@@ -71,10 +68,10 @@
     #grid(
       columns: (1fr, auto),
       align: (left, right),
-      [#text(weight: "bold")[#school.institution]#if school.credential != "" [ — #school.credential]#if school.location != "" [, #school.location]],
+      [#text(weight: "bold")[#school.institution]#following(school.institution, " — ", school.credential)#following(school.institution + school.credential, ", ", school.location)],
       text[#date-range(school.start, school.end)],
     )
-    #for note in school.notes [ #linebreak() #note.text ]
+    #for note in notes-of(school) [ #linebreak() #note ]
     #v(4pt)
   ]
 ]

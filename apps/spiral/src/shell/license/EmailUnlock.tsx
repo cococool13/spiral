@@ -84,7 +84,7 @@ export function EmailUnlock({ onDone }: EmailUnlockProps) {
   return (
     <form className="stage__form" onSubmit={(event) => void activate(event)}>
       <p className="notice">Enter the code sent to {sentTo}.</p>
-      <Plate marked travel={travel} className="plate--code">
+      <Plate travel={travel}>
         <CodeField value={code} disabled={busy} invalid={Boolean(error)} onChange={setCode} />
       </Plate>
       <p className="tile__line">6-digit code · Checked by Spiral's license server</p>

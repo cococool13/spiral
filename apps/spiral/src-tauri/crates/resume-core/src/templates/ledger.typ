@@ -74,7 +74,7 @@
         #text(weight: "bold")[#school.institution]
         #if school.credential != "" [ #linebreak() #school.credential ]
         #if school.location != "" [ #linebreak() #text(size: 9pt, fill: quiet)[#school.location] ]
-        #for note in school.notes [ #linebreak() #note.text ]
+        #for note in notes-of(school) [ #linebreak() #note ]
       ],
     )
     #v(4pt)

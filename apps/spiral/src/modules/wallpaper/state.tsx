@@ -7,8 +7,9 @@ import {
   restoreOriginal as restoreOriginalWallpaper,
   undo as undoWallpaper,
 } from "./api";
+import { itemSource } from "./catalog";
 import { errorCopy } from "./errors";
-import { addRecent, displayPixels, forgetWebviewRecent, pickSurprise, sizeLabel, itemPage, type DisplayPixels } from "./library";
+import { addRecent, displayPixels, pickSurprise, sizeLabel, itemPage, type DisplayPixels } from "./library";
 import type { Categories, GalleryItem, HistoryView, Restored } from "./types";
 
 export const CHIPS: { label: string; categories: Categories }[] = [
@@ -98,10 +99,6 @@ export function Frame({ children }: { children: ReactNode }) {
   const display = useMemo(displayPixels, []);
   const serial = useRef(0);
   const busy = useRef(false);
-  const currentRef = useRef(current);
-  currentRef.current = current;
-  const visibleRef = useRef(visible);
-  visibleRef.current = visible;
   const recentRef = useRef(recent);
   recentRef.current = recent;
 
@@ -112,7 +109,6 @@ export function Frame({ children }: { children: ReactNode }) {
   }, []);
 
   const loadRecent = useCallback(async () => {
-    forgetWebviewRecent();
     try {
       setRecent(await readRecent());
     } catch {
@@ -145,8 +141,10 @@ export function Frame({ children }: { children: ReactNode }) {
         log(`Set ${itemPage(item)} on ${where}, this Space.${item.credit ? ` ${item.credit.line}. ${item.credit.licence}.` : ""} The previous wallpaper is kept for undo.`);
         setToast({ text: `Set on ${where}.`, undo: true });
       } catch (err: unknown) {
-        const copy = errorCopy(err);
+        const copy = errorCopy(err, itemSource(item.id));
         setPhase({ id: item.id, phase: "error", error: copy });
+        // The tile may be scrolled away, or the picture may come from Recent.
+        setToast({ text: copy });
         log(`Did not set ${itemPage(item)}. ${copy}`);
       } finally {
         busy.current = false;
@@ -206,9 +204,9 @@ export function Frame({ children }: { children: ReactNode }) {
   const dismissToast = useCallback(() => setToast(null), []);
 
   const surprise = useCallback(() => {
-    const pick = pickSurprise(visibleRef.current, currentRef.current?.id ?? null);
+    const pick = pickSurprise(visible, current?.id ?? null);
     if (pick) void apply(pick, "Surprise: downloading");
-  }, [apply]);
+  }, [apply, current, visible]);
 
   const value = useMemo<WallpaperState>(
     () => ({

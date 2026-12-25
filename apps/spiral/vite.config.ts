@@ -11,16 +11,17 @@ function spiralChunkGraph() {
     name: "spiral-chunk-graph",
     generateBundle() {
       const entry = [...this.getModuleIds()].find((id) => id.replaceAll("\\", "/").endsWith("/src/main.tsx"));
+      if (!entry) this.error("src/main.tsx is not in the build, so scripts/check-chunks.mjs would check nothing");
       const staticIds = [];
       const seen = new Set();
       const visit = (id) => {
-        if (!id || seen.has(id)) return;
+        if (seen.has(id)) return;
         seen.add(id);
         staticIds.push(id);
         const info = this.getModuleInfo(id);
         for (const next of info?.importedIds ?? []) visit(next);
       };
-      if (entry) visit(entry);
+      visit(entry);
       const out = join(appRoot, "dist/.vite");
       mkdirSync(out, { recursive: true });
       writeFileSync(join(out, "static-modules.json"), JSON.stringify({ staticIds }));
@@ -28,29 +29,20 @@ function spiralChunkGraph() {
   };
 }
 
-// @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
 
-// https://vite.dev/config/
-export default defineConfig(async () => ({
+export default defineConfig({
   plugins: [react(), spiralChunkGraph()],
 
   build: {
     assetsInlineLimit: 0,
     manifest: true,
-    modulePreload: {
-      resolveDependencies(_filename, deps) {
-        return deps.filter((dep) => !dep.includes("modules"));
-      },
-    },
   },
 
-  // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
-  //
-  // 1. prevent Vite from obscuring rust errors
+  // Vite clearing the screen would hide Rust errors in `tauri dev`.
   clearScreen: false,
-  // 2. tauri expects a fixed port, fail if that port is not available
   server: {
+    // Tauri loads this exact port.
     port: 1420,
     strictPort: true,
     host: host || false,
@@ -62,8 +54,7 @@ export default defineConfig(async () => ({
         }
       : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
       ignored: ["**/src-tauri/**"],
     },
   },
-}));
+});

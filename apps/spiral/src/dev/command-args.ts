@@ -34,12 +34,11 @@ const COMMAND_ARGS: Record<string, readonly string[]> = {
   wallpaper_pin_keep: ["enabled"],
   wallpaper_pin_resume: [],
   sources_list: [],
-  displays_list: [],
+  largest_display: [],
   source_credit: ["id"],
-  activity_list: ["limit"],
+  activity_list: [],
   activity_clear: [],
   source_key_set: ["source", "key"],
-  bench_mark: ["mark"],
   "plugin:opener|open_url": ["url"],
 };
 

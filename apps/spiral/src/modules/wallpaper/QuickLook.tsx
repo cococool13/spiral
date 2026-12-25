@@ -3,7 +3,7 @@ import { capabilities } from "../../capabilities";
 import { PIN_PROMISE, usePin } from "../../lib/pin";
 import { PillCloseGlyph } from "../../ui/glyphs";
 import { sourceCredit } from "./api";
-import { sizeLabel, wallhavenPage } from "./library";
+import { itemPage, sizeLabel, wallhavenPage } from "./library";
 import { useWallpaper } from "./state";
 import { thumbSrc, type ThumbPlatform } from "./thumbs";
 import type { Credit, GalleryItem } from "./types";
@@ -19,6 +19,7 @@ interface QuickLookProps {
  *  this Space, P pins it to every Space (Spiral Live) or unpins it. */
 export function QuickLook({ items, platform, onStep }: QuickLookProps) {
   const { quickLook, setQuickLook, apply, phase, current, log } = useWallpaper();
+  const lookRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const pinRef = useRef<HTMLButtonElement>(null);
   const returnTo = useRef<HTMLElement | null>(null);
@@ -51,7 +52,7 @@ export function QuickLook({ items, platform, onStep }: QuickLookProps) {
   useEffect(() => {
     if (!open) return;
     returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    closeRef.current?.focus();
+    lookRef.current?.focus();
     const back = returnTo;
     return () => {
       const tile = document.querySelector<HTMLElement>('.tile__hit[tabindex="0"]');
@@ -80,18 +81,23 @@ export function QuickLook({ items, platform, onStep }: QuickLookProps) {
     if (!done) return;
     log(
       next
-        ? `Pinned ${wallhavenPage(item.id)} to all Spaces. Spiral Live is running and shows a pin in the menu bar.`
+        ? `Pinned ${itemPage(item)} to all Spaces. Spiral Live is running and shows a pin in the menu bar.`
         : "Unpinned. Spiral Live stopped; other Spaces keep the wallpaper they show now.",
     );
   }
 
   return (
     <div
+      ref={lookRef}
       className="look"
       role="dialog"
+      tabIndex={-1}
+      aria-describedby="look-keys"
       aria-modal="true"
       aria-label={`Quick look, ${sizeLabel(item.resolution)}`}
       onKeyDown={(event) => {
+        // A focused button keeps its own Return and Space.
+        if ((event.key === "Enter" || event.key === " ") && event.target instanceof HTMLButtonElement) return;
         if (event.key === "Escape" || event.key === " ") {
           event.preventDefault();
           event.stopPropagation();
@@ -141,7 +147,7 @@ export function QuickLook({ items, platform, onStep }: QuickLookProps) {
             className={pinned ? "look__pin look__pin--on" : "look__pin"}
             aria-pressed={pinned}
             aria-describedby="look-pin-promise"
-            disabled={pin.busy}
+            aria-disabled={pin.busy || undefined}
             onClick={() => void togglePin()}
           >
             {pin.busy ? (pinned ? "Unpinning…" : "Starting Spiral Live…") : pinned ? "Pinned to all Spaces · Unpin" : "Pin to all Spaces"}
@@ -187,7 +193,6 @@ export function QuickLook({ items, platform, onStep }: QuickLookProps) {
         type="button"
         className="look__close"
         aria-label="Close quick look"
-        aria-describedby="look-keys"
         onClick={() => setQuickLook(null)}
       >
         <PillCloseGlyph />

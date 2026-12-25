@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { mark } from "../../bench";
 import { readBoot } from "../../boot";
 import { capabilities } from "../../capabilities";
 import { pinResume, pinState } from "../../lib/pin";
@@ -20,7 +19,7 @@ export default function ModuleRoot({ setStatus }: ModuleProps) {
   const platform = readBoot(window.__SPIRAL_BOOT__).platform;
 
   useEffect(() => {
-    setStatus("Wallpaper. Searches go to wallhaven.cc, SFW only.");
+    setStatus("Wallpaper. Searches go to the source you pick.");
   }, [setStatus]);
 
   useEffect(() => {
@@ -28,7 +27,6 @@ export default function ModuleRoot({ setStatus }: ModuleProps) {
     void invoke("module_activate", { id: "wallpaper" })
       .then(() => {
         if (!live) return;
-        mark("module_ready:wallpaper");
         log("Opened Wallpaper.");
         void loadRecent();
         setReady(true);

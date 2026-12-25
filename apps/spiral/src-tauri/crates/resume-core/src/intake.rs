@@ -3,10 +3,6 @@ use std::path::Path;
 use crate::model::ResumeDoc;
 use crate::parse_text;
 
-pub fn import_file(path: &Path) -> Result<ResumeDoc, String> {
-    Ok(import_with_text(path)?.0)
-}
-
 pub fn import_with_text(path: &Path) -> Result<(ResumeDoc, String), String> {
     let text = crate::import::from_path(path)?;
     let doc = parse_text::parse_text(&text);
@@ -19,10 +15,6 @@ pub fn import_with_text(path: &Path) -> Result<(ResumeDoc, String), String> {
     Ok((doc, text))
 }
 
-pub fn parse_pasted(text: &str) -> ResumeDoc {
-    parse_text::parse_text(text)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -32,14 +24,14 @@ mod tests {
     fn a_file_that_parses_to_nothing_is_reported_rather_than_shown_as_empty() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("empty.docx");
-        let doc = ResumeDoc::empty();
+        let doc = ResumeDoc::default();
         let template = templates::find("column").unwrap();
         std::fs::write(
             &path,
             crate::docx::to_docx(&doc, &template.docx, template.sections, "ink").unwrap(),
         )
         .unwrap();
-        let err = import_file(&path).unwrap_err();
+        let err = import_with_text(&path).unwrap_err();
         assert!(err.contains("paste it instead"), "got {err}");
     }
 
@@ -56,7 +48,7 @@ mod tests {
             crate::docx::to_docx(&original, &template.docx, template.sections, "ink").unwrap(),
         )
         .unwrap();
-        let back = import_file(&path).unwrap();
+        let (back, _) = import_with_text(&path).unwrap();
         assert_eq!(back.contact.name, "Ada Lovelace");
         assert_eq!(back.experience[0].organization, "Admiralty");
     }
@@ -70,7 +62,7 @@ mod tests {
             "Ada Lovelace\nada@example.com\n\nEXPERIENCE\nAnalyst, Admiralty\nJan 2021 - Present\n- Kept {quotes}\n"
         );
         std::fs::write(&path, &text).unwrap();
-        let doc = import_file(&path).unwrap();
+        let (doc, _) = import_with_text(&path).unwrap();
         assert_eq!(doc.contact.name, "Ada Lovelace");
         let bullet = &doc.experience[0].bullets[0].text;
         assert!(bullet.contains('"'), "bullet was {bullet}");

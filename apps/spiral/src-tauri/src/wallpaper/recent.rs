@@ -4,8 +4,7 @@
 //! prefixed id, the resolution, the source's full and thumbnail URLs, and
 //! the title and credit the source sent.
 
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -16,34 +15,25 @@ use super::model::{GalleryItem, StoredItem, UserError, WallId};
 
 pub const RECENT_LIMIT: usize = 12;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RecentItem {
-    #[serde(flatten)]
-    pub item: StoredItem,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recent {
     #[serde(default)]
-    pub items: Vec<RecentItem>,
+    pub items: Vec<StoredItem>,
 }
 
 impl Recent {
     pub fn add(&mut self, item: StoredItem) {
-        self.items.retain(|entry| entry.item.id != item.id);
-        self.items.insert(0, RecentItem { item });
+        self.items.retain(|entry| entry.id != item.id);
+        self.items.insert(0, item);
         self.items.truncate(RECENT_LIMIT);
     }
 
     pub fn find(&self, id: &WallId) -> Option<StoredItem> {
-        self.items
-            .iter()
-            .find(|entry| &entry.item.id == id)
-            .map(|entry| entry.item.clone())
+        self.items.iter().find(|item| &item.id == id).cloned()
     }
 
     pub fn public(&self) -> Vec<GalleryItem> {
-        self.items.iter().map(|entry| entry.item.public()).collect()
+        self.items.iter().map(StoredItem::public).collect()
     }
 }
 
@@ -55,16 +45,8 @@ pub fn load(root: &Root) -> Recent {
 }
 
 pub fn save(root: &Root, recent: &Recent) -> Result<(), UserError> {
-    let failed = UserError::download;
-    fs::create_dir_all(root.dir()).map_err(|_| failed())?;
-    let bytes = serde_json::to_vec(recent).map_err(|_| failed())?;
-    let tmp = root.dir().join("recent.json.tmp");
-    {
-        let mut out = File::create(&tmp).map_err(|_| failed())?;
-        out.write_all(&bytes).map_err(|_| failed())?;
-        out.sync_all().map_err(|_| failed())?;
-    }
-    paths::replace_file(&tmp, &file(root)).map_err(|_| failed())
+    let bytes = serde_json::to_vec(recent).map_err(|_| UserError::download())?;
+    paths::write_atomic(&file(root), &bytes).map_err(|_| UserError::download())
 }
 
 fn file(root: &Root) -> PathBuf {
@@ -106,8 +88,8 @@ mod tests {
 
         let back = load(&root);
         assert_eq!(back.items.len(), RECENT_LIMIT);
-        assert_eq!(back.items[0].item.id.as_str(), "w-13");
-        assert_eq!(back.items[0].item.credit.as_ref().unwrap().line, "Photo 13");
+        assert_eq!(back.items[0].id.as_str(), "w-13");
+        assert_eq!(back.items[0].credit.as_ref().unwrap().line, "Photo 13");
         let found = back.find(&WallId::parse("w-5").unwrap()).unwrap();
         assert_eq!(found.full, "https://w.wallhaven.cc/full/ab/wallhaven-5.jpg");
         assert!(back.find(&WallId::parse("w-0").unwrap()).is_none());

@@ -2,14 +2,8 @@ import { useEffect, useRef } from "react";
 import { Dome as DomeButton, PillIcon } from "../../ui/Glass";
 import { PillSearchGlyph, PillShuffleGlyph } from "../../ui/glyphs";
 import { SearchField } from "../../ui/SearchField";
+import { typing } from "./library";
 import { useWallpaper } from "./state";
-
-function typing(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
-  );
-}
 
 /** Search lives in the pill: a recessed icon, and `/` from anywhere. */
 export function Tools() {

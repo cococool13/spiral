@@ -7,7 +7,7 @@ import { Toggle } from "../../ui/Toggle";
  *  turning it on leaves running. Renders nothing where it cannot work. */
 export function PinRows() {
   const on = capabilities().pinAllSpaces;
-  const { state, busy, error, setPinned, setKeep } = usePin(on);
+  const { state, busy, pinning, error, setPinned, setKeep } = usePin(on);
   if (!on || !state?.available) return null;
   return (
     <>
@@ -19,7 +19,7 @@ export function PinRows() {
             {PIN_PROMISE}
           </p>
           <p className="notice" role="status" data-pinned={state.pinned ? "on" : "off"}>
-            {busy ? (state.pinned ? "Unpinning…" : "Starting Spiral Live…") : pinStatusCopy(state)}
+            {pinning ? (state.pinned ? "Unpinning…" : "Starting Spiral Live…") : pinStatusCopy(state)}
           </p>
         </div>
         <Toggle

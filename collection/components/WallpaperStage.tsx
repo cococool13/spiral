@@ -78,8 +78,8 @@ type Reason = (typeof PAUSE)[number]["id"];
 
 export default function WallpaperStage({ active }: { active: boolean }) {
   const [still, setStill] = useState(0);
-  const [live, setLive] = useState(false);
-  const [quit, setQuit] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [unsupported, setUnsupported] = useState(false);
   const [reason, setReason] = useState<Reason | null>(null);
   const [colour, setColour] = useState(0);
   const [speed, setSpeed] = useState(100);
@@ -90,8 +90,14 @@ export default function WallpaperStage({ active }: { active: boolean }) {
   const menuWrap = useRef<HTMLDivElement>(null);
   const shader = useRef<SpiralShader | null>(null);
 
-  const running = live && !quit;
   const playing = running && !reason && active && onScreen;
+
+  function stop() {
+    setRunning(false);
+    setUnsupported(false);
+    setReason(null);
+    setMenu(false);
+  }
 
   useEffect(() => {
     const el = screen.current;
@@ -112,6 +118,10 @@ export default function WallpaperStage({ active }: { active: boolean }) {
       c3: COLOURS[0].c[2],
       speed: 1,
     });
+    if (!shader.current) {
+      setRunning(false);
+      setUnsupported(true);
+    }
   }, [running]);
   useEffect(() => () => shader.current?.dispose(), []);
 
@@ -155,11 +165,13 @@ export default function WallpaperStage({ active }: { active: boolean }) {
   }, [menu]);
 
   const pausedFor = PAUSE.find((p) => p.id === reason);
-  const stateText = !running
-    ? `Set on Display 1: ${STILLS[still].label}`
-    : pausedFor
-      ? `Paused: ${pausedFor.state}`
-      : "Live wallpaper running";
+  const stateText = unsupported
+    ? "The live preview needs WebGL"
+    : !running
+      ? `Set on Display 1: ${STILLS[still].label}`
+      : pausedFor
+        ? `Paused: ${pausedFor.state}`
+        : "Live wallpaper running";
 
   return (
     <div className="panel-grid">
@@ -221,15 +233,7 @@ export default function WallpaperStage({ active }: { active: boolean }) {
                   >
                     {reason ? "Resume" : "Pause"}
                   </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setQuit(true);
-                      setReason(null);
-                      setMenu(false);
-                    }}
-                  >
+                  <button type="button" role="menuitem" onClick={stop}>
                     Quit live wallpaper
                   </button>
                 </div>
@@ -248,22 +252,14 @@ export default function WallpaperStage({ active }: { active: boolean }) {
 
         <div className="ctl">
           <fieldset className="ctl-group" aria-label="Wallpaper type">
-            <button
-              type="button"
-              className="chip"
-              aria-pressed={!running}
-              onClick={() => setLive(false)}
-            >
+            <button type="button" className="chip" aria-pressed={!running} onClick={stop}>
               Stills
             </button>
             <button
               type="button"
               className="chip"
               aria-pressed={running}
-              onClick={() => {
-                setLive(true);
-                setQuit(false);
-              }}
+              onClick={() => setRunning(true)}
             >
               Live<small>coming in 2.1</small>
             </button>
@@ -322,8 +318,11 @@ export default function WallpaperStage({ active }: { active: boolean }) {
 
       <ul className="ledger">
         <li>Click a wallpaper. It downloads, gets checked, and is set.</li>
-        <li>Stills from Wallhaven, sized to your display.</li>
-        <li>Close the window and Spiral quits. Nothing keeps running.</li>
+        <li>
+          Stills from Wallhaven, NASA, ESA, Wikimedia Commons, museum open access and Bing
+          daily, sized to your display.
+        </li>
+        <li>Close the window and Spiral quits.</li>
         <li className="soon">
           <b className="soon-tag">Coming in 2.1</b>
           Live wallpapers that pause on battery, in full-screen apps, in Low Power Mode
@@ -331,8 +330,8 @@ export default function WallpaperStage({ active }: { active: boolean }) {
         </li>
         <li className="soon">
           <b className="soon-tag">Coming in 2.1</b>
-          More sources: NASA and space telescopes, museum open access, Bing daily, Spiral
-          Generative, your own files, and the Apple Aerials already on your Mac.
+          More sources: Spiral Generative, your own files, and the Apple Aerials already
+          on your Mac.
         </li>
       </ul>
 
@@ -344,7 +343,7 @@ export default function WallpaperStage({ active }: { active: boolean }) {
               aria-pressed={!running && still === i}
               onClick={() => {
                 setStill(i);
-                setLive(false);
+                stop();
               }}
             >
               <picture>

@@ -1,6 +1,6 @@
-//! License gate for Spiral desktop apps.
+//! License gate for Spiral.
 //!
-//! One Spiral Collection key unlocks every app. Keys are signed (`LIC1.<payload>.<sig>`,
+//! Keys are signed (`LIC1.<payload>.<sig>`,
 //! Ed25519) by Spiral's licensing Worker, so a launch verifies offline against the
 //! public keys below. The online check (refunds, revocations, device limit) runs on
 //! activation and then about once a week, with a 30-day grace when the server cannot
@@ -22,7 +22,7 @@ pub mod windows;
 /// Licensing Worker. Override at run time with `SPIRAL_LICENSE_URL` (full URL including `/activate`).
 pub const DEFAULT_VALIDATOR_URL: &str = "https://licensing.cohencool.workers.dev/activate";
 
-/// Every Spiral app shares one license, sold under this app id.
+/// The app id Spiral licenses are sold under.
 pub const LICENSE_APP_ID: &str = "spiral";
 
 pub(crate) const RECHECK_SECS: u64 = 7 * 24 * 60 * 60;
@@ -35,40 +35,6 @@ const PRODUCTION_KEYS: &[(&str, &str)] = &[("k1", "kuCXGSc9gcqvCGvRT7ggcpVi1LaEB
 const DEV_KEYS: &[(&str, &str)] = &[("dev", "EcUKGHuyX1qA/dYwuaCfFE/zmydB9oqqdzk7g7iwYUw=")];
 #[cfg(not(debug_assertions))]
 const DEV_KEYS: &[(&str, &str)] = &[];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AppId {
-    Wallpaper,
-    Clean,
-    Resume,
-    Slim,
-}
-
-impl AppId {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Wallpaper => "wallpaper",
-            Self::Clean => "clean",
-            Self::Resume => "resume",
-            Self::Slim => "slim",
-        }
-    }
-
-    fn keychain_service(self) -> &'static str {
-        match self {
-            Self::Wallpaper => "app.spiral.wallpaper",
-            Self::Clean => "app.spiral.clean",
-            Self::Resume => "app.spiral.resume",
-            Self::Slim => "app.spiral.slim",
-        }
-    }
-}
-
-const KEY_ACCOUNT: &str = "license";
-const STATUS_ACCOUNT: &str = "license-status";
-/// Accounts used by builds sold through the previous store. Read once, then migrated.
-const LEGACY_KEY_ACCOUNT: &str = "whop-license";
-const LEGACY_STATUS_ACCOUNT: &str = "whop-license-status";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct KeyPayload {
@@ -89,9 +55,7 @@ struct CachedStatus {
 #[derive(Debug, Deserialize)]
 struct ActivateResponse {
     ok: bool,
-    #[serde(default)]
     key: Option<String>,
-    #[serde(default)]
     error: Option<String>,
 }
 
@@ -103,7 +67,6 @@ pub enum LicenseError {
     InvalidKey,
     NoAccess,
     DeviceMismatch,
-    ValidatorNotConfigured,
     InvalidEmail,
     InvalidCode,
     RateLimited,
@@ -129,9 +92,6 @@ impl LicenseError {
             }
             Self::DeviceMismatch => {
                 "This key is active on too many computers. Reply to your receipt email to move it.".into()
-            }
-            Self::ValidatorNotConfigured => {
-                "License checks are not configured yet. Try again later.".into()
             }
             Self::InvalidEmail => "Enter the email you paid with.".into(),
             Self::InvalidCode => "That code is wrong or has expired.".into(),
@@ -233,84 +193,6 @@ fn verify_key_with<'a>(
     Ok(payload)
 }
 
-fn entry(app: AppId, account: &str) -> Result<keyring::Entry, LicenseError> {
-    keyring::Entry::new(app.keychain_service(), account)
-        .map_err(|e| LicenseError::Keychain(e.to_string()))
-}
-
-/// False means keyring fell back to its in-memory mock store, so nothing survives a quit.
-pub fn backend_is_persistent() -> bool {
-    match entry(AppId::Wallpaper, KEY_ACCOUNT) {
-        Ok(entry) => entry
-            .get_credential()
-            .downcast_ref::<keyring::mock::MockCredential>()
-            .is_none(),
-        Err(_) => false,
-    }
-}
-
-fn verify_written(expected: &str, read_back: Option<String>) -> Result<(), LicenseError> {
-    match read_back {
-        Some(value) if value == expected => Ok(()),
-        _ => Err(LicenseError::Keychain("the key was not saved".into())),
-    }
-}
-
-/// Write, then read back through a new entry so a store that keeps nothing fails here.
-fn write_account(app: AppId, account: &str, value: &str) -> Result<(), LicenseError> {
-    entry(app, account)?
-        .set_password(value)
-        .map_err(|e| LicenseError::Keychain(e.to_string()))?;
-    verify_written(value, read_account_checked(app, account)?)
-}
-
-pub fn store_key(app: AppId, key: &str) -> Result<(), LicenseError> {
-    let key = normalize_key(key);
-    if key.is_empty() {
-        return Err(LicenseError::EmptyKey);
-    }
-    write_account(app, KEY_ACCOUNT, &key)
-}
-
-fn read_account(app: AppId, account: &str) -> Option<String> {
-    entry(app, account).ok()?.get_password().ok()
-}
-
-/// Like `read_account`, but a locked or denied keychain is an error, not "no key".
-fn read_account_checked(app: AppId, account: &str) -> Result<Option<String>, LicenseError> {
-    match entry(app, account)?.get_password() {
-        Ok(value) => Ok(Some(value)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(LicenseError::Keychain(e.to_string())),
-    }
-}
-
-fn delete_account(app: AppId, account: &str) {
-    if let Ok(e) = entry(app, account) {
-        let _ = e.delete_credential();
-    }
-}
-
-pub fn read_key(app: AppId) -> Option<String> {
-    read_account(app, KEY_ACCOUNT)
-}
-
-/// A stored key, or a key from a pre-migration build waiting to be upgraded.
-pub fn has_key(app: AppId) -> bool {
-    read_key(app).is_some() || read_account(app, LEGACY_KEY_ACCOUNT).is_some()
-}
-
-pub fn clear_key(app: AppId) -> Result<(), LicenseError> {
-    match entry(app, KEY_ACCOUNT)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => {}
-        Err(e) => return Err(LicenseError::Keychain(e.to_string())),
-    }
-    for account in [STATUS_ACCOUNT, LEGACY_KEY_ACCOUNT, LEGACY_STATUS_ACCOUNT] {
-        delete_account(app, account);
-    }
-    Ok(())
-}
-
 pub(crate) fn hash_hex(value: &str) -> String {
     hex::encode(Sha256::digest(value.as_bytes()))
 }
@@ -324,14 +206,14 @@ pub(crate) fn status_document(key: &str) -> Result<String, LicenseError> {
 }
 
 pub(crate) fn status_binds(raw: &str, key: &str) -> bool {
-    serde_json::from_str::<CachedStatus>(raw)
-        .ok()
-        .is_some_and(|status| status.key_hash == hash_hex(key))
+    status_age(raw, key, 0).is_some()
 }
 
+/// A check dated in the future means the clock moved back: due again now, grace still open.
 pub(crate) fn status_age(raw: &str, key: &str, now: u64) -> Option<u64> {
     let status: CachedStatus = serde_json::from_str(raw).ok()?;
-    (status.key_hash == hash_hex(key)).then(|| now.saturating_sub(status.validated_at))
+    (status.key_hash == hash_hex(key))
+        .then(|| now.checked_sub(status.validated_at).unwrap_or(RECHECK_SECS))
 }
 
 pub(crate) fn accept_key(raw: &str) -> Result<(), LicenseError> {
@@ -362,22 +244,6 @@ pub(crate) fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-fn save_status(app: AppId, key: &str) -> Result<(), LicenseError> {
-    let status = CachedStatus {
-        key_hash: hash_hex(key),
-        validated_at: now_secs(),
-    };
-    let json = serde_json::to_string(&status).map_err(|e| LicenseError::Other(e.to_string()))?;
-    write_account(app, STATUS_ACCOUNT, &json)
-}
-
-/// Seconds since the last good online check of this key, if any.
-fn checked_age(app: AppId, key: &str, now: u64) -> Option<u64> {
-    let raw = read_account(app, STATUS_ACCOUNT)?;
-    let status: CachedStatus = serde_json::from_str(&raw).ok()?;
-    (status.key_hash == hash_hex(key)).then(|| now.saturating_sub(status.validated_at))
-}
-
 /// Stable-enough machine id. Not a secret; only its SHA-256 leaves the machine.
 pub fn machine_id() -> String {
     #[cfg(target_os = "macos")]
@@ -403,7 +269,10 @@ pub fn machine_id() -> String {
 
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         if let Ok(output) = std::process::Command::new("powershell")
+            .creation_flags(CREATE_NO_WINDOW)
             .args([
                 "-NoProfile",
                 "-Command",
@@ -428,8 +297,7 @@ pub fn machine_id() -> String {
     hash_hex(&format!("{host}:{user}"))
 }
 
-/// What the server sees: a hash, the same for every Spiral app on this machine,
-/// so the four apps count as one device.
+/// What the server sees and counts devices by, so an install's hash must never change.
 pub(crate) fn device_id() -> String {
     hash_hex(&machine_id())
 }
@@ -461,46 +329,14 @@ fn classify_validator(
     let code = error.unwrap_or("unknown");
     match code {
         "invalid_key" | "wrong_app" => Err(LicenseError::InvalidKey),
-        "refunded" | "revoked" | "disputed" | "expired" | "no_access" => {
-            Err(LicenseError::NoAccess)
-        }
-        "device_limit" | "device_mismatch" => Err(LicenseError::DeviceMismatch),
-        "validator_not_configured" => Err(LicenseError::ValidatorNotConfigured),
-        "bad_request" | "missing_fields" | "bad_json" => Err(LicenseError::Other(format!(
-            "License check failed ({code})."
-        ))),
+        "refunded" | "revoked" | "disputed" | "expired" => Err(LicenseError::NoAccess),
+        "device_limit" => Err(LicenseError::DeviceMismatch),
         "rate_limited" | "server_error" => Err(LicenseError::Network(code.into())),
         other if http_server_error || http_429 => Err(LicenseError::Network(other.into())),
         other => Err(LicenseError::Other(format!(
             "License check failed ({other})."
         ))),
     }
-}
-
-pub(crate) fn grace_eligible(e: &LicenseError) -> bool {
-    matches!(
-        e,
-        LicenseError::Network(_) | LicenseError::ValidatorNotConfigured
-    )
-}
-
-/// Activate: verify offline (unless it is a pre-migration key), register online, store.
-pub async fn activate(app: AppId, key: &str, validator_url: &str) -> Result<(), LicenseError> {
-    let key = normalize_key(key);
-    if key.is_empty() {
-        return Err(LicenseError::EmptyKey);
-    }
-    if !key.starts_with("mem_") {
-        verify_key(&key)?;
-    }
-    let signed = validate_online(&key, &device_id(), validator_url).await?;
-    verify_key(&signed)?;
-    store_key(app, &signed)?;
-    save_status(app, &signed)?;
-    for account in [LEGACY_KEY_ACCOUNT, LEGACY_STATUS_ACCOUNT] {
-        delete_account(app, account);
-    }
-    Ok(())
 }
 
 /// Email unlock, step 1: ask the server to email a code. The server answers the
@@ -515,23 +351,7 @@ pub async fn request_code(email: &str, validator_url: &str) -> Result<(), Licens
     .map(|_| ())
 }
 
-/// Email unlock, step 2: trade the emailed code for the signed key, then store it
-/// exactly like `activate`.
-pub async fn activate_with_code(
-    app: AppId,
-    email: &str,
-    code: &str,
-    validator_url: &str,
-) -> Result<(), LicenseError> {
-    let signed = signed_key_for_code(email, code, validator_url).await?;
-    store_key(app, &signed)?;
-    save_status(app, &signed)?;
-    for account in [LEGACY_KEY_ACCOUNT, LEGACY_STATUS_ACCOUNT] {
-        delete_account(app, account);
-    }
-    Ok(())
-}
-
+/// Email unlock, step 2: trade the emailed code for the signed key.
 pub(crate) async fn signed_key_for_code(
     email: &str,
     code: &str,
@@ -562,12 +382,8 @@ fn classify_email_step(
     ok: bool,
     http_success: bool,
     http_server_error: bool,
-    http_429: bool,
     error: Option<&str>,
 ) -> Result<(), LicenseError> {
-    if http_429 {
-        return Err(LicenseError::RateLimited);
-    }
     match error {
         Some("invalid_code") => Err(LicenseError::InvalidCode),
         Some("rate_limited") => Err(LicenseError::RateLimited),
@@ -598,7 +414,6 @@ async fn post_email_step(
         body.ok,
         status.is_success(),
         status.is_server_error(),
-        false,
         body.error.as_deref(),
     )?;
     Ok(body)
@@ -620,65 +435,6 @@ pub(crate) fn launch_step(
         Some(age) if age < RECHECK_SECS => Ok(Launch::Licensed),
         _ => Ok(Launch::CheckOnline),
     }
-}
-
-/// After an online check: success wins, a definite "no" locks, an outage uses the grace window.
-fn current_validity(
-    online: Result<(), LicenseError>,
-    age: Option<u64>,
-) -> Result<(), LicenseError> {
-    match online {
-        Ok(()) => Ok(()),
-        Err(e) if grace_eligible(&e) && age.is_some_and(|a| a <= GRACE_SECS) => Ok(()),
-        Err(e) => Err(e),
-    }
-}
-
-static MEM_EXCHANGE: std::sync::Mutex<Option<LicenseError>> = std::sync::Mutex::new(None);
-
-fn mem_exchange_block() -> Option<LicenseError> {
-    MEM_EXCHANGE.lock().ok()?.clone()
-}
-
-fn remember_mem_exchange(err: LicenseError) {
-    if let Ok(mut slot) = MEM_EXCHANGE.lock() {
-        *slot = Some(err);
-    }
-}
-
-/// Launch check. Offline while the last online check is under a week old.
-pub async fn ensure_licensed(app: AppId, validator_url: &str) -> Result<(), LicenseError> {
-    let Some(key) = read_account_checked(app, KEY_ACCOUNT)? else {
-        // A build from before the migration left a store key behind: upgrade it once.
-        return match read_account_checked(app, LEGACY_KEY_ACCOUNT)? {
-            Some(legacy) => activate(app, &legacy, validator_url).await,
-            None => Err(LicenseError::EmptyKey),
-        };
-    };
-    let now = now_secs();
-    let age = checked_age(app, &key, now);
-    if key.starts_with("mem_") {
-        if let Some(err) = mem_exchange_block() {
-            return Err(err);
-        }
-        return match activate(app, &key, validator_url).await {
-            Err(err) if grace_eligible(&err) => {
-                remember_mem_exchange(err.clone());
-                Err(err)
-            }
-            other => other,
-        };
-    }
-    if launch_step(verify_key(&key).map(|_| ()), age)? == Launch::Licensed {
-        return Ok(());
-    }
-    let online = validate_online(&key, &device_id(), validator_url)
-        .await
-        .map(|_| ());
-    if online.is_ok() {
-        let _ = save_status(app, &key);
-    }
-    current_validity(online, age)
 }
 
 /// POST { key, app, device } and return the signed key the server holds for it.
@@ -712,81 +468,10 @@ pub(crate) async fn validate_online(
         .ok_or_else(|| LicenseError::Network("server returned no key".into()))
 }
 
-/// Tauri license commands for one app. Expand in `src-tauri/src/license.rs`.
-///
-/// ```ignore
-/// spiral_license::license_commands!(spiral_license::AppId::Wallpaper);
-/// ```
-#[macro_export]
-macro_rules! license_commands {
-    ($app_id:expr) => {
-        const APP: $crate::AppId = $app_id;
-
-        fn validator_url() -> String {
-            std::env::var("SPIRAL_LICENSE_URL")
-                .unwrap_or_else(|_| $crate::DEFAULT_VALIDATOR_URL.into())
-        }
-
-        fn map_err(e: $crate::LicenseError) -> String {
-            e.user_message()
-        }
-
-        #[tauri::command]
-        pub fn license_status() -> Result<bool, String> {
-            Ok($crate::has_key(APP))
-        }
-
-        #[tauri::command]
-        pub async fn license_activate(key: String) -> Result<(), String> {
-            $crate::activate(APP, &key, &validator_url())
-                .await
-                .map_err(map_err)
-        }
-
-        #[tauri::command]
-        pub async fn license_request_code(email: String) -> Result<(), String> {
-            $crate::request_code(&email, &validator_url())
-                .await
-                .map_err(map_err)
-        }
-
-        #[tauri::command]
-        pub async fn license_activate_email(email: String, code: String) -> Result<(), String> {
-            $crate::activate_with_code(APP, &email, &code, &validator_url())
-                .await
-                .map_err(map_err)
-        }
-
-        #[tauri::command]
-        pub async fn license_ensure() -> Result<(), String> {
-            $crate::ensure_licensed(APP, &validator_url())
-                .await
-                .map_err(map_err)
-        }
-
-        #[tauri::command]
-        pub fn license_clear() -> Result<(), String> {
-            $crate::clear_key(APP).map_err(map_err)
-        }
-
-        /// Refuse product commands unless the key is currently valid —
-        /// same check as launch: offline signature, weekly online check, 30-day grace.
-        pub async fn require(_app: &tauri::AppHandle) -> Result<(), String> {
-            $crate::ensure_licensed(APP, &validator_url())
-                .await
-                .map_err(map_err)
-        }
-
-        /// For sync Tauri commands (blocking thread pool). Do not call from `async fn`.
-        pub fn require_sync(app: &tauri::AppHandle) -> Result<(), String> {
-            tauri::async_runtime::block_on(require(app))
-        }
-    };
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::migrate::tests::serve;
 
     // Signed by the licensing Worker's own code (licensing/scripts/test-vector.ts),
     // published test seed. The Swift and TypeScript tests verify the same string.
@@ -947,176 +632,25 @@ mod tests {
         );
     }
 
-    #[test]
-    fn outage_uses_grace_and_verdicts_lock() {
-        let down = || Err(LicenseError::Network("down".into()));
-        assert_eq!(current_validity(Ok(()), None), Ok(()));
-        assert_eq!(current_validity(down(), Some(GRACE_SECS)), Ok(()));
-        assert!(current_validity(down(), Some(GRACE_SECS + 1)).is_err());
-        assert!(current_validity(down(), None).is_err());
-        assert_eq!(
-            current_validity(Err(LicenseError::NoAccess), Some(0)),
-            Err(LicenseError::NoAccess)
-        );
-        assert_eq!(
-            current_validity(Err(LicenseError::ValidatorNotConfigured), Some(10)),
-            Ok(())
-        );
-    }
-
-    #[test]
-    fn store_key_rejects_empty() {
-        assert_eq!(
-            store_key(AppId::Wallpaper, "  ").unwrap_err(),
-            LicenseError::EmptyKey
-        );
-    }
-
-    /// Regression guard: without keyring's platform feature, keys vanish on quit.
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    #[test]
-    fn keyring_uses_the_os_store_not_the_mock() {
-        for app in [AppId::Wallpaper, AppId::Clean, AppId::Resume, AppId::Slim] {
-            assert!(
-                entry(app, KEY_ACCOUNT)
-                    .unwrap()
-                    .get_credential()
-                    .downcast_ref::<keyring::mock::MockCredential>()
-                    .is_none(),
-                "{} uses keyring's mock store: enable the apple-native / windows-native feature",
-                app.as_str()
-            );
-        }
-        assert!(backend_is_persistent());
-    }
-
-    /// Linux is not shipped and has no store feature enabled, so the mock is expected.
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    #[test]
-    fn keyring_uses_the_mock_where_no_store_is_enabled() {
-        assert!(!backend_is_persistent());
-    }
-
-    /// Touches the real login Keychain. Run with
-    /// `cargo test -- --ignored keychain_round_trip`.
-    #[cfg(target_os = "macos")]
-    #[test]
-    #[ignore]
-    fn keychain_round_trip_survives_a_new_entry() {
-        let service = format!("app.spiral.test.roundtrip.{}", std::process::id());
-        let value = format!("test-{}-{}", std::process::id(), now_secs());
-        keyring::Entry::new(&service, "license")
-            .unwrap()
-            .set_password(&value)
-            .unwrap();
-        let fresh = keyring::Entry::new(&service, "license").unwrap();
-        assert_eq!(fresh.get_password().unwrap(), value);
-        fresh.delete_credential().unwrap();
-        assert!(matches!(
-            keyring::Entry::new(&service, "license")
-                .unwrap()
-                .get_password(),
-            Err(keyring::Error::NoEntry)
-        ));
-    }
-
-    #[test]
-    fn verify_written_fails_when_the_store_kept_nothing() {
-        assert_eq!(verify_written("LIC1.a", Some("LIC1.a".into())), Ok(()));
-        let lost = LicenseError::Keychain("the key was not saved".into());
-        assert_eq!(verify_written("LIC1.a", None), Err(lost.clone()));
-        assert_eq!(verify_written("LIC1.a", Some("LIC1.b".into())), Err(lost));
-    }
-
-    #[test]
-    fn app_id_as_str() {
-        assert_eq!(AppId::Wallpaper.as_str(), "wallpaper");
-        assert_eq!(AppId::Clean.as_str(), "clean");
-        assert_eq!(AppId::Resume.as_str(), "resume");
-        assert_eq!(AppId::Slim.as_str(), "slim");
-    }
-
-    #[test]
-    fn require_macro_revalidates_like_launch() {
-        let src = include_str!("lib.rs");
-        let require = src
-            .split("pub async fn require")
-            .nth(1)
-            .expect("async require");
-        let body = require
-            .split("pub fn require_sync")
-            .next()
-            .expect("require body");
-        assert!(
-            body.contains("ensure_licensed"),
-            "require must use the launch check, not a stored-key probe"
-        );
-        assert!(
-            !body.contains("has_key"),
-            "require must not stop at a stored key: {body}"
-        );
-    }
-
-    fn spawn_json_once(status: u16, body: &'static str) -> String {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
-            let Ok((mut stream, _)) = listener.accept() else {
-                return;
-            };
-            let mut buf = [0u8; 512];
-            let mut total = Vec::new();
-            loop {
-                match stream.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        total.extend_from_slice(&buf[..n]);
-                        if total.windows(4).any(|w| w == b"\r\n\r\n") {
-                            break;
-                        }
-                    }
-                    Err(_) => break,
-                }
-                if total.len() > 16_384 {
-                    break;
-                }
-            }
-            let header = format!(
-                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = stream.write_all(header.as_bytes());
-            let _ = stream.write_all(body.as_bytes());
-        });
-        format!("http://{addr}/activate")
-    }
-
     #[tokio::test]
     async fn validate_online_refuses_a_refunded_key() {
-        let url = spawn_json_once(403, r#"{"ok":false,"error":"refunded"}"#);
+        let (url, _) = serve(403, r#"{"ok":false,"error":"refunded"}"#);
         let err = validate_online("LIC1.x.y", "dev", &url).await.unwrap_err();
         assert_eq!(err, LicenseError::NoAccess);
-        assert_eq!(
-            current_validity(Err(err), Some(0)),
-            Err(LicenseError::NoAccess)
-        );
     }
 
     #[tokio::test]
     async fn validate_online_treats_server_outage_as_network() {
-        let url = spawn_json_once(500, r#"{"error":"server_error"}"#);
+        let (url, _) = serve(500, r#"{"error":"server_error"}"#);
         let err = validate_online("LIC1.x.y", "dev", &url).await.unwrap_err();
         assert!(matches!(err, LicenseError::Network(_)));
-        assert_eq!(current_validity(Err(err.clone()), Some(1)), Ok(()));
-        assert!(current_validity(Err(err), None).is_err());
     }
 
     #[tokio::test]
     async fn validate_online_returns_the_signed_key() {
-        let url = spawn_json_once(200, r#"{"ok":true,"status":"active","key":"LIC1.a.b"}"#);
+        let (url, _) = serve(200, r#"{"ok":true,"status":"active","key":"LIC1.a.b"}"#);
         assert_eq!(
-            validate_online("mem_x", "dev", &url).await.unwrap(),
+            validate_online("LIC1.x.y", "dev", &url).await.unwrap(),
             "LIC1.a.b"
         );
     }
@@ -1181,20 +715,15 @@ mod tests {
 
     #[test]
     fn classify_email_step_maps_code_and_rate_limit_verdicts() {
-        assert_eq!(classify_email_step(true, true, false, false, None), Ok(()));
+        assert_eq!(classify_email_step(true, true, false, None), Ok(()));
         assert_eq!(
-            classify_email_step(false, false, false, false, Some("invalid_code")),
+            classify_email_step(false, false, false, Some("invalid_code")),
             Err(LicenseError::InvalidCode)
         );
         assert_eq!(
-            classify_email_step(false, false, false, false, Some("rate_limited")),
+            classify_email_step(false, false, false, Some("rate_limited")),
             Err(LicenseError::RateLimited)
         );
-        assert_eq!(
-            classify_email_step(false, false, false, true, None),
-            Err(LicenseError::RateLimited)
-        );
-        assert!(!grace_eligible(&LicenseError::RateLimited));
         for (code, want) in [
             ("refunded", LicenseError::NoAccess),
             ("disputed", LicenseError::NoAccess),
@@ -1202,16 +731,16 @@ mod tests {
             ("device_limit", LicenseError::DeviceMismatch),
         ] {
             assert_eq!(
-                classify_email_step(false, false, false, false, Some(code)),
+                classify_email_step(false, false, false, Some(code)),
                 Err(want)
             );
         }
         assert!(matches!(
-            classify_email_step(false, false, false, false, Some("bad_request")),
+            classify_email_step(false, false, false, Some("bad_request")),
             Err(LicenseError::Other(_))
         ));
         assert!(matches!(
-            classify_email_step(false, false, true, false, Some("server_error")),
+            classify_email_step(false, false, true, Some("server_error")),
             Err(LicenseError::Network(_))
         ));
     }
@@ -1225,18 +754,18 @@ mod tests {
             Err(LicenseError::InvalidEmail)
         );
         assert_eq!(
-            activate_with_code(AppId::Wallpaper, "nope", "123456", url).await,
+            signed_key_for_code("nope", "123456", url).await,
             Err(LicenseError::InvalidEmail)
         );
         assert_eq!(
-            activate_with_code(AppId::Wallpaper, "a@b.co", "12345", url).await,
+            signed_key_for_code("a@b.co", "12345", url).await,
             Err(LicenseError::InvalidCode)
         );
     }
 
     #[tokio::test]
     async fn request_code_accepts_the_neutral_reply() {
-        let url = spawn_json_once(
+        let (url, _) = serve(
             200,
             r#"{"ok":true,"message":"If that email bought this app, a code is on its way."}"#,
         );
@@ -1245,7 +774,7 @@ mod tests {
 
     #[tokio::test]
     async fn request_code_reports_rate_limits() {
-        let url = spawn_json_once(429, r#"{"ok":false,"error":"rate_limited"}"#);
+        let (url, _) = serve(429, r#"{"ok":false,"error":"rate_limited"}"#);
         assert_eq!(
             request_code("a@b.co", &url).await,
             Err(LicenseError::RateLimited)
@@ -1253,19 +782,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn activate_with_code_refuses_a_wrong_code() {
-        let url = spawn_json_once(400, r#"{"ok":false,"error":"invalid_code"}"#);
+    async fn signed_key_for_code_refuses_a_wrong_code() {
+        let (url, _) = serve(400, r#"{"ok":false,"error":"invalid_code"}"#);
         assert_eq!(
-            activate_with_code(AppId::Wallpaper, "a@b.co", "123456", &url).await,
+            signed_key_for_code("a@b.co", "123456", &url).await,
             Err(LicenseError::InvalidCode)
         );
     }
 
     #[tokio::test]
-    async fn activate_with_code_rejects_an_unsigned_key_before_storing() {
-        let url = spawn_json_once(200, r#"{"ok":true,"status":"active","key":"LIC1.a.b"}"#);
+    async fn signed_key_for_code_rejects_an_unsigned_key() {
+        let (url, _) = serve(200, r#"{"ok":true,"status":"active","key":"LIC1.a.b"}"#);
         assert_eq!(
-            activate_with_code(AppId::Wallpaper, "a@b.co", "123456", &url).await,
+            signed_key_for_code("a@b.co", "123456", &url).await,
             Err(LicenseError::InvalidKey)
         );
     }
@@ -1280,7 +809,7 @@ mod tests {
         assert!(short.chars().all(|c| c.is_ascii_hexdigit()));
     }
 
-    /// Live check against a local `wrangler dev`, run by ../licensing/scripts/e2e-local.mjs keys:
+    /// Live check against a local `wrangler dev`, run by hand:
     /// SPIRAL_E2E_KEY=<signed spiral key> SPIRAL_LICENSE_URL=http://localhost:8787/activate cargo test live_server
     /// Skips when the variables are unset.
     #[tokio::test]

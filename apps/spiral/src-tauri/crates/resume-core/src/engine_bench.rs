@@ -3,13 +3,7 @@
 //! Runs the real `rewrite_doc` — real prompt, real provider code, real fact
 //! gate — against a `llama-server` already listening on `ENGINE_PORT`, so the
 //! numbers describe what a user would actually get rather than what a mock
-//! would say. Every engine decision in this app was made with it:
-//!
-//! | Change | 64-bullet resume, accepted by the gate |
-//! | --- | --- |
-//! | as first written | 0 of 64 — one request overflowed the context |
-//! | batched at 20 | 4 of 64 — replies came back missing a closing brace |
-//! | `json_schema` response format | **64 of 64** |
+//! would say.
 //!
 //! To run it:
 //!
@@ -22,6 +16,7 @@
 //! `BENCH_ROLES=8` makes the long fixture 64 bullets instead of 32.
 #[cfg(test)]
 mod bench {
+    use crate::openers::FILLER_OPENERS;
     use crate::provider::Provider;
 
     /// Bullets in the shapes real resumes use: filler openers, weak verbs,
@@ -47,7 +42,7 @@ Jun 2020 - Dec 2020
 - Was involved in training 25 operators on the Jacquard loom interface
 ";
 
-    /// A dense two-page resume: 30 bullets across four roles. The context is
+    /// A dense two-page resume. The context is
     /// the cliff to find — if the reply is truncated the JSON will not parse
     /// and *every* bullet is discarded, so the user gets nothing at all.
     fn long_resume() -> String {
@@ -130,18 +125,12 @@ Jun 2020 - Dec 2020
         }
         println!("--- unchanged: {untouched}/{total}");
 
-        // Filler that rule 3 exists to remove.
-        const FILLER: [&str; 6] = [
-            "Was responsible for",
-            "Responsible for",
-            "Helped to",
-            "Worked on",
-            "Duties included",
-            "Was involved in",
-        ];
         let left = after
             .iter()
-            .filter(|t| FILLER.iter().any(|f| t.starts_with(f)))
+            .filter(|t| {
+                let lower = t.to_lowercase();
+                FILLER_OPENERS.iter().any(|f| lower.starts_with(f))
+            })
             .count();
         println!("--- bullets still opening with filler: {left}");
     }

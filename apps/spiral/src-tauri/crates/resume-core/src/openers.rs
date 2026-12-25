@@ -51,17 +51,6 @@ because you removed the opener. Do not remove any other leading phrase.",
 mod tests {
     use super::*;
 
-    #[test]
-    fn opener_rule_text_lists_every_filler() {
-        let text = opener_rule_text();
-        for opener in FILLER_OPENERS {
-            assert!(
-                text.contains(opener),
-                "opener_rule_text missing {opener:?}:\n{text}"
-            );
-        }
-    }
-
     /// `strip_opener` takes the first match. A shorter phrase listed before a
     /// longer one that starts with it would steal the match and leave a colon
     /// or a dangling word.

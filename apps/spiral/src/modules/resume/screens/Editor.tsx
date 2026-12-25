@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { engineInfo } from "../api";
 import { ExportButton, ExportSheet, useExport } from "../components/Export";
 import { Flags } from "../components/Flags";
@@ -6,6 +6,7 @@ import { PagePane } from "../components/PagePane";
 import { SetupCard } from "../components/SetupCard";
 import { Templates } from "../components/Templates";
 import { useResume } from "../session";
+import { commandOnly } from "../../../lib/shortcuts";
 import { Details } from "./Details";
 
 /** One two-pane editor: the facts on the left, the typeset page on the right,
@@ -17,13 +18,12 @@ export function Editor() {
   const [templates, setTemplates] = useState<string[]>([]);
   const keys = useRef({ templates, exporter, edit });
   keys.current = { templates, exporter, edit };
-  const onList = useCallback((ids: string[]) => setTemplates(ids), []);
 
-  // Captured before the shell sees it, so ⌘1 to ⌘9 pick a template here
+  // Captured before the shell sees it, so Command (Ctrl on Windows) 1 to 9 pick a template here
   // instead of switching tools.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (!event.metaKey || event.shiftKey || event.altKey || event.ctrlKey) return;
+      if (!commandOnly(event)) return;
       if (event.key === "e") {
         event.preventDefault();
         void keys.current.exporter.run();
@@ -56,19 +56,23 @@ export function Editor() {
               // Tightening needs a choice of engine first; ask only if none was made.
               void engineInfo()
                 .then((info) => {
-                  if (info.needsSetup) session.openSetup();
+                  if (info.needsSetup) session.openSetup("first");
                 })
                 .catch(() => undefined);
             }}
           />
-          <SetupCard ready={session.pages.length > 0} onSetUp={session.openSetup} />
+          <SetupCard
+            ready={session.pages.length > 0}
+            open={session.setup !== null}
+            onOpen={session.openSetup}
+          />
         </div>
         <div className="editor__page">
           <PagePane
             doc={draft.doc}
             original={session.baseline}
             pages={session.pages}
-            onPaint={session.painted}
+            error={session.previewError}
             action={<ExportButton busy={exporter.phase.kind === "working"} onClick={() => void exporter.run()} />}
           />
           <ExportSheet
@@ -84,7 +88,7 @@ export function Editor() {
         accent={draft.accent}
         onChoose={(template) => edit({ template })}
         onAccent={(accent) => edit({ accent })}
-        onList={onList}
+        onList={setTemplates}
       />
     </div>
   );

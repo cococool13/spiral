@@ -119,8 +119,7 @@ export function createSpiralShader(
       cancelAnimationFrame(raf);
     },
     dispose() {
-      running = false;
-      cancelAnimationFrame(raf);
+      this.stop();
       gl.getExtension("WEBGL_lose_context")?.loseContext();
     },
   };

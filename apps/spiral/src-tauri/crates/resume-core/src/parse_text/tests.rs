@@ -1,5 +1,4 @@
 use super::headings::*;
-use super::lines::*;
 use super::*;
 
 #[test]
@@ -212,8 +211,7 @@ fn education_keeps_institution_and_credential() {
 }
 
 /// The most common entry shape in the wild: the dates sit on the heading
-/// line and the office sits on the line below it. That location line used to
-/// begin a second, phantom role and take the bullets with it.
+/// line and the office sits on the line below it.
 #[test]
 fn a_location_under_a_dated_heading_stays_in_the_same_role() {
     let doc = parse_text(
@@ -227,8 +225,7 @@ fn a_location_under_a_dated_heading_stays_in_the_same_role() {
 }
 
 /// Dates on their own line, then the office, then the bullets — the most
-/// common layout after a Word export. The office used to open a phantom role
-/// and take the achievements with it.
+/// common layout after a Word export.
 #[test]
 fn a_location_under_a_bare_date_stays_in_the_same_role() {
     let doc = parse_text(
@@ -291,8 +288,7 @@ fn two_dated_headings_in_a_row_are_two_roles() {
     assert_eq!(doc.experience[1].title, "Intern");
 }
 
-/// PDF pages repeat their headings. Reading the second one used to replace
-/// everything the first one held.
+/// PDF pages repeat their headings.
 #[test]
 fn a_second_heading_of_the_same_kind_adds_to_the_first() {
     let doc = parse_text(
@@ -335,8 +331,6 @@ fn extra_lines_under_a_school_are_kept() {
     assert_eq!(school.notes[0].text, "Thesis on the analytical engine");
 }
 
-/// A degree and a range sharing a line used to keep the dates and drop
-/// the qualification.
 #[test]
 fn a_credential_that_shares_a_line_with_its_dates_is_kept() {
     let doc = parse_text("Ada\n\nEDUCATION\nUniversity of London\nBSc Mathematics, 2016 - 2019\n");
@@ -417,7 +411,6 @@ fn awards_listed_one_per_line_are_never_split_on_their_commas() {
 }
 
 /// The word in front of a year is only part of the date when it is a month.
-/// It used to be swallowed whole, which deleted the employer from the page.
 #[test]
 fn the_word_before_a_year_is_kept_unless_it_is_a_month() {
     let doc = parse_text("Ada\n\nEXPERIENCE\nAnalyst, Acme 2021 - 2023\n- Did it\n");
@@ -514,8 +507,7 @@ fn nothing_thrown_at_the_parser_makes_it_panic() {
 }
 
 /// A rule drawn out of underscores, and the page number in a footer. Both
-/// come out of a PDF as lines in the middle of a section, where they used to
-/// become an empty bullet or an entry with no name.
+/// come out of a PDF as lines in the middle of a section.
 #[test]
 fn page_furniture_is_not_content() {
     let doc = parse_text(
@@ -627,9 +619,6 @@ Skills: Rust, Analysis, Notation
             .filter(|w| w.chars().any(char::is_alphanumeric))
         {
             let word = word.trim_matches(|c: char| !c.is_alphanumeric());
-            if word.is_empty() || word.chars().all(|c| BULLET_MARKS.contains(&c)) {
-                continue;
-            }
             assert!(
                 rendered.contains(word),
                 "{word:?} was dropped\nfrom: {line}\ninto: {rendered}"
@@ -742,9 +731,7 @@ fn a_summary_written_as_bullets_loses_its_marks() {
 }
 
 /// A letter-spaced heading has to survive whichever door the text came
-/// through. The repair used to live in `import/pdf`, so this same paste
-/// lost its whole Education section while the PDF of it kept one — the
-/// thing `parse_text` exists to make impossible.
+/// through.
 #[test]
 fn a_letter_spaced_heading_names_its_section_from_a_paste() {
     let doc = parse_text(
@@ -775,8 +762,7 @@ fn a_letter_spaced_compound_heading_still_names_its_section() {
 }
 
 /// Word writes a bullet as a paragraph property, so `import/docx` adds a
-/// mark — but only when the line has none. It used to know three of the
-/// twelve marks, so "▪ Wrote it" came back as "- ▪ Wrote it".
+/// mark — but only when the line has none.
 #[test]
 fn a_line_that_already_has_a_mark_is_not_given_a_second_one() {
     for mark in [
@@ -803,7 +789,7 @@ fn a_contact_footer_is_not_a_role() {
 }
 
 /// Same shape: REFERENCES, or a line of nothing but contact details after
-/// the last bullet, used to open a nameless extra job.
+/// the last bullet.
 #[test]
 fn references_and_bare_contact_lines_are_not_roles() {
     let doc = parse_text(
@@ -875,4 +861,359 @@ fn a_hyphenated_numeric_date_range_is_lifted_off_the_heading() {
     assert_eq!(doc.experience[0].organization, "Admiralty");
     assert_eq!(doc.experience[0].start.raw, "01-2021");
     assert_eq!(doc.experience[0].start.month, Some(1));
+}
+
+fn titles(roles: &[crate::model::Role]) -> Vec<&str> {
+    roles.iter().map(|role| role.title.as_str()).collect()
+}
+
+fn bullets(role: &crate::model::Role) -> Vec<&str> {
+    role.bullets.iter().map(|b| b.text.as_str()).collect()
+}
+
+/// Every shape a page breaks a bullet into, each with a bullet after it.
+#[test]
+fn a_wrapped_bullet_is_one_bullet() {
+    for (first, second) in [
+        ("Wrote the first algorithm for the", "analytical engine"),
+        ("Wrote the first algorithm for the", "Analytical Engine"),
+        ("Cut report turnaround from", "9 days to 2"),
+        ("Worked with Charles Babbage,", "Mary Somerville and others"),
+        (
+            "Checked long tables",
+            "of logarithms before they went to the printer.",
+        ),
+        (
+            "Moved every reporting table in the Admiralty to Babbage",
+            "Analytical Engines",
+        ),
+        (
+            "Moved every reporting table in the Admiralty to Babbage",
+            "Engines and trained the harbour clerks",
+        ),
+        (
+            "Kept the ledgers of the",
+            "Admiralty from Jan 2020 to Mar 2021",
+        ),
+    ] {
+        let doc = parse_text(&format!(
+            "Ada\n\nEXPERIENCE\nAnalyst, Admiralty\n2021 - 2023\n- {first}\n{second}\n- Checked it\nIntern, Works\n2019 - 2020\n- Filed it\n"
+        ));
+        assert_eq!(titles(&doc.experience), ["Analyst", "Intern"], "{second}");
+        assert_eq!(
+            bullets(&doc.experience[0]),
+            [format!("{first} {second}").as_str(), "Checked it"]
+        );
+        assert_eq!(doc.experience[0].start.raw, "2021");
+    }
+}
+
+#[test]
+fn a_bullet_wrapped_over_three_lines_is_one_bullet() {
+    let doc = parse_text(
+        "Ada\n\nEXPERIENCE\nAnalyst, Admiralty 2021 - 2023\n- Wrote the first algorithm for the\nanalytical engine and the notes that\nexplain it to a full-\ntime clerk\n- Checked it\n",
+    );
+    assert_eq!(
+        bullets(&doc.experience[0]),
+        [
+            "Wrote the first algorithm for the analytical engine and the notes that explain it to a full-time clerk",
+            "Checked it"
+        ]
+    );
+}
+
+/// The other direction: a short heading after a bullet is a new entry.
+#[test]
+fn a_heading_after_a_bullet_is_not_a_wrapped_line() {
+    let full = "Moved every reporting table in the Admiralty to paper";
+    for heading in [
+        "Intern, Works\n2019 - 2020",
+        "Intern\nWorks\n2019 - 2020",
+        "Intern, Works 2019 - 2020",
+        "Intern, Works",
+        "Intern at Works, 2019 - 2020",
+        "iOS Intern, Works\n2019 - 2020",
+    ] {
+        for bullet in ["Checked it", "Moved the tables to paper.", full] {
+            // Undated, below a full line, there is nothing to tell it by.
+            if heading == "Intern, Works" && bullet == full {
+                continue;
+            }
+            let doc = parse_text(&format!(
+                "Ada\n\nEXPERIENCE\nAnalyst, Admiralty\n2021 - 2023\n- {bullet}\n{heading}\n- Filed it\n"
+            ));
+            assert_eq!(doc.experience.len(), 2, "{bullet} / {heading}");
+            assert!(
+                doc.experience[1].title.contains("Intern"),
+                "{bullet} / {heading}: {:?}",
+                doc.experience
+            );
+            assert_eq!(bullets(&doc.experience[0]), [bullet]);
+            assert_eq!(bullets(&doc.experience[1]), ["Filed it"]);
+        }
+    }
+    let doc = parse_text(&format!(
+        "Ada\n\nPROJECTS\nDifference Engine\n- {full}\nAnalytical Engine\n- Filed it\n"
+    ));
+    assert_eq!(
+        titles(&doc.projects),
+        ["Difference Engine", "Analytical Engine"]
+    );
+}
+
+/// A sentence after a finished bullet names no job, so it stays in this one.
+#[test]
+fn a_loose_sentence_after_a_bullet_stays_in_the_role() {
+    let doc = parse_text(
+        "Ada\n\nEXPERIENCE\nAnalyst, Admiralty\n2021 - 2023\n- Wrote the parser.\nThen trained the clerks.\n",
+    );
+    assert_eq!(titles(&doc.experience), ["Analyst"]);
+    assert_eq!(
+        bullets(&doc.experience[0]),
+        ["Wrote the parser.", "Then trained the clerks."]
+    );
+}
+
+#[test]
+fn a_wrapped_paragraph_under_a_role_stays_whole() {
+    let doc = parse_text(
+        "Ada\n\nEXPERIENCE\nAnalyst, Admiralty\n2021 - 2023\nReported to the Astronomer Royal on numerical methods and on the\nschedule for printing them, then trained three clerks\nto check the tables.\nIntern, Works\n2019 - 2020\n",
+    );
+    assert_eq!(titles(&doc.experience), ["Analyst", "Intern"]);
+    assert_eq!(
+        bullets(&doc.experience[0]),
+        ["Reported to the Astronomer Royal on numerical methods and on the schedule for printing them, then trained three clerks to check the tables."]
+    );
+}
+
+#[test]
+fn a_word_that_is_also_a_heading_can_end_a_wrapped_bullet() {
+    let doc = parse_text(
+        "Ada\n\nEXPERIENCE\nAnalyst, Admiralty\n2021 - 2023\n- Taught communication and\nleadership\n- Checked it\n",
+    );
+    assert_eq!(
+        bullets(&doc.experience[0]),
+        ["Taught communication and leadership", "Checked it"]
+    );
+    assert!(doc.leadership.is_empty());
+}
+
+#[test]
+fn a_wrapped_summary_gets_no_full_stop_in_the_middle() {
+    for (lines, summary) in [
+        (
+            "ten years of experience across\nthree teams",
+            "ten years of experience across three teams",
+        ),
+        (
+            "Analyst with ten years of numerical work at Royal\nObservatory Greenwich and the Admiralty.",
+            "Analyst with ten years of numerical work at Royal Observatory Greenwich and the Admiralty.",
+        ),
+        ("Ten years in analysis\nLed three teams", "Ten years in analysis. Led three teams."),
+        (
+            "Ten years of numerical analysis for the Admiralty\nLed three teams",
+            "Ten years of numerical analysis for the Admiralty. Led three teams.",
+        ),
+        (
+            "- Ten years in analysis for the\nAdmiralty\n- Led three teams",
+            "Ten years in analysis for the Admiralty. Led three teams.",
+        ),
+    ] {
+        assert_eq!(parse_text(&format!("Ada\n\nSUMMARY\n{lines}\n")).summary, summary);
+    }
+    let doc = parse_text(
+        "Ada Lovelace\nAnalytical engine programmer with ten years across\nthree teams\nLondon, UK\ngithub.com/ada\n",
+    );
+    assert_eq!(
+        doc.summary,
+        "Analytical engine programmer with ten years across three teams"
+    );
+    assert_eq!(doc.contact.location, "London, UK");
+    assert_eq!(doc.contact.links, ["github.com/ada"]);
+}
+
+#[test]
+fn a_link_with_a_subdomain_is_read_whole() {
+    let doc = parse_text("Ada Lovelace\nhttps://ada.github.io/cv\nwww.ada.co.uk\n");
+    assert_eq!(
+        doc.contact.links,
+        ["https://ada.github.io/cv", "www.ada.co.uk"]
+    );
+    assert_eq!(doc.contact.location, "");
+}
+
+#[test]
+fn a_dotted_word_in_the_body_is_not_a_contact_link() {
+    let doc = parse_text(
+        "Ada Lovelace\nNode.js developer\n\nEXPERIENCE\nAnalyst, Admiralty\n2021 - 2023\n- Built Node.js services for Booking.com\n",
+    );
+    assert!(doc.contact.links.is_empty(), "{:?}", doc.contact.links);
+    assert_eq!(doc.contact.location, "Node.js developer");
+}
+
+#[test]
+fn a_website_that_shares_the_email_domain_is_still_a_link() {
+    let doc = parse_text("Ada Lovelace\nada@lovelace.dev\nlovelace.dev\n");
+    assert_eq!(doc.contact.email, "ada@lovelace.dev");
+    assert_eq!(doc.contact.links, ["lovelace.dev"]);
+    assert_eq!(doc.contact.location, "");
+}
+
+#[test]
+fn everything_after_the_name_is_kept_whatever_divides_it() {
+    let doc = parse_text("Ada Lovelace | London · Open to work\n");
+    assert_eq!(doc.contact.name, "Ada Lovelace");
+    assert_eq!(doc.contact.location, "London · Open to work");
+    let doc = parse_text("Ada Lovelace — Analyst | (555) 123-4567 | London\n");
+    assert_eq!(doc.contact.name, "Ada Lovelace");
+    assert_eq!(doc.contact.location, "Analyst · London");
+}
+
+#[test]
+fn a_second_email_in_the_header_is_kept() {
+    let doc = parse_text("Ada Lovelace\nada@example.com\nada@example.org\n");
+    assert_eq!(doc.contact.email, "ada@example.com");
+    assert_eq!(doc.contact.location, "ada@example.org");
+}
+
+#[test]
+fn a_numeric_date_range_is_not_a_phone_number() {
+    for (range, start) in [
+        ("01-2021 - 03-2023", "01-2021"),
+        ("2021-01 - 2023-03", "2021-01"),
+        ("01.2021 - 03.2023", "01.2021"),
+    ] {
+        let doc = parse_text(&format!(
+            "Ada\n\nEXPERIENCE\nAnalyst, Admiralty\n{range}\n- Wrote it\n"
+        ));
+        assert_eq!(doc.contact.phone, "", "{range}");
+        assert_eq!(doc.experience[0].start.raw, start);
+        assert_eq!(doc.experience[0].end.year, Some(2023));
+    }
+}
+
+#[test]
+fn an_employer_or_a_project_link_stays_in_its_entry() {
+    let doc = parse_text(
+        "Ada\nlinkedin.com/in/ada\n\nEXPERIENCE\nAnalyst\nBooking.com\n2021 - 2023\n- Wrote it\n\nPROJECTS\nDifference Engine\ngithub.com/ada/engine\n- Drafted it\n",
+    );
+    assert_eq!(doc.contact.links, ["linkedin.com/in/ada"]);
+    assert_eq!(doc.experience[0].organization, "Booking.com");
+    assert_eq!(doc.projects.len(), 1);
+    assert_eq!(
+        bullets(&doc.projects[0]),
+        ["github.com/ada/engine", "Drafted it"]
+    );
+}
+
+#[test]
+fn a_word_between_two_dates_is_not_a_location() {
+    let doc = parse_text(
+        "Ada\n\nEXPERIENCE\nAnalyst, Admiralty\nSept 2019 to May 2023\nLondon\n- Wrote it\n",
+    );
+    assert_eq!(doc.experience.len(), 1);
+    assert_eq!(doc.experience[0].location, "London");
+}
+
+#[test]
+fn an_employer_keeps_its_full_stop() {
+    let doc = parse_text("Ada\n\nEXPERIENCE\nAnalyst\nAcme Inc. 2021 - 2023\n- Wrote it\n");
+    assert_eq!(doc.experience[0].organization, "Acme Inc.");
+    assert_eq!(bullets(&doc.experience[0]), ["Wrote it"]);
+}
+
+#[test]
+fn four_digit_quantities_do_not_date_a_role() {
+    let doc = parse_text(
+        "Ada\n\nEXPERIENCE\nAnalyst, Admiralty\n2021 - 2023\nCut latency from 2000 to 1500 ms\n",
+    );
+    assert_eq!(doc.experience.len(), 1);
+    assert_eq!(doc.experience[0].start.raw, "2021");
+    assert_eq!(
+        bullets(&doc.experience[0]),
+        ["Cut latency from 2000 to 1500 ms"]
+    );
+}
+
+#[test]
+fn a_job_title_in_capitals_is_not_cut_at_a_heading_word() {
+    for title in [
+        "DIRECTOR OF EDUCATION, ACME",
+        "EDUCATION DIRECTOR, ACME",
+        "HEAD OF SKILLS, ACME",
+    ] {
+        let doc = parse_text(&format!(
+            "ADA LOVELACE\n\nEXPERIENCE\n{title}\n2021 - 2023\n- Wrote it\n"
+        ));
+        assert_eq!(doc.experience.len(), 1, "{title}");
+        assert_eq!(doc.experience[0].organization, "ACME");
+        assert_eq!(bullets(&doc.experience[0]), ["Wrote it"]);
+        assert!(doc.education.is_empty() && doc.skills.is_empty());
+    }
+}
+
+#[test]
+fn an_organisation_that_starts_with_a_heading_word_is_not_cut() {
+    for name in ["SkillsUSA", "SkillsBridge", "SKILLSUSA"] {
+        let doc = parse_text(&format!(
+            "Ada\n\nLEADERSHIP\n{name}, Chapter President\n2021 - 2023\n"
+        ));
+        assert_eq!(titles(&doc.leadership), [name]);
+        assert!(doc.skills.is_empty());
+    }
+}
+
+#[test]
+fn underscores_inside_an_address_are_kept() {
+    let doc = parse_text("__Ada Lovelace__\nada__l@example.com\n");
+    assert_eq!(doc.contact.name, "Ada Lovelace");
+    assert_eq!(doc.contact.email, "ada__l@example.com");
+}
+
+#[test]
+fn accents_and_apostrophes_in_headings_are_read() {
+    for heading in ["FÄHIGKEITEN", "Faehigkeiten", "Fa\u{308}higkeiten"] {
+        let doc = parse_text(&format!("Ada\n\n{heading}\nRust\n"));
+        assert_eq!(doc.skills.len(), 1, "{heading}");
+    }
+    for heading in ["Centres d'intérêt", "CENTRES D’INTÉRÊTS"] {
+        let doc = parse_text(&format!("Ada\n\n{heading}\nTissage\n"));
+        assert_eq!(doc.interests, ["Tissage"], "{heading}");
+    }
+}
+
+#[test]
+fn a_labelled_line_under_a_school_is_a_note_on_it() {
+    for second in [
+        "University of Paris\nBA Mathematics\n2012 - 2015",
+        "University of Paris\nBA Mathematics",
+    ] {
+        let doc = parse_text(&format!(
+            "Ada\n\nEDUCATION\nUniversity of London\nBSc Mathematics\n2016 - 2019\nActivities: Chess Club\nHonors: First class, De Morgan Medal, Dean's List, Faculty Prize\n{second}\n\nAWARDS\nRoyal Medal\n"
+        ));
+        let schools: Vec<&str> = doc
+            .education
+            .iter()
+            .map(|s| s.institution.as_str())
+            .collect();
+        assert_eq!(schools, ["University of London", "University of Paris"]);
+        assert_eq!(doc.education[0].notes.len(), 2);
+        assert_eq!(doc.education[0].notes[0].text, "Activities: Chess Club");
+        assert_eq!(doc.education[1].credential, "BA Mathematics");
+        assert!(doc.leadership.is_empty());
+        assert_eq!(doc.awards, ["Royal Medal"]);
+    }
+}
+
+/// The same shape is still a heading where a new section is what it opens.
+#[test]
+fn a_labelled_line_after_the_last_entry_can_still_open_a_section() {
+    let doc = parse_text(
+        "Ada\n\nEDUCATION\nUniversity of London\n2016 - 2019\nSkills: Rust, Analysis\nLanguages: English, French\nCertifications: First Aid\n",
+    );
+    assert_eq!(doc.education.len(), 1);
+    assert_eq!(doc.skills[0].items, ["Rust", "Analysis"]);
+    assert_eq!(doc.awards, ["First Aid"]);
+    let labels: Vec<&str> = doc.skills.iter().map(|g| g.label.as_str()).collect();
+    assert_eq!(labels, ["", "Languages"]);
 }

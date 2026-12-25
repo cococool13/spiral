@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // Brand guard: hex colour values may only live in the allowed tokens file.
 //
-//   node scripts/check-hex.mjs wallpaper
-//   node scripts/check-hex.mjs --all
+//   node scripts/check-hex.mjs spiral
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +12,6 @@ const EXTENSIONS = /\.(css|tsx?|html|jsx?)$/;
 const HEX = /#[0-9a-fA-F]{3,8}\b/g;
 
 function* walk(path) {
-  if (!existsSync(path)) return;
   if (statSync(path).isFile()) {
     yield path;
     return;
@@ -29,20 +27,14 @@ function checkSurface(id) {
     console.error(`check-hex: unknown surface "${id}"`);
     process.exit(1);
   }
-  if (!surface.hex) {
-    console.log(`check-hex[${id}]: skipped (no hex config)`);
-    return 0;
-  }
 
   const pkgRoot = join(ROOT, surface.root);
   const allowed = new Set(surface.hex.allow ?? []);
-  const skipMissing = surface.hex.skipMissingScanRoots !== false;
   const violations = [];
 
-  for (const dir of surface.hex.scan ?? []) {
+  for (const dir of surface.hex.scan) {
     const abs = join(pkgRoot, dir);
     if (!existsSync(abs)) {
-      if (skipMissing) continue;
       console.error(`check-hex[${id}]: missing scan root ${dir}`);
       process.exit(1);
     }
@@ -67,22 +59,9 @@ function checkSurface(id) {
   return 0;
 }
 
-const args = process.argv.slice(2);
-if (args.includes("--all")) {
-  let code = 0;
-  for (const id of Object.keys(SURFACES)) {
-    if (SURFACES[id].hex) code |= checkSurface(id);
-  }
-  process.exit(code);
-}
-
-const id = args[0];
+const id = process.argv[2];
 if (!id) {
-  console.error(
-    `check-hex: usage: node scripts/check-hex.mjs <${Object.keys(SURFACES)
-      .filter((k) => SURFACES[k].hex)
-      .join("|")}|--all>`,
-  );
+  console.error(`check-hex: usage: node scripts/check-hex.mjs <${Object.keys(SURFACES).join("|")}>`);
   process.exit(1);
 }
 process.exit(checkSurface(id));

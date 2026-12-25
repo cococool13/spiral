@@ -1,7 +1,7 @@
 // Bullet — centred headings, a rule under the name, education first.
 // Structure follows the Harvard College bullet-point layout, which career
 // offices recommend as the safest general-purpose shape. Spiral's own wording
-// and typography; see docs/template-lineage.md.
+// and typography.
 
 #set page(paper: "us-letter", margin: (x: 60pt, y: 54pt))
 #set text(font: "Liberation Serif", size: 10.5pt, fill: ink)
@@ -55,7 +55,7 @@
   #for school in doc.education [
     #entry(
       school.institution, school.credential, school.location,
-      date-range(school.start, school.end), school.notes.map(n => n.text),
+      date-range(school.start, school.end), notes-of(school),
     )
   ]
 ]

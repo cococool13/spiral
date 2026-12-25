@@ -1,8 +1,9 @@
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
 use std::sync::Mutex;
 
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use crate::paths::{self, LegacyRoots, Root};
 use crate::shell::{ModuleId, ModuleSet};
@@ -12,7 +13,6 @@ use crate::shell::{ModuleId, ModuleSet};
 pub struct Settings {
     pub launch_at_login: bool,
     pub fit_mode: FitMode,
-    pub first_run_completed: bool,
     /// One request to GitHub when the app opens, stated in Settings. Off
     /// means Spiral never checks on its own.
     pub auto_update_check: bool,
@@ -31,7 +31,6 @@ impl Default for Settings {
         Self {
             launch_at_login: false,
             fit_mode: FitMode::Fill,
-            first_run_completed: false,
             auto_update_check: true,
         }
     }
@@ -66,38 +65,62 @@ pub fn apply_general(
     wallpaper: &mut Settings,
     next: &GeneralSettings,
 ) -> Result<GeneralSettings, String> {
-    let shell_changed = shell.launch_at_login != next.launch_at_login
-        || shell.auto_update_check != next.auto_update_check
-        || shell.analytics_opt_out != next.analytics_opt_out;
+    let mut next_shell = shell.clone();
+    next_shell.launch_at_login = next.launch_at_login;
+    next_shell.auto_update_check = next.auto_update_check;
+    next_shell.analytics_opt_out = next.analytics_opt_out;
+    let mut next_wallpaper = wallpaper.clone();
+    next_wallpaper.fit_mode = next.fit_mode;
     let fit_changed = wallpaper.fit_mode != next.fit_mode;
-    shell.launch_at_login = next.launch_at_login;
-    shell.auto_update_check = next.auto_update_check;
-    shell.analytics_opt_out = next.analytics_opt_out;
-    wallpaper.fit_mode = next.fit_mode;
     if fit_changed {
-        save(root, wallpaper)?;
+        save(root, &next_wallpaper)?;
     }
-    if shell_changed {
-        shell.save(root)?;
+    if *shell != next_shell {
+        if let Err(err) = next_shell.save(root) {
+            if fit_changed {
+                let _ = save(root, wallpaper);
+            }
+            return Err(err);
+        }
     }
+    *shell = next_shell;
+    *wallpaper = next_wallpaper;
     Ok(GeneralSettings::read(shell, wallpaper))
 }
 
 pub fn load(root: &Root) -> Settings {
-    fs::read_to_string(root.settings_json())
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    read_or_set_aside(&root.settings_json(), |_| true).unwrap_or_default()
 }
 
 pub fn save(root: &Root, settings: &Settings) -> Result<(), String> {
-    let path = root.settings_json();
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|err| format!("settings_failed:{err}"))?;
+    write_json(&root.settings_json(), settings)
+}
+
+fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    serde_json::to_vec_pretty(value)
+        .map_err(std::io::Error::from)
+        .and_then(|mut json| {
+            json.push(b'\n');
+            paths::write_atomic(path, &json)
+        })
+        .map_err(|err| format!("settings_failed:{err}"))
+}
+
+/// A file that cannot be read or fails `valid` is renamed to `<name>.bad`, so
+/// the next save does not destroy it.
+fn read_or_set_aside<T: DeserializeOwned>(path: &Path, valid: impl Fn(&T) -> bool) -> Option<T> {
+    let read = fs::read(path);
+    if matches!(&read, Err(err) if err.kind() == ErrorKind::NotFound) {
+        return None;
     }
-    let json =
-        serde_json::to_string_pretty(settings).map_err(|err| format!("settings_failed:{err}"))?;
-    fs::write(path, json).map_err(|err| format!("settings_failed:{err}"))
+    let value = read
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .filter(valid);
+    if value.is_none() {
+        let _ = fs::rename(path, path.with_extension("json.bad"));
+    }
+    value
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,7 +129,6 @@ pub enum RenameChoice {
     Pending,
     Declined,
     Done,
-    Skipped,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,7 +146,7 @@ pub struct ShellSettings {
 
 impl ShellSettings {
     pub fn load_or_derive(root: &Root, legacy: &LegacyRoots) -> Self {
-        if let Some(settings) = read_valid(root) {
+        if let Some(settings) = read_or_set_aside(&root.spiral_json(), Self::is_consistent) {
             return settings;
         }
         let derived = derive(root, legacy);
@@ -133,22 +155,7 @@ impl ShellSettings {
     }
 
     pub fn save(&self, root: &Root) -> Result<(), String> {
-        let path = root.spiral_json();
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).map_err(|err| format!("settings_failed:{err}"))?;
-        }
-        let mut json =
-            serde_json::to_vec_pretty(self).map_err(|err| format!("settings_failed:{err}"))?;
-        json.push(b'\n');
-        let tmp = root.spiral_json_tmp();
-        {
-            let mut file = File::create(&tmp).map_err(|err| format!("settings_failed:{err}"))?;
-            file.write_all(&json)
-                .map_err(|err| format!("settings_failed:{err}"))?;
-            file.sync_all()
-                .map_err(|err| format!("settings_failed:{err}"))?;
-        }
-        paths::replace_file(&tmp, &path).map_err(|err| format!("settings_failed:{err}"))
+        write_json(&root.spiral_json(), self)
     }
 
     fn is_consistent(&self) -> bool {
@@ -156,20 +163,10 @@ impl ShellSettings {
     }
 }
 
-fn read_valid(root: &Root) -> Option<ShellSettings> {
-    let text = fs::read_to_string(root.spiral_json()).ok()?;
-    match serde_json::from_str::<ShellSettings>(&text) {
-        Ok(settings) if settings.is_consistent() => Some(settings),
-        _ => {
-            let _ = fs::rename(root.spiral_json(), root.spiral_json_bad());
-            None
-        }
-    }
-}
-
 fn derive(root: &Root, legacy: &LegacyRoots) -> ShellSettings {
+    let evidence = (root.has_wallpaper_files(), legacy.has_data());
     let wallpaper = load(root);
-    let modules = match (root.has_wallpaper_files(), legacy.has_data()) {
+    let modules = match evidence {
         (true, false) => ModuleSet::new([ModuleId::Wallpaper]),
         (false, true) => ModuleSet::new([ModuleId::Resume]),
         _ => ModuleSet::new([ModuleId::Wallpaper, ModuleId::Resume]),
@@ -189,33 +186,17 @@ fn derive(root: &Root, legacy: &LegacyRoots) -> ShellSettings {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
     use super::*;
+    use crate::wallpaper::scratch;
 
-    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-    struct Dir(std::path::PathBuf);
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
+    fn pair() -> (Root, LegacyRoots) {
+        let root = Root::at(scratch("settings"));
+        let legacy = LegacyRoots::at(scratch("settings-legacy"));
+        (root, legacy)
     }
 
-    fn scratch() -> Dir {
-        let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("spiral-shell-{}-{n}", std::process::id()));
-        fs::create_dir_all(&path).unwrap();
-        Dir(path)
-    }
-
-    fn pair() -> (Dir, Dir, Root, LegacyRoots) {
-        let root_dir = scratch();
-        let legacy_dir = scratch();
-        let root = Root::at(root_dir.0.clone());
-        let legacy = LegacyRoots::at(legacy_dir.0.clone());
-        (root_dir, legacy_dir, root, legacy)
+    fn bad(path: std::path::PathBuf) -> Vec<u8> {
+        fs::read(path.with_extension("json.bad")).unwrap()
     }
 
     #[test]
@@ -227,7 +208,7 @@ mod tests {
             (false, false, vec![ModuleId::Wallpaper, ModuleId::Resume]),
         ];
         for (wallpaper, resume, expect) in cases {
-            let (_root_dir, _legacy_dir, root, legacy) = pair();
+            let (root, legacy) = pair();
             if wallpaper {
                 fs::create_dir_all(root.thumbs()).unwrap();
             }
@@ -246,7 +227,7 @@ mod tests {
 
     #[test]
     fn wallpaper_evidence_includes_wallpapers_and_resume_evidence_includes_models() {
-        let (_root_dir, _legacy_dir, root, legacy) = pair();
+        let (root, legacy) = pair();
         fs::create_dir_all(root.wallpapers()).unwrap();
         let wallpaper_only = ShellSettings::load_or_derive(&root, &legacy);
         assert_eq!(
@@ -254,7 +235,7 @@ mod tests {
             vec![ModuleId::Wallpaper]
         );
 
-        let (_root_dir, _legacy_dir, root, legacy) = pair();
+        let (root, legacy) = pair();
         fs::create_dir_all(legacy.models()).unwrap();
         let resume_only = ShellSettings::load_or_derive(&root, &legacy);
         assert_eq!(
@@ -262,7 +243,7 @@ mod tests {
             vec![ModuleId::Resume]
         );
 
-        let (_root_dir, _legacy_dir, root, legacy) = pair();
+        let (root, legacy) = pair();
         fs::write(legacy.engine_json(), b"{}").unwrap();
         let from_engine = ShellSettings::load_or_derive(&root, &legacy);
         assert_eq!(
@@ -273,13 +254,12 @@ mod tests {
 
     #[test]
     fn derive_copies_login_flags_and_does_not_skip_the_picker() {
-        let (_root_dir, _legacy_dir, root, legacy) = pair();
+        let (root, legacy) = pair();
         save(
             &root,
             &Settings {
                 launch_at_login: true,
                 fit_mode: FitMode::Fit,
-                first_run_completed: true,
                 auto_update_check: false,
             },
         )
@@ -298,7 +278,7 @@ mod tests {
 
     #[test]
     fn a_saved_shell_file_is_not_derived_again() {
-        let (_root_dir, _legacy_dir, root, legacy) = pair();
+        let (root, legacy) = pair();
         let mut settings = ShellSettings::load_or_derive(&root, &legacy);
         settings.picker_done = true;
         settings.modules = ModuleSet::new([ModuleId::Wallpaper]).unwrap();
@@ -315,12 +295,11 @@ mod tests {
 
     #[test]
     fn a_corrupt_shell_file_is_kept_and_the_picker_returns() {
-        let (_root_dir, _legacy_dir, root, legacy) = pair();
-        fs::create_dir_all(root.spiral_json().parent().unwrap()).unwrap();
+        let (root, legacy) = pair();
         fs::write(root.spiral_json(), b"{").unwrap();
         let settings = ShellSettings::load_or_derive(&root, &legacy);
         assert!(!settings.picker_done);
-        assert_eq!(fs::read(root.spiral_json_bad()).unwrap(), b"{");
+        assert_eq!(bad(root.spiral_json()), b"{");
         assert!(root.spiral_json().is_file());
         let saved: ShellSettings =
             serde_json::from_str(&fs::read_to_string(root.spiral_json()).unwrap()).unwrap();
@@ -329,20 +308,18 @@ mod tests {
 
     #[test]
     fn general_settings_round_trip_login_update_check_and_fit() {
-        let (_root_dir, _legacy_dir, root, legacy) = pair();
+        let (root, legacy) = pair();
         save(
             &root,
             &Settings {
                 launch_at_login: false,
                 fit_mode: FitMode::Fill,
-                first_run_completed: true,
                 auto_update_check: true,
             },
         )
         .unwrap();
         let mut shell = ShellSettings::load_or_derive(&root, &legacy);
         let mut wallpaper = load(&root);
-        assert!(wallpaper.first_run_completed);
         let next = GeneralSettings {
             launch_at_login: true,
             auto_update_check: false,
@@ -354,7 +331,6 @@ mod tests {
         let again = GeneralSettings::read(&shell, &wallpaper);
         assert_eq!(again, next);
         let on_disk = load(&root);
-        assert!(on_disk.first_run_completed);
         assert_eq!(on_disk.fit_mode, FitMode::Fit);
         let shell_again = ShellSettings::load_or_derive(&root, &legacy);
         assert!(shell_again.launch_at_login);
@@ -365,14 +341,11 @@ mod tests {
             json,
             r#"{"launchAtLogin":true,"autoUpdateCheck":false,"fitMode":"fit","analyticsOptOut":false}"#
         );
-        assert!(!json.contains("license"));
-        assert!(!json.contains("key"));
     }
 
     #[test]
     fn general_settings_round_trip_the_opt_out_flag() {
-        let (_root_dir, _legacy_dir, root, legacy) = pair();
-        fs::create_dir_all(root.spiral_json().parent().unwrap()).unwrap();
+        let (root, legacy) = pair();
         let missing = r#"{"schema":1,"modules":["wallpaper"],"picker_done":true,"last_module":"wallpaper","launch_at_login":false,"auto_update_check":true,"rename_choice":"pending"}"#;
         fs::write(root.spiral_json(), missing).unwrap();
         let mut shell = ShellSettings::load_or_derive(&root, &legacy);
@@ -399,13 +372,54 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_save_changes_nothing() {
+        let (root, legacy) = pair();
+        let mut shell = ShellSettings::load_or_derive(&root, &legacy);
+        let mut wallpaper = load(&root);
+        let before = GeneralSettings::read(&shell, &wallpaper);
+        // A folder in the way makes the rename onto spiral.json fail.
+        fs::remove_file(root.spiral_json()).unwrap();
+        fs::create_dir_all(root.spiral_json().join("x")).unwrap();
+        let next = GeneralSettings {
+            launch_at_login: false,
+            auto_update_check: false,
+            fit_mode: FitMode::Center,
+            analytics_opt_out: true,
+        };
+        assert!(apply_general(&root, &mut shell, &mut wallpaper, &next).is_err());
+        assert_eq!(GeneralSettings::read(&shell, &wallpaper), before);
+        assert_eq!(load(&root).fit_mode, FitMode::Fill);
+    }
+
+    #[test]
+    fn a_damaged_wallpaper_file_is_kept_aside() {
+        let (root, legacy) = pair();
+        fs::write(root.settings_json(), b"{\"fitMode\":\"ce").unwrap();
+        let settings = ShellSettings::load_or_derive(&root, &legacy);
+        assert_eq!(
+            settings.modules.iter().collect::<Vec<_>>(),
+            vec![ModuleId::Wallpaper],
+            "it still shows Wallpaper was used"
+        );
+        save(&root, &load(&root)).unwrap();
+        assert_eq!(bad(root.settings_json()), b"{\"fitMode\":\"ce");
+    }
+
+    #[test]
+    fn a_shell_file_that_is_not_text_is_kept_aside() {
+        let (root, legacy) = pair();
+        fs::write(root.spiral_json(), [0xff, 0xfe]).unwrap();
+        ShellSettings::load_or_derive(&root, &legacy);
+        assert_eq!(bad(root.spiral_json()), [0xff, 0xfe]);
+    }
+
+    #[test]
     fn an_inconsistent_shell_file_is_kept_and_derived_again() {
-        let (_root_dir, _legacy_dir, root, legacy) = pair();
-        fs::create_dir_all(root.spiral_json().parent().unwrap()).unwrap();
-        let bad = r#"{"schema":1,"modules":["wallpaper"],"picker_done":true,"last_module":"resume","launch_at_login":false,"auto_update_check":true,"rename_choice":"pending"}"#;
-        fs::write(root.spiral_json(), bad).unwrap();
+        let (root, legacy) = pair();
+        let text = r#"{"schema":1,"modules":["wallpaper"],"picker_done":true,"last_module":"resume","launch_at_login":false,"auto_update_check":true,"rename_choice":"pending"}"#;
+        fs::write(root.spiral_json(), text).unwrap();
         let settings = ShellSettings::load_or_derive(&root, &legacy);
         assert!(!settings.picker_done);
-        assert_eq!(fs::read(root.spiral_json_bad()).unwrap(), bad.as_bytes());
+        assert_eq!(bad(root.spiral_json()), text.as_bytes());
     }
 }

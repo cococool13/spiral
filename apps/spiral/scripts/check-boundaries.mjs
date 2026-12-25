@@ -1,29 +1,20 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const srcRoot = join(dirname(fileURLToPath(import.meta.url)), "../src");
+const srcRoot = process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), "../src");
 const specifiers = [
   /\bfrom\s+["']([^"']+)["']/g,
   /\bimport\s+["']([^"']+)["']/g,
   /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
 ];
 
-function walk(dir, files = []) {
-  for (const name of readdirSync(dir)) {
-    const abs = join(dir, name);
-    if (statSync(abs).isDirectory()) walk(abs, files);
-    else if (/\.(tsx?|jsx?|mjs)$/.test(name)) files.push(abs);
-  }
-  return files;
-}
-
 function posix(path) {
   return path.split(sep).join("/");
 }
 
 function moduleName(rel) {
-  const match = /^modules\/([^/]+)\//.exec(rel);
+  const match = /^modules\/([^/.]+)(?:\/|$)/.exec(rel);
   return match ? match[1] : null;
 }
 
@@ -44,18 +35,17 @@ function resolveSpecifier(fromFile, spec) {
 
 const violations = [];
 
-for (const file of walk(srcRoot)) {
+const sources = readdirSync(srcRoot, { recursive: true })
+  .filter((name) => /\.(tsx?|jsx?|mjs)$/.test(name))
+  .map((name) => join(srcRoot, name));
+
+for (const file of sources) {
   const text = readFileSync(file, "utf8");
   const fromRel = posix(relative(srcRoot, file));
   const fromModule = moduleName(fromRel);
   const found = new Set();
   for (const pattern of specifiers) {
-    pattern.lastIndex = 0;
-    let match = pattern.exec(text);
-    while (match) {
-      found.add(match[1]);
-      match = pattern.exec(text);
-    }
+    for (const match of text.matchAll(pattern)) found.add(match[1]);
   }
   for (const spec of found) {
     const resolved = resolveSpecifier(file, spec);

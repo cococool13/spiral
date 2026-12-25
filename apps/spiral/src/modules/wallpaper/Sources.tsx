@@ -117,58 +117,67 @@ interface SourceKeysProps {
 /** Optional keys a person brings for sources that offer them. A key stays on
  *  this computer and goes only to its own source. */
 export function SourceKeys({ infos, onSaved }: SourceKeysProps) {
-  const keyed = infos.filter((info) => info.optionalKey);
+  const info = infos.find((entry) => entry.optionalKey);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string>();
-  if (keyed.length === 0) return null;
+  if (!info) return null;
+
+  const change = async (key: string | null) => {
+    setError(undefined);
+    try {
+      await sourceKeySet(info.id, key);
+      setDraft("");
+      onSaved(key === null ? `Removed your ${info.name} key.` : `Saved your ${info.name} key on this computer.`);
+    } catch (err: unknown) {
+      setError(
+        String(err).startsWith("bad_response")
+          ? "That key is not 20 to 64 letters and digits. Nothing was saved."
+          : errorCopy(err, info.name),
+      );
+    }
+  };
+  // Return in an empty field does nothing; only the Remove button removes.
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    const key = draft.trim();
+    if (key !== "") void change(key);
+  };
+
   return (
-    <>
-      {keyed.map((info) => {
-        async function save(event: FormEvent) {
-          event.preventDefault();
-          setError(undefined);
-          try {
-            await sourceKeySet(info.id, draft.trim() === "" ? null : draft.trim());
-            setDraft("");
-            onSaved(draft.trim() === "" ? `Removed your ${info.name} key.` : `Saved your ${info.name} key on this computer.`);
-          } catch (err: unknown) {
-            setError(
-              String(err).startsWith("bad_response")
-                ? "That key is not 20 to 64 letters and digits. Nothing was saved."
-                : errorCopy(err, info.name),
-            );
-          }
-        }
-        return (
-          <form key={info.id} className="source-key" onSubmit={save}>
-            <label className="source-key__label" htmlFor={`key-${info.id}`}>
-              Your {info.name} key {info.keyed ? "(saved)" : "(optional)"}
-            </label>
-            <p className="source-key__hint">
-              Without one, Spiral uses the shared demo key, about 10 searches an hour. A free key from api.data.gov
-              raises that. It is sent only to {info.hosts[0] ?? info.name}.
-            </p>
-            <div className="source-key__row">
-              <input
-                id={`key-${info.id}`}
-                className="source-key__input"
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                placeholder={info.keyed ? "Leave empty to remove" : "Paste key"}
-              />
-              <Button type="submit">{draft.trim() === "" && info.keyed ? "Remove" : "Save"}</Button>
-            </div>
-            {error ? (
-              <p className="source-key__error" role="alert">
-                {error}
-              </p>
-            ) : null}
-          </form>
-        );
-      })}
-    </>
+    <form className="source-key" onSubmit={save}>
+      <label className="source-key__label" htmlFor={`key-${info.id}`}>
+        Your {info.name} key {info.keyed ? "(saved)" : "(optional)"}
+      </label>
+      <p className="source-key__hint">
+        Without one, Spiral uses the shared demo key, about 10 searches an hour. A free key from api.data.gov raises
+        that. It is sent only to {info.hosts[0] ?? info.name}.
+      </p>
+      <div className="source-key__row">
+        <input
+          id={`key-${info.id}`}
+          className="source-key__input"
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          placeholder={info.keyed ? "Paste a new key" : "Paste key"}
+        />
+        {info.keyed && draft.trim() === "" ? (
+          <Button key="remove" onClick={() => void change(null)}>
+            Remove
+          </Button>
+        ) : (
+          <Button key="save" type="submit">
+            Save
+          </Button>
+        )}
+      </div>
+      {error ? (
+        <p className="source-key__error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </form>
   );
 }

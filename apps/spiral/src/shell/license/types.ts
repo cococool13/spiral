@@ -1,3 +1,5 @@
+import { isRecord } from "../../boot";
+
 export type LegacyApp = "wallpaper" | "resume" | "clean" | "slim";
 
 export type LicenseView =
@@ -66,8 +68,4 @@ export function parseProviderView(value: unknown): ProviderView {
 
 function isLegacy(value: unknown): value is LegacyApp {
   return LEGACY_APPS.some((app) => app === value);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }

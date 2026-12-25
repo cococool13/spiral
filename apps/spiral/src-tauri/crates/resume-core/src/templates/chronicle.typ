@@ -1,6 +1,6 @@
 // Chronicle — education first, activities and awards given their own sections.
 // Structure follows MIT's Template A, aimed at students and recent graduates.
-// Spiral's own wording and typography; see docs/template-lineage.md.
+// Spiral's own wording and typography.
 
 #set page(paper: "us-letter", margin: (x: 58pt, y: 56pt))
 #set text(font: "Liberation Serif", size: 10.5pt, fill: ink)
@@ -16,7 +16,7 @@
   grid(
     columns: (1fr, auto),
     align: (left, right),
-    [#text(weight: "bold")[#role.organization]#if role.location != "" [, #role.location]],
+    [#text(weight: "bold")[#role.organization]#following(role.organization, ", ", role.location)],
     text[#date-range(role.start, role.end)],
   )
   if role.title != "" { role.title }
@@ -45,11 +45,11 @@
     #grid(
       columns: (1fr, auto),
       align: (left, right),
-      [#text(weight: "bold")[#school.institution]#if school.location != "" [, #school.location]],
+      [#text(weight: "bold")[#school.institution]#following(school.institution, ", ", school.location)],
       text[#date-range(school.start, school.end)],
     )
     #if school.credential != "" [ #school.credential ]
-    #for note in school.notes [ #linebreak() #note.text ]
+    #for note in notes-of(school) [ #linebreak() #note ]
     #v(6pt)
   ]
 ]

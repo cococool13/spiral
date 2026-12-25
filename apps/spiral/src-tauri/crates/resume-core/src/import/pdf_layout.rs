@@ -7,6 +7,7 @@
 //! bottom, and when the page is two independent columns, the left column then
 //! the right. Dates sitting on the same line as a title stay on that line.
 
+use crate::parse_text::{has_dates, has_only_dates, join_wrapped, known_heading, looks_bulleted};
 use pdf_extract::{output_doc, Document, MediaBox, OutputDev, OutputError, Transform};
 
 /// A second column starts near the middle of the page. Dates and a
@@ -23,6 +24,12 @@ const COLUMN_GAP: f64 = 4.5;
 const MIN_ADVANCE: f64 = 8.0;
 /// Header lines sit this many page points above both columns.
 const HEADER_GAP: f64 = 4.0;
+/// Fraction of font size. More space than this divides a header from a column.
+const HEADER_BREAK: f64 = 2.0;
+/// Fraction of font size. The most two lines of one bullet are apart.
+const LEADING: f64 = 2.2;
+/// Fraction of font size. Lines that start this close together are aligned.
+const ALIGNED: f64 = 0.4;
 const MIN_PAGE_FOR_COLUMNS: f64 = 80.0;
 const MIN_GUTTER: f64 = 18.0;
 /// Gap between glyph boxes that inserts a space.
@@ -41,6 +48,10 @@ struct Glyph {
 struct Line {
     y: f64,
     x0: f64,
+    x1: f64,
+    /// Where the words start, past any bullet mark.
+    text_x: f64,
+    size: f64,
     text: String,
 }
 
@@ -97,13 +108,12 @@ impl OutputDev for Collector {
             return Ok(());
         };
         let position = trm.post_transform(&self.flip);
-        let vx = trm.m11 * font_size + trm.m21 * font_size;
-        let vy = trm.m12 * font_size + trm.m22 * font_size;
-        let size = (vx * vy).abs().sqrt().max(font_size.abs()).max(1.0);
+        // `trm` holds the page scale but not the font size.
+        let size = (trm.m21.hypot(trm.m22) * font_size).abs().max(1.0);
         page.glyphs.push(Glyph {
             x: position.m31,
             y: position.m32,
-            w: (width * size).abs(),
+            w: (width * trm.m11.hypot(trm.m12) * font_size).abs(),
             size,
             ch: ch.to_string(),
         });
@@ -140,9 +150,6 @@ fn pages_to_text(pages: &[Page]) -> String {
 }
 
 fn cluster_lines(glyphs: &[Glyph], page_width: f64) -> Vec<Line> {
-    if glyphs.is_empty() {
-        return Vec::new();
-    }
     let mut lines: Vec<Line> = Vec::new();
     let mut current: Vec<&Glyph> = Vec::new();
     let mut last_end = f64::NEG_INFINITY;
@@ -195,28 +202,27 @@ fn line_from_stream(glyphs: &[&Glyph]) -> Line {
             text.push_str(&glyph.ch);
         }
     }
+    let x0 = glyphs.iter().map(|g| g.x).fold(f64::INFINITY, f64::min);
     Line {
         y: glyphs.iter().map(|g| g.y).sum::<f64>() / glyphs.len() as f64,
-        x0: glyphs
+        x0,
+        x1: glyphs
             .iter()
-            .map(|g| g.x.min(g.x + g.w))
-            .fold(f64::INFINITY, f64::min),
+            .filter(|g| !g.ch.trim().is_empty())
+            .map(|g| g.x + g.w)
+            .fold(x0, f64::max),
+        text_x: glyphs
+            .iter()
+            .skip(1)
+            .find(|g| g.ch.contains(char::is_alphanumeric))
+            .map_or(x0, |g| g.x),
+        size: glyphs.iter().map(|g| g.size).fold(0.0, f64::max),
         text: text.trim().to_string(),
     }
 }
 
 fn box_gap(a: &Glyph, b: &Glyph) -> f64 {
-    let a0 = a.x.min(a.x + a.w);
-    let a1 = a.x.max(a.x + a.w);
-    let b0 = b.x.min(b.x + b.w);
-    let b1 = b.x.max(b.x + b.w);
-    if b0 >= a1 {
-        b0 - a1
-    } else if a0 >= b1 {
-        a0 - b1
-    } else {
-        0.0
-    }
+    (b.x - (a.x + a.w)).max(a.x - (b.x + b.w)).max(0.0)
 }
 
 fn reading_order(lines: &[Line], page_width: f64) -> String {
@@ -227,41 +233,26 @@ fn reading_order(lines: &[Line], page_width: f64) -> String {
     let Some(gutter) = gutter_between_columns(&lines, page_width) else {
         return join_by_y(&lines);
     };
-    let left: Vec<&Line> = lines
-        .iter()
-        .copied()
-        .filter(|line| line.x0 < gutter)
-        .collect();
-    let right: Vec<&Line> = lines
-        .iter()
-        .copied()
-        .filter(|line| line.x0 >= gutter)
-        .collect();
-    if left.is_empty() || right.is_empty() {
-        return join_by_y(&lines);
+    let (left, right): (Vec<&Line>, Vec<&Line>) =
+        lines.iter().copied().partition(|line| line.x0 < gutter);
+    let body_y = first_y(&left).max(first_y(&right));
+    let (mut header, mut right): (Vec<&Line>, Vec<&Line>) = right
+        .into_iter()
+        .partition(|line| line.y < body_y - HEADER_GAP);
+    // Lines above the left column that run straight on into the right one are
+    // the top of that column, which simply starts higher.
+    let last = header.iter().copied().max_by(|a, b| a.y.total_cmp(&b.y));
+    let is_column_top = last
+        .is_some_and(|last| first_y(&right) - last.y <= last.size * HEADER_BREAK)
+        || header.iter().any(|line| known_heading(&line.text));
+    if is_column_top {
+        right.append(&mut header);
     }
-    let body_y = first_y(&left).min(first_y(&right));
-    let mut header = Vec::new();
-    let mut rest_left = Vec::new();
-    let mut rest_right = Vec::new();
-    for line in &lines {
-        if line.y < body_y - HEADER_GAP {
-            header.push(*line);
-        } else if line.x0 < gutter {
-            rest_left.push(*line);
-        } else {
-            rest_right.push(*line);
-        }
-    }
-    [
-        join_by_y(&header),
-        join_by_y(&rest_left),
-        join_by_y(&rest_right),
-    ]
-    .into_iter()
-    .filter(|part| !part.is_empty())
-    .collect::<Vec<_>>()
-    .join("\n")
+    [join_by_y(&header), join_by_y(&left), join_by_y(&right)]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn gutter_between_columns(lines: &[&Line], page_width: f64) -> Option<f64> {
@@ -301,18 +292,78 @@ fn first_y(lines: &[&Line]) -> f64 {
 
 fn join_by_y(lines: &[&Line]) -> String {
     let mut ordered = lines.to_vec();
-    ordered.sort_by(|a, b| {
-        y_cmp(a.y, b.y).then(a.x0.partial_cmp(&b.x0).unwrap_or(std::cmp::Ordering::Equal))
-    });
-    ordered
-        .into_iter()
-        .map(|line| line.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n")
+    ordered.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x0.total_cmp(&b.x0)));
+    rejoin_bullets(&ordered).join("\n")
 }
 
-fn y_cmp(a: f64, b: f64) -> std::cmp::Ordering {
-    a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
+/// Puts a bullet the page wrapped back on one line.
+///
+/// Three things have to agree: the line hangs under the words of the bullet
+/// and further in than the headings, it follows at the same size and spacing,
+/// and its first word would not have fitted on the line above. Bullets set any
+/// other way are left for `parse_text` to judge by their words.
+fn rejoin_bullets(lines: &[&Line]) -> Vec<String> {
+    let aligned = |x: f64, line: &Line| (line.x0 - x).abs() <= line.size * ALIGNED;
+    let is_mark = |line: &Line| !line.text.contains(char::is_alphanumeric);
+    // Where the words of the bullet a line belongs to start, if it has one.
+    let mut hangs: Vec<Option<f64>> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let above = i.checked_sub(1).map(|i| lines[i]);
+        hangs.push(if looks_bulleted(&line.text) {
+            (!is_mark(line)).then_some(line.text_x)
+        } else if above.is_some_and(|above| {
+            looks_bulleted(&above.text)
+                && is_mark(above)
+                && (line.y - above.y).abs() <= line.size * LINE_Y
+        }) {
+            Some(line.x0)
+        } else {
+            above
+                .and(hangs.last().copied().flatten())
+                .filter(|&x| aligned(x, line))
+        });
+    }
+    let margin = lines
+        .iter()
+        .zip(&hangs)
+        .filter(|(line, _)| !looks_bulleted(&line.text))
+        .map(|(line, _)| line.x0)
+        .fold(f64::INFINITY, f64::min);
+    let right = lines
+        .iter()
+        .zip(&hangs)
+        .filter(|(_, hang)| hang.is_some())
+        .map(|(line, _)| line.x1)
+        .fold(f64::NEG_INFINITY, f64::max);
+
+    let mut out: Vec<String> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let wraps = i > 0 && !looks_bulleted(&line.text) && hangs[i].is_some() && {
+            let above = lines[i - 1];
+            let letters = line.text.chars().count() as f64;
+            let first = line.text.split(' ').next().unwrap_or("").chars().count() as f64;
+            let first_width = (line.x1 - line.x0) * first / letters;
+            let step = line.y - above.y;
+            !is_mark(above)
+                && line.x0 > margin + line.size * ALIGNED
+                && step > line.size * LINE_Y
+                && step <= line.size * LEADING
+                && (line.size - above.size).abs() <= line.size * 0.1
+                && above.x1 + first_width >= right - line.size * 0.5
+                && !has_dates(&line.text)
+                && !known_heading(&line.text)
+                && !lines
+                    .get(i + 1)
+                    .is_some_and(|next| has_only_dates(&next.text))
+        };
+        if wraps {
+            let whole = out.pop().expect("a line above was pushed");
+            out.push(join_wrapped(&whole, &line.text));
+        } else {
+            out.push(line.text.clone());
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -323,6 +374,12 @@ mod tests {
         Line {
             y,
             x0,
+            x1: x0 + text.chars().count() as f64 * 5.0,
+            text_x: match text.find(char::is_alphanumeric) {
+                Some(at) if at > 0 => x0 + 10.0,
+                _ => x0,
+            },
+            size: 11.0,
             text: text.to_string(),
         }
     }
@@ -343,12 +400,13 @@ mod tests {
             line(10.0, 50.0, "Ada Lovelace"),
             line(30.0, 50.0, "EXPERIENCE"),
             line(50.0, 50.0, "Analyst, Admiralty Jan 2021"),
+            line(70.0, 50.0, "Wrote the first algorithm"),
         ];
         let refs: Vec<&Line> = lines.iter().collect();
         let text = reading_order(&lines, 612.0);
         assert_eq!(
             text,
-            "Ada Lovelace\nEXPERIENCE\nAnalyst, Admiralty Jan 2021"
+            "Ada Lovelace\nEXPERIENCE\nAnalyst, Admiralty Jan 2021\nWrote the first algorithm"
         );
         assert!(gutter_between_columns(&refs, 612.0).is_none());
     }
@@ -374,18 +432,6 @@ mod tests {
             "interleaved:\n{text}"
         );
         assert!(text.contains("Ada Lovelace"));
-    }
-
-    #[test]
-    fn a_date_on_the_same_line_does_not_become_a_second_column() {
-        let lines = [
-            line(10.0, 50.0, "Ada Lovelace"),
-            line(30.0, 50.0, "EXPERIENCE"),
-            line(50.0, 50.0, "Analyst, Admiralty"),
-            line(70.0, 50.0, "Wrote the first algorithm"),
-        ];
-        let refs: Vec<&Line> = lines.iter().collect();
-        assert!(gutter_between_columns(&refs, 612.0).is_none());
     }
 
     #[test]
@@ -423,5 +469,95 @@ mod tests {
             "mid-page jump stayed one line: {:?}",
             lines.iter().map(|l| &l.text).collect::<Vec<_>>()
         );
+    }
+
+    /// Chrome draws a page at 0.24 scale with 50-unit type, which is 12 points.
+    #[test]
+    fn a_scaled_page_keeps_its_lines_apart() {
+        let mut collector = Collector::new();
+        let page = MediaBox {
+            llx: 0.0,
+            lly: 0.0,
+            urx: 612.0,
+            ury: 792.0,
+        };
+        collector.begin_page(1, &page, None).unwrap();
+        for (y, text) in [(700.0, "Ada"), (685.0, "London")] {
+            for (i, ch) in text.chars().enumerate() {
+                let at = Transform::row_major(0.24, 0.0, 0.0, 0.24, 50.0 + i as f64 * 6.0, y);
+                collector
+                    .output_character(&at, 0.5, 0.0, 50.0, &ch.to_string())
+                    .unwrap();
+            }
+        }
+        let glyph = &collector.pages[0].glyphs[0];
+        assert!((glyph.size - 12.0).abs() < 0.01 && (glyph.w - 6.0).abs() < 0.01);
+        assert_eq!(pages_to_text(&collector.pages), "Ada\nLondon");
+    }
+
+    #[test]
+    fn a_header_right_of_the_gutter_is_read_before_both_columns() {
+        let lines = [
+            line(10.0, 300.0, "Ada Lovelace"),
+            line(24.0, 300.0, "ada@example.com"),
+            line(60.0, 40.0, "EXPERIENCE"),
+            line(60.0, 320.0, "SKILLS"),
+            line(75.0, 40.0, "Analyst, Admiralty"),
+            line(75.0, 320.0, "Rust"),
+        ];
+        assert_eq!(
+            reading_order(&lines, 612.0),
+            "Ada Lovelace\nada@example.com\nEXPERIENCE\nAnalyst, Admiralty\nSKILLS\nRust"
+        );
+    }
+
+    #[test]
+    fn a_right_column_that_starts_higher_is_not_a_header() {
+        for first in ["SKILLS", "Rust"] {
+            let lines = [
+                line(40.0, 320.0, first),
+                line(55.0, 320.0, "Python"),
+                line(60.0, 40.0, "EXPERIENCE"),
+                line(70.0, 320.0, "Notation"),
+                line(75.0, 40.0, "Analyst, Admiralty"),
+            ];
+            assert_eq!(
+                reading_order(&lines, 612.0),
+                format!("EXPERIENCE\nAnalyst, Admiralty\n{first}\nPython\nNotation")
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_hanging_under_a_full_bullet_is_the_rest_of_it() {
+        let lines = [
+            line(10.0, 50.0, "Analyst, Admiralty"),
+            line(25.0, 55.0, "• Moved the reporting tables to Babbage"),
+            line(40.0, 65.0, "Analytical Engines"),
+            line(55.0, 55.0, "• Checked it"),
+            line(70.0, 50.0, "Intern, Works"),
+        ];
+        assert_eq!(
+            reading_order(&lines, 612.0),
+            "Analyst, Admiralty\n• Moved the reporting tables to Babbage Analytical Engines\n• Checked it\nIntern, Works"
+        );
+    }
+
+    /// The same words, once with room left on the line above and once level
+    /// with the headings: neither shows that the page broke the line.
+    #[test]
+    fn a_line_after_a_bullet_stays_apart_without_the_layout_to_join_it() {
+        for (above, x0) in [
+            ("• Checked it", 65.0),
+            ("• Moved the reporting tables to Babbage", 50.0),
+        ] {
+            let lines = [
+                line(10.0, 50.0, "Analyst, Admiralty"),
+                line(25.0, 55.0, above),
+                line(40.0, x0, "Intern, Works"),
+                line(55.0, 55.0, "• Filed the reporting tables for Babbage"),
+            ];
+            assert!(reading_order(&lines, 612.0).contains("\nIntern, Works\n"));
+        }
     }
 }

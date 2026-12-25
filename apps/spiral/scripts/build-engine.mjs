@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const tauri = join(here, "..", "src-tauri");
+export const targetDir = process.env.CARGO_TARGET_DIR || join(tauri, "target");
 
 export function hostTriple() {
   const text = execFileSync("rustc", ["-vV"], { encoding: "utf8" });
@@ -25,28 +26,18 @@ export function readTarget(argv, env = process.env) {
   return typeof fromEnv === "string" ? fromEnv.trim() : "";
 }
 
-export function engineLayout(target, platform = process.platform) {
-  const suffix = platform === "win32" ? ".exe" : "";
-  if (target === "universal-apple-darwin") {
-    const slices = ["aarch64-apple-darwin", "x86_64-apple-darwin"];
-    return {
-      slices,
-      files: [
-        ...slices.map((triple) => `spiral-resume-engine-${triple}`),
-        "spiral-resume-engine-universal-apple-darwin",
-      ],
-      lipo: "spiral-resume-engine-universal-apple-darwin",
-    };
-  }
-  return {
-    slices: [target],
-    files: [`spiral-resume-engine-${target}${suffix}`],
-    lipo: null,
-  };
+export function engineFile(triple, platform = process.platform) {
+  return `spiral-resume-engine-${triple}${platform === "win32" ? ".exe" : ""}`;
 }
 
-function cargoTargetDir(env = process.env) {
-  return env.CARGO_TARGET_DIR || join(tauri, "target");
+export function engineLayout(target) {
+  if (target === "universal-apple-darwin") {
+    return {
+      slices: ["aarch64-apple-darwin", "x86_64-apple-darwin"],
+      lipo: engineFile(target),
+    };
+  }
+  return { slices: [target], lipo: null };
 }
 
 function ensureRustTarget(triple, host) {
@@ -65,42 +56,14 @@ const cargo = (args, env) =>
     env: { ...process.env, ...env },
   });
 
-// Every cargo call below is --offline so a local build never reaches the
-// network. A CI runner starts with an empty registry cache, so it fetches the
-// locked dependencies once first.
-export function needsFetch(env = process.env) {
-  return Boolean(env.CI) && env.CI !== "false";
-}
-
 const invoked =
   process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 
 if (invoked) {
-  if (needsFetch()) {
-    cargo(["fetch", "--locked"]);
-  }
-  const check = process.argv.includes("--check");
-  if (check) {
-    cargo([
-      "test",
-      "--profile",
-      "engine",
-      "-p",
-      "spiral-resume-engine",
-      "--offline",
-      "--test",
-      "shell_double",
-      "--",
-      "--test-threads=1",
-    ]);
-    process.exit(0);
-  }
-
   const host = hostTriple();
   const requested = readTarget(process.argv.slice(2)) || host;
   const layout = engineLayout(requested);
   const suffix = process.platform === "win32" ? ".exe" : "";
-  const targetDir = cargoTargetDir();
   const destDir = join(tauri, "binaries");
   mkdirSync(destDir, { recursive: true });
   const built = [];
@@ -121,7 +84,7 @@ if (invoked) {
       { CARGO_TARGET_DIR: targetDir, MACOSX_DEPLOYMENT_TARGET: process.env.MACOSX_DEPLOYMENT_TARGET || "11.0" },
     );
     const artifact = join(targetDir, triple, "engine", `spiral-resume-engine${suffix}`);
-    const dest = join(destDir, `spiral-resume-engine-${triple}${suffix}`);
+    const dest = join(destDir, engineFile(triple));
     copyFileSync(artifact, dest);
     chmodSync(dest, 0o755);
     built.push(dest);

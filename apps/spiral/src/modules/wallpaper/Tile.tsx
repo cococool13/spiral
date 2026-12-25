@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type SyntheticEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { stageFull } from "./api";
 import { sizeLabel } from "./library";
 import type { ApplyPhase } from "./state";
@@ -18,7 +18,6 @@ interface TileProps {
   onApply: (item: GalleryItem) => void;
   onFocus: (index: number) => void;
   onStage: (item: GalleryItem) => void;
-  onDecoded: (index: number) => void;
 }
 
 export function Tile({
@@ -32,14 +31,14 @@ export function Tile({
   onApply,
   onFocus,
   onStage,
-  onDecoded,
 }: TileProps) {
   const frame = useRef<HTMLElement>(null);
   const hover = useRef<number | undefined>(undefined);
   const [rendition, setRendition] = useState(renditionFor(0));
   const [loaded, setLoaded] = useState(false);
 
-  useEffect(() => {
+  // Before paint, so the small picture is not requested and then replaced.
+  useLayoutEffect(() => {
     const el = frame.current;
     if (!el) return;
     const long = Math.max(el.clientWidth, el.clientHeight) * window.devicePixelRatio;
@@ -54,13 +53,6 @@ export function Tile({
       onStage(item);
       void stageFull(item.id);
     }, HOVER_STAGE_MS);
-  }
-
-  function onLoad(event: SyntheticEvent<HTMLImageElement>) {
-    const img = event.currentTarget;
-    setLoaded(true);
-    const pending = typeof img.decode === "function" ? img.decode() : Promise.resolve();
-    void pending.then(() => onDecoded(index)).catch(() => undefined);
   }
 
   const state = phase?.phase ?? (onDesktop ? "applied" : "idle");
@@ -93,7 +85,7 @@ export function Tile({
           alt=""
           decoding="async"
           loading={index < 12 ? "eager" : "lazy"}
-          onLoad={onLoad}
+          onLoad={() => setLoaded(true)}
           data-loaded={loaded}
         />
         {state === "applying" ? <span className="tile__progress" aria-hidden="true" /> : null}

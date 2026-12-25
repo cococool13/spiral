@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { capabilities } from "../../capabilities";
 import { Button } from "../../ui/Button";
 import { PillCloseGlyph } from "../../ui/glyphs";
@@ -17,6 +17,17 @@ const ACTIONS: Record<string, string> = {
   download: "Downloaded a picture from",
 };
 
+/** What the app and Spiral Live did on this computer, with no request. */
+const LOCAL: Record<string, string> = {
+  "apply pin": "Pinned the wallpaper to all Spaces",
+  "apply unpin": "Unpinned the wallpaper",
+  "live started": "Started Spiral Live",
+  "live resumed": "Started Spiral Live again",
+  "live stopped": "Spiral Live stopped",
+  "login registered": "Added Spiral Live to your login items",
+  "login removed": "Removed Spiral Live from your login items",
+};
+
 /** Every network or disk action, in plain words, newest first: this window's
  *  own notes, then the request log Spiral keeps on this computer. */
 export function Activity() {
@@ -25,17 +36,23 @@ export function Activity() {
   const [requests, setRequests] = useState<NativeActivity[]>([]);
   const [infos, setInfos] = useState<SourceInfo[]>([]);
 
+  const loadInfos = useCallback(
+    () =>
+      sourcesList()
+        .then(setInfos)
+        .catch(() => undefined),
+    [],
+  );
+
   useEffect(() => {
     if (!activityOpen) return;
     closeRef.current?.focus();
     void loadHistory();
-    void activityList(200)
+    void activityList()
       .then(setRequests)
       .catch(() => setRequests([]));
-    void sourcesList()
-      .then(setInfos)
-      .catch(() => undefined);
-  }, [activityOpen, loadHistory]);
+    void loadInfos();
+  }, [activityOpen, loadHistory, loadInfos]);
 
   if (!activityOpen) return null;
   return (
@@ -73,9 +90,9 @@ export function Activity() {
 
       <h3 className="activity__sub">Requests log</h3>
       <p className="activity__lede">
-        One line per request, kept only on this computer. It never leaves it.
+        One line per request, wallpaper set or pin change, kept only on this computer. It never leaves it.
       </p>
-      {requests.length === 0 ? <p className="activity__quiet">No requests yet.</p> : null}
+      {requests.length === 0 ? <p className="activity__lede">No requests yet.</p> : null}
       <ol className="activity__list">
         {requests.map((entry, index) => (
           <li key={`${entry.at}-${index}`}>
@@ -99,7 +116,13 @@ export function Activity() {
         </button>
       ) : null}
 
-      <SourceKeys infos={infos} onSaved={log} />
+      <SourceKeys
+        infos={infos}
+        onSaved={(message) => {
+          log(message);
+          void loadInfos();
+        }}
+      />
     </aside>
   );
 }
@@ -145,8 +168,11 @@ export function describeRequest(entry: NativeActivity, infos: SourceInfo[]): str
   if (entry.kind === "wallpaper") {
     return entry.credit ? `Set a ${name} picture. ${entry.credit}.` : `Set a ${name} picture.`;
   }
+  const outcome = entry.result === "ok" ? "" : ` Failed: ${entry.code ?? "error"}.`;
+  if (entry.kind !== "network") {
+    return `${LOCAL[`${entry.kind} ${entry.action}`] ?? `Spiral, on this computer: ${entry.action}`}.${outcome}`;
+  }
   const verb = ACTIONS[entry.action] ?? "Asked";
   const where = entry.host ?? name;
-  const outcome = entry.result === "ok" ? "" : ` Failed: ${entry.code ?? "error"}.`;
   return `${verb} ${where}.${outcome}`;
 }

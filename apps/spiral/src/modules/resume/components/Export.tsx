@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { noteResumeExported } from "../../../shell/analytics/client";
 import { exportBoth, type ExportReply } from "../api";
 import type { Draft } from "../lib/types";
+import { commandShortcut } from "../../../lib/shortcuts";
 
 export type Phase =
   | { kind: "idle" }
@@ -65,7 +66,7 @@ export function ExportButton({ busy, onClick }: { busy: boolean; onClick: () => 
     <button
       type="button"
       className="btn btn--primary"
-      aria-keyshortcuts="Meta+E"
+      aria-keyshortcuts={commandShortcut("E")}
       aria-disabled={busy || undefined}
       onClick={onClick}
     >

@@ -3,39 +3,18 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { apps } from "@/lib/apps";
 import { brewCommandFor, offerFor } from "@/lib/downloadOffer";
-import { useOS } from "@/lib/useOS";
-import { AppleMark, WindowsMark } from "./GlassPillCTA";
-
-interface Props {
-  /** Hero is the page's one first-screen download. Nav is the same list, compact. */
-  variant?: "hero" | "nav" | "purchase";
-}
+import type { OS } from "@/lib/useOS";
+import { AppleMark } from "./GlassPillCTA";
 
 /**
  * Closed: one control for this machine. Open: every published binary it can run.
  * Names only — no taglines in the list.
  */
-export default function DownloadMenu({ variant = "nav" }: Props) {
+export default function DownloadMenu({ os }: { os: Exclude<OS, "windows"> }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const { os, ready } = useOS();
   const panelId = useId();
-  const hero = variant === "hero";
-
-  const downloadable = apps.filter((a) => a.downloads);
-  const product = apps.find((a) => a.slug === "spiral");
-  const closedOffer = ready && product ? offerFor(product, os) : null;
-
-  useEffect(() => {
-    if (!open || !hero) return;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    panel.current?.scrollIntoView({
-      block: "nearest",
-      behavior: reduced ? "auto" : "smooth",
-    });
-  }, [open, hero]);
 
   useEffect(() => {
     if (!open) return;
@@ -55,13 +34,6 @@ export default function DownloadMenu({ variant = "nav" }: Props) {
     };
   }, [open]);
 
-  const Mark =
-    closedOffer?.mark === "apple"
-      ? AppleMark
-      : closedOffer?.mark === "windows"
-        ? WindowsMark
-        : null;
-
   return (
     <div ref={wrap} className="relative">
       <button
@@ -71,52 +43,30 @@ export default function DownloadMenu({ variant = "nav" }: Props) {
         aria-controls={panelId}
         aria-label="Download Spiral"
         onClick={() => setOpen((v) => !v)}
-        className={
-          hero ? "glass-pill glass-pill--secondary" : "glass-pill glass-pill--nav"
-        }
+        className="glass-pill glass-pill--nav"
       >
-        {Mark ? "Download for" : "Download"}
-        {Mark ? <Mark /> : null}
+        {os === "mac" ? "Download for" : "Download"}
+        {os === "mac" ? <AppleMark /> : null}
       </button>
 
       <div
         id={panelId}
-        ref={panel}
-        aria-hidden={!open}
-        inert={!open ? true : undefined}
+        inert={!open}
         className={[
-          "download-panel absolute z-20 w-[min(16rem,calc(100vw-2rem))] overflow-hidden bg-black/95 text-left shadow-2xl backdrop-blur",
-          hero
-            ? "bottom-full left-1/2 mb-3 -translate-x-1/2"
-            : variant === "purchase"
-              ? "top-full right-0 mt-2"
-              : "top-full left-1/2 mt-2 -translate-x-1/2",
+          "download-panel absolute top-full right-0 z-20 mt-2 w-[min(16rem,calc(100vw-2rem))] overflow-hidden bg-black/95 text-left shadow-2xl backdrop-blur",
           open ? "download-panel--open" : "",
         ].join(" ")}
       >
         <ul>
-          {downloadable.map((app) => {
-            const offer = ready
-              ? offerFor(app, os)
-              : app.downloads
-                ? {
-                    url: app.downloads.all,
-                    label: "Download",
-                    mark: null,
-                    source: false,
-                  }
-                : null;
-            if (!offer) return null;
-            const brew = ready ? brewCommandFor(app, os) : null;
+          {apps.map((app) => {
+            const brew = brewCommandFor(app, os);
             return (
               <li key={app.slug} className="border-b border-paper/10 last:border-0">
                 <a
-                  href={offer.url}
+                  href={offerFor(app, os).url}
                   className="flex min-h-11 items-center px-4 text-sm text-paper transition-colors hover:bg-paper/5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-paper"
                 >
-                  {offer.source
-                    ? `${app.name.replace("Spiral ", "")}, ${offer.label}`
-                    : app.name.replace("Spiral ", "")}
+                  {app.name}
                 </a>
                 {brew ? (
                   <p className="px-4 pb-3 font-mono text-xs leading-relaxed text-gray [overflow-wrap:anywhere]">
@@ -127,12 +77,6 @@ export default function DownloadMenu({ variant = "nav" }: Props) {
             );
           })}
         </ul>
-        {os === "windows" &&
-        downloadable.some((a) => a.downloads && !a.noWindowsBinary) ? (
-          <p className="px-4 py-3 text-sm leading-relaxed text-paper">
-            The Windows installer is not code-signed yet. Windows warns on the first run.
-          </p>
-        ) : null}
       </div>
     </div>
   );

@@ -32,6 +32,10 @@ pub struct ResumeWorld {
 pub struct Std(std::sync::Arc<LazyHash<Library>>);
 
 impl Std {
+    /// The resume reaches a template through `sys.inputs`, never through the
+    /// source text. That is the whole reason there is no escaping code in this
+    /// app: a name containing a quote, a backslash, or a `#` is data here, and
+    /// data cannot become syntax.
     pub fn with_inputs(inputs: Dict) -> Self {
         Std(std::sync::Arc::new(LazyHash::new(
             Library::builder().with_inputs(inputs).build(),
@@ -93,9 +97,8 @@ pub fn unprintable(text: &str) -> Vec<char> {
 }
 
 /// The faces a resume is set in. Committed under `assets/fonts/`, compiled into
-/// the binary, and metrically identical to Times New Roman and Arial — which is
-/// what will let the DOCX exporter name those two and still match this PDF page
-/// for page. See `assets/fonts/README.md`.
+/// the binary, and metrically identical to Times New Roman and Arial — the
+/// two the DOCX names, so both files break their lines in the same places. See `assets/fonts/README.md`.
 const RESUME_FACES: [&[u8]; 8] = [
     include_bytes!("../../../assets/fonts/LiberationSerif-Regular.ttf"),
     include_bytes!("../../../assets/fonts/LiberationSerif-Bold.ttf"),
@@ -108,18 +111,6 @@ const RESUME_FACES: [&[u8]; 8] = [
 ];
 
 impl ResumeWorld {
-    pub fn new(source: String) -> Self {
-        Self::with_inputs(source, Dict::new())
-    }
-
-    /// The resume reaches a template through `sys.inputs`, never through the
-    /// source text. That is the whole reason there is no escaping code in this
-    /// app: a name containing a quote, a backslash, or a `#` is data here, and
-    /// data cannot become syntax.
-    pub fn with_inputs(source: String, inputs: Dict) -> Self {
-        Self::with_std(source, Std::with_inputs(inputs))
-    }
-
     pub fn with_std(source: String, library: Std) -> Self {
         Self {
             library,
@@ -192,6 +183,7 @@ pub fn to_svg_pages(source: String) -> Result<Vec<String>, String> {
     svg_pages_with_inputs(source, Dict::new())
 }
 
+#[cfg(test)]
 pub fn pdf_with_inputs(source: String, inputs: Dict) -> Result<Vec<u8>, String> {
     document_to_pdf(&compile(source, inputs)?)
 }
@@ -278,10 +270,9 @@ mod tests {
     /// fallback, so compiling successfully proves nothing. Ask the font book.
     #[test]
     fn the_resume_faces_are_available_to_templates() {
-        let world = ResumeWorld::new(String::new());
         for family in ["liberation serif", "liberation sans"] {
             assert!(
-                world.book().contains_family(family),
+                faces().book.contains_family(family),
                 "{family} is not loaded; templates would silently fall back"
             );
         }
@@ -289,9 +280,8 @@ mod tests {
 
     #[test]
     fn each_resume_face_has_all_four_styles() {
-        let world = ResumeWorld::new(String::new());
         for family in ["liberation serif", "liberation sans"] {
-            let count = world.book().select_family(family).count();
+            let count = faces().book.select_family(family).count();
             assert_eq!(
                 count, 4,
                 "{family} has {count} styles, expected regular, bold, italic, bold-italic"
