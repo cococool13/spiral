@@ -55,5 +55,10 @@ Var OldDir
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; Launch at login is stored as "Spiral Wallpaper" (lib.rs). Tauri removes only
+  ; the value named after the product, "Spiral".
+  ${If} $UpdateMode <> 1
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Spiral Wallpaper"
+  ${EndIf}
   DetailPrint "Spiral is removed. Your wallpapers were left in place."
 !macroend

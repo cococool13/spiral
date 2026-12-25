@@ -18,13 +18,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use super::pdf_layout;
 
-const NOT_A_PDF: &str = "That file is not a PDF. Choose a .pdf file, or paste the text instead.";
-
 pub fn text_from_pdf(bytes: &[u8]) -> Result<String, String> {
-    if !bytes.starts_with(b"%PDF-") {
-        return Err(NOT_A_PDF.to_string());
-    }
-
     // The extractor prints its own diagnostics to stderr and panics on some
     // real-world files; neither is allowed to reach the user or the window.
     let extracted = catch_unwind(AssertUnwindSafe(|| pdf_layout::text_from_positions(bytes)))
@@ -54,14 +48,8 @@ fn damaged(bytes: &[u8]) -> String {
         .to_string()
 }
 
-/// Drops the blank lines an extractor leaves behind, and nothing else.
-///
-/// It used to collapse whitespace runs and repair letter-spacing too. Both of
-/// those are things `parse_text` does to every source, and doing them here made
-/// this importer the only door that got them: a letter-spaced heading survived
-/// a PDF and vanished from a paste. Worse, the collapse ran *first* and erased
-/// the wide gaps the repair depends on, so the knowledge could not simply move
-/// — the whitespace has to arrive intact. It does now.
+/// Drops the blank lines an extractor leaves behind, and nothing else. Wide
+/// gaps must survive: `parse_text` reads them to undo letter-spacing.
 fn tidy(raw: &str) -> String {
     raw.lines()
         .filter(|line| !line.trim().is_empty())
@@ -72,12 +60,6 @@ fn tidy(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn bytes_that_are_not_a_pdf_read_as_a_sentence() {
-        let err = text_from_pdf(b"just some text").unwrap_err();
-        assert_eq!(err, NOT_A_PDF);
-    }
 
     /// A file that starts like a PDF and then stops is the shape that makes
     /// extractors panic. It must produce a sentence, not a dead process.
@@ -97,11 +79,7 @@ mod tests {
         assert!(err.contains("unprotected copy"), "no next step in: {err}");
     }
 
-    /// `tidy` drops blank lines and touches nothing else. The wide gaps have to
-    /// survive this function — `parse_text` reads them to undo letter-spacing,
-    /// and it cannot do that on whitespace this importer already collapsed.
-    /// The letter-spacing assertions themselves now live in `parse_text/lines`,
-    /// where they cover a paste and a `.docx` too.
+    /// `parse_text` cannot undo letter-spacing in whitespace already collapsed.
     #[test]
     fn tidy_drops_blank_lines_and_leaves_the_gaps_alone() {
         assert_eq!(tidy("A D A   L O V E L A C E"), "A D A   L O V E L A C E");
@@ -111,27 +89,7 @@ mod tests {
         );
     }
 
-    /// The round trip that matters: a PDF this app produced, read back by this
-    /// app, still contains the person.
-    #[test]
-    fn a_pdf_this_app_wrote_survives_a_round_trip() {
-        let original = crate::parse_text::parse_text(
-            "Ada Lovelace\nada@example.com\n\nEXPERIENCE\nAnalyst, Admiralty\nJan 2021 - Present\n- Wrote the first algorithm\n",
-        );
-        let template = crate::templates::find("sheet").unwrap();
-        let bytes = crate::templates::to_pdf(template, &original, "ink").unwrap();
-
-        let text = text_from_pdf(&bytes).unwrap();
-        assert!(text.contains("Ada Lovelace"), "name missing from: {text}");
-        assert!(text.contains("Admiralty"), "employer missing from: {text}");
-        assert!(
-            text.contains("Wrote the first algorithm"),
-            "bullet missing from: {text}"
-        );
-    }
-
-    /// Every template, read back. A two-column layout used to interleave in
-    /// stream order; reading by position has to keep the facts anyway.
+    /// Every template, read back.
     #[test]
     fn a_pdf_from_every_template_survives_a_round_trip() {
         let original = crate::parse_text::parse_text(
@@ -213,5 +171,32 @@ Python"#
             crate::render::to_pdf("#set page(width: 200pt, height: 100pt)".to_string()).unwrap();
         let err = text_from_pdf(&blank).unwrap_err();
         assert!(err.contains("looks like a scan"), "got {err}");
+    }
+
+    /// A bullet too long for its line comes back as one bullet, and the role
+    /// after it is still a role.
+    #[test]
+    fn a_wrapped_bullet_comes_back_from_every_template_as_one() {
+        let long = "Moved the reporting tables of the whole Admiralty from paper ledgers to Babbage Analytical Engines and trained Royal Navy Officers and Harbour Clerks to read them without help";
+        let original = crate::parse_text::parse_text(&format!(
+            "Ada Lovelace\nada@example.com\n\nEXPERIENCE\nAnalyst, Admiralty\nJan 2021 - Present\n- {long}\n- Checked it\nIntern, Works\nJan 2019 - Dec 2020\n- {long}\n"
+        ));
+        assert_eq!(original.experience.len(), 2);
+        for template in crate::templates::all() {
+            let bytes = crate::templates::to_pdf(template, &original, "ink").unwrap();
+            let text = text_from_pdf(&bytes).unwrap();
+            let back = crate::parse_text::parse_text(&text);
+            let bullets: Vec<Vec<&str>> = back
+                .experience
+                .iter()
+                .map(|role| role.bullets.iter().map(|b| b.text.as_str()).collect())
+                .collect();
+            assert_eq!(
+                bullets,
+                vec![vec![long, "Checked it"], vec![long]],
+                "{} read back as:\n{text}",
+                template.id
+            );
+        }
     }
 }

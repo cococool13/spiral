@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::super::model::{Credit, ResolvedSearch, StoredItem, StoredPage, UserError, WallId};
 use super::super::net::{BoxFuture, Net, Rate};
-use super::{grade, plain_text, resolution, safe_id, HostRule, Source, SourceMeta};
+use super::{grade, plain_text, resolution, HostRule, Source, SourceMeta};
 
 const API: &str = "https://www.bing.com/HPImageArchive.aspx";
 const ORIGIN: &str = "https://www.bing.com";
@@ -20,7 +20,6 @@ pub static META: SourceMeta = SourceMeta {
     id: "bing",
     prefix: 'b',
     name: "Bing daily",
-    group: "bing",
     hosts: &[HostRule::exact("www.bing.com")],
     // Two archive requests per day are enough; the 24 h cache covers the rest.
     rate: Rate {
@@ -28,7 +27,6 @@ pub static META: SourceMeta = SourceMeta {
         per_secs: 24 * 60 * 60,
     },
     licence: "For personal use as a wallpaper. Each image shows its copyright line.",
-    optional_key: false,
 };
 
 pub struct Bing;
@@ -47,22 +45,22 @@ impl Source for Bing {
             if q.query.page > 1 {
                 return Ok(StoredPage::new(q.query.page, 1, Vec::new()));
             }
-            let mut bodies = Vec::new();
+            let mut days = Vec::new();
             let mut error = None;
             for offset in OFFSETS {
                 let query = params(offset);
-                match net.api(META.call(API, &query, "search")).await {
-                    Ok(bytes) => bodies.push(bytes),
+                match net.api(META.call(API, &query, "search"), read).await {
+                    Ok(found) => days.push(found),
                     Err(err) => {
                         error = Some(err);
                         break;
                     }
                 }
             }
-            if bodies.is_empty() {
+            if days.is_empty() {
                 return Err(error.unwrap_or_else(UserError::unavailable));
             }
-            parse(&bodies, q)
+            Ok(parse(days, q))
         })
     }
 }
@@ -76,22 +74,25 @@ pub fn params(offset: u32) -> Vec<(String, String)> {
     ]
 }
 
-pub fn parse(bodies: &[Vec<u8>], q: &ResolvedSearch) -> Result<StoredPage, UserError> {
+fn read(bytes: &[u8]) -> Result<Api, UserError> {
+    serde_json::from_slice(bytes).map_err(|_| UserError::bad())
+}
+
+fn parse(days: Vec<Api>, q: &ResolvedSearch) -> StoredPage {
     // Bing's UHD file is 3840x2160.
     let (width, height) = (3840, 2160);
     if !grade(width, height, q.floor()) {
-        return Ok(StoredPage::new(1, 1, Vec::new()));
+        return StoredPage::new(1, 1, Vec::new());
     }
     let needle = q.query.query.to_lowercase();
     let mut seen = HashSet::new();
     let mut items = Vec::new();
-    for body in bodies {
-        let api: Api = serde_json::from_slice(body).map_err(|_| UserError::bad())?;
+    for api in days {
         for image in api.images {
             let Some(name) = image.urlbase.strip_prefix("/th?id=OHR.") else {
                 continue;
             };
-            if !safe_id(name) || !seen.insert(name.to_string()) {
+            if !seen.insert(name.to_string()) {
                 continue;
             }
             let haystack = format!("{} {}", image.title, image.copyright).to_lowercase();
@@ -117,12 +118,11 @@ pub fn parse(bodies: &[Vec<u8>], q: &ResolvedSearch) -> Result<StoredPage, UserE
             items.extend(item);
         }
     }
-    Ok(StoredPage::new(1, 1, items))
+    StoredPage::new(1, 1, items)
 }
 
 #[derive(Deserialize)]
 struct Api {
-    #[serde(default)]
     images: Vec<Image>,
 }
 
@@ -140,13 +140,20 @@ mod tests {
     use super::super::test_support::{fixture, net, query};
     use super::*;
 
+    fn days() -> Vec<Api> {
+        ["bing_archive_0.json", "bing_archive_7.json"]
+            .map(|name| read(&fixture(name)).unwrap())
+            .into()
+    }
+
+    #[test]
+    fn an_answer_without_images_is_not_an_empty_day() {
+        assert!(read(b"{}").is_err());
+    }
+
     #[test]
     fn two_archive_pages_give_fifteen_days_without_duplicates() {
-        let bodies = vec![
-            fixture("bing_archive_0.json"),
-            fixture("bing_archive_7.json"),
-        ];
-        let page = parse(&bodies, &query("bing", "", 1)).unwrap();
+        let page = parse(days(), &query("bing", "", 1));
         assert_eq!(page.items.len(), 15);
         let first = &page.items[0];
         assert_eq!(first.id.as_str(), "b-HangingBat_EN-US7714746725");
@@ -161,11 +168,7 @@ mod tests {
 
     #[test]
     fn a_search_word_filters_titles_and_copyright_lines() {
-        let bodies = vec![
-            fixture("bing_archive_0.json"),
-            fixture("bing_archive_7.json"),
-        ];
-        let page = parse(&bodies, &query("bing", "autumn", 1)).unwrap();
+        let page = parse(days(), &query("bing", "autumn", 1));
         assert!(!page.items.is_empty());
         assert!(page.items.len() < 15);
     }

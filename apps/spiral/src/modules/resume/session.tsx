@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { mark } from "../../bench";
 import {
   importResumeFile,
   loadDocument,
@@ -8,68 +7,47 @@ import {
   saveDocument,
   takeImportedText,
 } from "./api";
+import { facts } from "./lib/facts";
 import { recommendTemplate } from "./lib/recommend";
-import { useDebounced } from "./lib/useDebounced";
-import { emptyDoc, type Draft, type ResumeDoc } from "./lib/types";
+import { useDebounce } from "../../hooks/useDebounce";
+import { useImport, type Import } from "./lib/useImport";
+import { emptyDoc, type Draft, type ResumeDoc, type SetupView } from "./lib/types";
 
 function blank(): Draft {
   return { doc: emptyDoc(), template: "", format: "", accent: "ink", tighten: false };
 }
 
-function factCount(doc: ResumeDoc): number {
-  let count = [doc.contact.name, doc.contact.email, doc.contact.phone, doc.contact.location, doc.headline, doc.summary].filter(
-    (value) => value.trim(),
-  ).length;
-  count += doc.contact.links.filter((link) => link.trim()).length;
-  for (const role of [...doc.experience, ...doc.projects, ...doc.leadership]) {
-    count += [role.title, role.organization, role.location, role.start.raw, role.end.raw].filter((value) => value.trim()).length;
-    count += role.bullets.filter((bullet) => bullet.text.trim()).length;
-  }
-  for (const school of doc.education) {
-    count += [school.institution, school.credential, school.location].filter((value) => value.trim()).length;
-    count += school.notes.filter((note) => note.text.trim()).length;
-  }
-  count += doc.awards.filter((item) => item.trim()).length;
-  count += doc.interests.filter((item) => item.trim()).length;
-  return count;
+/** The resume on screen and what it is compared with. */
+interface Opened {
+  draft: Draft;
+  baseline: ResumeDoc | null;
+  source: string;
+  fromScratch: boolean;
 }
 
-function editedCount(doc: ResumeDoc, baseline: ResumeDoc | null): number {
-  if (!baseline) return 0;
-  const pairs: Array<[string, string]> = [
-    [doc.contact.name, baseline.contact.name],
-    [doc.contact.email, baseline.contact.email],
-    [doc.contact.phone, baseline.contact.phone],
-    [doc.contact.location, baseline.contact.location],
-    [doc.headline, baseline.headline],
-    [doc.summary, baseline.summary],
-  ];
-  return pairs.filter(([next, previous]) => next !== previous).length;
+function hasFacts(doc: ResumeDoc): boolean {
+  return facts(doc).length > 0;
 }
 
 export type Stage = "empty" | "editor";
 
-export interface ResumeSession {
+export interface ResumeSession extends Opened {
   stage: Stage;
-  draft: Draft;
   savedAt: string | null;
-  fromScratch: boolean;
-  baseline: ResumeDoc | null;
-  source: string;
-  setup: boolean;
+  setup: SetupView | null;
   pages: string[];
+  previewError: string;
   saveError: string;
-  opening: boolean;
-  openError: string;
-  line: string;
+  loadError: string;
+  imports: Import;
+  replaced: boolean;
   edit: (changed: Partial<Draft>) => void;
-  ready: (doc: ResumeDoc, how?: "scratch") => void;
+  undoReplace: () => void;
+  replaceUnread: () => void;
   openFile: () => void;
   openSaved: () => void;
-  openSetup: () => void;
+  openSetup: (view: SetupView) => void;
   closeSetup: () => void;
-  startOver: () => void;
-  painted: () => void;
 }
 
 const ResumeContext = createContext<ResumeSession | null>(null);
@@ -87,33 +65,40 @@ export function Frame({ children }: { children: ReactNode }) {
 
 function useResumeSession(): ResumeSession {
   const [stage, setStage] = useState<Stage>("empty");
-  const [draft, setDraft] = useState<Draft>(blank);
+  const [opened, setOpened] = useState<Opened>(() => ({
+    draft: blank(),
+    baseline: null,
+    source: "",
+    fromScratch: false,
+  }));
+  const [replaced, setReplaced] = useState<Opened | null>(null);
   const [savedAt, setSavedAt] = useState<string | null>(null);
-  const [fromScratch, setFromScratch] = useState(false);
-  const [baseline, setBaseline] = useState<ResumeDoc | null>(null);
-  const [source, setSource] = useState("");
-  const [setup, setSetup] = useState(false);
-  const [opening, setOpening] = useState(false);
-  const [openError, setOpenError] = useState("");
+  const [setup, setSetup] = useState<SetupView | null>(null);
   const [pages, setPages] = useState<string[]>([]);
+  const [previewError, setPreviewError] = useState("");
   const [saveError, setSaveError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const imports = useImport(ready);
+  const { draft } = opened;
   const edited = useRef(false);
-  const paintedOnce = useRef(false);
-  const draftRef = useRef(draft);
+  const started = useRef(false);
+  /** False until the saved file was read, so nothing is written over a file nobody has seen. */
+  const canSave = useRef(false);
+  const openedRef = useRef(opened);
   const savedKey = useRef("");
   const saveGen = useRef(0);
-  draftRef.current = draft;
-  const settled = useDebounced(draft);
+  openedRef.current = opened;
+  const settled = useDebounce(draft, 400);
 
   function persist(current: Draft) {
+    if (!canSave.current) return;
     const key = JSON.stringify(current);
     if (key === savedKey.current) return;
+    savedKey.current = key;
     const gen = ++saveGen.current;
     void saveDocument(current)
       .then(() => {
-        if (gen !== saveGen.current) return;
-        savedKey.current = key;
-        setSaveError("");
+        if (gen === saveGen.current) setSaveError("");
       })
       .catch((err: unknown) => {
         if (gen !== saveGen.current) return;
@@ -127,23 +112,36 @@ function useResumeSession(): ResumeSession {
     void invoke("module_activate", { id: "resume" })
       .then(() => {
         if (!live) return;
-        mark("module_ready:resume");
         return loadDocument();
       })
       .then((stored) => {
-        if (!live || !stored) return;
-        setSavedAt(stored.savedAt);
-        setBaseline(stored.doc);
-        setDraft({
-          doc: stored.doc,
-          template: stored.template,
-          format: stored.format === "pdf" || stored.format === "docx" ? stored.format : "",
-          accent: stored.accent || "ink",
-          tighten: stored.tighten,
-        });
+        if (!live) return;
+        canSave.current = true;
+        if (stored) {
+          const saved: Opened = {
+            draft: {
+              doc: stored.doc,
+              template: stored.template,
+              format: stored.format === "pdf" || stored.format === "docx" ? stored.format : "",
+              accent: stored.accent || "ink",
+              tighten: stored.tighten,
+            },
+            baseline: stored.doc,
+            source: "",
+            fromScratch: false,
+          };
+          savedKey.current = JSON.stringify(saved.draft);
+          if (started.current) {
+            if (hasFacts(stored.doc)) setReplaced(saved);
+          } else {
+            setSavedAt(stored.savedAt);
+            setOpened(saved);
+          }
+        }
+        if (edited.current) persist(openedRef.current.draft);
       })
-      .catch(() => {
-        if (live) setSavedAt(null);
+      .catch((err: unknown) => {
+        if (live) setLoadError(String(err));
       });
     return () => {
       live = false;
@@ -158,7 +156,7 @@ function useResumeSession(): ResumeSession {
   useEffect(() => {
     function flush() {
       if (!edited.current) return;
-      persist(draftRef.current);
+      persist(openedRef.current.draft);
     }
     window.addEventListener("pagehide", flush);
     window.addEventListener("beforeunload", flush);
@@ -171,79 +169,91 @@ function useResumeSession(): ResumeSession {
 
   useEffect(() => {
     if (stage !== "editor") return;
-    const empty = !draft.doc.contact.name.trim() && draft.doc.experience.length === 0;
-    if (empty) return;
+    if (!hasFacts(draft.doc)) {
+      setPages([]);
+      setPreviewError("");
+      return;
+    }
+    let live = true;
     const timer = window.setTimeout(() => {
       void previewDocument(draft.doc, draft.template || "column", draft.accent)
-        .then((reply) => setPages(reply.pages))
-        .catch(() => setPages([]));
+        .then((reply) => {
+          if (!live) return;
+          setPages(reply.pages);
+          setPreviewError("");
+        })
+        .catch((err: unknown) => {
+          if (!live) return;
+          setPages([]);
+          setPreviewError(String(err));
+        });
     }, 300);
-    return () => window.clearTimeout(timer);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
   }, [draft, stage]);
 
   function edit(changed: Partial<Draft>) {
-    edited.current = true;
-    setDraft((current) => ({ ...current, ...changed }));
+    const { draft: current, fromScratch } = openedRef.current;
+    // A blank document is not worth saving over the last resume.
+    if (!fromScratch || hasFacts(changed.doc ?? current.doc)) edited.current = true;
+    setOpened((now) => ({ ...now, draft: { ...now.draft, ...changed } }));
   }
 
-  function ready(doc: ResumeDoc, how?: "scratch") {
-    edited.current = true;
-    setSource(takeImportedText() || source);
-    setFromScratch(how === "scratch");
-    setBaseline(doc);
-    setDraft((current) => ({ ...current, doc, template: current.template || recommendTemplate(doc) }));
+  /** Shows `next` and keeps what was on screen, so the swap can be undone. */
+  function swap(next: Opened) {
+    const current = openedRef.current;
+    const written = hasFacts(next.draft.doc);
+    if (written) persist(next.draft);
+    else if (edited.current) persist(current.draft);
+    edited.current = written;
+    started.current = true;
+    if (hasFacts(current.draft.doc)) setReplaced(current);
+    setOpened(next);
     setPages([]);
+    setPreviewError("");
     setStage("editor");
   }
 
-  function openFile() {
-    if (opening) return;
-    setOpening(true);
-    setOpenError("");
-    void importResumeFile()
-      .then((doc) => {
-        if (doc) ready(doc);
-      })
-      .catch((err: unknown) => setOpenError(`${err}`))
-      .finally(() => setOpening(false));
+  function ready(doc: ResumeDoc, how?: "scratch") {
+    const { draft: current } = openedRef.current;
+    swap({
+      draft: { ...current, doc, template: current.template || recommendTemplate(doc) },
+      baseline: doc,
+      source: takeImportedText(),
+      fromScratch: how === "scratch",
+    });
   }
 
-  const facts = factCount(draft.doc);
-  const editedFacts = editedCount(draft.doc, baseline);
-  const pageCount = pages.length;
-  const line = `${draft.doc.contact.name || "Resume"} · ${pageCount} ${pageCount === 1 ? "page" : "pages"} · ${facts} ${facts === 1 ? "fact" : "facts"}${editedFacts > 0 ? ` · ${editedFacts} edited` : ""}`;
-
   return {
+    ...opened,
     stage,
-    draft,
     savedAt,
-    fromScratch,
-    baseline,
-    source,
     setup,
     pages,
+    previewError,
     saveError,
-    opening,
-    openError,
-    line,
+    loadError,
+    imports,
+    replaced: replaced !== null,
     edit,
-    ready,
-    openFile,
+    undoReplace: () => {
+      if (!replaced) return;
+      setReplaced(null);
+      swap(replaced);
+    },
+    replaceUnread: () => {
+      canSave.current = true;
+      setLoadError("");
+      if (edited.current) persist(openedRef.current.draft);
+    },
+    openFile: () => void imports.run(importResumeFile),
     openSaved: () => {
-      setFromScratch(false);
-      setBaseline(draft.doc);
+      imports.clear();
       setStage("editor");
     },
-    openSetup: () => setSetup(true),
-    closeSetup: () => setSetup(false),
-    startOver: () => {
-      setStage("empty");
-      setPages([]);
-    },
-    painted: () => {
-      if (paintedOnce.current) return;
-      paintedOnce.current = true;
-      mark("first_useful_action:resume");
-    },
+    openSetup: setSetup,
+    closeSetup: () => setSetup(null),
   };
 }

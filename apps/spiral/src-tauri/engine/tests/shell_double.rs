@@ -19,14 +19,13 @@ fn a_panicking_pdf_returns_an_error_and_the_next_call_still_runs() {
     let mut shell_read = BufReader::new(shell_read);
 
     let hello = read_frame(&mut shell_read);
-    assert!(matches!(hello, FromEngine::Hello { proto: 1, .. }));
+    assert!(matches!(hello, FromEngine::Hello { .. }));
 
     let before = spawn_count();
     send(
         &mut shell_write,
         &ToEngine::Request {
             id: 1,
-            epoch: 1,
             licensed: true,
             call: Call::ImportFile {
                 path: pdf.display().to_string(),
@@ -54,7 +53,6 @@ fn a_panicking_pdf_returns_an_error_and_the_next_call_still_runs() {
         &mut shell_write,
         &ToEngine::Request {
             id: 2,
-            epoch: 1,
             licensed: false,
             call: Call::ListAccents {},
         },
@@ -71,7 +69,7 @@ fn a_panicking_pdf_returns_an_error_and_the_next_call_still_runs() {
         other => panic!("the engine died after the bad PDF: {other:?}"),
     }
 
-    send(&mut shell_write, &ToEngine::Shutdown { drain: false });
+    send(&mut shell_write, &ToEngine::Shutdown);
     engine.join().unwrap();
 }
 
@@ -106,9 +104,9 @@ fn import_file_does_not_spawn_llama() {
 fn engine_info_reports_a_key_without_returning_it() {
     let root = tempfile::tempdir().unwrap();
     let mut session = Session::open(root.path());
-    let mut host = SecretHost {
-        key: "sk-test-secret".into(),
-        events: Vec::new(),
+    let mut host = Recording {
+        key: Some("sk-test-secret".into()),
+        ..Recording::default()
     };
     let info = session
         .handle(1, false, Call::EngineInfo {}, &mut host)
@@ -118,31 +116,15 @@ fn engine_info_reports_a_key_without_returning_it() {
     assert!(!json.contains("sk-test-secret"), "{json}");
 }
 
-struct SecretHost {
-    key: String,
-    events: Vec<resume_proto::Event>,
-}
-
-impl resume_core::engine_run::ProviderKey for SecretHost {
-    fn key(&mut self, _: &str) -> Result<Option<String>, String> {
-        Ok(Some(self.key.clone()))
-    }
-}
-
-impl Events for SecretHost {
-    fn emit(&mut self, _: u64, event: resume_proto::Event) {
-        self.events.push(event);
-    }
-}
-
 #[derive(Default)]
 struct Recording {
+    key: Option<String>,
     events: Vec<resume_proto::Event>,
 }
 
 impl resume_core::engine_run::ProviderKey for Recording {
     fn key(&mut self, _: &str) -> Result<Option<String>, String> {
-        Ok(None)
+        Ok(self.key.clone())
     }
 }
 

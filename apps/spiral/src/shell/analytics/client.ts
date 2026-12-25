@@ -6,22 +6,20 @@ import {
   readDoNotTrack,
   readGlobalPrivacyControl,
   sanitizeEvent,
-  versionLabel,
   withDistinctId,
   type Activation,
   type AnalyticsRoute,
   type ToolName,
 } from "./privacy";
 
-export type { Activation, AnalyticsRoute, ToolName } from "./privacy";
-export { withDistinctId } from "./privacy";
+export type { AnalyticsRoute } from "./privacy";
 
 const ACTIVATED_KEY = "spiral.activated";
 
-type AnalyticsEvent =
-  | { name: "picker_opened" }
-  | { name: "tool_chosen"; tool: ToolName }
-  | { name: "activated"; activation: Activation };
+interface AnalyticsEvent {
+  name: string;
+  properties: Record<string, string>;
+}
 
 interface Sdk {
   register: (properties: Record<string, string>) => void;
@@ -35,7 +33,7 @@ interface Sdk {
 export interface BeginInput {
   optedOut: boolean;
   platform: "macos" | "windows";
-  fallbackVersion: string;
+  version: string;
   route: AnalyticsRoute;
   testRun?: boolean;
 }
@@ -47,93 +45,54 @@ let sharing = true;
 let userChose: boolean | null = null;
 let sdk: Sdk | null = null;
 let currentRoute: AnalyticsRoute = "picker";
-let memoryActivation: Activation | null = null;
+let activationNoted = false;
 let loadOnce: Promise<void> | null = null;
 let lastInput: BeginInput | null = null;
 const queue: AnalyticsEvent[] = [];
 
 let readySettled = false;
 let resolveReady: () => void = () => undefined;
-let ready = new Promise<void>((resolve) => {
-  resolveReady = () => {
-    if (readySettled) return;
-    readySettled = true;
-    resolve();
-  };
-});
+let ready = newReady();
+
+function newReady(): Promise<void> {
+  readySettled = false;
+  return new Promise((resolve) => {
+    resolveReady = resolve;
+  });
+}
 
 function settleReady(): void {
+  readySettled = true;
   resolveReady();
 }
 
 function armReady(): void {
-  if (!readySettled) return;
-  readySettled = false;
-  ready = new Promise<void>((resolve) => {
-    resolveReady = () => {
-      if (readySettled) return;
-      readySettled = true;
-      resolve();
-    };
-  });
+  if (readySettled) ready = newReady();
 }
 
-function props(event: AnalyticsEvent): Record<string, string> {
-  switch (event.name) {
-    case "picker_opened":
-      return {};
-    case "tool_chosen":
-      return { tool: event.tool };
-    case "activated":
-      return { activation: event.activation };
-  }
-}
-
-function track(event: AnalyticsEvent): void {
+function track(name: string, properties: Record<string, string> = {}): void {
   if (!sharing || phase === "off") return;
-  if (phase === "live" && sdk) {
-    try {
-      sdk.capture(event.name, props(event));
-    } catch {
-      return;
-    }
+  if (phase !== "live" || !sdk) {
+    queue.push({ name, properties });
     return;
   }
-  queue.push(event);
-}
-
-function flush(): void {
-  if (!sdk || phase !== "live" || !sharing) return;
-  const pending = queue.splice(0);
-  for (const event of pending) {
-    try {
-      sdk.capture(event.name, props(event));
-    } catch {
-      return;
-    }
-  }
-}
-
-function rememberActivation(activation: Activation): boolean {
-  if (memoryActivation) return false;
   try {
-    const stored = localStorage.getItem(ACTIVATED_KEY);
-    if (stored === "first_wallpaper_applied" || stored === "first_resume_exported") {
-      memoryActivation = stored;
-      return false;
-    }
-    localStorage.setItem(ACTIVATED_KEY, activation);
+    sdk.capture(name, properties);
   } catch {
-    memoryActivation = activation;
-    return true;
+    // Analytics never breaks the app.
   }
-  memoryActivation = activation;
-  return true;
 }
 
 function noteActivation(activation: Activation): void {
-  if (!rememberActivation(activation)) return;
-  track({ name: "activated", activation });
+  if (activationNoted) return;
+  activationNoted = true;
+  try {
+    if (localStorage.getItem(ACTIVATED_KEY)) return;
+    localStorage.setItem(ACTIVATED_KEY, activation);
+  } catch {
+    // Blocked storage still sends once per launch.
+  }
+  track("activated", { activation });
 }
 
 export function setAnalyticsRoute(route: AnalyticsRoute): void {
@@ -141,11 +100,11 @@ export function setAnalyticsRoute(route: AnalyticsRoute): void {
 }
 
 export function notePickerOpened(): void {
-  track({ name: "picker_opened" });
+  track("picker_opened");
 }
 
 export function noteToolChosen(tool: ToolName): void {
-  track({ name: "tool_chosen", tool });
+  track("tool_chosen", { tool });
 }
 
 export function noteWallpaperApplied(): void {
@@ -166,20 +125,9 @@ function gateFor(input: BeginInput) {
   };
 }
 
-async function readVersion(fallback: string): Promise<string> {
-  try {
-    const app = await import("@tauri-apps/api/app");
-    const version = (await app.getVersion()).trim();
-    if (version.length > 0) return versionLabel(version, null);
-  } catch {
-    return versionLabel(fallback, null);
-  }
-  return versionLabel(fallback, null);
-}
-
-function bind(instance: Sdk, label: string, version: string): void {
+function bind(instance: Sdk, input: BeginInput): void {
   sdk = instance;
-  instance.register({ app: "spiral", platform: label, version });
+  instance.register({ app: "spiral", platform: platformLabel(input.platform), version: input.version });
   if (!sharing) {
     queue.length = 0;
     phase = "off";
@@ -190,14 +138,11 @@ function bind(instance: Sdk, label: string, version: string): void {
     instance.opt_in_capturing({ captureEventName: false });
   }
   phase = "live";
-  flush();
+  for (const event of queue.splice(0)) track(event.name, event.properties);
 }
 
 async function startSdk(input: BeginInput): Promise<void> {
-  const versionPromise = readVersion(input.fallbackVersion);
   const loaded = await import("posthog-js");
-  const version = await versionPromise;
-  const label = platformLabel(input.platform, navigator.userAgent);
   await new Promise<void>((resolve) => {
     let opened = false;
     loaded.default.init(POSTHOG_KEY, {
@@ -216,7 +161,7 @@ async function startSdk(input: BeginInput): Promise<void> {
       before_send: (event) => sanitizeEvent(event, currentRoute),
       loaded: (instance) => {
         opened = true;
-        bind(instance, label, version);
+        bind(instance, input);
         resolve();
       },
     });
@@ -275,20 +220,16 @@ export function setSharing(share: boolean): void {
   }
 }
 
-export function checkoutUrl(url: string): Promise<string> {
-  if (!isLicensingBuyUrl(url)) return Promise.resolve(url);
-  if (phase === "live" && sharing && sdk) {
-    return Promise.resolve(withDistinctId(url, sdk.get_distinct_id(), true));
+export async function checkoutUrl(url: string): Promise<string> {
+  if (!isLicensingBuyUrl(url)) return url;
+  if (phase === "pending" && sharing) {
+    await Promise.race([
+      ready,
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 2000);
+      }),
+    ]);
   }
-  if (phase === "off" || !sharing) return Promise.resolve(url);
-  const wait = Promise.race([
-    ready,
-    new Promise<void>((resolve) => {
-      setTimeout(resolve, 2000);
-    }),
-  ]);
-  return wait.then(() => {
-    if (phase !== "live" || !sharing || !sdk) return url;
-    return withDistinctId(url, sdk.get_distinct_id(), true);
-  });
+  if (phase !== "live" || !sharing || !sdk) return url;
+  return withDistinctId(url, sdk.get_distinct_id());
 }

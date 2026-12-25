@@ -2,6 +2,7 @@
 
 import { type KeyboardEvent, useLayoutEffect, useRef } from "react";
 import { CHECKOUT_URL } from "@/lib/checkout";
+import { useOS } from "@/lib/useOS";
 import Icon from "./Icons";
 
 export type Product = "wallpaper" | "resume";
@@ -34,6 +35,8 @@ export default function GlassToolbar(props: SwitchProps | LinkProps) {
   const thumb = useRef<HTMLSpanElement>(null);
   const { product } = props;
   const home = !props.compact;
+  // Spiral has no Windows version, so a Windows visitor is not offered the purchase.
+  const canBuy = useOS().os !== "windows";
 
   // Slide the capsule onto the selected tab. Both tabs share one width, so only
   // the transform moves; the offset is read from the real button.
@@ -103,15 +106,17 @@ export default function GlassToolbar(props: SwitchProps | LinkProps) {
           </div>
         )}
       </div>
-      <a
-        className="tb-dome"
-        href={CHECKOUT_URL}
-        rel="noopener noreferrer"
-        aria-label="Buy Spiral, $15 once"
-      >
-        <Icon name="plus" />
-      </a>
-      {home ? (
+      {canBuy ? (
+        <a
+          className="tb-dome"
+          href={CHECKOUT_URL}
+          rel="noopener noreferrer"
+          aria-label="Buy Spiral, $15 once"
+        >
+          <Icon name="plus" />
+        </a>
+      ) : null}
+      {home && canBuy ? (
         <span className="tb-cap" aria-hidden="true">
           <b>Buy Spiral</b> $15 once
         </span>

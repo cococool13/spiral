@@ -15,7 +15,7 @@ interface ToolsProps {
 }
 
 const COPY: Record<ModuleId, string> = {
-  wallpaper: "Reaches wallhaven.cc when you search or apply.",
+  wallpaper: "Connects to the source you pick when you search or apply.",
   resume: "Opens no connection unless you add a model.",
 };
 

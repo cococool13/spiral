@@ -25,7 +25,7 @@ it("does not import posthog or call fetch when the key is empty", async () => {
   await begin({
     optedOut: false,
     platform: "macos",
-    fallbackVersion: "2.0.0",
+    version: "2.0.0",
     route: "picker",
     testRun: false,
   });

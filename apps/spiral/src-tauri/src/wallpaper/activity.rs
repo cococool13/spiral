@@ -1,5 +1,5 @@
-//! `$APPDATA/activity.jsonl`: one line per network request (spec §11). Local
-//! only, never sent. Entries carry structure, not sentences; the UI writes
+//! `$APPDATA/activity.jsonl`: one line per network request, wallpaper set or
+//! pin change (spec §11). Local only, never sent. Entries carry structure, not sentences; the UI writes
 //! the words.
 
 use std::fs::{self, OpenOptions};
@@ -54,6 +54,16 @@ impl Entry {
         }
     }
 
+    /// Something the app did on this computer, with no request behind it.
+    pub fn app(kind: &str, action: &str) -> Self {
+        Self {
+            kind: kind.into(),
+            source: None,
+            host: None,
+            ..Self::network(action, "", "", None)
+        }
+    }
+
     /// A wallpaper was set: names the picture and who made it.
     pub fn applied(source: &str, item: &str, credit: Option<String>) -> Self {
         Self {
@@ -67,16 +77,18 @@ impl Entry {
     }
 }
 
+/// One lock for every `ActivityLog`, so the network and pin sides never rotate
+/// the file at the same time.
+static LOCK: Mutex<()> = Mutex::new(());
+
 pub struct ActivityLog {
     path: PathBuf,
-    lock: Mutex<()>,
 }
 
 impl ActivityLog {
     pub fn at(dir: &Path) -> Self {
         Self {
             path: dir.join("activity.jsonl"),
-            lock: Mutex::new(()),
         }
     }
 
@@ -88,7 +100,7 @@ impl ActivityLog {
             return;
         }
         line.push('\n');
-        let _guard = self.lock.lock().expect("activity");
+        let _guard = LOCK.lock().expect("activity");
         if let Some(dir) = self.path.parent() {
             let _ = fs::create_dir_all(dir);
         }
@@ -106,7 +118,7 @@ impl ActivityLog {
 
     /// Newest first, at most `limit`, from the live file only.
     pub fn list(&self, limit: usize) -> Vec<Entry> {
-        let _guard = self.lock.lock().expect("activity");
+        let _guard = LOCK.lock().expect("activity");
         let Ok(text) = fs::read_to_string(&self.path) else {
             return Vec::new();
         };
@@ -118,7 +130,7 @@ impl ActivityLog {
     }
 
     pub fn clear(&self) {
-        let _guard = self.lock.lock().expect("activity");
+        let _guard = LOCK.lock().expect("activity");
         let _ = fs::remove_file(&self.path);
         let _ = fs::remove_file(self.path.with_extension("jsonl.1"));
     }
@@ -156,20 +168,8 @@ pub fn iso(secs: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::net::testing::scratch;
     use super::*;
-
-    fn scratch(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "spiral-activity-{name}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        fs::create_dir_all(&path).unwrap();
-        path
-    }
 
     #[test]
     fn iso_formats_known_instants() {
@@ -223,6 +223,41 @@ mod tests {
         log.append(&Entry::network("search", "bing", "www.bing.com", None));
         assert!(dir.join("activity.jsonl.1").is_file());
         assert_eq!(log.list(5).len(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_app_entry_has_no_source_or_host() {
+        let dir = scratch("app-entry");
+        ActivityLog::at(&dir).append(&Entry::app("apply", "pin"));
+        let line = fs::read_to_string(dir.join("activity.jsonl")).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["actor"], "app");
+        assert_eq!(value["kind"], "apply");
+        assert_eq!(value["action"], "pin");
+        assert!(value["code"].is_null());
+        assert!(value.get("source").is_none());
+        assert!(value.get("host").is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn two_logs_on_one_file_lose_no_line_when_it_rotates() {
+        let dir = scratch("race");
+        for _ in 0..50 {
+            fs::write(dir.join("activity.jsonl"), vec![b'x'; ROTATE_AT as usize]).unwrap();
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    scope.spawn(|| {
+                        let log = ActivityLog::at(&dir);
+                        start.wait();
+                        log.append(&Entry::app("apply", "pin"));
+                    });
+                }
+            });
+            assert_eq!(ActivityLog::at(&dir).list(20).len(), 8);
+        }
         let _ = fs::remove_dir_all(dir);
     }
 }

@@ -1,6 +1,6 @@
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cacheSrc } from "../api";
-import { compareFacts, type FactState } from "../lib/facts";
+import { compareFacts, facts, type FactState } from "../lib/facts";
 import { plainText } from "../lib/plain";
 import type { ResumeDoc } from "../lib/types";
 
@@ -23,13 +23,13 @@ interface PagePaneProps {
   doc: ResumeDoc;
   original: ResumeDoc | null;
   pages: string[];
-  onPaint: () => void;
+  error: string;
   action: ReactNode;
 }
 
 /** Right half of the editor: the live typeset page, the facts beside the
  *  original, and the text an applicant tracking system would read. */
-export function PagePane({ doc, original, pages, onPaint, action }: PagePaneProps) {
+export function PagePane({ doc, original, pages, error, action }: PagePaneProps) {
   const [view, setView] = useState<View>("page");
   const rows = useMemo(() => compareFacts(original ?? doc, doc), [doc, original]);
   const kept = rows.filter((row) => row.state === "unchanged").length;
@@ -70,14 +70,21 @@ export function PagePane({ doc, original, pages, onPaint, action }: PagePaneProp
       <div className="pane__body" id={`panel-${view}`} role="tabpanel" aria-labelledby={`view-${view}`}>
         {view === "page" ? (
           <div className="sheet">
-            {pages.length === 0 ? <p className="pane__quiet">Typesetting the page.</p> : null}
+            {pages.length > 0 ? null : error ? (
+              <p className="pane__quiet" role="alert">
+                The page was not typeset: {error} Edit a field to try again.
+              </p>
+            ) : (
+              <p className="pane__quiet">
+                {facts(doc).length === 0 ? "The page appears once you fill in a field." : "Typesetting the page."}
+              </p>
+            )}
             {pages.map((page, index) => (
               <img
                 key={page}
                 className="sheet__page"
                 src={cacheSrc(page)}
                 alt={index === 0 ? `Page 1 of ${pages.length}, typeset from the fields on the left` : `Page ${index + 1}`}
-                onLoad={onPaint}
               />
             ))}
           </div>

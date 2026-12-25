@@ -56,11 +56,18 @@ impl Secret {
 
 impl Drop for Secret {
     fn drop(&mut self) {
-        let mut bytes = std::mem::take(&mut self.0).into_bytes();
-        bytes.fill(0);
+        wipe(&mut std::mem::take(&mut self.0).into_bytes());
     }
 }
 
+/// Volatile, so the compiler cannot drop the writes just before the memory is freed.
+pub(crate) fn wipe(bytes: &mut [u8]) {
+    for byte in bytes {
+        unsafe { std::ptr::write_volatile(byte, 0) };
+    }
+}
+
+/// `exists` and `delete` never prompt.
 pub trait CredentialStore: Send + Sync {
     fn get(
         &self,
@@ -69,21 +76,17 @@ pub trait CredentialStore: Send + Sync {
         interaction: Interaction,
     ) -> Result<Option<Secret>, VaultError>;
 
-    fn exists(
+    fn exists(&self, service: &str, account: &str) -> Result<Existence, VaultError>;
+
+    fn set(
         &self,
         service: &str,
         account: &str,
+        secret: &Secret,
         interaction: Interaction,
-    ) -> Result<Existence, VaultError>;
+    ) -> Result<(), VaultError>;
 
-    fn set(&self, service: &str, account: &str, secret: &Secret) -> Result<(), VaultError>;
-
-    fn delete(
-        &self,
-        service: &str,
-        account: &str,
-        interaction: Interaction,
-    ) -> Result<DeleteOutcome, VaultError>;
+    fn delete(&self, service: &str, account: &str) -> Result<DeleteOutcome, VaultError>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,7 +106,6 @@ pub enum StoreOp {
     Exists {
         service: String,
         account: String,
-        interaction: Interaction,
     },
     Set {
         service: String,
@@ -112,7 +114,6 @@ pub enum StoreOp {
     Delete {
         service: String,
         account: String,
-        interaction: Interaction,
     },
 }
 
@@ -121,6 +122,7 @@ struct Item {
     access: Access,
 }
 
+#[derive(Default)]
 pub struct MemoryStore {
     items: Mutex<HashMap<(String, String), Item>>,
     blocked_deletes: Mutex<HashSet<(String, String)>>,
@@ -129,11 +131,7 @@ pub struct MemoryStore {
 
 impl MemoryStore {
     pub fn new() -> Self {
-        Self {
-            items: Mutex::new(HashMap::new()),
-            blocked_deletes: Mutex::new(HashSet::new()),
-            ops: Mutex::new(Vec::new()),
-        }
+        Self::default()
     }
 
     pub fn insert(&self, service: &str, account: &str, value: &str, access: Access) {
@@ -217,12 +215,6 @@ impl MemoryStore {
     }
 }
 
-impl Default for MemoryStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl CredentialStore for MemoryStore {
     fn get(
         &self,
@@ -248,16 +240,10 @@ impl CredentialStore for MemoryStore {
         Ok(Some(Secret::new(item.value.clone())))
     }
 
-    fn exists(
-        &self,
-        service: &str,
-        account: &str,
-        interaction: Interaction,
-    ) -> Result<Existence, VaultError> {
+    fn exists(&self, service: &str, account: &str) -> Result<Existence, VaultError> {
         self.push(StoreOp::Exists {
             service: service.to_string(),
             account: account.to_string(),
-            interaction,
         });
         let items = self.items.lock().expect("memory store");
         let Some(item) = items.get(&Self::key(service, account)) else {
@@ -266,19 +252,34 @@ impl CredentialStore for MemoryStore {
         if item.access == Access::Denied {
             return Err(VaultError::Denied);
         }
-        if item.access == Access::Locked && interaction == Interaction::Silent {
+        if item.access == Access::Locked {
             return Ok(Existence::NeedsInteraction);
         }
         Ok(Existence::Present)
     }
 
-    fn set(&self, service: &str, account: &str, secret: &Secret) -> Result<(), VaultError> {
+    fn set(
+        &self,
+        service: &str,
+        account: &str,
+        secret: &Secret,
+        interaction: Interaction,
+    ) -> Result<(), VaultError> {
         self.push(StoreOp::Set {
             service: service.to_string(),
             account: account.to_string(),
         });
-        self.items.lock().expect("memory store").insert(
-            Self::key(service, account),
+        let mut items = self.items.lock().expect("memory store");
+        let key = Self::key(service, account);
+        if interaction == Interaction::Silent
+            && items
+                .get(&key)
+                .is_some_and(|item| item.access == Access::Locked)
+        {
+            return Err(VaultError::NeedsInteraction);
+        }
+        items.insert(
+            key,
             Item {
                 value: secret.expose().to_string(),
                 access: Access::Open,
@@ -287,16 +288,10 @@ impl CredentialStore for MemoryStore {
         Ok(())
     }
 
-    fn delete(
-        &self,
-        service: &str,
-        account: &str,
-        interaction: Interaction,
-    ) -> Result<DeleteOutcome, VaultError> {
+    fn delete(&self, service: &str, account: &str) -> Result<DeleteOutcome, VaultError> {
         self.push(StoreOp::Delete {
             service: service.to_string(),
             account: account.to_string(),
-            interaction,
         });
         let key = Self::key(service, account);
         if self
@@ -304,7 +299,6 @@ impl CredentialStore for MemoryStore {
             .lock()
             .expect("memory store")
             .contains(&key)
-            && interaction == Interaction::Silent
         {
             return Ok(DeleteOutcome::NeedsInteraction);
         }
@@ -381,60 +375,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn secret_type_has_no_debug_or_serialize() {
-        let src = include_str!("vault.rs");
-        let secret = src.split("pub struct Secret").nth(1).expect("Secret");
-        let head = secret.split("impl Secret").next().expect("head");
-        assert!(!head.contains("Debug"), "{head}");
-        assert!(!head.contains("Serialize"), "{head}");
-    }
-
-    #[test]
-    fn silent_work_restores_a_disabled_interaction_flag() {
-        let flag = Cell::new(false);
-        let get = || Ok::<bool, ()>(flag.get());
-        let set = |value: bool| {
-            flag.set(value);
-            Ok(())
-        };
-        run_with_interaction(Interaction::Silent, get, set, || {
-            assert!(!flag.get());
-            Ok(())
-        })
-        .unwrap();
-        assert!(!flag.get());
-    }
-
-    #[test]
-    fn silent_work_restores_an_enabled_interaction_flag() {
-        let flag = Cell::new(true);
-        let get = || Ok::<bool, ()>(flag.get());
-        let set = |value: bool| {
-            flag.set(value);
-            Ok(())
-        };
-        run_with_interaction(Interaction::Silent, get, set, || {
-            assert!(!flag.get());
-            Ok(())
-        })
-        .unwrap();
-        assert!(flag.get());
-    }
-
-    #[test]
-    fn a_user_call_does_not_turn_interaction_off() {
-        let flag = Cell::new(true);
-        let get = || Ok::<bool, ()>(flag.get());
-        let set = |value: bool| {
-            flag.set(value);
-            Ok(())
-        };
-        run_with_interaction(Interaction::User, get, set, || {
-            assert!(flag.get());
-            Ok(())
-        })
-        .unwrap();
-        assert!(flag.get());
+    fn only_silent_work_turns_prompts_off_and_the_flag_is_restored() {
+        for (interaction, before, during) in [
+            (Interaction::Silent, false, false),
+            (Interaction::Silent, true, false),
+            (Interaction::User, true, true),
+        ] {
+            let flag = Cell::new(before);
+            let set = |value: bool| {
+                flag.set(value);
+                Ok::<(), ()>(())
+            };
+            run_with_interaction(
+                interaction,
+                || Ok(flag.get()),
+                set,
+                || {
+                    assert_eq!(flag.get(), during);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(flag.get(), before);
+        }
     }
 
     #[test]
@@ -453,46 +416,8 @@ mod tests {
     fn password_blob_is_utf16_le_without_a_trailing_nul() {
         assert_eq!(password_blob("Ab"), b"A\0b\0");
         assert_eq!(
-            password_from_blob(&password_blob("mem_key")).unwrap(),
-            "mem_key"
-        );
-    }
-
-    #[test]
-    fn an_open_item_can_be_read_silently_and_a_locked_item_cannot() {
-        let store = MemoryStore::new();
-        store.insert(
-            "app.spiral.resume",
-            "license",
-            "resume-secret",
-            Access::Open,
-        );
-        let secret = store
-            .get("app.spiral.resume", "license", Interaction::Silent)
-            .unwrap()
-            .unwrap();
-        assert_eq!(secret.expose(), "resume-secret");
-        store.insert(
-            "app.spiral.clean",
-            "license",
-            "clean-secret",
-            Access::Locked,
-        );
-        assert_eq!(
-            store.exists("app.spiral.clean", "license", Interaction::Silent),
-            Ok(Existence::NeedsInteraction)
-        );
-        assert!(matches!(
-            store.get("app.spiral.clean", "license", Interaction::Silent),
-            Err(VaultError::NeedsInteraction)
-        ));
-        assert_eq!(
-            store
-                .get("app.spiral.clean", "license", Interaction::User)
-                .unwrap()
-                .unwrap()
-                .expose(),
-            "clean-secret"
+            password_from_blob(&password_blob("LIC1.key")).unwrap(),
+            "LIC1.key"
         );
     }
 

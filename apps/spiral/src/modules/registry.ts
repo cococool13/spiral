@@ -2,11 +2,9 @@ import type { ModuleId } from "../boot";
 import { PillDocGlyph, PillImageGlyph } from "../ui/glyphs";
 import type { ModuleBundle } from "./types";
 
-type Glyph = typeof PillImageGlyph;
-
 export interface ModuleDef {
   title: string;
-  Glyph: Glyph;
+  Glyph: typeof PillImageGlyph;
   load: () => Promise<ModuleBundle>;
 }
 

@@ -1,11 +1,9 @@
-use std::sync::Mutex;
-
 use serde::{Deserialize, Serialize};
 
 use crate::vault::{CredentialStore, DeleteOutcome, Existence, Interaction, Secret, VaultError};
 use crate::{
-    accept_key, device_id, grace_eligible, launch_step, now_secs, status_age, status_binds,
-    status_document, validate_online, Launch, LicenseError, GRACE_SECS,
+    accept_key, device_id, launch_step, now_secs, status_age, status_binds, status_document,
+    validate_online, Launch, LicenseError, GRACE_SECS,
 };
 
 pub const SERVICE: &str = "app.spiral";
@@ -15,8 +13,6 @@ pub const CLEANUP_ACCOUNT: &str = "wallpaper-cleanup";
 pub const CLEARED_ACCOUNT: &str = "license-cleared";
 const CLEARED_MARK: &str = "cleared";
 const CLEANUP_PENDING: &str = "pending";
-const WHOP_LICENSE: &str = "whop-license";
-const WHOP_STATUS: &str = "whop-license-status";
 const LEGACY_PROVIDER_SERVICE: &str = "app.spiral.resume";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -29,15 +25,6 @@ pub enum LegacyApp {
 }
 
 impl LegacyApp {
-    pub fn display_name(self) -> &'static str {
-        match self {
-            Self::Wallpaper => "Spiral Wallpaper",
-            Self::Resume => "Spiral Resume",
-            Self::Clean => "Spiral Clean",
-            Self::Slim => "Spiral Slim",
-        }
-    }
-
     pub fn service(self) -> &'static str {
         match self {
             Self::Wallpaper => "app.spiral.wallpaper",
@@ -65,7 +52,7 @@ pub enum ProviderId {
 }
 
 impl ProviderId {
-    pub fn as_str(self) -> &'static str {
+    fn legacy_account(self) -> &'static str {
         match self {
             Self::Anthropic => "anthropic",
             Self::OpenAI => "openai",
@@ -80,10 +67,6 @@ impl ProviderId {
             Self::Compatible => "provider:compatible",
         }
     }
-
-    fn legacy_account(self) -> &'static str {
-        self.as_str()
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,11 +75,6 @@ pub enum ProviderProbe {
     Adopted,
     NeedsPaste,
     Absent,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Validity {
-    pub grace: bool,
 }
 
 pub struct Ensured {
@@ -113,36 +91,6 @@ impl std::fmt::Debug for Ensured {
     }
 }
 
-pub struct LaunchExchange {
-    unclear: Mutex<Option<LicenseError>>,
-}
-
-impl LaunchExchange {
-    pub fn new() -> Self {
-        Self {
-            unclear: Mutex::new(None),
-        }
-    }
-
-    fn stored(&self) -> Option<LicenseError> {
-        self.unclear.lock().expect("exchange").clone()
-    }
-
-    fn record(&self, err: LicenseError) {
-        *self.unclear.lock().expect("exchange") = Some(err);
-    }
-
-    pub fn forget(&self) {
-        *self.unclear.lock().expect("exchange") = None;
-    }
-}
-
-impl Default for LaunchExchange {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 enum FoundKey {
     Value(Secret),
     Locked,
@@ -150,7 +98,7 @@ enum FoundKey {
 }
 
 pub fn migrate(store: &impl CredentialStore) -> Result<Probe, LicenseError> {
-    match store.exists(SERVICE, LICENSE_ACCOUNT, Interaction::Silent)? {
+    match store.exists(SERVICE, LICENSE_ACCOUNT)? {
         Existence::Present | Existence::NeedsInteraction => {
             finish_wallpaper_cleanup(store)?;
             return Ok(Probe::Ready);
@@ -160,7 +108,7 @@ pub fn migrate(store: &impl CredentialStore) -> Result<Probe, LicenseError> {
     if cleared_mark(store)? {
         return probe_foreign(store);
     }
-    match read_accounts(store, LegacyApp::Wallpaper.service(), Interaction::Silent)? {
+    match read_key(store, LegacyApp::Wallpaper.service(), Interaction::Silent)? {
         FoundKey::Value(key) => {
             stage_wallpaper_copy(store, &key)?;
             Ok(Probe::Adopted(LegacyApp::Wallpaper))
@@ -174,7 +122,7 @@ pub fn adopt_with_consent(
     store: &impl CredentialStore,
     app: LegacyApp,
 ) -> Result<(), LicenseError> {
-    let key = match read_accounts(store, app.service(), Interaction::User)? {
+    let key = match read_key(store, app.service(), Interaction::User)? {
         FoundKey::Value(key) => key,
         FoundKey::Locked => return Err(LicenseError::NeedsInteraction),
         FoundKey::Absent => return Err(LicenseError::EmptyKey),
@@ -182,88 +130,44 @@ pub fn adopt_with_consent(
     copy_verified(store, app.service(), &key, Interaction::User)
 }
 
+/// Launch check. `Interaction::User` lets macOS ask for a license it will not hand over silently.
 pub async fn ensure_licensed(
     store: &impl CredentialStore,
     validator_url: &str,
-    exchange: &LaunchExchange,
+    interaction: Interaction,
 ) -> Result<Ensured, LicenseError> {
-    let Some(key) = store.get(SERVICE, LICENSE_ACCOUNT, Interaction::Silent)? else {
+    let Some(secret) = store.get(SERVICE, LICENSE_ACCOUNT, interaction)? else {
         return Err(LicenseError::EmptyKey);
     };
-    let owned = key.expose().to_string();
-    if owned.starts_with("mem_") {
-        return exchange_mem(store, &owned, validator_url, exchange).await;
+    let key = secret.expose().to_string();
+    let age = match store.get(SERVICE, STATUS_ACCOUNT, interaction) {
+        Ok(status) => status.and_then(|status| status_age(status.expose(), &key, now_secs())),
+        Err(VaultError::NeedsInteraction | VaultError::Denied) => None,
+        Err(err) => return Err(err.into()),
+    };
+    if launch_step(accept_key(&key), age)? == Launch::Licensed {
+        return Ok(Ensured { grace: false, key });
     }
-    let age = store
-        .get(SERVICE, STATUS_ACCOUNT, Interaction::Silent)?
-        .and_then(|status| status_age(status.expose(), &owned, now_secs()));
-    let validity = validity_of_signed_key(&owned, age, validator_url).await?;
-    if !validity.grace {
-        let _ = write_status_if_checked(store, &owned, age);
-    }
-    Ok(Ensured {
-        grace: validity.grace,
-        key: owned,
-    })
-}
-
-async fn exchange_mem(
-    store: &impl CredentialStore,
-    key: &str,
-    validator_url: &str,
-    exchange: &LaunchExchange,
-) -> Result<Ensured, LicenseError> {
-    if let Some(err) = exchange.stored() {
-        return Err(err);
-    }
-    match validate_online(key, &device_id(), validator_url).await {
+    match validate_online(&key, &device_id(), validator_url).await {
         Ok(signed) => {
             accept_key(&signed)?;
-            let secret = Secret::new(signed);
-            write_back(store, LICENSE_ACCOUNT, &secret)?;
-            write_status(store, secret.expose())?;
-            Ok(Ensured {
-                grace: false,
-                key: secret.expose().to_string(),
-            })
+            let _ = write_status(store, &key, Interaction::Silent);
+            Ok(Ensured { grace: false, key })
         }
-        Err(err) if outcome_unclear(&err) => {
-            exchange.record(err.clone());
+        Err(LicenseError::Network(_)) if age.is_some_and(|age| age <= GRACE_SECS) => {
+            Ok(Ensured { grace: true, key })
+        }
+        Err(err) => {
+            if matches!(
+                err,
+                LicenseError::InvalidKey | LicenseError::NoAccess | LicenseError::DeviceMismatch
+            ) {
+                // Without a last good check, a later outage gets no grace.
+                let _ = store.delete(SERVICE, STATUS_ACCOUNT);
+            }
             Err(err)
         }
-        Err(err) => Err(err),
     }
-}
-
-async fn validity_of_signed_key(
-    key: &str,
-    age: Option<u64>,
-    validator_url: &str,
-) -> Result<Validity, LicenseError> {
-    if launch_step(accept_key(key), age)? == Launch::Licensed {
-        return Ok(Validity { grace: false });
-    }
-    match validate_online(key, &device_id(), validator_url).await {
-        Ok(signed) => {
-            accept_key(&signed)?;
-            Ok(Validity { grace: false })
-        }
-        Err(err) if grace_eligible(&err) && age.is_some_and(|value| value <= GRACE_SECS) => {
-            Ok(Validity { grace: true })
-        }
-        Err(err) => Err(err),
-    }
-}
-
-fn write_status_if_checked(
-    store: &impl CredentialStore,
-    key: &str,
-    age: Option<u64>,
-) -> Result<(), LicenseError> {
-    if age.is_some_and(|value| value < crate::RECHECK_SECS) {
-        return Ok(());
-    }
-    write_status(store, key)
 }
 
 pub async fn activate(
@@ -275,51 +179,44 @@ pub async fn activate(
     if key.is_empty() {
         return Err(LicenseError::EmptyKey);
     }
-    if !key.starts_with("mem_") {
-        accept_key(&key)?;
-    }
+    accept_key(&key)?;
     let signed = validate_online(&key, &device_id(), validator_url).await?;
     accept_key(&signed)?;
+    store_signed(store, signed)
+}
+
+fn store_signed(store: &impl CredentialStore, signed: String) -> Result<String, LicenseError> {
     let secret = Secret::new(signed);
-    write_back(store, LICENSE_ACCOUNT, &secret)?;
-    write_status(store, secret.expose())?;
+    write_back(store, LICENSE_ACCOUNT, &secret, Interaction::User)?;
+    write_status(store, secret.expose(), Interaction::User)?;
     Ok(secret.expose().to_string())
 }
 
 pub fn clear_license(store: &impl CredentialStore) -> Result<(), LicenseError> {
-    write_back(store, CLEARED_ACCOUNT, &Secret::new(CLEARED_MARK))?;
+    write_back(
+        store,
+        CLEARED_ACCOUNT,
+        &Secret::new(CLEARED_MARK),
+        Interaction::User,
+    )?;
     for account in [LICENSE_ACCOUNT, STATUS_ACCOUNT, CLEANUP_ACCOUNT] {
-        match store.delete(SERVICE, account, Interaction::Silent)? {
+        match store.delete(SERVICE, account)? {
             DeleteOutcome::Removed | DeleteOutcome::Absent => {}
             DeleteOutcome::NeedsInteraction => return Err(LicenseError::NeedsInteraction),
         }
     }
     let wallpaper = LegacyApp::Wallpaper.service();
-    for account in [LICENSE_ACCOUNT, WHOP_LICENSE, STATUS_ACCOUNT, WHOP_STATUS] {
-        match store.delete(wallpaper, account, Interaction::Silent)? {
-            DeleteOutcome::Removed | DeleteOutcome::Absent | DeleteOutcome::NeedsInteraction => {}
-        }
+    for account in [LICENSE_ACCOUNT, STATUS_ACCOUNT] {
+        store.delete(wallpaper, account)?;
     }
     Ok(())
 }
 
 fn cleared_mark(store: &impl CredentialStore) -> Result<bool, LicenseError> {
-    match store.exists(SERVICE, CLEARED_ACCOUNT, Interaction::Silent)? {
+    match store.exists(SERVICE, CLEARED_ACCOUNT)? {
         Existence::Present | Existence::NeedsInteraction => Ok(true),
         Existence::Absent => Ok(false),
     }
-}
-
-pub fn provider_present(
-    store: &impl CredentialStore,
-    provider: ProviderId,
-) -> Result<bool, LicenseError> {
-    Ok(
-        match store.exists(SERVICE, provider.account(), Interaction::Silent)? {
-            Existence::Present | Existence::NeedsInteraction => true,
-            Existence::Absent => false,
-        },
-    )
 }
 
 pub fn provider_set(
@@ -331,14 +228,19 @@ pub fn provider_set(
     if key.is_empty() {
         return Err(LicenseError::ProviderKeyEmpty);
     }
-    write_back(store, provider.account(), &Secret::new(key))
+    write_back(
+        store,
+        provider.account(),
+        &Secret::new(key),
+        Interaction::User,
+    )
 }
 
 pub fn provider_clear(
     store: &impl CredentialStore,
     provider: ProviderId,
 ) -> Result<(), LicenseError> {
-    match store.delete(SERVICE, provider.account(), Interaction::Silent)? {
+    match store.delete(SERVICE, provider.account())? {
         DeleteOutcome::Removed | DeleteOutcome::Absent => Ok(()),
         DeleteOutcome::NeedsInteraction => Err(LicenseError::NeedsInteraction),
     }
@@ -348,7 +250,7 @@ pub fn migrate_provider(
     store: &impl CredentialStore,
     provider: ProviderId,
 ) -> Result<ProviderProbe, LicenseError> {
-    match store.exists(SERVICE, provider.account(), Interaction::Silent)? {
+    match store.exists(SERVICE, provider.account())? {
         Existence::Present | Existence::NeedsInteraction => return Ok(ProviderProbe::Ready),
         Existence::Absent => {}
     }
@@ -358,7 +260,7 @@ pub fn migrate_provider(
         Interaction::Silent,
     ) {
         Ok(Some(secret)) => {
-            write_back(store, provider.account(), &secret)?;
+            write_back(store, provider.account(), &secret, Interaction::Silent)?;
             Ok(ProviderProbe::Adopted)
         }
         Ok(None) => Ok(ProviderProbe::Absent),
@@ -367,13 +269,6 @@ pub fn migrate_provider(
         }
         Err(err) => Err(err.into()),
     }
-}
-
-fn outcome_unclear(err: &LicenseError) -> bool {
-    matches!(
-        err,
-        LicenseError::Network(_) | LicenseError::ValidatorNotConfigured
-    )
 }
 
 fn probe_foreign(store: &impl CredentialStore) -> Result<Probe, LicenseError> {
@@ -386,34 +281,19 @@ fn probe_foreign(store: &impl CredentialStore) -> Result<Probe, LicenseError> {
 }
 
 fn foreign_item(store: &impl CredentialStore, app: LegacyApp) -> Result<bool, LicenseError> {
-    for account in [LICENSE_ACCOUNT, WHOP_LICENSE] {
-        match store.exists(app.service(), account, Interaction::Silent) {
-            Ok(Existence::Present | Existence::NeedsInteraction) => return Ok(true),
-            Ok(Existence::Absent) | Err(VaultError::Denied) => {}
-            Err(err) => return Err(err.into()),
-        }
+    match store.exists(app.service(), LICENSE_ACCOUNT) {
+        Ok(Existence::Present | Existence::NeedsInteraction) => Ok(true),
+        Ok(Existence::Absent) | Err(VaultError::Denied) => Ok(false),
+        Err(err) => Err(err.into()),
     }
-    Ok(false)
 }
 
-fn read_accounts(
+fn read_key(
     store: &impl CredentialStore,
     service: &str,
     interaction: Interaction,
 ) -> Result<FoundKey, LicenseError> {
-    match read_one(store, service, LICENSE_ACCOUNT, interaction)? {
-        FoundKey::Absent => read_one(store, service, WHOP_LICENSE, interaction),
-        other => Ok(other),
-    }
-}
-
-fn read_one(
-    store: &impl CredentialStore,
-    service: &str,
-    account: &str,
-    interaction: Interaction,
-) -> Result<FoundKey, LicenseError> {
-    match store.get(service, account, interaction) {
+    match store.get(service, LICENSE_ACCOUNT, interaction) {
         Ok(Some(secret)) => Ok(FoundKey::Value(secret)),
         Ok(None) => Ok(FoundKey::Absent),
         Err(VaultError::NeedsInteraction | VaultError::Denied) => Ok(FoundKey::Locked),
@@ -428,9 +308,9 @@ fn copy_verified(
     interaction: Interaction,
 ) -> Result<(), LicenseError> {
     if let Some(status) = matching_status(store, source, key.expose(), interaction)? {
-        write_back(store, STATUS_ACCOUNT, &status)?;
+        write_back(store, STATUS_ACCOUNT, &status, interaction)?;
     }
-    write_back(store, LICENSE_ACCOUNT, key)
+    write_back(store, LICENSE_ACCOUNT, key, interaction)
 }
 
 fn matching_status(
@@ -439,25 +319,21 @@ fn matching_status(
     key: &str,
     interaction: Interaction,
 ) -> Result<Option<Secret>, LicenseError> {
-    for account in [STATUS_ACCOUNT, WHOP_STATUS] {
-        match store.get(service, account, interaction) {
-            Ok(Some(secret)) if status_binds(secret.expose(), key) => return Ok(Some(secret)),
-            Ok(Some(_)) => return Ok(None),
-            Ok(None) => {}
-            Err(VaultError::NeedsInteraction) => return Ok(None),
-            Err(err) => return Err(err.into()),
-        }
+    match store.get(service, STATUS_ACCOUNT, interaction) {
+        Ok(status) => Ok(status.filter(|status| status_binds(status.expose(), key))),
+        Err(VaultError::NeedsInteraction | VaultError::Denied) => Ok(None),
+        Err(err) => Err(err.into()),
     }
-    Ok(None)
 }
 
 fn write_back(
     store: &impl CredentialStore,
     account: &str,
     secret: &Secret,
+    interaction: Interaction,
 ) -> Result<(), LicenseError> {
-    store.set(SERVICE, account, secret)?;
-    let Some(back) = store.get(SERVICE, account, Interaction::Silent)? else {
+    store.set(SERVICE, account, secret, interaction)?;
+    let Some(back) = store.get(SERVICE, account, interaction)? else {
         return Err(VaultError::Mismatch.into());
     };
     if back.expose() != secret.expose() {
@@ -469,11 +345,16 @@ fn write_back(
 fn stage_wallpaper_copy(store: &impl CredentialStore, key: &Secret) -> Result<(), LicenseError> {
     let source = LegacyApp::Wallpaper.service();
     if let Some(status) = matching_status(store, source, key.expose(), Interaction::Silent)? {
-        write_back(store, STATUS_ACCOUNT, &status)?;
+        write_back(store, STATUS_ACCOUNT, &status, Interaction::Silent)?;
     }
-    write_back(store, CLEANUP_ACCOUNT, &Secret::new(CLEANUP_PENDING))?;
-    if let Err(err) = write_back(store, LICENSE_ACCOUNT, key) {
-        let _ = store.delete(SERVICE, CLEANUP_ACCOUNT, Interaction::Silent);
+    write_back(
+        store,
+        CLEANUP_ACCOUNT,
+        &Secret::new(CLEANUP_PENDING),
+        Interaction::Silent,
+    )?;
+    if let Err(err) = write_back(store, LICENSE_ACCOUNT, key, Interaction::Silent) {
+        let _ = store.delete(SERVICE, CLEANUP_ACCOUNT);
         return Err(err);
     }
     finish_wallpaper_cleanup(store)
@@ -486,22 +367,16 @@ pub async fn activate_with_code(
     validator_url: &str,
 ) -> Result<String, LicenseError> {
     let signed = crate::signed_key_for_code(email, code, validator_url).await?;
-    let secret = Secret::new(signed);
-    write_back(store, LICENSE_ACCOUNT, &secret)?;
-    write_status(store, secret.expose())?;
-    Ok(secret.expose().to_string())
+    store_signed(store, signed)
 }
 
-fn write_status(store: &impl CredentialStore, key: &str) -> Result<(), LicenseError> {
-    let document = status_document(key)?;
-    write_back(store, STATUS_ACCOUNT, &Secret::new(document))?;
-    let Some(back) = store.get(SERVICE, STATUS_ACCOUNT, Interaction::Silent)? else {
-        return Err(VaultError::Mismatch.into());
-    };
-    if !status_binds(back.expose(), key) {
-        return Err(VaultError::Mismatch.into());
-    }
-    Ok(())
+fn write_status(
+    store: &impl CredentialStore,
+    key: &str,
+    interaction: Interaction,
+) -> Result<(), LicenseError> {
+    let status = Secret::new(status_document(key)?);
+    write_back(store, STATUS_ACCOUNT, &status, interaction)
 }
 
 fn finish_wallpaper_cleanup(store: &impl CredentialStore) -> Result<(), LicenseError> {
@@ -520,66 +395,35 @@ fn finish_wallpaper_cleanup(store: &impl CredentialStore) -> Result<(), LicenseE
         Err(err) => return Err(err.into()),
     }
     let mut blocked = false;
-    for account in [LICENSE_ACCOUNT, WHOP_LICENSE, STATUS_ACCOUNT, WHOP_STATUS] {
-        match store.delete(LegacyApp::Wallpaper.service(), account, Interaction::Silent)? {
+    for account in [LICENSE_ACCOUNT, STATUS_ACCOUNT] {
+        match store.delete(LegacyApp::Wallpaper.service(), account)? {
             DeleteOutcome::Removed | DeleteOutcome::Absent => {}
             DeleteOutcome::NeedsInteraction => blocked = true,
         }
     }
     if !blocked {
-        match store.delete(SERVICE, CLEANUP_ACCOUNT, Interaction::Silent)? {
-            DeleteOutcome::Removed | DeleteOutcome::Absent => {}
-            DeleteOutcome::NeedsInteraction => {}
-        }
+        store.delete(SERVICE, CLEANUP_ACCOUNT)?;
     }
     Ok(())
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::{Read, Write};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
 
     use super::*;
     use crate::vault::{Access, MemoryStore};
-    use crate::LICENSE_APP_ID;
 
     fn open(service: &str, account: &str, value: &str, store: &MemoryStore) {
         store.insert(service, account, value, Access::Open);
     }
 
     #[test]
-    fn license_app_id_is_still_spiral() {
-        assert_eq!(LICENSE_APP_ID, "spiral");
-    }
-
-    #[test]
-    fn before_any_write_the_next_run_copies_again() {
-        let store = MemoryStore::new();
-        open(
-            LegacyApp::Wallpaper.service(),
-            LICENSE_ACCOUNT,
-            "mem_buyer",
-            &store,
-        );
-        assert_eq!(
-            migrate(&store).unwrap(),
-            Probe::Adopted(LegacyApp::Wallpaper)
-        );
-        assert_eq!(
-            store.value(SERVICE, LICENSE_ACCOUNT).as_deref(),
-            Some("mem_buyer")
-        );
-        assert!(store
-            .value(LegacyApp::Wallpaper.service(), LICENSE_ACCOUNT)
-            .is_none());
-    }
-
-    #[test]
     fn status_written_without_the_key_is_overwritten_on_the_next_run() {
         let store = MemoryStore::new();
-        let key = "mem_buyer";
+        let key = "LIC1.buyer";
         open(LegacyApp::Wallpaper.service(), LICENSE_ACCOUNT, key, &store);
         open(
             LegacyApp::Wallpaper.service(),
@@ -663,7 +507,7 @@ mod tests {
         open(
             LegacyApp::Wallpaper.service(),
             LICENSE_ACCOUNT,
-            "mem_buyer",
+            "LIC1.buyer",
             &store,
         );
         store.lock_delete(LegacyApp::Wallpaper.service(), LICENSE_ACCOUNT);
@@ -675,7 +519,7 @@ mod tests {
             store
                 .value(LegacyApp::Wallpaper.service(), LICENSE_ACCOUNT)
                 .as_deref(),
-            Some("mem_buyer")
+            Some("LIC1.buyer")
         );
         assert_eq!(
             store.value(SERVICE, CLEANUP_ACCOUNT).as_deref(),
@@ -688,7 +532,7 @@ mod tests {
             store
                 .value(LegacyApp::Wallpaper.service(), LICENSE_ACCOUNT)
                 .as_deref(),
-            Some("mem_buyer")
+            Some("LIC1.buyer")
         );
     }
 
@@ -718,7 +562,7 @@ mod tests {
         open(
             LegacyApp::Wallpaper.service(),
             LICENSE_ACCOUNT,
-            "mem_buyer",
+            "LIC1.buyer",
             &store,
         );
         open(
@@ -731,7 +575,7 @@ mod tests {
         assert!(store.value(SERVICE, STATUS_ACCOUNT).is_none());
         assert_eq!(
             store.value(SERVICE, LICENSE_ACCOUNT).as_deref(),
-            Some("mem_buyer")
+            Some("LIC1.buyer")
         );
     }
 
@@ -884,7 +728,6 @@ mod tests {
         );
         assert_eq!(store.user_gets(), 0);
         assert!(store.value(SERVICE, ProviderId::OpenAI.account()).is_none());
-        assert!(!provider_present(&store, ProviderId::OpenAI).unwrap());
     }
 
     #[test]
@@ -892,12 +735,19 @@ mod tests {
         let store = MemoryStore::new();
         let secret = "sk-ant-super-secret-value";
         provider_set(&store, ProviderId::Anthropic, secret).unwrap();
-        assert!(provider_present(&store, ProviderId::Anthropic).unwrap());
+        assert_eq!(
+            store
+                .value(SERVICE, ProviderId::Anthropic.account())
+                .as_deref(),
+            Some(secret)
+        );
         let err = provider_set(&store, ProviderId::Anthropic, "  ").unwrap_err();
         assert!(!err.user_message().contains(secret));
         assert!(!format!("{err:?}").contains(secret));
         provider_clear(&store, ProviderId::Anthropic).unwrap();
-        assert!(!provider_present(&store, ProviderId::Anthropic).unwrap());
+        assert!(store
+            .value(SERVICE, ProviderId::Anthropic.account())
+            .is_none());
     }
 
     #[test]
@@ -1046,7 +896,7 @@ mod tests {
         open(
             LegacyApp::Wallpaper.service(),
             LICENSE_ACCOUNT,
-            "mem_buyer",
+            "LIC1.buyer",
             &store,
         );
         migrate(&store).unwrap();
@@ -1077,7 +927,7 @@ mod tests {
         open(
             LegacyApp::Wallpaper.service(),
             LICENSE_ACCOUNT,
-            "mem_buyer",
+            "LIC1.buyer",
             &store.inner,
         );
         assert!(migrate(&store).is_err());
@@ -1086,7 +936,7 @@ mod tests {
                 .inner
                 .value(LegacyApp::Wallpaper.service(), LICENSE_ACCOUNT)
                 .as_deref(),
-            Some("mem_buyer")
+            Some("LIC1.buyer")
         );
         assert!(store.inner.value(SERVICE, LICENSE_ACCOUNT).is_none());
         assert!(store.inner.ops().iter().all(|op| {
@@ -1102,7 +952,7 @@ mod tests {
         );
         assert_eq!(
             store.inner.value(SERVICE, LICENSE_ACCOUNT).as_deref(),
-            Some("mem_buyer")
+            Some("LIC1.buyer")
         );
         assert!(store
             .inner
@@ -1116,7 +966,7 @@ mod tests {
         open(
             LegacyApp::Wallpaper.service(),
             LICENSE_ACCOUNT,
-            "mem_buyer",
+            "LIC1.buyer",
             &store,
         );
         open(SERVICE, CLEANUP_ACCOUNT, CLEANUP_PENDING, &store);
@@ -1126,7 +976,7 @@ mod tests {
         );
         assert_eq!(
             store.value(SERVICE, LICENSE_ACCOUNT).as_deref(),
-            Some("mem_buyer")
+            Some("LIC1.buyer")
         );
         assert!(store
             .value(LegacyApp::Wallpaper.service(), LICENSE_ACCOUNT)
@@ -1160,46 +1010,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_whop_wallpaper_key_is_copied_when_the_license_account_is_absent() {
-        let store = MemoryStore::new();
-        open(
-            LegacyApp::Wallpaper.service(),
-            WHOP_LICENSE,
-            "mem_old",
-            &store,
-        );
-        assert_eq!(
-            migrate(&store).unwrap(),
-            Probe::Adopted(LegacyApp::Wallpaper)
-        );
-        assert_eq!(
-            store.value(SERVICE, LICENSE_ACCOUNT).as_deref(),
-            Some("mem_old")
-        );
-        assert!(store
-            .value(LegacyApp::Wallpaper.service(), WHOP_LICENSE)
-            .is_none());
-    }
-
-    #[test]
-    fn a_permissive_whop_resume_key_is_not_read() {
-        let store = MemoryStore::new();
-        open(
-            LegacyApp::Resume.service(),
-            WHOP_LICENSE,
-            "resume-secret",
-            &store,
-        );
-        assert_eq!(
-            migrate(&store).unwrap(),
-            Probe::NeedsConsent(LegacyApp::Resume)
-        );
-        assert_eq!(store.secret_gets(LegacyApp::Resume.service()), 0);
-        assert_eq!(store.user_gets(), 0);
-        assert_eq!(store.delete_count(), 0);
-    }
-
     struct FailFirstLicenseWrite {
         inner: MemoryStore,
         armed: AtomicBool,
@@ -1224,32 +1034,28 @@ mod tests {
             self.inner.get(service, account, interaction)
         }
 
-        fn exists(
+        fn exists(&self, service: &str, account: &str) -> Result<Existence, VaultError> {
+            self.inner.exists(service, account)
+        }
+
+        fn set(
             &self,
             service: &str,
             account: &str,
+            secret: &Secret,
             interaction: Interaction,
-        ) -> Result<Existence, VaultError> {
-            self.inner.exists(service, account, interaction)
-        }
-
-        fn set(&self, service: &str, account: &str, secret: &Secret) -> Result<(), VaultError> {
+        ) -> Result<(), VaultError> {
             if service == SERVICE
                 && account == LICENSE_ACCOUNT
                 && self.armed.swap(false, Ordering::SeqCst)
             {
                 return Err(VaultError::Unavailable("the key was not saved".into()));
             }
-            self.inner.set(service, account, secret)
+            self.inner.set(service, account, secret, interaction)
         }
 
-        fn delete(
-            &self,
-            service: &str,
-            account: &str,
-            interaction: Interaction,
-        ) -> Result<DeleteOutcome, VaultError> {
-            self.inner.delete(service, account, interaction)
+        fn delete(&self, service: &str, account: &str) -> Result<DeleteOutcome, VaultError> {
+            self.inner.delete(service, account)
         }
     }
 
@@ -1261,7 +1067,7 @@ mod tests {
         }
     }
 
-    fn serve(status: u16, body: &'static str) -> (String, Arc<AtomicUsize>) {
+    pub(crate) fn serve(status: u16, body: &'static str) -> (String, Arc<AtomicUsize>) {
         let hits = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&hits);
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1305,35 +1111,170 @@ mod tests {
         }
     }
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_copied_mem_key_is_exchanged_once_and_kept_when_the_server_is_unclear() {
-        crate::set_verify_hook(Some(accept_test_key));
-        let _hook = ClearHook;
+    const KEY: &str = "example-signed-key";
+    const DAY: u64 = 24 * 60 * 60;
+    const ACTIVE: &str = r#"{"ok":true,"status":"active","key":"example-signed-key"}"#;
+    const DOWN: &str = r#"{"ok":false,"error":"server_error"}"#;
+
+    fn status_at(validated_at: u64) -> String {
+        serde_json::to_string(&crate::CachedStatus {
+            key_hash: crate::hash_hex(KEY),
+            validated_at,
+        })
+        .unwrap()
+    }
+
+    fn licensed_store(validated_at: u64) -> MemoryStore {
         let store = MemoryStore::new();
-        open(SERVICE, LICENSE_ACCOUNT, "mem_buyer", &store);
-        let (url, hits) = serve(500, r#"{"ok":false,"error":"server_error"}"#);
-        let exchange = LaunchExchange::new();
-        let err = ensure_licensed(&store, &url, &exchange).await.unwrap_err();
-        assert!(matches!(err, LicenseError::Network(_)));
-        assert_eq!(
-            store.value(SERVICE, LICENSE_ACCOUNT).as_deref(),
-            Some("mem_buyer")
-        );
-        assert_eq!(hits.load(Ordering::SeqCst), 1);
-        let again = ensure_licensed(&store, &url, &exchange).await.unwrap_err();
-        assert!(matches!(again, LicenseError::Network(_)));
-        assert_eq!(hits.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            store.value(SERVICE, LICENSE_ACCOUNT).as_deref(),
-            Some("mem_buyer")
-        );
-        crate::set_verify_hook(None);
+        open(SERVICE, LICENSE_ACCOUNT, KEY, &store);
+        open(SERVICE, STATUS_ACCOUNT, &status_at(validated_at), &store);
+        store
+    }
+
+    async fn launch(store: &MemoryStore, url: &str) -> Result<bool, LicenseError> {
+        ensure_licensed(store, url, Interaction::Silent)
+            .await
+            .map(|ensured| ensured.grace)
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn a_copied_mem_key_is_replaced_by_the_signed_key_and_matching_status() {
+    async fn a_key_checked_this_week_opens_without_the_network() {
         crate::set_verify_hook(Some(accept_test_key));
         let _hook = ClearHook;
+        let (url, hits) = serve(500, DOWN);
+        let store = licensed_store(now_secs() - 6 * DAY);
+        assert_eq!(launch(&store, &url).await, Ok(false));
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_good_weekly_check_starts_a_new_week() {
+        crate::set_verify_hook(Some(accept_test_key));
+        let _hook = ClearHook;
+        let (url, hits) = serve(200, ACTIVE);
+        let store = licensed_store(now_secs() - 8 * DAY);
+        assert_eq!(launch(&store, &url).await, Ok(false));
+        assert_eq!(launch(&store, &url).await, Ok(false));
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_outage_keeps_the_app_open_for_thirty_days_after_a_good_check() {
+        crate::set_verify_hook(Some(accept_test_key));
+        let _hook = ClearHook;
+        let (url, _) = serve(500, DOWN);
+        let inside = licensed_store(now_secs() - GRACE_SECS + 60);
+        assert_eq!(launch(&inside, &url).await, Ok(true));
+        let outside = licensed_store(now_secs() - GRACE_SECS - 60);
+        assert!(matches!(
+            launch(&outside, &url).await,
+            Err(LicenseError::Network(_))
+        ));
+        let never_checked = MemoryStore::new();
+        open(SERVICE, LICENSE_ACCOUNT, KEY, &never_checked);
+        assert!(matches!(
+            launch(&never_checked, &url).await,
+            Err(LicenseError::Network(_))
+        ));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_definite_no_is_remembered_through_a_later_outage() {
+        crate::set_verify_hook(Some(accept_test_key));
+        let _hook = ClearHook;
+        for (body, want) in [
+            (r#"{"ok":false,"error":"refunded"}"#, LicenseError::NoAccess),
+            (
+                r#"{"ok":false,"error":"invalid_key"}"#,
+                LicenseError::InvalidKey,
+            ),
+            (
+                r#"{"ok":false,"error":"device_limit"}"#,
+                LicenseError::DeviceMismatch,
+            ),
+        ] {
+            let store = licensed_store(now_secs() - 8 * DAY);
+            let (refuses, _) = serve(403, body);
+            assert_eq!(launch(&store, &refuses).await, Err(want));
+            let (down, _) = serve(500, DOWN);
+            assert!(matches!(
+                launch(&store, &down).await,
+                Err(LicenseError::Network(_))
+            ));
+            // The key stays, so a restored license opens again by itself.
+            let (active, _) = serve(200, ACTIVE);
+            assert_eq!(launch(&store, &active).await, Ok(false));
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_answer_that_is_not_about_the_key_keeps_the_grace_window() {
+        crate::set_verify_hook(Some(accept_test_key));
+        let _hook = ClearHook;
+        let store = licensed_store(now_secs() - 8 * DAY);
+        let (odd, _) = serve(404, r#"{"ok":false,"error":"not_found"}"#);
+        assert!(matches!(
+            launch(&store, &odd).await,
+            Err(LicenseError::Other(_))
+        ));
+        let (down, _) = serve(500, DOWN);
+        assert_eq!(launch(&store, &down).await, Ok(true));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_check_dated_in_the_future_is_due_now_and_keeps_the_grace_window() {
+        crate::set_verify_hook(Some(accept_test_key));
+        let _hook = ClearHook;
+        let store = licensed_store(now_secs() + 365 * DAY);
+        let (down, hits) = serve(500, DOWN);
+        assert_eq!(launch(&store, &down).await, Ok(true));
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        let (active, hits) = serve(200, ACTIVE);
+        assert_eq!(launch(&store, &active).await, Ok(false));
+        assert_eq!(launch(&store, &active).await, Ok(false));
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_locked_license_opens_once_macos_may_ask() {
+        crate::set_verify_hook(Some(accept_test_key));
+        let _hook = ClearHook;
+        let (url, hits) = serve(500, DOWN);
+        let store = MemoryStore::new();
+        store.insert(SERVICE, LICENSE_ACCOUNT, KEY, Access::Locked);
+        store.insert(
+            SERVICE,
+            STATUS_ACCOUNT,
+            &status_at(now_secs()),
+            Access::Locked,
+        );
+        assert_eq!(
+            launch(&store, &url).await,
+            Err(LicenseError::NeedsInteraction)
+        );
+        assert_eq!(store.user_gets(), 0);
+        let ensured = ensure_licensed(&store, &url, Interaction::User)
+            .await
+            .unwrap();
+        assert!(!ensured.grace);
+        assert_eq!(ensured.key, KEY);
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn activation_replaces_a_locked_license() {
+        crate::set_verify_hook(Some(accept_test_key));
+        let _hook = ClearHook;
+        let (url, _) = serve(200, ACTIVE);
+        let store = MemoryStore::new();
+        store.insert(SERVICE, LICENSE_ACCOUNT, "LIC1.old", Access::Locked);
+        store.insert(SERVICE, STATUS_ACCOUNT, "old", Access::Locked);
+        assert_eq!(activate(&store, KEY, &url).await.as_deref(), Ok(KEY));
+        assert_eq!(launch(&store, &url).await, Ok(false));
+    }
+
+    #[tokio::test]
+    async fn a_mem_key_asks_for_activation_without_the_network() {
         let store = MemoryStore::new();
         open(
             LegacyApp::Wallpaper.service(),
@@ -1341,30 +1282,31 @@ mod tests {
             "mem_buyer",
             &store,
         );
+        let (url, hits) = serve(500, DOWN);
+        migrate(&store).unwrap();
+        for _ in 0..2 {
+            assert_eq!(migrate(&store).unwrap(), Probe::Ready);
+            assert_eq!(launch(&store, &url).await, Err(LicenseError::InvalidKey));
+        }
         assert_eq!(
-            migrate(&store).unwrap(),
-            Probe::Adopted(LegacyApp::Wallpaper)
+            activate(&store, "mem_buyer", &url).await,
+            Err(LicenseError::InvalidKey)
         );
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_denied_status_does_not_cancel_the_adoption() {
+        let store = MemoryStore::new();
+        let resume = LegacyApp::Resume.service();
+        open(resume, LICENSE_ACCOUNT, "resume-secret", &store);
+        store.insert(resume, STATUS_ACCOUNT, "status", Access::Denied);
+        adopt_with_consent(&store, LegacyApp::Resume).unwrap();
         assert_eq!(
             store.value(SERVICE, LICENSE_ACCOUNT).as_deref(),
-            Some("mem_buyer")
+            Some("resume-secret")
         );
-        let (url, hits) = serve(
-            200,
-            r#"{"ok":true,"status":"active","key":"example-signed-key"}"#,
-        );
-        let exchange = LaunchExchange::new();
-        let ensured = ensure_licensed(&store, &url, &exchange).await.unwrap();
-        assert!(!ensured.grace);
-        assert_eq!(ensured.key, "example-signed-key");
-        assert_eq!(hits.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            store.value(SERVICE, LICENSE_ACCOUNT).as_deref(),
-            Some("example-signed-key")
-        );
-        let status = store.value(SERVICE, STATUS_ACCOUNT).unwrap();
-        assert!(status_binds(&status, "example-signed-key"), "{status}");
-        assert!(!status_binds(&status, "mem_buyer"));
+        assert!(store.value(SERVICE, STATUS_ACCOUNT).is_none());
     }
 
     #[tokio::test(flavor = "current_thread")]

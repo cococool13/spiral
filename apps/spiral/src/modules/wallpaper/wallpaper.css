@@ -120,15 +120,6 @@
   gap: 12px;
 }
 
-.grid--loading {
-  min-height: 340px;
-  border-radius: 9px;
-  background:
-    linear-gradient(90deg, transparent, rgb(255 255 255 / 0.03), transparent) 0 0 / 40% 100% no-repeat,
-    var(--room-panel);
-  animation: shimmer 1.4s linear infinite;
-}
-
 @keyframes shimmer {
   from {
     background-position: -40% 0, 0 0;
@@ -173,8 +164,7 @@
   outline: none;
 }
 
-.tile__hit img,
-.tile__hit canvas {
+.tile__hit img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -391,6 +381,11 @@
   animation: fade-in var(--dur-mark) var(--ease-out);
 }
 
+/* Focus starts on the whole look, where an outline would frame the window. */
+.look:focus-visible {
+  outline: none;
+}
+
 @keyframes fade-in {
   from {
     opacity: 0;
@@ -507,7 +502,7 @@
   background: var(--glass-500);
 }
 
-.look__pin:disabled {
+.look__pin[aria-disabled="true"] {
   opacity: 0.7;
 }
 
@@ -802,11 +797,6 @@
   font-weight: 600;
 }
 
-.activity__quiet {
-  color: var(--room-mute);
-  font-size: 12px;
-}
-
 .source-key {
   display: flex;
   flex-direction: column;
@@ -859,16 +849,5 @@
 @media (prefers-reduced-motion: reduce) {
   .tile:hover {
     transform: none;
-  }
-
-  .grid--loading,
-  .tile--skeleton,
-  .tile__progress {
-    animation: none;
-  }
-
-  .tile__hit img,
-  .look__art--sharp {
-    transition: none;
   }
 }

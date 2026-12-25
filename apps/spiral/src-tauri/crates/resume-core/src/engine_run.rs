@@ -1,4 +1,3 @@
-use crate::build::Progress;
 use crate::model::ResumeDoc;
 use crate::model_host::ModelHost;
 use crate::provider::Provider;
@@ -21,18 +20,10 @@ pub trait ProviderKey {
     fn key(&mut self, provider: &str) -> Result<Option<String>, String>;
 }
 
-fn stage(name: &str, percent: u8, engine: &str) -> Progress {
-    Progress {
-        stage: name.to_string(),
-        percent,
-        engine: engine.to_string(),
-    }
-}
-
-fn free(doc: ResumeDoc) -> Rewritten {
+fn unchanged(doc: ResumeDoc, engine: &str) -> Rewritten {
     Rewritten {
         doc,
-        engine: OFFLINE_ENGINE.to_string(),
+        engine: engine.to_string(),
         notes: Vec::new(),
         used_model: false,
         parsed: false,
@@ -48,7 +39,7 @@ pub struct WordingJob<'a> {
     pub tighten: bool,
     pub key: Option<String>,
     pub host: &'a mut ModelHost,
-    pub on_progress: &'a mut dyn FnMut(Progress),
+    pub on_progress: &'a mut dyn FnMut(u8),
 }
 
 struct StopHost<'a> {
@@ -60,12 +51,6 @@ impl Drop for StopHost<'_> {
     fn drop(&mut self) {
         self.host.stop();
         let _ = std::fs::remove_file(&self.pid);
-    }
-}
-
-impl<'a> StopHost<'a> {
-    fn host(&mut self) -> &mut ModelHost {
-        self.host
     }
 }
 
@@ -82,28 +67,22 @@ pub async fn rewrite_wording(job: WordingJob<'_>) -> Result<Rewritten, String> {
         on_progress,
     } = job;
     if !tighten || stored.rules_only {
-        return Ok(Rewritten {
-            doc,
-            engine: RESTYLE_ENGINE.to_string(),
-            notes: Vec::new(),
-            used_model: false,
-            parsed: false,
-        });
+        return Ok(unchanged(doc, RESTYLE_ENGINE));
     }
 
     if stored.provider == "local" {
         let Some(entry) = crate::local::chosen(root, &stored.offline_model) else {
-            return Ok(free(doc));
+            return Ok(unchanged(doc, OFFLINE_ENGINE));
         };
         let binary = crate::model_host::beside_this_binary("llama-server")?;
         let model = crate::local::model_path(root, &entry);
-        on_progress(stage("Starting the offline engine", 5, LOCAL_ENGINE));
+        on_progress(5);
         let running = host.run(&binary, &model)?;
         let pid = root.join("llama.pid");
         let _ = std::fs::write(&pid, resume_proto::format_pid(running.pid, &binary));
-        let mut guard = StopHost { host, pid };
-        guard.host().wait_ready().await?;
-        on_progress(stage("Rewriting wording", 10, LOCAL_ENGINE));
+        let guard = StopHost { host, pid };
+        guard.host.wait_ready().await?;
+        on_progress(10);
         let local = Provider::Local {
             base_url: running.url,
         };
@@ -111,7 +90,7 @@ pub async fn rewrite_wording(job: WordingJob<'_>) -> Result<Rewritten, String> {
             crate::rewrite::rewrite_doc(&doc, &local, &running.api_key, &stored.model, aim).await;
         let (doc, outcome) = rewritten?;
         drop(guard);
-        on_progress(stage("Checking facts", 12, LOCAL_ENGINE));
+        on_progress(12);
         return Ok(Rewritten {
             doc,
             engine: LOCAL_ENGINE.to_string(),
@@ -121,17 +100,20 @@ pub async fn rewrite_wording(job: WordingJob<'_>) -> Result<Rewritten, String> {
         });
     }
 
-    if !provider.needs_key() {
-        return Ok(free(doc));
-    }
-    let Some(key) = key else {
-        return Ok(free(doc));
+    let (key, named) = match key {
+        Some(key) => (
+            key,
+            format!("Rewritten with your key at {}", provider.host()),
+        ),
+        None if provider.on_this_computer() => {
+            (String::new(), format!("Rewritten at {}", provider.host()))
+        }
+        None => return Ok(unchanged(doc, OFFLINE_ENGINE)),
     };
-    let named = format!("Rewritten with your key at {}", provider.host());
-    on_progress(stage("Rewriting wording", 10, &named));
+    on_progress(10);
     let (doc, outcome) =
         crate::rewrite::rewrite_doc(&doc, provider, &key, &stored.model, aim).await?;
-    on_progress(stage("Checking facts", 12, &named));
+    on_progress(12);
     Ok(Rewritten {
         doc,
         engine: named,
@@ -139,4 +121,70 @@ pub async fn rewrite_wording(job: WordingJob<'_>) -> Result<Rewritten, String> {
         used_model: true,
         parsed: outcome.parsed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    async fn tighten_with(base_url: &str) -> Rewritten {
+        let root = tempfile::tempdir().unwrap();
+        let stored = EngineSettings {
+            provider: "compatible".into(),
+            model: "llama".into(),
+            base_url: base_url.into(),
+            ..EngineSettings::default()
+        };
+        let provider = Provider::parse(&stored.provider, base_url).unwrap();
+        rewrite_wording(WordingJob {
+            root: root.path(),
+            stored: &stored,
+            provider: &provider,
+            doc: crate::parse_text::parse_text(
+                "Ada Lovelace\n\nEXPERIENCE\nAnalyst, Admiralty\n2020 - 2021\n- Was responsible for 400 tables\n",
+            ),
+            aim: "",
+            tighten: true,
+            key: None,
+            host: &mut ModelHost::default(),
+            on_progress: &mut |_| {},
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_server_on_this_computer_is_used_without_a_key() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 4096];
+            while !String::from_utf8_lossy(&request).contains("400 tables") {
+                let read = socket.read(&mut chunk).unwrap();
+                assert!(read > 0, "the request ended early");
+                request.extend_from_slice(&chunk[..read]);
+            }
+            let body = r#"{"choices":[{"message":{"content":"{\"bullets\":[]}"}}]}"#;
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            String::from_utf8_lossy(&request).to_lowercase()
+        });
+        let out = tighten_with(&format!("http://127.0.0.1:{port}/v1")).await;
+        assert!(out.used_model, "{}", out.engine);
+        assert!(!server.join().unwrap().contains("authorization:"));
+    }
+
+    #[tokio::test]
+    async fn a_remote_service_is_never_called_without_a_key() {
+        let out = tighten_with("https://example.invalid/v1").await;
+        assert!(!out.used_model);
+        assert_eq!(out.engine, OFFLINE_ENGINE);
+    }
 }

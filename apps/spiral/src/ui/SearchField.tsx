@@ -14,8 +14,8 @@ export function SearchField({ value, inputRef, onChange }: SearchFieldProps) {
       <input
         ref={inputRef}
         type="search"
-        placeholder="Search Wallhaven"
-        aria-label="Search Wallhaven"
+        placeholder="Search wallpapers"
+        aria-label="Search wallpapers"
         aria-keyshortcuts="/"
         spellCheck={false}
         value={value}

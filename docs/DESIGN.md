@@ -28,7 +28,6 @@ Decisions and history: `docs/design/DIRECTION.md`. Screens:
 | `--glass-capsule` | The selected capsule |
 | `--on-glass` | Any label or glyph on glass |
 | `--spring-capsule` | 280 ms, the capsule's travel time on both surfaces |
-| `--spiral-helix` | The mark only. Not a glass colour |
 
 Light and shade on glass are white or black at an alpha, never a new colour. In-between
 steps are `color-mix()` of two ramp tokens (the site's `--pill-*`, `--cap-*` in `globals.css`).

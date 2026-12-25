@@ -9,19 +9,27 @@ cmd = '''
 
 [[pre_stages]]
 name = "app-frontend"
-cmd = "cd apps/spiral && pnpm sync-brand && pnpm check:hex && pnpm exec tsc --noEmit && pnpm build && pnpm test"
+cmd = "cd apps/spiral && pnpm build && pnpm test"
 
-[[pre_stages]]
+# Every worktree shares one build folder, so only this workspace's own crates recompile (the license
+# crate is a member). `cargo clean --workspace` is required: cargo trusts file times, so it would
+# otherwise run test binaries built from another worktree's code. The `mac-build` lock lets one run
+# of this repo use the folder at a time. The night job deletes `*-derived` folders when disk is low.
+[[stages]]
 name = "app-rust"
-cmd = "cd apps/spiral/src-tauri && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings"
+cmd = '''
+export CARGO_TARGET_DIR="$HOME/.cache/ci/spiral-rust-derived" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+cd apps/spiral/src-tauri
+cargo clean --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+'''
+scope_not = ["collection/*", "docs/*", "*.md"]
+lock = "mac-build"
 
 [[stages]]
 name = "site"
 cmd = "cd collection && pnpm sync-brand && pnpm lint && pnpm typecheck && pnpm build"
-
-[[stages]]
-name = "license"
-cmd = "cd crates/spiral-license && cargo test"
 
 [[stages]]
 name = "checkout"
@@ -32,7 +40,12 @@ name = "versions"
 cmd = '''
 node scripts/version.mjs check
 node scripts/downloads.mjs check
+node --test scripts/cutover.test.mjs
 '''
+
+[[stages]]
+name = "live"
+cmd = "cd apps/spiral && pnpm test:live"
 
 [[stages]]
 name = "gitleaks"

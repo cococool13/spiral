@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use security_framework::base::Error;
-use security_framework::item::{ItemClass, ItemSearchOptions, SearchResult};
+use security_framework::item::{ItemClass, ItemSearchOptions};
 use security_framework::os::macos::keychain::{SecKeychain, SecPreferencesDomain};
 use security_framework::os::macos::passwords::find_generic_password;
 use security_framework_sys::base::{errSecAuthFailed, errSecItemNotFound, errSecSuccess};
@@ -22,13 +22,8 @@ const ERR_SEC_SUCCESS: i32 = errSecSuccess;
 
 static VAULT: Mutex<()> = Mutex::new(());
 
+#[derive(Default)]
 pub struct MacStore;
-
-enum Found {
-    Present,
-    Missing,
-    Locked,
-}
 
 impl CredentialStore for MacStore {
     fn get(
@@ -40,32 +35,22 @@ impl CredentialStore for MacStore {
         with_vault(interaction, || read_secret(service, account))
     }
 
-    fn exists(
+    fn exists(&self, service: &str, account: &str) -> Result<Existence, VaultError> {
+        with_vault(Interaction::Silent, || probe_attributes(service, account))
+    }
+
+    fn set(
         &self,
         service: &str,
         account: &str,
+        secret: &Secret,
         interaction: Interaction,
-    ) -> Result<Existence, VaultError> {
-        with_vault(interaction, || match probe_attributes(service, account)? {
-            Found::Present => Ok(Existence::Present),
-            Found::Missing => Ok(Existence::Absent),
-            Found::Locked => Ok(Existence::NeedsInteraction),
-        })
+    ) -> Result<(), VaultError> {
+        with_vault(interaction, || write_secret(service, account, secret))
     }
 
-    fn set(&self, service: &str, account: &str, secret: &Secret) -> Result<(), VaultError> {
-        with_vault(Interaction::Silent, || {
-            write_secret(service, account, secret)
-        })
-    }
-
-    fn delete(
-        &self,
-        service: &str,
-        account: &str,
-        interaction: Interaction,
-    ) -> Result<DeleteOutcome, VaultError> {
-        with_vault(interaction, || delete_match(service, account))
+    fn delete(&self, service: &str, account: &str) -> Result<DeleteOutcome, VaultError> {
+        with_vault(Interaction::Silent, || delete_match(service, account))
     }
 }
 
@@ -98,33 +83,26 @@ fn set_interaction(allowed: bool) -> Result<(), VaultError> {
     }
 }
 
-fn login() -> Result<SecKeychain, VaultError> {
+/// An empty service or account would widen a query, or a delete, to other items.
+fn login(service: &str, account: &str) -> Result<SecKeychain, VaultError> {
+    if service.is_empty() || account.is_empty() {
+        return Err(VaultError::Unavailable(
+            "The keychain account is empty.".into(),
+        ));
+    }
     SecKeychain::default_for_domain(SecPreferencesDomain::User).map_err(unavailable)
 }
 
-fn probe_attributes(service: &str, account: &str) -> Result<Found, VaultError> {
+fn probe_attributes(service: &str, account: &str) -> Result<Existence, VaultError> {
     let mut query = password_query(service, account)?;
     query.load_attributes(true).load_data(false);
     match query.search() {
-        Ok(items) => {
-            let mut present = false;
-            for item in items {
-                present = true;
-                if let SearchResult::Data(mut bytes) = item {
-                    bytes.fill(0);
-                }
-            }
-            if present {
-                Ok(Found::Present)
-            } else {
-                Ok(Found::Missing)
-            }
-        }
+        Ok(items) if items.is_empty() => Ok(Existence::Absent),
+        Ok(_) => Ok(Existence::Present),
         Err(err) => match err.code() {
-            ERR_SEC_ITEM_NOT_FOUND => Ok(Found::Missing),
-            ERR_SEC_INTERACTION_NOT_ALLOWED => Ok(Found::Locked),
-            ERR_SEC_AUTH_FAILED | ERR_SEC_USER_CANCELED => Err(VaultError::Denied),
-            other => Err(VaultError::Unavailable(format!("keychain error {other}"))),
+            ERR_SEC_ITEM_NOT_FOUND => Ok(Existence::Absent),
+            ERR_SEC_INTERACTION_NOT_ALLOWED => Ok(Existence::NeedsInteraction),
+            _ => Err(unavailable(err)),
         },
     }
 }
@@ -135,19 +113,13 @@ fn delete_match(service: &str, account: &str) -> Result<DeleteOutcome, VaultErro
         Err(err) => match err.code() {
             ERR_SEC_ITEM_NOT_FOUND => Ok(DeleteOutcome::Absent),
             ERR_SEC_INTERACTION_NOT_ALLOWED => Ok(DeleteOutcome::NeedsInteraction),
-            ERR_SEC_AUTH_FAILED | ERR_SEC_USER_CANCELED => Err(VaultError::Denied),
-            other => Err(VaultError::Unavailable(format!("keychain error {other}"))),
+            _ => Err(unavailable(err)),
         },
     }
 }
 
 fn password_query(service: &str, account: &str) -> Result<ItemSearchOptions, VaultError> {
-    if service.is_empty() || account.is_empty() {
-        return Err(VaultError::Unavailable(
-            "The keychain account is empty.".into(),
-        ));
-    }
-    let keychain = login()?;
+    let keychain = login(service, account)?;
     let mut query = ItemSearchOptions::new();
     query
         .class(ItemClass::generic_password())
@@ -158,12 +130,7 @@ fn password_query(service: &str, account: &str) -> Result<ItemSearchOptions, Vau
 }
 
 fn read_secret(service: &str, account: &str) -> Result<Option<Secret>, VaultError> {
-    if service.is_empty() || account.is_empty() {
-        return Err(VaultError::Unavailable(
-            "The keychain account is empty.".into(),
-        ));
-    }
-    let keychain = login()?;
+    let keychain = login(service, account)?;
     match find_generic_password(Some(&[keychain]), service, account) {
         Ok((password, _item)) => {
             let text = String::from_utf8(password.to_vec())
@@ -172,20 +139,13 @@ fn read_secret(service: &str, account: &str) -> Result<Option<Secret>, VaultErro
         }
         Err(err) => match err.code() {
             ERR_SEC_ITEM_NOT_FOUND => Ok(None),
-            ERR_SEC_INTERACTION_NOT_ALLOWED => Err(VaultError::NeedsInteraction),
-            ERR_SEC_AUTH_FAILED | ERR_SEC_USER_CANCELED => Err(VaultError::Denied),
-            other => Err(VaultError::Unavailable(format!("keychain error {other}"))),
+            _ => Err(unavailable(err)),
         },
     }
 }
 
 fn write_secret(service: &str, account: &str, secret: &Secret) -> Result<(), VaultError> {
-    if service.is_empty() || account.is_empty() {
-        return Err(VaultError::Unavailable(
-            "The keychain account is empty.".into(),
-        ));
-    }
-    login()?
+    login(service, account)?
         .set_generic_password(service, account, secret.expose().as_bytes())
         .map_err(unavailable)
 }

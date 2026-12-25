@@ -42,6 +42,11 @@ impl UserError {
         Self::new("download_failed")
     }
 
+    /// The host answered 404. The UI words it as any failed download.
+    pub fn missing() -> Self {
+        Self::with("download_failed", "404")
+    }
+
     pub fn too_large() -> Self {
         Self::new("too_large")
     }
@@ -74,12 +79,6 @@ impl std::fmt::Display for UserError {
         } else {
             write!(f, "{}:{}", self.code, self.detail)
         }
-    }
-}
-
-impl Serialize for UserError {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.to_string())
     }
 }
 
@@ -133,16 +132,10 @@ impl<'de> Deserialize<'de> for WallId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct DisplaySize {
     pub width: u32,
     pub height: u32,
-}
-
-impl DisplaySize {
-    pub fn atleast(self) -> String {
-        format!("{}x{}", self.width, self.height)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,15 +145,6 @@ pub enum Rendition {
 }
 
 impl Rendition {
-    #[cfg(test)]
-    fn for_edge(device_px: u32) -> Self {
-        if device_px <= 480 {
-            Self::Small
-        } else {
-            Self::Large
-        }
-    }
-
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "sm" => Some(Self::Small),
@@ -237,7 +221,7 @@ pub struct SearchParams {
     pub sorting: String,
     pub page: u32,
     /// A source filter id (`wallhaven`, `all`, `space`, `museums`, ...).
-    /// Missing means Wallhaven, so the old command shape still works.
+    /// Missing means Wallhaven.
     #[serde(default)]
     pub source: Option<String>,
     /// One Wallhaven palette colour, six hex digits without `#`.
@@ -258,12 +242,6 @@ pub enum SourceFilter {
     Museums,
     Commons,
     Bing,
-    Nasa,
-    Esa,
-    Aic,
-    Cleveland,
-    Smithsonian,
-    Rijks,
 }
 
 impl SourceFilter {
@@ -275,12 +253,6 @@ impl SourceFilter {
             "museums" => Self::Museums,
             "commons" => Self::Commons,
             "bing" => Self::Bing,
-            "nasa" => Self::Nasa,
-            "esa" => Self::Esa,
-            "aic" => Self::Aic,
-            "cleveland" => Self::Cleveland,
-            "smithsonian" => Self::Smithsonian,
-            "rijks" => Self::Rijks,
             _ => return Err(UserError::bad()),
         })
     }
@@ -304,12 +276,6 @@ impl SourceFilter {
             Self::Museums => &["aic", "cleveland", "rijks", "smithsonian"],
             Self::Commons => &["commons"],
             Self::Bing => &["bing"],
-            Self::Nasa => &["nasa"],
-            Self::Esa => &["esa"],
-            Self::Aic => &["aic"],
-            Self::Cleveland => &["cleveland"],
-            Self::Smithsonian => &["smithsonian"],
-            Self::Rijks => &["rijks"],
         }
     }
 }
@@ -394,6 +360,14 @@ impl ResolvedSearch {
             ratios: framed.then_some(LANDSCAPE_RATIOS),
             display,
             query,
+        }
+    }
+
+    pub fn text_or(&self, default: &str) -> String {
+        if self.query.query.is_empty() {
+            default.to_string()
+        } else {
+            self.query.query.clone()
         }
     }
 
@@ -508,37 +482,20 @@ impl StoredPage {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SpaceScope {
-    Current,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Applied {
     pub displays: u32,
-    pub spaces: SpaceScope,
 }
 
 impl Applied {
     pub fn here(displays: u32) -> Self {
-        Self {
-            displays,
-            spaces: SpaceScope::Current,
-        }
+        Self { displays }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rendition_is_small_at_480_device_pixels_and_large_above() {
-        assert_eq!(Rendition::for_edge(0), Rendition::Small);
-        assert_eq!(Rendition::for_edge(480), Rendition::Small);
-        assert_eq!(Rendition::for_edge(481), Rendition::Large);
-    }
 
     #[test]
     fn a_wall_id_rejects_a_url_and_a_path() {
@@ -600,12 +557,6 @@ mod tests {
         );
         assert_eq!(loose.atleast, None);
         assert_eq!(loose.floor(), WALLPAPER_GRADE);
-    }
-
-    #[test]
-    fn applied_spaces_are_current() {
-        let json = serde_json::to_string(&Applied::here(2)).unwrap();
-        assert_eq!(json, r#"{"displays":2,"spaces":"current"}"#);
     }
 
     #[test]

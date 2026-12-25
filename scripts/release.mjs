@@ -1,24 +1,14 @@
 #!/usr/bin/env node
 // Cut a release without being able to get it wrong.
 //
-//   node scripts/release.mjs clean 0.1.0          bump, commit, tag — no push
-//   node scripts/release.mjs clean 0.1.0 --push   ...and push it
+//   node scripts/release.mjs spiral 2.0.3          bump, commit, tag — no push
+//   node scripts/release.mjs spiral 2.0.3 --push   ...and push it
 //
-// **Why this exists.** Releasing used to be `git tag vX && git push`, with the
-// version bump a separate commit you were trusted to land first. On 2026-08-02
-// that trust failed twice in ten seconds: `v1.0.3` and `slim-v1.0.1` were both
-// tagged on commits that predated their bumps, so the version files still said
-// 1.0.2 and 1.0.0. Both builds signed and notarized successfully, and both were
-// thrown away at the publish step by a guard doing exactly its job.
-//
-// The fix is not a better warning. It is ordering: this script writes the bump
-// and tags *that* commit, so the tag can never point at a tree whose version
-// files disagree with it. Everything else here is preflight — the checks that
-// turn a thirty-minute failure into a one-second one.
+// It bumps and tags the same commit, so a tag always matches the version files.
 import { spawnSync } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { APPS, RETIRED } from "./apps.manifest.mjs";
+import { APPS } from "./apps.manifest.mjs";
 import { updateCatalogue } from "./update-catalogue.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,16 +29,11 @@ function run(command, args, { allowFailure = false } = {}) {
   if (result.status !== 0 && !allowFailure) {
     die(`${command} ${args.join(" ")} failed:\n${(result.stderr || result.stdout || "").trim()}`);
   }
-  return { ok: result.status === 0, out: (result.stdout || "").trim(), err: (result.stderr || "").trim() };
+  return { ok: result.status === 0, out: (result.stdout || "").trim() };
 }
 
 const [app, version, ...flags] = process.argv.slice(2);
 const push = flags.includes("--push");
-
-if (app && RETIRED[app]) {
-  die(`${app} is retired. This repo releases Spiral only:
-  node scripts/release.mjs spiral <x.y.z>`);
-}
 
 if (!APPS[app] || !version) {
   die(`usage: node scripts/release.mjs <app> <x.y.z> [--push]
@@ -100,24 +85,13 @@ if (run("git", ["ls-remote", "--tags", "origin", tag]).out) {
 // that is the version the app was built at, and no tag exists yet. Bumping
 // to 0.1.1 just to satisfy this check would ship the wrong number. Skip the
 // bump and tag this commit.
-const current = run("node", ["scripts/version.mjs", "check", app]).out.match(/(\d+\.\d+\.\d+)/)?.[1];
-let bump = true;
-if (current) {
-  const rank = (v) => v.split(".").map(Number);
-  const [a, b, c] = rank(version);
-  const [x, y, z] = rank(current);
-  const wanted = a * 1e6 + b * 1e3 + c;
-  const have = x * 1e6 + y * 1e3 + z;
-  if (wanted < have) {
-    die(`${app} is already ${current}. ${version} is not newer, so this would ship a downgrade.`);
-  }
-  if (wanted === have) {
-    bump = false;
-    say(`  ${current} already in the files — first tag, no bump`);
-  } else {
-    say(`  ${current}  ->  ${version}`);
-  }
+const current = run("node", ["scripts/version.mjs", "check", app]).out.match(/(\d+\.\d+\.\d+)/)[1];
+const rank = (v) => v.split(".").reduce((total, part) => total * 1e3 + Number(part), 0);
+if (rank(version) < rank(current)) {
+  die(`${app} is already ${current}. ${version} is not newer, so this would ship a downgrade.`);
 }
+const bump = version !== current;
+say(bump ? `  ${current}  ->  ${version}` : `  ${current} already in the files — first tag, no bump`);
 
 // ---------------------------------------------------------------------------
 // Write, verify, commit, tag. In that order, which is the whole point.
@@ -137,12 +111,9 @@ if (bump) {
   say(`  ${run("node", ["scripts/downloads.mjs", "check"]).out.split("\n").filter(Boolean).join("\n  ")}`);
 
   const changed = run("git", ["status", "--porcelain"]).out;
-  if (!changed) die("nothing changed — the version files already said " + version + ".");
   say(`\nCommitting ${changed.split("\n").length} file(s)…`);
   run("git", ["commit", "-aqm", `chore: release ${name} ${version}`]);
 } else {
-  say("Checking the files already agree…");
-  say(`  ${run("node", ["scripts/version.mjs", "check", app]).out}`);
   // First-tag path: files already carry this version, but the site may still
   // be on an older number — rewrite the catalogue into this same commit tree
   // only if it actually changes (otherwise leave HEAD alone).
@@ -155,10 +126,7 @@ if (bump) {
   }
 }
 
-// The tag lands on the commit that carries the version. When there is a bump,
-// that is the bump commit. When there is not, it is HEAD, which already says
-// this version — the 2026-08-02 failure (tag on a pre-bump commit) stays
-// unreachable because the files are checked before the tag is written.
+// HEAD now carries this version, bumped or not.
 run("git", ["tag", "-a", tag, "-m", `${name} ${version}`]);
 say(`Tagged ${tag} on ${run("git", ["rev-parse", "--short", "HEAD"]).out}`);
 

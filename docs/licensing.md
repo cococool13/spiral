@@ -4,7 +4,7 @@ Spiral Collection is sold once ($15) through Stripe Checkout, with Stripe
 Managed Payments as merchant of record. One license key covers Spiral. Source stays public; shipped binaries stay locked without a key.
 
 Keys are issued, stored and checked by the shared licensing Worker in
-`~/Projects/licensing` (one Worker and one D1 database for every Cohen Mac app;
+`~/src/licensing` (one Worker and one D1 database for every Cohen Mac app;
 Spiral is the row `app_id = spiral`). Stripe only tells that Worker a payment
 happened.
 
@@ -41,8 +41,9 @@ edited key never unlocks.
 3. The key is stored in the OS keychain. Builds through Wallpaper 1.0.4 and
    Resume 0.1.2 did not persist it on macOS or Windows. That was fixed 2026-10-22.
 4. Launches verify offline. About once a week the app asks the server again; a
-   refund, dispute or revocation locks it then. If the server cannot be reached,
-   the app keeps working for 30 days after the last good check.
+   refund, dispute or revocation locks it then, and it stays locked until the server
+   says yes again. If the server cannot be reached, the app keeps working for 30 days
+   after the last good check.
 
 Override the server at dev time with `SPIRAL_LICENSE_URL` (full URL including `/activate`).
 
@@ -64,32 +65,16 @@ endpoints. The app trims and lowercases the email and requires exactly six digit
 before it calls the server. It never logs the email or the code. A rate limit
 (`429` or `rate_limited`) shows "Too many tries"; it does not count as an outage.
 
-## Earlier buyers
+## Earlier keys
 
-Keys sold before the move start with `mem_`. They keep working:
-
-- The buyer list is imported into the licensing Worker; each `mem_` key maps to a
-  new signed key.
-- The new crate reads a `mem_` key left in the keychain by an older build,
-  exchanges it once for the signed key, and stores that.
-- App builds released before this change call `POST /validate` on
-  `spiral-license.cohencool.workers.dev`. That hostname is replaced by a small
-  forwarder (`~/Projects/licensing/spiral-legacy`) so those builds keep working.
+Keys that start with `mem_` no longer work: the Worker refuses them. One left in the
+keychain by an older build opens the **Activate** screen.
 
 ## Crate
 
-Shared logic lives in [`crates/spiral-license/`](../crates/spiral-license/). Each
-app's `src-tauri/src/license.rs` exposes Tauri commands:
-
-- `license_status` — key stored?
-- `license_activate` — verify, register, store
-- `license_request_code` — email a 6-digit code to the buyer
-- `license_activate_email` — trade email + code for the signed key, then store it like `license_activate`
-- `license_ensure` — launch gate (offline signature, weekly online check, 30-day grace)
-- `license_clear` — remove key (dev/support)
-
-Gated commands call `license::require` (async) or `license::require_sync`
-(blocking commands) before doing work; both run the launch check.
+[`crates/spiral-license/`](../crates/spiral-license/) holds the logic.
+`apps/spiral/src-tauri/src/license.rs` owns the gate and the Tauri commands; gated
+commands call `license::require` before doing work.
 
 ## Privacy
 

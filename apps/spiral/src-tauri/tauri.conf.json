@@ -16,14 +16,10 @@
         "label": "main",
         "title": "Spiral",
         "create": false,
-        "url": "index.html",
         "width": 1440,
         "height": 900,
         "minWidth": 960,
         "minHeight": 640,
-        "visible": true,
-        "resizable": true,
-        "decorations": true,
         "hiddenTitle": true,
         "titleBarStyle": "Overlay",
         "trafficLightPosition": { "x": 20, "y": 33 },
@@ -34,11 +30,7 @@
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost thumb: http://thumb.localhost; connect-src 'self' ipc: http://ipc.localhost https://us.i.posthog.com https://us-assets.i.posthog.com",
       "assetProtocol": {
         "enable": true,
-        "scope": [
-          "$APPDATA/thumbs/**",
-          "$APPDATA/wallpapers/**",
-          "$APPDATA/resume/cache/**"
-        ]
+        "scope": ["$APPDATA/resume/cache/**"]
       }
     }
   },

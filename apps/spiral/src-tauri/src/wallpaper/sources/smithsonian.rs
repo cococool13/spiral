@@ -26,7 +26,6 @@ pub static META: SourceMeta = SourceMeta {
     id: "smithsonian",
     prefix: 's',
     name: "Smithsonian Open Access",
-    group: "museums",
     hosts: &[HostRule::exact("api.si.edu"), HostRule::exact("ids.si.edu")],
     // DEMO_KEY: 10 requests an hour for this IP address.
     rate: Rate {
@@ -34,7 +33,6 @@ pub static META: SourceMeta = SourceMeta {
         per_secs: 60 * 60,
     },
     licence: "CC0 images from Smithsonian Open Access.",
-    optional_key: true,
 };
 
 const OWN_KEY_RATE: Rate = Rate::per_minute(30);
@@ -85,16 +83,11 @@ impl Source for Smithsonian {
                 META.rate
             };
             let query = params(q, own.as_deref().unwrap_or(DEMO_KEY));
-            let bytes = net
-                .api(Call {
-                    source: META.id,
-                    url: API,
-                    query: &query,
-                    rate,
-                    action: "search",
-                })
-                .await?;
-            parse(&bytes, q)
+            let call = Call {
+                rate,
+                ..META.call(API, &query, "search")
+            };
+            net.api(call, |bytes| parse(bytes, q)).await
         })
     }
 }
@@ -221,7 +214,7 @@ mod tests {
     fn cc0_landscape_images_parse_with_safe_ids() {
         let page = parse(
             &fixture("smithsonian_search.json"),
-            &query("smithsonian", "mountain", 1),
+            &query("museums", "mountain", 1),
         )
         .unwrap();
         assert!(!page.items.is_empty());
@@ -247,7 +240,7 @@ mod tests {
 
     #[test]
     fn the_demo_key_is_used_until_a_valid_own_key_is_set() {
-        let q = query("smithsonian", "", 1);
+        let q = query("museums", "", 1);
         assert!(params(&q, DEMO_KEY).contains(&("api_key".into(), DEMO_KEY.into())));
         let source = Smithsonian::new(None);
         assert!(!source.keyed());
@@ -263,10 +256,7 @@ mod tests {
     async fn the_key_never_reaches_the_activity_log() {
         let (fixtures, net, dir) = net("si", vec![(API, fixture("smithsonian_search.json"))]);
         let source = Smithsonian::new(Some("abcdefghijklmnopqrstuvwxyz0123456789ABCD".into()));
-        source
-            .search(&query("smithsonian", "", 1), &net)
-            .await
-            .unwrap();
+        source.search(&query("museums", "", 1), &net).await.unwrap();
         assert_eq!(fixtures.hits(), 1);
         let log = std::fs::read_to_string(dir.join("activity.jsonl")).unwrap();
         assert!(!log.contains("abcdefghij"));

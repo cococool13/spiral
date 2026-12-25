@@ -82,7 +82,7 @@ public enum Planner {
     }
 }
 
-/// The menu-bar item's words. One place, so the copy is tested.
+/// The menu-bar item's words.
 public enum MenuCopy {
     public static let header = "Spiral"
     public static let pinned = "Wallpaper pinned to all Spaces"
@@ -90,6 +90,4 @@ public enum MenuCopy {
     public static let openSpiral = "Open Spiral"
     public static let quit = "Quit"
     public static let tooltip = "Spiral Live keeps your wallpaper on every Space."
-
-    public static var titles: [String] { [header, pinned, unpin, openSpiral, quit] }
 }

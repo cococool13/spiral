@@ -1,3 +1,4 @@
+import { readDate } from "../lib/dates";
 import { nextBulletId } from "../lib/ids";
 import type { School } from "../lib/types";
 import { Field } from "./Field";
@@ -38,12 +39,12 @@ export function SchoolEditor({
         <Field
           label="Started"
           value={school.start.raw}
-          onChange={(raw) => onChange({ ...school, start: { ...school.start, raw } })}
+          onChange={(raw) => onChange({ ...school, start: readDate(raw) })}
         />
         <Field
           label="Ended"
           value={school.end.raw}
-          onChange={(raw) => onChange({ ...school, end: { ...school.end, raw } })}
+          onChange={(raw) => onChange({ ...school, end: readDate(raw, true) })}
         />
       </div>
 

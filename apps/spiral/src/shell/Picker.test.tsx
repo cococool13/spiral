@@ -24,10 +24,8 @@ function renderPicker(resume = moduleState("resume"), preselect: ModuleId[] = []
   const onContinue = vi.fn();
   render(
     <Picker
-      wallpaper={moduleState("wallpaper")}
-      resume={resume}
+      modules={[moduleState("wallpaper"), resume]}
       preselect={preselect}
-      painted={false}
       busy={false}
       error={null}
       onContinue={onContinue}

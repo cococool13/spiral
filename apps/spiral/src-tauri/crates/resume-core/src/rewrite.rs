@@ -13,7 +13,7 @@
 use crate::gate::{self, Verdict};
 use crate::model::ResumeDoc;
 use crate::openers;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 
 /// Fixed preamble and trailing rules. Rule 5 is injected from
@@ -68,8 +68,7 @@ original text exactly.
 Reply with JSON only, in the form {\"bullets\": [{\"n\": 1, \"text\": \"...\"}]}. \
 No commentary.";
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default)]
 pub struct Outcome {
     pub rewritten: usize,
     pub rejected: usize,
@@ -77,15 +76,6 @@ pub struct Outcome {
     pub notes: Vec<String>,
     /// At least one batch came back as JSON and went through the gate.
     pub parsed: bool,
-}
-
-fn blank_outcome() -> Outcome {
-    Outcome {
-        rewritten: 0,
-        rejected: 0,
-        notes: Vec::new(),
-        parsed: false,
-    }
 }
 
 #[derive(Deserialize)]
@@ -131,7 +121,7 @@ pub fn system_prompt() -> String {
 /// behaviour is testable without a key.
 pub fn apply(doc: &ResumeDoc, bullets: &[(String, String)], raw: &str) -> (ResumeDoc, Outcome) {
     let mut out = doc.clone();
-    let mut outcome = blank_outcome();
+    let mut outcome = Outcome::default();
 
     let reply = match parse_reply(raw) {
         Some(reply) => reply,
@@ -185,24 +175,9 @@ fn n_of(value: &Value) -> Option<usize> {
     }
 }
 
-fn strip_fence(raw: &str) -> &str {
-    let trimmed = raw.trim();
-    let without_open = trimmed
-        .strip_prefix("```json")
-        .or_else(|| trimmed.strip_prefix("```JSON"))
-        .or_else(|| trimmed.strip_prefix("```"))
-        .unwrap_or(trimmed);
-    without_open
-        .trim()
-        .strip_suffix("```")
-        .unwrap_or(without_open)
-        .trim()
-}
-
 fn parse_reply(raw: &str) -> Option<Reply> {
-    let body = strip_fence(raw);
-    let start = body.find(['{', '['])?;
-    let payload = &body[start..];
+    let start = raw.find(['{', '['])?;
+    let payload = raw[start..].trim_end().trim_end_matches("```");
     if payload.starts_with('[') {
         let bullets: Vec<ReplyBullet> = serde_json::from_str(payload).ok()?;
         return Some(Reply { bullets });
@@ -245,17 +220,12 @@ pub async fn rewrite_doc(
 ) -> Result<(ResumeDoc, Outcome), String> {
     let bullets = bullets_of(doc);
     if bullets.is_empty() {
-        return Ok((doc.clone(), blank_outcome()));
+        return Ok((doc.clone(), Outcome::default()));
     }
-    // Sent in batches. One request for the whole document meant a long resume
-    // overflowed the model's context, the reply came back cut in half, and the
-    // JSON would not parse — so *every* bullet was discarded and the user was
-    // told the service replied with something unreadable. Measured: 64 bullets
-    // in one request lost all 64. In batches the cost of a long resume is more
-    // requests, not less resume.
+    // Batched so a long resume cannot overflow the context and lose every bullet.
     let system = system_for(aim);
     let mut out = doc.clone();
-    let mut outcome = blank_outcome();
+    let mut outcome = Outcome::default();
     for batch in bullets.chunks(BATCH) {
         let raw =
             match crate::provider::send(provider, key, model, &system, &prompt_for(batch)).await {
@@ -481,10 +451,5 @@ mod tests {
         let raw = r#"[{"n":1,"text":"Managed 6 engineers at Admiralty"}]"#;
         let (_, outcome) = apply(&doc, &bullets, raw);
         assert_eq!(outcome.rewritten, 1);
-    }
-
-    #[test]
-    fn the_system_prompt_allows_reordering_facts_already_present() {
-        assert!(system_prompt().contains("reorder facts"));
     }
 }

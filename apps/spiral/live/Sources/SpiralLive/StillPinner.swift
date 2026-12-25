@@ -1,16 +1,6 @@
 import AppKit
 import LiveCore
 
-/// What draws the desktop. Today only `StillPinner`; live video and shaders
-/// (spec §2) will be a second conformer with one window per screen, driven by
-/// the same app delegate, job file and menu.
-protocol DesktopRenderer: AnyObject {
-    /// Make every screen on the Space in front match the job. Returns how
-    /// many screens changed.
-    func refresh() -> Int
-    var lastError: String? { get }
-}
-
 /// Keeps one still on every Space with the public
 /// `NSWorkspace.setDesktopImageURL(_:for:options:)`.
 ///
@@ -18,18 +8,16 @@ protocol DesktopRenderer: AnyObject {
 /// writes a per-Space entry in the wallpaper store). So the helper sets the
 /// still again each time a Space comes to the front, and only on screens
 /// that do not show it yet.
-final class StillPinner: DesktopRenderer {
-    private(set) var still: Still
+final class StillPinner {
+    var still: Still
     private(set) var lastError: String?
 
     init(still: Still) {
         self.still = still
     }
 
-    func update(_ still: Still) {
-        self.still = still
-    }
-
+    /// Make every screen on the Space in front match the job. Returns how
+    /// many screens changed.
     func refresh() -> Int {
         let workspace = NSWorkspace.shared
         let screens = NSScreen.screens

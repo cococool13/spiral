@@ -1,7 +1,6 @@
 // Blend — skills and accomplishments above the work history, for someone whose
 // capability is not obvious from their job titles. Structure follows Jobscan's
-// hybrid template. Spiral's own wording and typography;
-// see docs/template-lineage.md.
+// hybrid template. Spiral's own wording and typography.
 
 #set page(paper: "us-letter", margin: (x: 56pt, y: 52pt))
 #set text(font: "Liberation Sans", size: 10pt, fill: ink)
@@ -15,10 +14,7 @@
   grid(
     columns: (1fr, auto),
     align: (left, right),
-    text(size: 10pt)[#{
-      let parts = (upper(role.title), role.organization, role.location).filter(p => p != "")
-      parts.join(" | ")
-    }],
+    text(size: 10pt)[#join-parts((upper(role.title), role.organization, role.location), " | ")],
     text[#date-range(role.start, role.end)],
   )
   for bullet in bullets-of(role) {
@@ -57,13 +53,10 @@
     #grid(
       columns: (1fr, auto),
       align: (left, right),
-      text[#{
-        let parts = (upper(school.credential), school.institution, school.location).filter(p => p != "")
-        parts.join(" | ")
-      }],
+      text[#join-parts((upper(school.credential), school.institution, school.location), " | ")],
       text[#date-range(school.start, school.end)],
     )
-    #for note in school.notes [ #linebreak() #note.text ]
+    #for note in notes-of(school) [ #linebreak() #note ]
     #v(4pt)
   ]
 ]

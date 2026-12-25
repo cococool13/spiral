@@ -9,26 +9,9 @@
   gap: 40px;
   padding: 40px;
   overflow: auto;
-  /* The picker sits in the same dark room as the app, in either appearance. */
-  --stock: var(--room);
   --stock-2: var(--room-panel);
   --stock-3: var(--room-panel-2);
-  --ink: var(--room-paper);
-  --ink-2: var(--room-mute);
   --ink-3: var(--room-mute);
-  --rule: var(--room-line);
-  --red-text: var(--room-red-text);
-  background: var(--room);
-  color: var(--room-paper);
-  color-scheme: dark;
-  font-family: var(--font-system);
-  font-size: 13px;
-  line-height: 18px;
-}
-
-.picker ::selection {
-  background: var(--red);
-  color: var(--on-red);
 }
 
 .picker__head,
@@ -52,7 +35,6 @@
 }
 
 .picker h1 {
-  margin: 0;
   font-family: var(--font-serif);
   font-size: 40px;
   line-height: 48px;
@@ -76,7 +58,6 @@
   gap: 12px;
   max-width: 400px;
   min-width: 0;
-  padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
@@ -111,81 +92,6 @@
 
 .picker__choice[aria-disabled="true"] .picker__name {
   color: var(--ink-2);
-}
-
-
-
-
-
-
-
-
-
-
-.picker__marks {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.mk {
-  position: absolute;
-  width: 13px;
-  height: 13px;
-  transition: transform var(--dur-mark) var(--ease-out);
-}
-
-.mk::before,
-.mk::after {
-  content: "";
-  position: absolute;
-  background: var(--ink);
-}
-
-.mk::before {
-  top: 0;
-  left: 6px;
-  width: 1px;
-  height: 13px;
-}
-
-.mk::after {
-  top: 6px;
-  left: 0;
-  width: 13px;
-  height: 1px;
-}
-
-.mk.tl {
-  top: -20px;
-  left: -20px;
-  --tx: -6px;
-  --ty: -6px;
-}
-
-.mk.tr {
-  top: -20px;
-  right: -20px;
-  --tx: 6px;
-  --ty: -6px;
-}
-
-.mk.bl {
-  bottom: -20px;
-  left: -20px;
-  --tx: -6px;
-  --ty: 6px;
-}
-
-.mk.br {
-  right: -20px;
-  bottom: -20px;
-  --tx: 6px;
-  --ty: 6px;
-}
-
-.picker__marks[data-travel="from"] .mk {
-  transform: translate(var(--tx), var(--ty));
 }
 
 .picker__name-row {
@@ -231,7 +137,6 @@
 .picker__line,
 .picker__later,
 .picker__error {
-  margin: 0;
   font-family: var(--font-system);
   font-size: 11px;
   line-height: 16px;
@@ -266,11 +171,7 @@
     border-color 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.picker__go:hover:not(:disabled) {
-  border-color: var(--red-press);
-  background: var(--red-press);
-}
-
+.picker__go:hover:not(:disabled),
 .picker__go:active:not(:disabled) {
   border-color: var(--red-press);
   background: var(--red-press);
@@ -280,30 +181,6 @@
   border-color: var(--rule);
   background: var(--stock-3);
   color: var(--ink-3);
-}
-
-.picker__link {
-  min-height: 38px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font-family: var(--font-system);
-  font-size: 11px;
-  line-height: 16px;
-  text-decoration: underline;
-  text-decoration-color: var(--rule);
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-
-.picker__link:hover:not(:disabled) {
-  text-decoration-color: var(--ink);
-}
-
-.picker__link:disabled {
-  color: var(--ink-3);
-  cursor: default;
 }
 
 @media (max-width: 980px) {

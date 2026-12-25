@@ -51,13 +51,9 @@ pub struct SourceMeta {
     pub id: &'static str,
     pub prefix: char,
     pub name: &'static str,
-    /// The source filter chip this source sits under.
-    pub group: &'static str,
     pub hosts: &'static [HostRule],
     pub rate: Rate,
     pub licence: &'static str,
-    /// The source works without a key, and a person may add their own.
-    pub optional_key: bool,
 }
 
 impl SourceMeta {
@@ -102,11 +98,12 @@ pub fn all_hosts() -> impl Iterator<Item = &'static HostRule> {
     METAS.iter().flat_map(|meta| meta.hosts.iter())
 }
 
-pub fn id_for_prefix(prefix: char) -> Option<&'static str> {
+/// The source an item id belongs to, by its first letter.
+pub fn id_for_item(item: &str) -> &'static str {
     METAS
         .iter()
-        .find(|meta| meta.prefix == prefix)
-        .map(|meta| meta.id)
+        .find(|meta| item.starts_with(meta.prefix))
+        .map_or("unknown", |meta| meta.id)
 }
 
 pub trait Source: Send + Sync {
@@ -132,17 +129,47 @@ pub trait Source: Send + Sync {
     }
 }
 
+/// `Source` for an adapter whose page is one request: `API`, `params` and
+/// `parse` come from the calling module. Past `$last`, the deepest page the
+/// API serves, the source has run out rather than failed.
+macro_rules! simple_source {
+    ($source:ident, $last:expr) => {
+        pub struct $source;
+
+        impl Source for $source {
+            fn meta(&self) -> &'static SourceMeta {
+                &META
+            }
+
+            fn search<'a>(
+                &'a self,
+                q: &'a ResolvedSearch,
+                net: &'a Arc<Net>,
+            ) -> BoxFuture<'a, Result<StoredPage, UserError>> {
+                Box::pin(async move {
+                    if q.query.page > $last {
+                        return Ok(StoredPage::new(q.query.page, $last, Vec::new()));
+                    }
+                    let query = params(q);
+                    net.api(META.call(API, &query, "search"), |bytes| parse(bytes, q))
+                        .await
+                })
+            }
+        }
+    };
+}
+use simple_source;
+
 /// What the UI needs to name a source and say what it will do before the
 /// first request.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceInfo {
     pub id: &'static str,
-    pub prefix: String,
     pub name: &'static str,
-    pub group: &'static str,
     pub licence: &'static str,
     pub hosts: Vec<&'static str>,
+    /// The source works without a key, and a person may add their own.
     pub optional_key: bool,
     pub keyed: bool,
 }
@@ -164,7 +191,7 @@ impl Registry {
             Arc::new(cleveland::Cleveland),
             Arc::new(bing::Bing),
             smithsonian.clone(),
-            Arc::new(rijks::Rijks::default()),
+            Arc::new(rijks::Rijks),
         ];
         Self {
             sources,
@@ -180,11 +207,7 @@ impl Registry {
     }
 
     pub fn for_item(&self, id: &WallId) -> Option<Arc<dyn Source>> {
-        let prefix = id.as_str().chars().next()?;
-        self.sources
-            .iter()
-            .find(|source| source.meta().prefix == prefix)
-            .cloned()
+        self.get(id_for_item(id.as_str()))
     }
 
     pub fn set_smithsonian_key(&self, key: Option<String>) {
@@ -196,19 +219,39 @@ impl Registry {
             .iter()
             .map(|source| {
                 let meta = source.meta();
+                let smithsonian = meta.id == smithsonian::META.id;
                 SourceInfo {
                     id: meta.id,
-                    prefix: meta.prefix.to_string(),
                     name: meta.name,
-                    group: meta.group,
                     licence: meta.licence,
                     hosts: meta.hosts.iter().map(|rule| rule.host).collect(),
-                    optional_key: meta.optional_key,
-                    keyed: meta.id == "smithsonian" && self.smithsonian.keyed(),
+                    optional_key: smithsonian,
+                    keyed: smithsonian && self.smithsonian.keyed(),
                 }
             })
             .collect()
     }
+}
+
+/// Runs `job` for every input at the same time; the answers keep the order of
+/// the inputs.
+async fn fetch_all<T, U, F, Fut>(net: &Arc<Net>, inputs: Vec<T>, job: F) -> Vec<U>
+where
+    U: Send + 'static,
+    F: Fn(Arc<Net>, T) -> Fut,
+    Fut: std::future::Future<Output = U> + Send + 'static,
+{
+    let mut set = JoinSet::new();
+    for (index, input) in inputs.into_iter().enumerate() {
+        let fut = job(Arc::clone(net), input);
+        set.spawn(async move { (index, fut.await) });
+    }
+    let mut out = Vec::new();
+    while let Some(joined) = set.join_next().await {
+        out.extend(joined.ok());
+    }
+    out.sort_by_key(|(index, _)| *index);
+    out.into_iter().map(|(_, value)| value).collect()
 }
 
 /// Runs one search across every source behind the filter, at the same time,
@@ -224,29 +267,16 @@ pub async fn search(
         let source = registry.get(only).ok_or_else(UserError::bad)?;
         return source.search(q, net).await.map_err(|err| plain(only, err));
     }
-    let mut set = JoinSet::new();
-    for (index, id) in members.iter().enumerate() {
-        let Some(source) = registry.get(id) else {
-            continue;
-        };
-        let net = Arc::clone(net);
+    let sources = members.iter().filter_map(|id| registry.get(id)).collect();
+    let answers = fetch_all(net, sources, |net, source: Arc<dyn Source>| {
         let q = q.clone();
-        set.spawn(async move {
-            let result = source.search(&q, &net).await;
-            (index, source.meta().id, result)
-        });
-    }
-    let mut answers = Vec::new();
-    while let Some(joined) = set.join_next().await {
-        if let Ok(answer) = joined {
-            answers.push(answer);
-        }
-    }
-    answers.sort_by_key(|(index, _, _)| *index);
+        async move { (source.meta().id, source.search(&q, &net).await) }
+    })
+    .await;
     let mut pages = Vec::new();
     let mut unavailable = Vec::new();
     let mut first_error = None;
-    for (_, id, result) in answers {
+    for (id, result) in answers {
         match result {
             Ok(page) => pages.push(page),
             Err(err) => {
@@ -341,18 +371,25 @@ pub fn readable(url: &str) -> String {
 /// whitespace collapsed, at most `max` characters.
 pub fn plain_text(html: &str, max: usize) -> String {
     let mut text = String::with_capacity(html.len());
-    let mut in_tag = false;
-    for c in html.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' if in_tag => {
-                in_tag = false;
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        text.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        // A bare "<" in plain text ("<1 micron") does not open a tag.
+        let opens =
+            tail[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!');
+        match tail.find('>').filter(|_| opens) {
+            Some(end) => {
                 text.push(' ');
+                rest = &tail[end + 1..];
             }
-            _ if !in_tag => text.push(c),
-            _ => {}
+            None => {
+                text.push('<');
+                rest = &tail[1..];
+            }
         }
     }
+    text.push_str(rest);
     let decoded = decode_entities(&text);
     let collapsed = decoded.split_whitespace().collect::<Vec<_>>().join(" ");
     let collapsed = collapsed.replace(" ,", ",").replace(" .", ".");
@@ -371,7 +408,7 @@ pub fn decode_entities(text: &str) -> String {
     while let Some(start) = rest.find('&') {
         out.push_str(&rest[..start]);
         let tail = &rest[start..];
-        let Some(end) = tail[..tail.len().min(12)].find(';') else {
+        let Some(end) = tail.bytes().take(12).position(|byte| byte == b';') else {
             out.push('&');
             rest = &tail[1..];
             continue;
@@ -404,14 +441,6 @@ pub fn decode_entities(text: &str) -> String {
     }
     out.push_str(rest);
     out
-}
-
-pub fn safe_id(raw: &str) -> bool {
-    !raw.is_empty()
-        && raw.len() <= 90
-        && raw
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 #[cfg(test)]
@@ -511,6 +540,10 @@ mod tests {
             "Hubble's & Webb's &bogus"
         );
         assert_eq!(plain_text("abcdef", 4), "abc…");
+        assert_eq!(
+            plain_text("Particles <1 micron wide", 80),
+            "Particles <1 micron wide"
+        );
         assert_eq!(readable("https://www.bing.com/a?b=c"), "bing.com/a");
         assert_eq!(bare("https://u.org/a.jpg?utm=1"), "https://u.org/a.jpg");
         assert_eq!(capped(8000, 4000, 4000), (4000, 2000));
@@ -535,5 +568,35 @@ mod tests {
         ]);
         let ids: Vec<_> = out.iter().map(|i| i.id.as_str().to_string()).collect();
         assert_eq!(ids, ["w-a", "n-x", "b-y", "w-b", "b-z", "w-c"]);
+    }
+
+    #[test]
+    fn an_ampersand_before_wide_characters_does_not_panic() {
+        for text in ["Foo & 日本語版", "A & 日本語の絵"] {
+            assert_eq!(decode_entities(text), text);
+        }
+        assert_eq!(decode_entities("Smith &amp;Иванов"), "Smith &Иванов");
+    }
+
+    #[tokio::test]
+    async fn a_page_past_a_sources_last_one_is_empty_and_not_a_failure() {
+        use test_support::{fixture, net, query};
+        let (_, net, dir) = net(
+            "past-end",
+            vec![(cleveland::API, fixture("cleveland_search.json"))],
+        );
+        for (source, page) in [
+            (&aic::Aic as &dyn Source, 167),
+            (&nasa::Nasa, 101),
+            (&commons::Commons, 201),
+            (&bing::Bing, 2),
+        ] {
+            let found = source
+                .search(&query("all", "sea", page), &net)
+                .await
+                .unwrap();
+            assert!(found.items.is_empty(), "{}", source.meta().id);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

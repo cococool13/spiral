@@ -14,7 +14,6 @@ final class LiveApp: NSObject, NSApplicationDelegate {
     private var job: Job?
     private var applied = 0
     private var loginItem = "off"
-    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var stopping = false
 
     init(paths: LivePaths) {
@@ -29,18 +28,18 @@ final class LiveApp: NSObject, NSApplicationDelegate {
             postJobChanged()
             exit(0)
         }
+        // Read first, so every status below names this job and login item.
+        job = Job.read(paths.job)
+        readLoginItem()
         guard makeStatusItem() else {
             writeStatus(running: false, error: "menu_bar_failed")
             log(kind: "live", action: "stopped", reason: "menu_bar_failed", result: "error")
             exit(3)
         }
-        let job = Job.read(paths.job)
         switch Planner.decide(job: job, fileExists: FileManager.default.fileExists(atPath:)) {
         case .exit(let reason):
-            self.job = job
             stop(reason: reason)
         case .pin(let still):
-            self.job = job
             pinner = StillPinner(still: still)
             observe()
             log(kind: "live", action: "started", reason: "pin_still")
@@ -61,15 +60,9 @@ final class LiveApp: NSObject, NSApplicationDelegate {
     private func stop(reason: String) {
         guard !stopping else { return }
         stopping = true
-        for (center, token) in observers {
-            center.removeObserver(token)
-        }
-        observers.removeAll()
-        CFNotificationCenterRemoveEveryObserver(
-            CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(self).toOpaque())
         if job?.pinnedStill == nil {
             // Unpinned (here or in the app): no login item either.
-            syncLoginItem(want: false)
+            syncLoginItem()
         }
         writeStatus(running: false, error: pinner?.lastError)
         log(kind: "live", action: "stopped", reason: reason)
@@ -85,17 +78,15 @@ final class LiveApp: NSObject, NSApplicationDelegate {
             NSWorkspace.didWakeNotification,
             NSWorkspace.screensDidWakeNotification,
         ] {
-            let token = workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 self?.refreshNowAndSoon()
             }
-            observers.append((workspace, token))
         }
-        let screens = NotificationCenter.default.addObserver(
+        NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
             self?.refreshNowAndSoon()
         }
-        observers.append((NotificationCenter.default, screens))
 
         CFNotificationCenterAddObserver(
             CFNotificationCenterGetDarwinNotifyCenter(),
@@ -120,11 +111,7 @@ final class LiveApp: NSObject, NSApplicationDelegate {
         case .exit(let reason):
             stop(reason: reason)
         case .pin(let still):
-            if let pinner {
-                pinner.update(still)
-            } else {
-                pinner = StillPinner(still: still)
-            }
+            pinner?.still = still
             syncLoginItem()
             refreshNowAndSoon()
         }
@@ -217,12 +204,20 @@ final class LiveApp: NSObject, NSApplicationDelegate {
 
     // MARK: Login item
 
-    private func syncLoginItem(want: Bool? = nil) {
-        let wanted = want ?? (job?.keepAfterRestart == true && job?.pinnedStill != nil)
-        guard Bundle.main.bundleIdentifier == Names.bundleID else {
-            loginItem = "off"
-            return
-        }
+    private func readLoginItem() {
+        guard Bundle.main.bundleIdentifier == Names.bundleID else { return }
+        let status = SMAppService.mainApp.status
+        // Never registered reads as notFound; to the person that is just "off".
+        loginItem = status == .notFound && !wantsLoginItem ? "off" : Self.word(status)
+    }
+
+    private var wantsLoginItem: Bool {
+        job?.keepAfterRestart == true && job?.pinnedStill != nil
+    }
+
+    private func syncLoginItem() {
+        let wanted = wantsLoginItem
+        guard Bundle.main.bundleIdentifier == Names.bundleID else { return }
         let service = SMAppService.mainApp
         let before = service.status
         do {
@@ -237,8 +232,7 @@ final class LiveApp: NSObject, NSApplicationDelegate {
             return
         }
         let after = service.status
-        // Never registered reads as notFound; to the person that is just "off".
-        loginItem = !wanted && after == .notFound ? "off" : Self.word(after)
+        readLoginItem()
         if before != after {
             log(kind: "login", action: after == .enabled || after == .requiresApproval ? "registered" : "removed")
         }

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { isRecord } from "../../boot";
 
 export type FitMode = "fill" | "fit" | "center";
 
@@ -34,10 +35,22 @@ export function generalView(): Promise<GeneralSettings> {
 }
 
 export function generalUpdate(settings: GeneralSettings): Promise<GeneralSettings> {
-  const next = parseGeneral(settings);
-  return invoke("general_update", { settings: next }).then(parseGeneral);
+  return invoke("general_update", { settings }).then(parseGeneral);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
+/** Shows the change at once, then saves it. Puts `previous` back and returns
+ *  the message to show when the save fails. */
+export async function saveGeneral(
+  previous: GeneralSettings,
+  next: GeneralSettings,
+  onSettings: (settings: GeneralSettings) => void,
+): Promise<string | null> {
+  onSettings(next);
+  try {
+    onSettings(await generalUpdate(next));
+    return null;
+  } catch {
+    onSettings(previous);
+    return "That setting did not save. Try again.";
+  }
 }

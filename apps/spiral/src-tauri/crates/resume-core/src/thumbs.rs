@@ -1,5 +1,3 @@
-use std::sync::Mutex;
-
 use serde::Serialize;
 
 use crate::model::ResumeDoc;
@@ -29,17 +27,20 @@ pub fn render_all_thumbnails(doc: &ResumeDoc, accent: &str) -> Vec<Thumbnail> {
             .iter()
             .map(|template| {
                 let library = library.clone();
-                scope.spawn(move || one_thumbnail(template, library))
+                (
+                    template,
+                    scope.spawn(move || one_thumbnail(template, library)),
+                )
             })
             .collect();
         running
             .into_iter()
-            .map(|handle| {
-                handle.join().unwrap_or_else(|_| Thumbnail {
-                    id: String::new(),
-                    name: String::new(),
-                    svg: String::new(),
-                    error: "This style could not be drawn. Choose another one.".to_string(),
+            .map(|(template, handle)| {
+                handle.join().unwrap_or_else(|_| {
+                    failed_card(
+                        template,
+                        "This style could not be drawn. Choose another one.",
+                    )
                 })
             })
             .collect()
@@ -69,25 +70,6 @@ fn failed_card(template: &templates::Template, message: impl Into<String>) -> Th
         svg: String::new(),
         error: message.into(),
     }
-}
-
-pub fn cached_or_render(
-    cache: &Mutex<Option<(String, ResumeDoc, Vec<Thumbnail>)>>,
-    doc: ResumeDoc,
-    accent: &str,
-) -> Vec<Thumbnail> {
-    {
-        let guard = cache.lock().unwrap_or_else(|poison| poison.into_inner());
-        if let Some((cached_accent, cached_doc, thumbs)) = guard.as_ref() {
-            if cached_accent == accent && cached_doc == &doc {
-                return thumbs.clone();
-            }
-        }
-    }
-    let thumbs = render_all_thumbnails(&doc, accent);
-    *cache.lock().unwrap_or_else(|poison| poison.into_inner()) =
-        Some((accent.to_string(), doc, thumbs.clone()));
-    thumbs
 }
 
 #[cfg(test)]

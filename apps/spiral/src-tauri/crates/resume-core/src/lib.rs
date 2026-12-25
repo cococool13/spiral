@@ -4,7 +4,6 @@ pub mod build;
 pub mod docx;
 pub mod engine_bench;
 pub mod engine_run;
-pub mod export_cards;
 pub mod fixtures;
 pub mod gate;
 pub mod import;

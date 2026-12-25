@@ -7,11 +7,15 @@ use serde::Deserialize;
 
 use super::super::model::{Credit, ResolvedSearch, StoredItem, StoredPage, UserError, WallId};
 use super::super::net::{BoxFuture, Net, Rate};
-use super::{capped, grade, pages, plain_text, resolution, HostRule, Source, SourceMeta};
+use super::{
+    capped, grade, pages, plain_text, resolution, simple_source, HostRule, Source, SourceMeta,
+};
 
 const API: &str = "https://api.artic.edu/api/v1/artworks/search";
 const IIIF: &str = "https://www.artic.edu/iiif/2";
 const PER_PAGE: u64 = 60;
+/// The API serves 10 000 results at most, so a page that crosses that is refused.
+const LAST_PAGE: u32 = (10_000 / PER_PAGE) as u32;
 /// Wider requests are redirected down to 843 pixels.
 const FULL_MAX: u32 = 4000;
 pub const DEFAULT_QUERY: &str = "landscape";
@@ -20,44 +24,19 @@ pub static META: SourceMeta = SourceMeta {
     id: "aic",
     prefix: 'a',
     name: "Art Institute of Chicago",
-    group: "museums",
     hosts: &[
         HostRule::exact("api.artic.edu"),
         HostRule::exact("www.artic.edu"),
     ],
     rate: Rate::per_minute(30),
     licence: "Public-domain works, released CC0 by the Art Institute of Chicago.",
-    optional_key: false,
 };
 
-pub struct Aic;
-
-impl Source for Aic {
-    fn meta(&self) -> &'static SourceMeta {
-        &META
-    }
-
-    fn search<'a>(
-        &'a self,
-        q: &'a ResolvedSearch,
-        net: &'a Arc<Net>,
-    ) -> BoxFuture<'a, Result<StoredPage, UserError>> {
-        Box::pin(async move {
-            let query = params(q);
-            let bytes = net.api(META.call(API, &query, "search")).await?;
-            parse(&bytes, q)
-        })
-    }
-}
+simple_source!(Aic, LAST_PAGE);
 
 pub fn params(q: &ResolvedSearch) -> Vec<(String, String)> {
-    let text = if q.query.query.is_empty() {
-        DEFAULT_QUERY.to_string()
-    } else {
-        q.query.query.clone()
-    };
     vec![
-        ("q".into(), text),
+        ("q".into(), q.text_or(DEFAULT_QUERY)),
         ("query[term][is_public_domain]".into(), "true".into()),
         (
             "fields".into(),
@@ -110,8 +89,7 @@ pub fn parse(bytes: &[u8], q: &ResolvedSearch) -> Result<StoredPage, UserError> 
         .collect();
     Ok(StoredPage::new(
         q.query.page,
-        // The API pages at most 10 000 results deep.
-        pages(api.pagination.total.min(10_000), PER_PAGE),
+        pages(api.pagination.total, PER_PAGE).min(LAST_PAGE),
         items,
     ))
 }
@@ -151,7 +129,11 @@ mod tests {
 
     #[test]
     fn public_domain_landscapes_parse_with_capped_iiif_sizes() {
-        let page = parse(&fixture("aic_search.json"), &query("aic", "landscape", 1)).unwrap();
+        let page = parse(
+            &fixture("aic_search.json"),
+            &query("museums", "landscape", 1),
+        )
+        .unwrap();
         let ids: Vec<_> = page.items.iter().map(|item| item.id.as_str()).collect();
         // 1832x2250 (Bierstadt) is portrait.
         assert_eq!(ids, ["a-23119", "a-874", "a-90048", "a-68792", "a-138"]);
@@ -164,12 +146,12 @@ mod tests {
         let credit = cole.credit.as_ref().unwrap();
         assert!(credit.line.starts_with("Thomas Cole, "));
         assert!(credit.licence.starts_with("CC0"));
-        assert_eq!(page.last_page, 167);
+        assert_eq!(page.last_page, 166);
     }
 
     #[test]
     fn only_public_domain_is_asked_for() {
-        let pairs = params(&query("aic", "", 1));
+        let pairs = params(&query("museums", "", 1));
         assert!(pairs.contains(&("query[term][is_public_domain]".into(), "true".into())));
         assert!(pairs.contains(&("q".into(), DEFAULT_QUERY.into())));
     }
@@ -177,7 +159,7 @@ mod tests {
     #[tokio::test]
     async fn search_goes_through_net() {
         let (fixtures, net, dir) = net("aic", vec![(API, fixture("aic_search.json"))]);
-        let page = Aic.search(&query("aic", "", 1), &net).await.unwrap();
+        let page = Aic.search(&query("museums", "", 1), &net).await.unwrap();
         assert_eq!(page.items.len(), 5);
         assert_eq!(fixtures.hits(), 1);
         let _ = std::fs::remove_dir_all(dir);

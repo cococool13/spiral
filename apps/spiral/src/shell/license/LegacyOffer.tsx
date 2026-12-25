@@ -6,12 +6,11 @@ interface LegacyOfferProps {
   offer: LegacyApp;
   platform: BootState["platform"];
   busy: boolean;
-  error: string | null;
   onUseKey: () => void;
   onEmail: () => void;
 }
 
-export function LegacyOffer({ offer, platform, busy, error, onUseKey, onEmail }: LegacyOfferProps) {
+export function LegacyOffer({ offer, platform, busy, onUseKey, onEmail }: LegacyOfferProps) {
   return (
     <main className="stage">
       <h1>Activate Spiral</h1>
@@ -25,7 +24,6 @@ export function LegacyOffer({ offer, platform, busy, error, onUseKey, onEmail }:
       <button type="button" className="link" disabled={busy} onClick={onEmail}>
         Use email instead
       </button>
-      {error ? <p className="notice notice--error" role="alert">{error}</p> : null}
     </main>
   );
 }

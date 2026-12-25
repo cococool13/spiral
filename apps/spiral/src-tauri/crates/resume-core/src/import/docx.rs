@@ -35,7 +35,81 @@ pub fn text_from_docx(bytes: &[u8]) -> Result<String, String> {
         .map_err(|_| other_zip(&names))?
         .read_to_string(&mut xml)
         .map_err(|e| format!("That Word file could not be read: {e}. Try saving it again."))?;
-    Ok(text_from_document_xml(&xml))
+    let body = text_from_document_xml(&xml);
+
+    // Many templates keep the name or the contact details in the page header or
+    // footer, which Word stores as files of their own.
+    let mut margins: Vec<&String> = names
+        .iter()
+        .filter(|name| {
+            ["word/header", "word/footer"]
+                .iter()
+                .any(|part| name.starts_with(part))
+                && name.ends_with(".xml")
+        })
+        .collect();
+    margins.sort();
+    let (mut above, mut below) = (Vec::new(), Vec::new());
+    let mut seen = said(&body);
+    for name in margins {
+        let mut xml = String::new();
+        let read = archive
+            .by_name(name)
+            .map_err(|e| e.to_string())
+            .and_then(|mut part| part.read_to_string(&mut xml).map_err(|e| e.to_string()));
+        read.map_err(|e| format!("That Word file could not be read: {e}. Try saving it again."))?;
+        let side = if name.starts_with("word/header") {
+            &mut above
+        } else {
+            &mut below
+        };
+        for line in margin_lines(&xml) {
+            // The same name repeated on every page is not a second name.
+            if line
+                .split(['|', '·', '•'])
+                .any(|part| !seen.contains(&said(part)))
+            {
+                seen.push_str(&said(&line));
+                side.push(line);
+            }
+        }
+    }
+    let mut lines: Vec<String> = body.lines().map(str::to_string).collect();
+    // A footer goes at the foot of the contact block, not after the last job.
+    let contact_end = lines
+        .iter()
+        .position(|line| crate::parse_text::known_heading(line))
+        .unwrap_or(lines.len());
+    lines.splice(contact_end..contact_end, below);
+    lines.splice(0..0, above);
+    Ok(lines.join("\n"))
+}
+
+/// The letters and digits of a text, for telling whether it repeats another.
+fn said(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The text of a page header or footer without the page number Word fills in.
+fn margin_lines(xml: &str) -> Vec<String> {
+    static FIELD: OnceLock<Regex> = OnceLock::new();
+    static LABEL: OnceLock<Regex> = OnceLock::new();
+    let field = FIELD.get_or_init(|| {
+        Regex::new(r#"(?s)<w:fldSimple\b[^>]*PAGE[^>]*>.*?</w:fldSimple>|<w:instrText\b[^>]*>[^<]*PAGE[^<]*</w:instrText>.*?w:fldCharType="end""#)
+            .unwrap()
+    });
+    let label =
+        LABEL.get_or_init(|| Regex::new(r"(?i)[\s|·•,–—-]*\bpage(\s+(of|/))?\s*$").unwrap());
+    let xml = field.replace_all(xml, "<w:r");
+    walk_blocks(&xml)
+        .iter()
+        .flat_map(|text| text.lines())
+        .map(|line| label.replace(line, "").trim().to_string())
+        .filter(|line| !line.is_empty())
+        .collect()
 }
 
 /// Every modern document format is a zip, so "this is not a .docx" is not a
@@ -60,11 +134,7 @@ fn other_zip(names: &[String]) -> String {
 /// rail (title | date) stays row-wise; a two-column *page* is read left column
 /// then right, so the columns do not interleave.
 pub fn text_from_document_xml(xml: &str) -> String {
-    walk_blocks(xml)
-        .into_iter()
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n")
+    walk_blocks(xml).join("\n")
 }
 
 enum Block {
@@ -77,7 +147,12 @@ fn walk_blocks(xml: &str) -> Vec<String> {
     let mut from = 0usize;
     while let Some((kind, start, end)) = next_block(xml, from) {
         match kind {
-            Block::Para => lines.push(paragraph_text(&xml[start..end])),
+            Block::Para => {
+                let text = paragraph_text(&xml[start..end]);
+                if !text.is_empty() {
+                    lines.push(text);
+                }
+            }
             Block::Table => lines.extend(table_lines(&xml[start..end])),
         }
         from = end;
@@ -112,8 +187,7 @@ fn find_open(xml: &str, from: usize, name: &str) -> Option<usize> {
 }
 
 /// The name must be followed by `>`, space, or `/` so `<w:t` does not match
-/// `<w:tab`, `<w:tbl`, or `<w:tc`. Matching on the prefix alone used to paste
-/// raw XML onto the page.
+/// `<w:tab`, `<w:tbl`, or `<w:tc`.
 fn is_named_open(s: &str, name: &str) -> bool {
     s.get(name.len()..)
         .and_then(|rest| rest.chars().next())
@@ -122,8 +196,10 @@ fn is_named_open(s: &str, name: &str) -> bool {
 
 fn para_end(xml: &str, start: usize) -> usize {
     let rest = &xml[start..];
-    if rest.starts_with("<w:p/>") || rest.starts_with("<w:p /") {
-        return start + rest.find('>').unwrap_or(0) + 1;
+    if let Some(gt) = rest.find('>') {
+        if rest[..gt].ends_with('/') {
+            return start + gt + 1;
+        }
     }
     match rest.find("</w:p>") {
         Some(rel) => start + rel + "</w:p>".len(),
@@ -170,9 +246,6 @@ fn children<'a>(xml: &'a str, open: &str, close: &str) -> Vec<&'a str> {
 
 fn table_lines(table: &str) -> Vec<String> {
     let grid = table_grid(table);
-    if grid.is_empty() {
-        return Vec::new();
-    }
     let cols = grid.iter().map(|row| row.len()).max().unwrap_or(0);
     if cols >= 2 && grid.len() >= 2 && !right_column_is_dates(&grid) {
         return (0..cols)
@@ -197,12 +270,7 @@ fn table_grid(table: &str) -> Vec<Vec<Vec<String>>> {
 fn row_cells(row: &str) -> Vec<Vec<String>> {
     children(row, "<w:tc", "</w:tc>")
         .into_iter()
-        .map(|cell| {
-            walk_blocks(cell)
-                .into_iter()
-                .filter(|line| !line.is_empty())
-                .collect()
-        })
+        .map(walk_blocks)
         .collect()
 }
 
@@ -213,9 +281,6 @@ fn right_column_is_dates(grid: &[Vec<Vec<String>>]) -> bool {
         .map(|cell| cell.join(" "))
         .filter(|text| !text.trim().is_empty())
         .collect();
-    if cells.is_empty() {
-        return true;
-    }
     let dates = cells
         .iter()
         .filter(|text| looks_like_date_aside(text))
@@ -256,13 +321,16 @@ fn with_layout_characters(body: &str) -> String {
 }
 
 fn paragraph_text(paragraph: &str) -> String {
-    let body = paragraph.split("</w:p>").next().unwrap_or(paragraph);
-    let body = with_layout_characters(body);
+    let body = with_layout_characters(paragraph);
     let mut text = String::new();
     let mut from = 0usize;
     while let Some(start) = find_open(&body, from, "<w:t") {
         let after = &body[start..];
         let Some(gt) = after.find('>') else { break };
+        if after[..gt].ends_with('/') {
+            from = start + gt + 1;
+            continue;
+        }
         let content = &after[gt + 1..];
         let Some(end) = content.find("</w:t>") else {
             break;
@@ -275,11 +343,7 @@ fn paragraph_text(paragraph: &str) -> String {
         return text;
     }
     // A `<w:numPr>` paragraph is a bullet Word draws itself, so it arrives with
-    // no mark in the text and one has to be added. Whether a mark is already
-    // there is `parse_text`'s question, not this importer's: asking it here
-    // with a hand-written `['-', '•', '*']` missed nine of the twelve marks in
-    // `BULLET_MARKS`, so a paragraph already starting "▪" came out as "- ▪ …"
-    // and the glyph survived into the bullet.
+    // no mark in the text and one has to be added unless there is one already.
     if body.contains("<w:numPr") && !crate::parse_text::looks_bulleted(&text) {
         return format!("- {text}");
     }
@@ -287,12 +351,25 @@ fn paragraph_text(paragraph: &str) -> String {
 }
 
 fn unescape(value: &str) -> String {
-    value
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"&(?:#(\d{1,7})|#x([0-9a-fA-F]{1,6})|(\w+));").unwrap())
+        .replace_all(value, |caps: &regex::Captures| {
+            let code = match (caps.get(1), caps.get(2)) {
+                (Some(decimal), _) => decimal.as_str().parse().ok(),
+                (_, Some(hex)) => u32::from_str_radix(hex.as_str(), 16).ok(),
+                _ => match &caps[3] {
+                    "amp" => Some('&' as u32),
+                    "lt" => Some('<' as u32),
+                    "gt" => Some('>' as u32),
+                    "quot" => Some('"' as u32),
+                    "apos" => Some('\'' as u32),
+                    _ => None,
+                },
+            };
+            code.and_then(char::from_u32)
+                .map_or_else(|| caps[0].to_string(), String::from)
+        })
+        .into_owned()
 }
 
 #[cfg(test)]
@@ -318,14 +395,9 @@ mod tests {
         assert_eq!(text_from_document_xml(xml), "• Wrote it");
     }
 
-    /// The bug this catches: `<w:t` is a prefix of `<w:tab/>`, so a tab inside
-    /// a heading was read as the start of a text run and every tag up to the
-    /// next `</w:t>` was pasted onto the page as literal XML. Real templates
-    /// are full of tabs, so this affected most imported headings.
-    ///
-    /// And a tab is a space, not nothing: Word writes "Analyst<tab>Jan 2021"
-    /// where a paste would have a run of spaces, and welding the two together
-    /// hides the date from the parser.
+    /// `<w:t` is a prefix of `<w:tab/>`. And a tab is a space, not nothing:
+    /// Word writes "Analyst<tab>Jan 2021" where a paste would have a run of
+    /// spaces, and welding the two together hides the date from the parser.
     #[test]
     fn a_tab_element_becomes_a_space_rather_than_raw_xml() {
         let xml = r#"<w:p><w:r><w:t>EDUCATION</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>2019</w:t></w:r></w:p>"#;
@@ -462,5 +534,94 @@ mod tests {
             "Wrote the first algorithm"
         );
         assert_eq!(back.education[0].institution, "University of London");
+    }
+
+    #[test]
+    fn an_empty_paragraph_with_attributes_does_not_swallow_the_table_after_it() {
+        let xml = r#"<w:p w:rsidR="00A1"/><w:tbl>
+<w:tr><w:tc><w:p><w:r><w:t>EXPERIENCE</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>SKILLS</w:t></w:r></w:p></w:tc></w:tr>
+<w:tr><w:tc><w:p><w:r><w:t>Analyst, Admiralty</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Rust</w:t></w:r></w:p></w:tc></w:tr>
+</w:tbl>"#;
+        assert_eq!(
+            text_from_document_xml(xml),
+            "EXPERIENCE\nAnalyst, Admiralty\nSKILLS\nRust"
+        );
+    }
+
+    #[test]
+    fn an_empty_run_does_not_paste_xml_onto_the_page() {
+        let xml = r#"<w:p><w:r><w:t/></w:r><w:r><w:t xml:space="preserve"/></w:r><w:r><w:t>Ada</w:t></w:r></w:p>"#;
+        assert_eq!(text_from_document_xml(xml), "Ada");
+    }
+
+    #[test]
+    fn entities_are_decoded_once_and_numeric_ones_too() {
+        assert_eq!(unescape("&amp;lt;"), "&lt;");
+        assert_eq!(unescape("O&#8217;Brien &#x26; Co"), "O’Brien & Co");
+        assert_eq!(unescape("&unknown; &#xFFFFFF;"), "&unknown; &#xFFFFFF;");
+    }
+
+    fn word_file(parts: &[(&str, &str)]) -> Vec<u8> {
+        use std::io::Write;
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, xml) in parts {
+            writer
+                .start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(xml.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    fn paragraphs(lines: &[&str]) -> String {
+        lines
+            .iter()
+            .map(|line| format!("<w:p><w:r><w:t>{line}</w:t></w:r></w:p>"))
+            .collect()
+    }
+
+    #[test]
+    fn a_name_in_the_page_header_and_an_email_in_the_footer_are_read() {
+        let bytes = word_file(&[
+            (
+                DOCUMENT,
+                &paragraphs(&["EXPERIENCE", "Analyst, Admiralty", "2021 - 2023"]),
+            ),
+            ("word/header1.xml", &paragraphs(&["Ada Lovelace"])),
+            (
+                "word/footer1.xml",
+                &paragraphs(&["ada@example.com | London"]),
+            ),
+        ]);
+        let doc = crate::parse_text::parse_text(&text_from_docx(&bytes).unwrap());
+        assert_eq!(doc.contact.name, "Ada Lovelace");
+        assert_eq!(doc.contact.email, "ada@example.com");
+        assert_eq!(doc.contact.location, "London");
+        assert_eq!(doc.experience.len(), 1);
+        assert_eq!(doc.experience[0].organization, "Admiralty");
+    }
+
+    #[test]
+    fn contact_details_in_the_page_header_do_not_become_the_name() {
+        let bytes = word_file(&[
+            (
+                DOCUMENT,
+                &paragraphs(&["Ada Lovelace", "London", "SKILLS", "Rust"]),
+            ),
+            ("word/header1.xml", &paragraphs(&["ada@example.com"])),
+        ]);
+        let doc = crate::parse_text::parse_text(&text_from_docx(&bytes).unwrap());
+        assert_eq!(doc.contact.name, "Ada Lovelace");
+        assert_eq!(doc.contact.email, "ada@example.com");
+    }
+
+    #[test]
+    fn a_page_header_that_repeats_the_name_adds_nothing() {
+        let header = r#"<w:p><w:r><w:t>Ada Lovelace | Page </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>2</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
+        let bytes = word_file(&[
+            (DOCUMENT, &paragraphs(&["Ada Lovelace", "London"])),
+            ("word/header1.xml", header),
+        ]);
+        assert_eq!(text_from_docx(&bytes).unwrap(), "Ada Lovelace\nLondon");
     }
 }

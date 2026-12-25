@@ -134,7 +134,7 @@ export default function Landing({ children }: { children: ReactNode }) {
         </div>
         <p className="hero-foot">
           <span>Wallpaper and Resume</span>
-          <span>Mac and Windows</span>
+          <span>For Mac</span>
         </p>
       </header>
 

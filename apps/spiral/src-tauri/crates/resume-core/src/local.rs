@@ -1,11 +1,7 @@
 //! The optional offline models: catalogue, download, verification, removal.
 //!
-//! Decision 17 of the design spec asked for one model. There are three, in one
-//! family at three sizes, because the honest answer to "is it good enough?"
-//! depends on the machine it runs on — and a 1.3 GB download that works is
-//! worth more than a 5.7 GB one the laptop cannot hold. The user picks; the
-//! app states each size in gigabytes before a byte is fetched. Two rules shape
-//! everything here:
+//! There are three, in one family at three sizes, because what is good enough
+//! depends on the machine it runs on. Two rules shape everything here:
 //!
 //! * **Nothing downloads without being asked.** There is no background fetch,
 //!   no "we've started preparing your model", no prefetch on first run.
@@ -24,8 +20,7 @@ use std::time::{Duration, Instant};
 /// `url` and `sha256` are **release-time pins**. An entry with either missing
 /// is not offered: shipping a fabricated URL or an unverified hash would be
 /// worse than shipping nothing, because the verification step would then be
-/// theatre. `scripts/pin-model.mjs` downloads a candidate once, hashes the
-/// bytes as they arrive, and writes them here — see `docs/offline-model.md`.
+/// theatre.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Catalogue {
@@ -53,10 +48,11 @@ const CATALOGUE: &str = include_str!("../../../assets/model-catalogue.json");
 /// Every model this build can actually offer, in the order the file lists them
 /// — smallest first, which is the order a person should read them in.
 pub fn catalogue() -> Vec<Catalogue> {
-    let file: CatalogueFile = match serde_json::from_str(CATALOGUE) {
-        Ok(file) => file,
-        Err(_) => return Vec::new(),
-    };
+    pinned(CATALOGUE)
+}
+
+fn pinned(json: &str) -> Vec<Catalogue> {
+    let file: CatalogueFile = serde_json::from_str(json).expect("the model catalogue is valid");
     file.models
         .into_iter()
         .filter(|entry| !entry.url.is_empty() && !entry.sha256.is_empty() && entry.bytes > 0)
@@ -204,8 +200,6 @@ pub fn remove(root: &Path, id: &str) -> Result<(), String> {
     drop_ref(root, id)
 }
 
-/// The digest type no longer implements `LowerHex`, so the encoding is written
-/// out rather than guessed at.
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -220,6 +214,27 @@ pub struct DownloadProgress {
     pub percent: u8,
 }
 
+fn partial_path(dir: &Path, file: &str) -> PathBuf {
+    dir.join(format!("{file}.part"))
+}
+
+/// Deletes downloads that a crash or a forced quit left half done.
+pub fn clear_partials(root: &Path) {
+    for entry in catalogue() {
+        let _ = std::fs::remove_file(partial_path(&root.join("models"), &entry.file));
+    }
+}
+
+/// Deletes its file when dropped, so a download that fails or is cancelled
+/// leaves nothing. After the rename there is nothing left to delete.
+struct Partial(PathBuf);
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// Download, verify, and install. Writes to a temporary file and renames only
 /// after the hash matches, so an interrupted download can never be mistaken for
 /// an installed model.
@@ -228,16 +243,16 @@ pub async fn download(
     entry: &Catalogue,
     mut report: impl FnMut(DownloadProgress),
 ) -> Result<PathBuf, String> {
-    use futures_util::StreamExt;
     use std::io::Write;
 
     let dir = root.join("models");
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Could not create {}: {e}.", dir.display()))?;
     let final_path = dir.join(&entry.file);
-    let temp_path = dir.join(format!("{}.part", entry.file));
+    let partial = Partial(partial_path(&dir, &entry.file));
+    let temp_path = &partial.0;
 
-    let response = reqwest::get(&entry.url)
+    let mut response = reqwest::get(&entry.url)
         .await
         .map_err(|_| "Could not reach the download host. Check your connection.".to_string())?;
     if !response.status().is_success() {
@@ -248,21 +263,17 @@ pub async fn download(
     }
     let total = response.content_length().unwrap_or(entry.bytes);
 
-    let mut file = std::fs::File::create(&temp_path)
+    let mut file = std::fs::File::create(temp_path)
         .map_err(|e| format!("Could not write to {}: {e}.", temp_path.display()))?;
     let mut received: u64 = 0;
     let mut last_percent = u8::MAX;
     let mut last_report = Instant::now();
-    let mut stream = response.bytes_stream();
-    // Hashed as it arrives. Re-reading the finished file meant a second full
-    // pass over 2.5 GB — tens of seconds on a slow disk — for bytes that had
-    // just been in memory.
+    // Hashed as it arrives, which saves a second pass over gigabytes.
     let mut hasher = Sha256::new();
 
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|_| {
-            "The download stopped partway. Nothing was installed — try again.".to_string()
-        })?;
+    while let Some(chunk) = response.chunk().await.map_err(|_| {
+        "The download stopped partway. Nothing was installed — try again.".to_string()
+    })? {
         file.write_all(&chunk)
             .map_err(|e| format!("Could not write to {}: {e}.", temp_path.display()))?;
         hasher.update(&chunk);
@@ -282,14 +293,13 @@ pub async fn download(
 
     let actual = to_hex(&hasher.finalize());
     if actual != entry.sha256 {
-        let _ = std::fs::remove_file(&temp_path);
         return Err(
             "The downloaded file did not match its checksum, so it was deleted. Try again."
                 .to_string(),
         );
     }
 
-    std::fs::rename(&temp_path, &final_path)
+    std::fs::rename(temp_path, &final_path)
         .map_err(|e| format!("Could not finish installing the model: {e}."))?;
     Ok(final_path)
 }
@@ -312,12 +322,19 @@ mod tests {
     fn only_pinned_models_are_offered() {
         let dir = tempfile::tempdir().unwrap();
         let list = status(dir.path(), "");
-        assert_eq!(list.available, !catalogue().is_empty());
+        assert!(list.available);
         assert_eq!(list.models.len(), catalogue().len());
         for model in &list.models {
             assert!(!model.size.is_empty(), "{} has no size", model.id);
             assert!(!model.installed, "nothing is installed in an empty folder");
         }
+        let one_waiting = r#"{"models":[
+            {"id":"a","name":"A","url":"https://x.test/a","sha256":"00","bytes":1,"file":"a.gguf"},
+            {"id":"b","name":"B","url":"","sha256":"","bytes":0,"file":"b.gguf"}
+        ]}"#;
+        let offered = pinned(one_waiting);
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].id, "a");
     }
 
     #[test]
@@ -350,9 +367,7 @@ mod tests {
     fn the_chosen_model_is_the_one_that_runs() {
         let dir = tempfile::tempdir().unwrap();
         let models = catalogue();
-        if models.len() < 2 {
-            return;
-        }
+        assert!(models.len() >= 2, "this test needs two models");
         std::fs::create_dir_all(dir.path().join("models")).unwrap();
         assert!(
             chosen(dir.path(), "").is_none(),
@@ -396,7 +411,7 @@ mod tests {
             id: "test".into(),
             name: "Test".into(),
             note: String::new(),
-            url: server.url.clone(),
+            url: server,
             // Deliberately wrong.
             sha256: "0000000000000000000000000000000000000000000000000000000000000000".into(),
             bytes: 13,
@@ -416,6 +431,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_download_that_stops_or_is_cancelled_leaves_no_partial_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut entry = Catalogue {
+            id: "test".into(),
+            name: "Test".into(),
+            note: String::new(),
+            url: short_server(b"half", 100, true).await,
+            sha256: String::new(),
+            bytes: 100,
+            file: "test.gguf".into(),
+        };
+        let partial = dir.path().join("models").join("test.gguf.part");
+
+        let err = download(dir.path(), &entry, |_| {}).await.unwrap_err();
+        assert!(err.contains("stopped partway"), "got {err}");
+        assert!(!partial.exists(), "a dropped connection left its file");
+
+        entry.url = short_server(b"half", 100, false).await;
+        let started = tokio::sync::Notify::new();
+        tokio::select! {
+            _ = download(dir.path(), &entry, |_| {
+                assert!(partial.exists());
+                started.notify_one();
+            }) => panic!("the download ended on its own"),
+            _ = started.notified() => {}
+        }
+        assert!(!partial.exists(), "a cancelled download left its file");
+    }
+
+    #[test]
+    fn a_partial_file_from_a_forced_quit_is_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let models = dir.path().join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        let file = &catalogue()[0].file;
+        std::fs::write(models.join(file), b"installed").unwrap();
+        std::fs::write(partial_path(&models, file), b"half").unwrap();
+        clear_partials(dir.path());
+        assert!(!partial_path(&models, file).exists());
+        assert!(models.join(file).exists());
+    }
+
+    #[tokio::test]
     async fn a_good_download_is_verified_installed_and_reports_progress() {
         let dir = tempfile::tempdir().unwrap();
         let body = b"the model bytes";
@@ -426,20 +484,19 @@ mod tests {
             id: "test".into(),
             name: "Test".into(),
             note: String::new(),
-            url: server.url.clone(),
+            url: server,
             sha256: to_hex(&hasher.finalize()),
             bytes: body.len() as u64,
             file: "test.gguf".into(),
         };
 
-        let seen = std::sync::Mutex::new(Vec::new());
-        let path = download(dir.path(), &entry, |p| seen.lock().unwrap().push(p))
+        let mut seen = Vec::new();
+        let path = download(dir.path(), &entry, |p| seen.push(p))
             .await
             .unwrap();
 
         assert!(path.exists());
         assert_eq!(std::fs::read(&path).unwrap(), body);
-        let seen = seen.into_inner().unwrap();
         assert_eq!(seen.last().unwrap().percent, 100);
     }
 
@@ -448,9 +505,7 @@ mod tests {
     /// so it can say nothing about this.
     #[test]
     fn a_model_in_place_is_reported_as_installed() {
-        let Some(entry) = catalogue().into_iter().next() else {
-            return; // Unpinned build: there is nothing to install.
-        };
+        let entry = catalogue().remove(0);
         let dir = tempfile::tempdir().unwrap();
         let before = status(dir.path(), &entry.id);
         assert!(
@@ -474,13 +529,14 @@ mod tests {
         assert_eq!(row.path, path.display().to_string());
     }
 
-    struct TinyServer {
-        url: String,
-    }
-
     /// A one-response HTTP server, so the download path is exercised without
     /// reaching the internet or fetching gigabytes.
-    async fn tiny_server(body: &'static [u8]) -> TinyServer {
+    async fn tiny_server(body: &'static [u8]) -> String {
+        short_server(body, body.len(), true).await
+    }
+
+    /// Promises `length` bytes, sends `body`, then hangs up or goes quiet.
+    async fn short_server(body: &'static [u8], length: usize, hang_up: bool) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -498,17 +554,17 @@ mod tests {
                     }
                 }
                 let header = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
+                    "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
                 );
                 let _ = socket.write_all(header.as_bytes()).await;
                 let _ = socket.write_all(body).await;
+                if !hang_up {
+                    std::future::pending::<()>().await;
+                }
                 let _ = socket.shutdown().await;
             }
         });
-        TinyServer {
-            url: format!("http://127.0.0.1:{port}/model.gguf"),
-        }
+        format!("http://127.0.0.1:{port}/model.gguf")
     }
 
     #[test]

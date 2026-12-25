@@ -1,3 +1,0 @@
-# Historical false positives are allowlisted by secret value in .gitleaks.toml.
-# Do not put a source path here. A path entry would hide a later secret in that
-# tree, and the value allowlist already covers BraveP3AEnabled and keychain-2.db.

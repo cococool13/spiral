@@ -45,6 +45,37 @@ describe("facts locked", () => {
   });
 });
 
+describe("facts in lists", () => {
+  const states = (before: string[], now: string[]) =>
+    compareFacts({ ...emptyDoc(), awards: before }, { ...emptyDoc(), awards: now }).map((row) => [
+      row.original || row.current,
+      row.state,
+    ]);
+
+  it("marks only the award that was removed", () => {
+    expect(states(["A", "B", "C"], ["B", "C"])).toEqual([
+      ["A", "removed"],
+      ["B", "unchanged"],
+      ["C", "unchanged"],
+    ]);
+  });
+
+  it("tells an edit from an addition", () => {
+    expect(states(["A", "B"], ["A", "X", "Y"])).toEqual([
+      ["A", "unchanged"],
+      ["B", "edited"],
+      ["Y", "added"],
+    ]);
+  });
+
+  it("reports a renamed skill group", () => {
+    const skills = (label: string): ResumeDoc => ({ ...emptyDoc(), skills: [{ label, items: ["SQL"] }] });
+    const rows = compareFacts(skills("Technical"), skills("Leadership"));
+    expect(rows.find((row) => row.original === "Technical")).toMatchObject({ current: "Leadership", state: "edited" });
+    expect(rows.find((row) => row.original === "SQL")?.state).toBe("unchanged");
+  });
+});
+
 describe("plain text", () => {
   it("keeps every fact in reading order", () => {
     const text = plainText(doc());

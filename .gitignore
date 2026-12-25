@@ -19,7 +19,8 @@ apps/spiral/live/.swiftpm/
 # wrangler local state
 .wrangler
 
-# Re-include Tauri icons (global 'Icon?' pattern matches icons/ case-insensitively)
+# Re-include Tauri icons (global 'Icon?' pattern matches icons/ case-insensitively),
+# or a fresh clone cannot bundle the app.
 !apps/spiral/src-tauri/icons/
 !apps/spiral/src-tauri/icons/**
 
@@ -27,10 +28,6 @@ apps/spiral/live/.swiftpm/
 .pnpm-store/
 
 # Agent planning scratch. Working notes, not project documentation.
-docs/superpowers/
 **/docs/superpowers/
 .impeccable/
 .uizze/
-
-# The global 'Icon?' pattern matches the icons/ directory case-insensitively.
-# Without the exception above, a fresh clone cannot bundle the app.

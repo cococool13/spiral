@@ -1,7 +1,6 @@
 // Brief — a labelled professional summary, then education, with each heading
 // underlined across the page. Structure follows the University of Washington
-// downloadable resume template. Spiral's own wording and typography;
-// see docs/template-lineage.md.
+// downloadable resume template. Spiral's own wording and typography.
 
 #set page(paper: "us-letter", margin: (x: 54pt, y: 50pt))
 #set text(font: "Liberation Sans", size: 10pt, fill: ink)
@@ -17,10 +16,7 @@
   grid(
     columns: (1fr, auto),
     align: (left, right),
-    text(weight: "bold")[#{
-      let parts = (role.organization, role.location).filter(p => p != "")
-      parts.join(", ")
-    }],
+    text(weight: "bold")[#join-parts((role.organization, role.location), ", ")],
     text[#date-range(role.start, role.end)],
   )
   if role.title != "" { text(style: "italic")[#role.title] }
@@ -50,14 +46,11 @@
     #grid(
       columns: (1fr, auto),
       align: (left, right),
-      text(weight: "bold")[#{
-        let parts = (school.institution, school.location).filter(p => p != "")
-        parts.join(", ")
-      }],
+      text(weight: "bold")[#join-parts((school.institution, school.location), ", ")],
       text[#date-range(school.start, school.end)],
     )
     #if school.credential != "" [ #block(inset: (left: 14pt), above: 2pt, below: 2pt)[#school.credential] ]
-    #for note in school.notes [ #block(above: 2pt, below: 2pt)[#note.text] ]
+    #for note in notes-of(school) [ #block(above: 2pt, below: 2pt)[#note] ]
     #v(4pt)
   ]
 ]

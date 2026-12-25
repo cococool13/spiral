@@ -27,271 +27,98 @@ const SANS: &str = "Arial";
 
 use Part::{Awards, Education, Experience, Interests, Leadership, Projects, Skills, Summary};
 
-/// The order eight of the twelve templates use. Named so the five that share it
-/// say so, and the seven that do not are visibly different rather than
-/// accidentally so.
+const fn section(title: &'static str, parts: &'static [Part]) -> SectionSpec {
+    SectionSpec {
+        title,
+        parts,
+        labels: &[],
+    }
+}
+
+/// The order the plainest templates share.
 const CLASSIC: &[SectionSpec] = &[
-    SectionSpec {
-        title: "Summary",
-        parts: &[Summary],
-    },
-    SectionSpec {
-        title: "Experience",
-        parts: &[Experience],
-    },
-    SectionSpec {
-        title: "Projects",
-        parts: &[Projects],
-    },
-    SectionSpec {
-        title: "Education",
-        parts: &[Education],
-    },
-    SectionSpec {
-        title: "Leadership & Activities",
-        parts: &[Leadership],
-    },
-    SectionSpec {
-        title: "Awards",
-        parts: &[Awards],
-    },
-    SectionSpec {
-        title: "Skills",
-        parts: &[Skills],
-    },
-    SectionSpec {
-        title: "Interests",
-        parts: &[Interests],
-    },
+    section("Summary", &[Summary]),
+    section("Experience", &[Experience]),
+    section("Projects", &[Projects]),
+    section("Education", &[Education]),
+    section("Leadership & Activities", &[Leadership]),
+    section("Awards", &[Awards]),
+    section("Skills", &[Skills]),
+    section("Interests", &[Interests]),
 ];
 
 const BULLET_SECTIONS: &[SectionSpec] = &[
-    SectionSpec {
-        title: "Summary",
-        parts: &[Summary],
-    },
-    SectionSpec {
-        title: "Education",
-        parts: &[Education],
-    },
-    SectionSpec {
-        title: "Experience",
-        parts: &[Experience],
-    },
-    SectionSpec {
-        title: "Leadership & Activities",
-        parts: &[Leadership],
-    },
-    SectionSpec {
-        title: "Projects",
-        parts: &[Projects],
-    },
-    SectionSpec {
-        title: "Awards",
-        parts: &[Awards],
-    },
-    SectionSpec {
-        title: "Skills & Interests",
-        parts: &[Skills, Interests],
-    },
+    section("Summary", &[Summary]),
+    section("Education", &[Education]),
+    section("Experience", &[Experience]),
+    section("Leadership & Activities", &[Leadership]),
+    section("Projects", &[Projects]),
+    section("Awards", &[Awards]),
+    section("Skills & Interests", &[Skills, Interests]).labelled(&[(Interests, "Interests: ")]),
 ];
 
 const BRIEF_SECTIONS: &[SectionSpec] = &[
-    SectionSpec {
-        title: "",
-        parts: &[Summary],
-    },
-    SectionSpec {
-        title: "Education",
-        parts: &[Education],
-    },
-    SectionSpec {
-        title: "Work Experience",
-        parts: &[Experience],
-    },
-    SectionSpec {
-        title: "Leadership Activities",
-        parts: &[Leadership],
-    },
-    SectionSpec {
-        title: "Projects",
-        parts: &[Projects],
-    },
-    SectionSpec {
-        title: "Additional",
-        parts: &[Skills, Awards, Interests],
-    },
+    section("", &[Summary]).labelled(&[(Summary, "Professional Summary: ")]),
+    section("Education", &[Education]),
+    section("Work Experience", &[Experience]),
+    section("Leadership Activities", &[Leadership]),
+    section("Projects", &[Projects]),
+    section("Additional", &[Skills, Awards, Interests])
+        .labelled(&[(Awards, "Honors: "), (Interests, "Interests: ")]),
 ];
 
 const CHRONICLE_SECTIONS: &[SectionSpec] = &[
-    SectionSpec {
-        title: "Summary",
-        parts: &[Summary],
-    },
-    SectionSpec {
-        title: "Education",
-        parts: &[Education],
-    },
-    SectionSpec {
-        title: "Experience",
-        parts: &[Experience],
-    },
-    SectionSpec {
-        title: "Projects",
-        parts: &[Projects],
-    },
-    SectionSpec {
-        title: "Activities & Extracurriculars",
-        parts: &[Leadership],
-    },
-    SectionSpec {
-        title: "Awards & Accomplishments",
-        parts: &[Awards],
-    },
-    SectionSpec {
-        title: "Skills & Interests",
-        parts: &[Skills, Interests],
-    },
+    section("Summary", &[Summary]),
+    section("Education", &[Education]),
+    section("Experience", &[Experience]),
+    section("Projects", &[Projects]),
+    section("Activities & Extracurriculars", &[Leadership]),
+    section("Awards & Accomplishments", &[Awards]),
+    section("Skills & Interests", &[Skills, Interests]).labelled(&[(Interests, "Interests: ")]),
 ];
 
 const INDEX_SECTIONS: &[SectionSpec] = &[
-    SectionSpec {
-        title: "Summary",
-        parts: &[Summary],
-    },
-    SectionSpec {
-        title: "Education",
-        parts: &[Education],
-    },
-    SectionSpec {
-        title: "Skills & Proficiencies",
-        parts: &[Skills],
-    },
-    SectionSpec {
-        title: "Professional Experience",
-        parts: &[Experience],
-    },
-    SectionSpec {
-        title: "Projects",
-        parts: &[Projects],
-    },
-    SectionSpec {
-        title: "Leadership Experience",
-        parts: &[Leadership],
-    },
-    SectionSpec {
-        title: "Awards",
-        parts: &[Awards],
-    },
-    SectionSpec {
-        title: "Interests",
-        parts: &[Interests],
-    },
+    section("Summary", &[Summary]),
+    section("Education", &[Education]),
+    section("Skills & Proficiencies", &[Skills]),
+    section("Professional Experience", &[Experience]),
+    section("Projects", &[Projects]),
+    section("Leadership Experience", &[Leadership]),
+    section("Awards", &[Awards]),
+    section("Interests", &[Interests]),
 ];
 
 const TIMELINE_SECTIONS: &[SectionSpec] = &[
-    SectionSpec {
-        title: "Summary",
-        parts: &[Summary],
-    },
-    SectionSpec {
-        title: "Top Skills",
-        parts: &[Skills],
-    },
-    SectionSpec {
-        title: "Work Experience",
-        parts: &[Experience],
-    },
-    SectionSpec {
-        title: "Projects",
-        parts: &[Projects],
-    },
-    SectionSpec {
-        title: "Education",
-        parts: &[Education],
-    },
-    SectionSpec {
-        title: "Leadership & Activities",
-        parts: &[Leadership],
-    },
-    SectionSpec {
-        title: "Awards",
-        parts: &[Awards],
-    },
-    SectionSpec {
-        title: "Interests",
-        parts: &[Interests],
-    },
+    section("Summary", &[Summary]),
+    section("Top Skills", &[Skills]),
+    section("Work Experience", &[Experience]),
+    section("Projects", &[Projects]),
+    section("Education", &[Education]),
+    section("Leadership & Activities", &[Leadership]),
+    section("Awards", &[Awards]),
+    section("Interests", &[Interests]),
 ];
 
 const BLEND_SECTIONS: &[SectionSpec] = &[
-    SectionSpec {
-        title: "",
-        parts: &[Summary],
-    },
-    SectionSpec {
-        title: "Skills and Accomplishments",
-        parts: &[Skills],
-    },
-    SectionSpec {
-        title: "Work Experience",
-        parts: &[Experience],
-    },
-    SectionSpec {
-        title: "Projects",
-        parts: &[Projects],
-    },
-    SectionSpec {
-        title: "Education",
-        parts: &[Education],
-    },
-    SectionSpec {
-        title: "Leadership & Activities",
-        parts: &[Leadership],
-    },
-    SectionSpec {
-        title: "Awards",
-        parts: &[Awards],
-    },
-    SectionSpec {
-        title: "Interests",
-        parts: &[Interests],
-    },
+    section("", &[Summary]),
+    section("Skills and Accomplishments", &[Skills]),
+    section("Work Experience", &[Experience]),
+    section("Projects", &[Projects]),
+    section("Education", &[Education]),
+    section("Leadership & Activities", &[Leadership]),
+    section("Awards", &[Awards]),
+    section("Interests", &[Interests]),
 ];
 
 const LEAD_SECTIONS: &[SectionSpec] = &[
-    SectionSpec {
-        title: "",
-        parts: &[Summary],
-    },
-    SectionSpec {
-        title: "Core Competencies",
-        parts: &[Skills],
-    },
-    SectionSpec {
-        title: "Professional Experience",
-        parts: &[Experience],
-    },
-    SectionSpec {
-        title: "Selected Projects",
-        parts: &[Projects],
-    },
-    SectionSpec {
-        title: "Board & Leadership",
-        parts: &[Leadership],
-    },
-    SectionSpec {
-        title: "Education",
-        parts: &[Education],
-    },
-    SectionSpec {
-        title: "Awards",
-        parts: &[Awards],
-    },
-    SectionSpec {
-        title: "Interests",
-        parts: &[Interests],
-    },
+    section("", &[Summary]),
+    section("Core Competencies", &[Skills]),
+    section("Professional Experience", &[Experience]),
+    section("Selected Projects", &[Projects]),
+    section("Board & Leadership", &[Leadership]),
+    section("Education", &[Education]),
+    section("Awards", &[Awards]),
+    section("Interests", &[Interests]),
 ];
 
 const PRELUDE: &str = include_str!("prelude.typ");
@@ -546,48 +373,6 @@ mod tests {
     use super::*;
     use crate::model::ResumeDoc;
 
-    pub(super) const SAMPLE_RESUME: &str = "\
-Ada Lovelace
-ada@example.com · (555) 123-4567 · London
-
-SUMMARY
-Analytical engine programmer with a bias for provable results.
-
-EXPERIENCE
-Analyst, Admiralty
-Portsmouth
-Jan 2021 - Present
-- Wrote the first published algorithm
-- Cut report turnaround from 9 days to 2
-
-Intern, Difference Works
-Jun 2020 - Dec 2020
-- Checked 400 tables of logarithms
-
-EDUCATION
-University of London
-BSc Mathematics
-2016 - 2019
-- GPA 3.9
-- Coursework: analysis, number theory
-
-LEADERSHIP & ACTIVITIES
-President, Mathematical Society
-2018 - 2019
-- Ran a weekly seminar for 60 members
-
-AWARDS
-De Morgan Medal
-Dean's List
-
-SKILLS
-Technical: Rust, Analysis, Notation
-Language: French, Latin
-
-INTERESTS
-Weaving, Music
-";
-
     #[test]
     fn there_are_twelve_templates_and_their_ids_are_unique() {
         let ids: Vec<&str> = all().iter().map(|t| t.id).collect();
@@ -668,7 +453,7 @@ Weaving, Music
 
     #[test]
     fn a_filled_resume_renders_one_page_in_every_template() {
-        let doc = crate::parse_text::parse_text(SAMPLE_RESUME);
+        let doc = crate::fixtures::sample_resume();
         for template in all() {
             let pages = to_svg_pages(template, &doc, "ink")
                 .unwrap_or_else(|e| panic!("template {} failed: {e}", template.id));
@@ -676,8 +461,7 @@ Weaving, Music
         }
     }
 
-    /// The bug this catches, found by looking at a rendered page rather than by
-    /// any test: in Typst's *markup* context `#text[Interests: ] + doc.x.join(", ")`
+    /// In Typst's *markup* context `#text[Interests: ] + doc.x.join(", ")`
     /// does not concatenate — the `+ doc.x.join(", ")` is printed literally, onto
     /// someone's resume. Typst reports nothing, because it is valid markup.
     ///
@@ -788,8 +572,8 @@ Weaving, Music
             );
         }
     }
-    /// `when-and-where` on the right is what crushed a long title against a
-    /// city name. Mutation proof: put `when-and-where` back on a flush-right
+
+    /// Mutation proof: put `when-and-where` back on a flush-right
     /// template's date cell and only this fails.
     #[test]
     fn flush_right_templates_keep_location_out_of_the_date_column() {
@@ -806,10 +590,10 @@ Weaving, Music
             "the shared heading row left the prelude"
         );
     }
-    /// swatch that changes nothing is worse than no swatch.
+
     #[test]
     fn choosing_an_accent_changes_every_template() {
-        let doc = crate::parse_text::parse_text(SAMPLE_RESUME);
+        let doc = crate::fixtures::sample_resume();
         for template in all() {
             let ink = to_svg_pages(template, &doc, "ink").unwrap();
             let navy = to_svg_pages(template, &doc, "navy").unwrap();
@@ -820,17 +604,86 @@ Weaving, Music
     /// And an accent the user could not have chosen must change nothing at all.
     #[test]
     fn an_invented_accent_renders_exactly_like_ink() {
-        let doc = crate::parse_text::parse_text(SAMPLE_RESUME);
+        let doc = crate::fixtures::sample_resume();
         let ink = to_svg_pages(&all()[0], &doc, "ink").unwrap();
         let hostile = to_svg_pages(&all()[0], &doc, "hotpink").unwrap();
         assert_eq!(ink, hostile);
     }
 
+    /// The Word half prints the labels the Typst half sets in bold.
+    ///
+    /// Mutation proof: rename a label in a `.typ` file and only this fails.
     #[test]
-    fn a_template_produces_a_real_pdf() {
-        let doc = crate::parse_text::parse_text(SAMPLE_RESUME);
-        let pdf = to_pdf(find("column").unwrap(), &doc, "ink").unwrap();
-        assert!(pdf.starts_with(b"%PDF-"));
+    fn labels_match_the_typst_source() {
+        for template in TEMPLATES {
+            let in_source: Vec<&str> = template
+                .source
+                .match_indices(r#"#text(weight: "bold")["#)
+                .filter_map(|(at, marker)| {
+                    let rest = &template.source[at + marker.len()..];
+                    let label = &rest[..rest.find(']')?];
+                    label.ends_with(": ").then_some(label)
+                })
+                .collect();
+            let declared: Vec<&str> = template
+                .sections
+                .iter()
+                .flat_map(|section| section.labels.iter().map(|(_, label)| *label))
+                .collect();
+            assert_eq!(declared, in_source, "template `{}`", template.id);
+        }
+    }
+
+    /// A project with no organisation, or a school with no name, must not
+    /// leave the separator that would have followed it.
+    #[test]
+    fn a_heading_never_starts_or_ends_on_a_separator() {
+        let mut doc = ResumeDoc::empty();
+        doc.projects.push(crate::model::Role {
+            title: "Difference Engine".into(),
+            location: "London".into(),
+            ..Default::default()
+        });
+        doc.projects.push(crate::model::Role {
+            organization: "Admiralty".into(),
+            ..Default::default()
+        });
+        doc.education.push(crate::model::School {
+            credential: "BSc Mathematics".into(),
+            location: "Cambridge".into(),
+            ..Default::default()
+        });
+        for template in all() {
+            let pdf = to_pdf(template, &doc, "ink").unwrap();
+            let text = crate::import::pdf::text_from_pdf(&pdf).unwrap();
+            assert!(text.contains("Cambridge"), "{}: {text}", template.id);
+            for line in text.lines() {
+                assert!(
+                    !line.trim_start().starts_with([',', '—', '•', '|'])
+                        && !line.trim_end().ends_with(','),
+                    "{} prints a stray separator: {line:?}",
+                    template.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_blank_school_note_prints_nothing() {
+        let doc = crate::fixtures::sample_resume();
+        let mut noted = doc.clone();
+        noted.education[0].notes.push(crate::model::Bullet {
+            id: "edu-0-b-9".into(),
+            text: String::new(),
+        });
+        for template in all() {
+            assert_eq!(
+                to_svg_pages(template, &doc, "ink").unwrap(),
+                to_svg_pages(template, &noted, "ink").unwrap(),
+                "{} makes room for a blank note",
+                template.id
+            );
+        }
     }
 }
 
@@ -841,7 +694,7 @@ mod dump {
     #[test]
     #[ignore]
     fn write_every_template_to_the_scratchpad() {
-        let doc = crate::parse_text::parse_text(super::tests::SAMPLE_RESUME);
+        let doc = crate::fixtures::sample_resume();
         let dir = std::env::var("SPIRAL_RESUME_DUMP_DIR")
             .expect("set SPIRAL_RESUME_DUMP_DIR to the folder to write the previews into");
         let out = std::path::Path::new(&dir);

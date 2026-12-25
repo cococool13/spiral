@@ -7,7 +7,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { APPS, RETIRED } from "./apps.manifest.mjs";
+import { APPS } from "./apps.manifest.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -27,14 +27,11 @@ function objectForSlug(src, slug) {
 }
 
 export function rewriteCatalogue(src, app, version) {
-  if (RETIRED[app]) die(`${app} is retired`);
   const cfg = APPS[app];
   if (!cfg) die(`unknown app "${app}"`);
   const site = cfg.site;
-  if (!site?.live) return src;
 
-  const downloadTag = site.downloadTag(version);
-  const base = `https://github.com/${site.owner}/${site.repo}/releases/download/${downloadTag}`;
+  const base = `https://github.com/${site.owner}/${site.repo}/releases/download/${cfg.tag(version)}`;
   const constRe = new RegExp(`(const ${site.releaseConst} =\\s*")[^"]+(")`);
   if (!constRe.test(src)) die(`${site.releaseConst} constant not found`);
   const next = src.replace(constRe, `$1${base}$2`);
@@ -44,15 +41,8 @@ export function rewriteCatalogue(src, app, version) {
   let updated = block.replace(/version:\s*"\d+\.\d+\.\d+"/, `version: "${version}"`);
   updated = updated.replace(
     /\$\{RELEASE\}\/[^`"']+_universal\.dmg/,
-    `\${RELEASE}/${site.assets.mac(version)}`,
+    `\${RELEASE}/${site.asset(version)}`,
   );
-  const windowsUrl = /(windows:\s*\{\s*url:\s*)[`"][^`"]+_x64-setup\.exe[`"]/;
-  if (!windowsUrl.test(updated)) die(`windows download for ${site.slug}`);
-  const held = site.windowsHeld;
-  const windows = held
-    ? `"https://github.com/${site.owner}/${site.repo}/releases/download/${held.tag}/${held.asset}"`
-    : `\`\${RELEASE}/${site.assets.windows(version)}\``;
-  updated = updated.replace(windowsUrl, `$1${windows}`);
   return next.slice(0, open) + updated + next.slice(end);
 }
 
@@ -61,7 +51,7 @@ export function updateCatalogue(app, version) {
   const src = readFileSync(path, "utf8");
   const next = rewriteCatalogue(src, app, version);
   if (next === src) {
-    console.log(`update-catalogue: ${app} is not live on the site — skipped`);
+    console.log(`update-catalogue: ${app} is already at ${version} on the site`);
     return;
   }
   writeFileSync(path, next);

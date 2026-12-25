@@ -1,6 +1,4 @@
 import { useRef, type KeyboardEvent } from "react";
-import { mark } from "../../bench";
-import { recordTileDecode } from "./decode";
 import { itemPage } from "./library";
 import { useWallpaper } from "./state";
 import { Tile } from "./Tile";
@@ -35,16 +33,9 @@ const MOVES = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]
 /** Keyboard first: arrows move, Return sets, Space opens quick look. */
 export function WallpaperGrid({ items, platform, activeTile, onActiveTile }: WallpaperGridProps) {
   const { phase, current, apply, setQuickLook, log } = useWallpaper();
-  const seen = useRef(new Set<number>());
   const staged = useRef(new Set<string>());
   const gridRef = useRef<HTMLDivElement>(null);
   const tabbable = Math.min(activeTile, Math.max(items.length - 1, 0));
-
-  function onDecoded(index: number) {
-    const next = recordTileDecode(seen.current, index);
-    seen.current = next.seen;
-    if (next.useful) mark("first_useful_action:wallpaper");
-  }
 
   function onStage(item: GalleryItem) {
     if (staged.current.has(item.id)) return;
@@ -111,7 +102,6 @@ export function WallpaperGrid({ items, platform, activeTile, onActiveTile }: Wal
           onApply={(chosen) => void apply(chosen)}
           onFocus={onActiveTile}
           onStage={onStage}
-          onDecoded={onDecoded}
         />
       ))}
     </div>
