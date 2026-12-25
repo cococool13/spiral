@@ -47,7 +47,6 @@ beforeEach(() => {
       { id: "resume", enabled: true, available: true, unavailableReason: null },
     ],
     start: { kind: "module", id: "wallpaper" },
-    bench: false,
     capabilities: { pinAllSpaces: true, pinReason: null },
   });
 });

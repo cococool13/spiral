@@ -39,7 +39,6 @@ const COMMAND_ARGS: Record<string, readonly string[]> = {
   activity_list: [],
   activity_clear: [],
   source_key_set: ["source", "key"],
-  bench_mark: ["mark"],
   "plugin:opener|open_url": ["url"],
 };
 

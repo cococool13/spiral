@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { ModuleId, ModuleState } from "../boot";
+import { isAvailable, type ModuleId, type ModuleState } from "../boot";
+import { commandShortcut } from "../lib/shortcuts";
 import { MODULES } from "../modules/registry";
 import { PillIcon } from "../ui/Glass";
 import { PillGearGlyph } from "../ui/glyphs";
@@ -75,7 +76,7 @@ export function PillBar({
         <PillIcon
           label="Settings"
           aria-pressed={settingsOn}
-          aria-keyshortcuts="Meta+,"
+          aria-keyshortcuts={commandShortcut(",")}
           onClick={onSettings}
         >
           <PillGearGlyph />
@@ -103,7 +104,7 @@ export function PillBar({
                 className="pill__tab"
                 aria-selected={on}
                 tabIndex={on || (current === null && index === 0) ? 0 : -1}
-                aria-keyshortcuts={`Meta+${index + 1}`}
+                aria-keyshortcuts={unavailable ? undefined : commandShortcut(String(index + 1))}
                 disabled={unavailable}
                 onClick={() => onSelect(id)}
                 onKeyDown={(event) => onTabKey(event, id)}
@@ -123,8 +124,4 @@ export function PillBar({
       ) : null}
     </div>
   );
-}
-
-function isAvailable(modules: ModuleState[], id: ModuleId): boolean {
-  return modules.find((module) => module.id === id)?.available ?? false;
 }

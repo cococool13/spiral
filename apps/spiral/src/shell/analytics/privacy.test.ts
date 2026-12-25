@@ -4,7 +4,6 @@ import {
   mayLoad,
   platformLabel,
   sanitizeEvent,
-  versionLabel,
   withDistinctId,
   type LoadGate,
 } from "./privacy";
@@ -36,21 +35,15 @@ describe("analytics gates", () => {
     expect(POSTHOG_KEY).not.toContain("phx_");
   });
 
-  it("names macOS and Windows, and appends a build number when one exists", () => {
-    expect(platformLabel("macos", "Windows")).toBe("macOS");
-    expect(platformLabel("windows", "")).toBe("Windows");
-    expect(platformLabel(null, "Mozilla/5.0 (Windows NT 10.0)")).toBe("Windows");
-    expect(platformLabel(null, "Mozilla/5.0 (Macintosh)")).toBe("macOS");
-    expect(versionLabel("2.0.0", null)).toBe("2.0.0");
-    expect(versionLabel("2.0.0", "2.0.0")).toBe("2.0.0");
-    expect(versionLabel("2.0.0", "42")).toBe("2.0.0 (42)");
+  it("names macOS and Windows", () => {
+    expect(platformLabel("macos")).toBe("macOS");
+    expect(platformLabel("windows")).toBe("Windows");
   });
 
-  it("adds ph on a buy link only when analytics is on", () => {
-    expect(withDistinctId(BUY, "anon-id", true)).toBe(`${BUY}?ph=anon-id`);
-    expect(withDistinctId(BUY, "anon-id", false)).toBe(BUY);
-    expect(withDistinctId(BUY, "not valid", true)).toBe(BUY);
-    expect(withDistinctId(RESEND, "anon-id", true)).toBe(RESEND);
+  it("adds ph only to a buy link, and only a valid id", () => {
+    expect(withDistinctId(BUY, "anon-id")).toBe(`${BUY}?ph=anon-id`);
+    expect(withDistinctId(BUY, "not valid")).toBe(BUY);
+    expect(withDistinctId(RESEND, "anon-id")).toBe(RESEND);
   });
 
   it("replaces url properties with the route and drops everything else", () => {

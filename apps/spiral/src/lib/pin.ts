@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { isRecord } from "../boot";
 
 /**
  * Pin wallpaper to all Spaces, through Spiral Live (`src-tauri/src/live.rs`).
@@ -62,24 +63,25 @@ export function loginCopy(state: PinState): string {
 }
 
 export function parsePinState(value: unknown): PinState {
-  if (typeof value !== "object" || value === null) throw new Error("Spiral could not read the pin.");
-  const v = value as Record<string, unknown>;
-  for (const key of ["available", "pinned", "running", "keepAfterRestart"]) {
-    if (typeof v[key] !== "boolean") throw new Error("Spiral could not read the pin.");
-  }
-  if (v.reason !== null && typeof v.reason !== "string") throw new Error("Spiral could not read the pin.");
-  if (v.error !== null && typeof v.error !== "string") throw new Error("Spiral could not read the pin.");
-  if (typeof v.loginItem !== "string" || !LOGIN_ITEMS.has(v.loginItem)) {
+  const v = isRecord(value) ? value : {};
+  const flags = ["available", "pinned", "running", "keepAfterRestart"];
+  if (
+    !flags.every((key) => typeof v[key] === "boolean") ||
+    (v.reason !== null && typeof v.reason !== "string") ||
+    (v.error !== null && typeof v.error !== "string") ||
+    typeof v.loginItem !== "string" ||
+    !LOGIN_ITEMS.has(v.loginItem)
+  ) {
     throw new Error("Spiral could not read the pin.");
   }
   return {
     available: v.available as boolean,
-    reason: v.reason as string | null,
+    reason: v.reason,
     pinned: v.pinned as boolean,
     running: v.running as boolean,
     keepAfterRestart: v.keepAfterRestart as boolean,
     loginItem: v.loginItem as PinState["loginItem"],
-    error: v.error as string | null,
+    error: v.error,
   };
 }
 
@@ -102,6 +104,8 @@ export function pinResume(): Promise<PinState> {
 export interface Pin {
   state: PinState | null;
   busy: boolean;
+  /** The pin itself is changing, not the keep-after-restart setting. */
+  pinning: boolean;
   error: string | null;
   setPinned: (enabled: boolean) => Promise<PinState | null>;
   setKeep: (enabled: boolean) => Promise<PinState | null>;
@@ -110,7 +114,7 @@ export interface Pin {
 /** Reads the pin when mounted (`enabled` false skips every call). */
 export function usePin(enabled: boolean): Pin {
   const [state, setState] = useState<PinState | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState<"pin" | "keep" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -128,8 +132,8 @@ export function usePin(enabled: boolean): Pin {
     };
   }, [enabled]);
 
-  const run = useCallback(async (call: () => Promise<PinState>) => {
-    setBusy(true);
+  const run = useCallback(async (what: "pin" | "keep", call: () => Promise<PinState>) => {
+    setSaving(what);
     setError(null);
     try {
       const next = await call();
@@ -142,11 +146,11 @@ export function usePin(enabled: boolean): Pin {
         .catch(() => undefined);
       return null;
     } finally {
-      setBusy(false);
+      setSaving(null);
     }
   }, []);
 
-  const setPinned = useCallback((on: boolean) => run(() => pinAllSpaces(on)), [run]);
-  const setKeep = useCallback((on: boolean) => run(() => pinKeep(on)), [run]);
-  return { state, busy, error, setPinned, setKeep };
+  const setPinned = useCallback((on: boolean) => run("pin", () => pinAllSpaces(on)), [run]);
+  const setKeep = useCallback((on: boolean) => run("keep", () => pinKeep(on)), [run]);
+  return { state, busy: saving !== null, pinning: saving === "pin", error, setPinned, setKeep };
 }

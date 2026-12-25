@@ -9,7 +9,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke,
 }));
 
-const boot = (bench: boolean): BootState => ({
+const boot: BootState = {
   version: "2.0.0",
   platform: "macos",
   modules: [
@@ -17,9 +17,8 @@ const boot = (bench: boolean): BootState => ({
     { id: "resume", enabled: true, available: true, unavailableReason: null },
   ],
   start: { kind: "module", id: "wallpaper" },
-  bench,
-  capabilities: { pinAllSpaces: false, pinReason: null },
-});
+  capabilities: { pinAllSpaces: false },
+};
 
 function tiles(count: number): GalleryItem[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -44,22 +43,9 @@ async function loadGrid() {
   return { readBoot: bootMod.readBoot, WallpaperGrid };
 }
 
-async function decodeAt(index: number) {
-  const img = document.querySelectorAll("img")[index];
-  fireEvent.load(img);
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-}
-
 beforeEach(() => {
   invoke.mockReset();
   invoke.mockResolvedValue(undefined);
-  Object.defineProperty(HTMLImageElement.prototype, "decode", {
-    configurable: true,
-    value: () => Promise.resolve(),
-  });
 });
 
 afterEach(() => {
@@ -68,40 +54,13 @@ afterEach(() => {
 });
 
 describe("wallpaper grid", () => {
-  it("does not mark the 12th tile when the bench is off", async () => {
-    const { readBoot, WallpaperGrid } = await loadGrid();
-    readBoot(boot(false));
-    render(
-      <WallpaperGrid items={tiles(12)} platform="macos" activeTile={0} onActiveTile={() => undefined} />,
-    );
-    for (let index = 0; index < 12; index += 1) {
-      await decodeAt(index);
-    }
-    expect(invoke).not.toHaveBeenCalled();
-  });
-
-  it("marks first_useful_action:wallpaper when the 12th visible tile decodes", async () => {
-    const { readBoot, WallpaperGrid } = await loadGrid();
-    readBoot(boot(true));
-    render(
-      <WallpaperGrid items={tiles(12)} platform="macos" activeTile={0} onActiveTile={() => undefined} />,
-    );
-    for (let index = 0; index < 11; index += 1) {
-      await decodeAt(index);
-    }
-    expect(invoke).not.toHaveBeenCalled();
-    await decodeAt(11);
-    expect(invoke).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledWith("bench_mark", { mark: "first_useful_action:wallpaper" });
-  });
-
   it("shows On this Space after apply", async () => {
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "wallpaper_apply") return { displays: 1 };
       return undefined;
     });
     const { readBoot, WallpaperGrid } = await loadGrid();
-    readBoot(boot(false));
+    readBoot(boot);
     render(
       <WallpaperGrid items={tiles(1)} platform="macos" activeTile={0} onActiveTile={() => undefined} />,
     );
@@ -116,7 +75,7 @@ describe("wallpaper grid", () => {
       return undefined;
     });
     const { readBoot, WallpaperGrid } = await loadGrid();
-    readBoot(boot(false));
+    readBoot(boot);
     render(
       <WallpaperGrid items={tiles(1)} platform="macos" activeTile={0} onActiveTile={() => undefined} />,
     );
@@ -129,7 +88,7 @@ describe("wallpaper grid", () => {
   it("stages the full image after a 250 ms hover", async () => {
     vi.useFakeTimers();
     const { readBoot, WallpaperGrid } = await loadGrid();
-    readBoot(boot(false));
+    readBoot(boot);
     render(
       <WallpaperGrid items={tiles(1)} platform="macos" activeTile={0} onActiveTile={() => undefined} />,
     );

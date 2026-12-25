@@ -6,7 +6,7 @@ import { SchoolEditor } from "../components/SchoolEditor";
 import { Toggle } from "../components/Toggle";
 import { nextBulletId, nextEntryId } from "../lib/ids";
 import { reviewWording } from "../api";
-import { useDebounced } from "../lib/useDebounced";
+import { useDebounce } from "../../../hooks/useDebounce";
 import {
   emptyRole,
   emptySchool,
@@ -141,7 +141,7 @@ export function Details({
   const [reviews, setReviews] = useState<BulletReview[]>([]);
   // The review re-tightens every bullet in the document, so it waits for the
   // typing to stop rather than running per keystroke.
-  const settled = useDebounced(doc);
+  const settled = useDebounce(doc, 400);
 
   useEffect(() => {
     let current = true;

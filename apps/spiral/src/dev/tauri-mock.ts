@@ -6,8 +6,9 @@
  * in production builds.
  */
 
+import type { GeneralSettings } from "../shell/settings/api";
 import { assertCommandArgs } from "./command-args";
-import { ACCENT_HEX, LOOKS, pageArt, plateThumb, type PageDoc } from "./plate-art";
+import { ACCENT_HEX, LOOKS, pageArt, type PageDoc } from "./plate-art";
 
 // Real photographs for the grid so visual QA sees the room the way it ships.
 const ART = Object.values(
@@ -16,7 +17,7 @@ const ART = Object.values(
 function artThumb(id: string): string {
   let n = 0;
   for (const char of id) n = (n * 31 + char.charCodeAt(0)) >>> 0;
-  return ART.length > 0 ? (ART[n % ART.length] ?? plateThumb(id)) : plateThumb(id);
+  return ART[n % ART.length];
 }
 (window as unknown as { __SPIRAL_THUMB__?: (id: string) => string }).__SPIRAL_THUMB__ = artThumb;
 
@@ -27,7 +28,6 @@ if (query.get("caps") === "on") {
   window.__SPIRAL_CAPS__ = {
     liveWallpaper: true,
     applyPerDisplay: true,
-    pauseRules: true,
     restoreOriginal: true,
   };
 }
@@ -44,8 +44,7 @@ window.__SPIRAL_BOOT__ = {
     startAt === "wallpaper" || startAt === "resume"
       ? { kind: "module", id: startAt }
       : { kind: "picker", preselect: ["wallpaper", "resume"] },
-  bench: false,
-  capabilities: { pinAllSpaces: true, pinReason: null },
+  capabilities: { pinAllSpaces: true },
 };
 
 const pin = {
@@ -58,14 +57,7 @@ const pin = {
   error: null as string | null,
 };
 
-interface MockGeneral {
-  launchAtLogin: boolean;
-  autoUpdateCheck: boolean;
-  fitMode: "fill" | "fit" | "center";
-  analyticsOptOut: boolean;
-}
-
-const general: MockGeneral = {
+const general: GeneralSettings = {
   launchAtLogin: false,
   autoUpdateCheck: true,
   fitMode: "fill",
@@ -126,25 +118,7 @@ function searchPage(pageNum: number, source = "wallhaven") {
   };
 }
 
-function sourceArg(args: Record<string, unknown>): string {
-  const params = args.params;
-  if (typeof params === "object" && params !== null && "source" in params) {
-    const source = (params as { source?: unknown }).source;
-    if (typeof source === "string") return source;
-  }
-  return "wallhaven";
-}
-
 const mockRequests: Record<string, unknown>[] = [];
-
-function pageArg(args: Record<string, unknown>): number {
-  const params = args.params;
-  if (typeof params === "object" && params !== null && "page" in params) {
-    const page = (params as { page?: unknown }).page;
-    if (typeof page === "number") return page;
-  }
-  return 1;
-}
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -274,23 +248,6 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
         })),
       };
     }
-    if (call.type === "build") {
-      const events = args.events as { onmessage?: (event: { type: string; done: number; total: number }) => void };
-      return (async () => {
-        events.onmessage?.({ type: "progress", done: 1, total: 3 });
-        await delay(400);
-        events.onmessage?.({ type: "progress", done: 2, total: 3 });
-        await delay(800);
-        return {
-          pages: [pageArt(call.doc ?? {}, call.look ?? "", call.accent ?? "")],
-          file: "",
-          suggestedName: "Maya-Okafor.pdf",
-          engine: "Built offline, no network used",
-          notes: [],
-        };
-      })();
-    }
-    if (call.type === "save_built") return null;
     if (call.type === "export_both") {
       const both = call as { dir?: string; replace?: boolean };
       const dir = both.dir || "/Users/maya/Documents";
@@ -324,14 +281,9 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
       };
     }
     if (call.type === "offline_models") return { available: false, models: [] };
-    if (call.type === "save_document" || call.type === "save_engine" || call.type === "delete_stored_data") {
-      return { saved: true };
-    }
-    if (call.type === "storage_info") return { path: "", exists: false };
     return { saved: true };
   },
   modules_set: () => undefined,
-  bench_mark: () => undefined,
   license_view: () =>
     licensed
       ? { kind: "licensed", grace: false, key: "LIC1…4f2a", device: "This computer · a1b2c3d4" }
@@ -359,28 +311,16 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   bundle_trash: () => undefined,
   "plugin:opener|open_url": () => undefined,
   general_view: () => ({ ...general }),
-  general_update: (args) => {
-    const next = args.settings;
-    if (typeof next === "object" && next !== null) {
-      const patch = next as Partial<MockGeneral>;
-      if (typeof patch.launchAtLogin === "boolean") general.launchAtLogin = patch.launchAtLogin;
-      if (typeof patch.autoUpdateCheck === "boolean") general.autoUpdateCheck = patch.autoUpdateCheck;
-      if (typeof patch.analyticsOptOut === "boolean") general.analyticsOptOut = patch.analyticsOptOut;
-      if (patch.fitMode === "fill" || patch.fitMode === "fit" || patch.fitMode === "center") {
-        general.fitMode = patch.fitMode;
-      }
-    }
-    return { ...general };
-  },
+  general_update: (args) => ({ ...Object.assign(general, args.settings) }),
   wallpaper_cached_page: () => null,
   wallpaper_search: async (args) => {
     await delay(450);
-    const source = sourceArg(args);
+    const { source = "wallhaven", page = 1 } = args.params as { source?: string; page?: number };
     for (const id of GROUPS[source] ?? [source]) {
       const host = MOCK_SOURCES.find((entry) => entry.id === id)?.hosts[0];
       mockRequests.unshift({ v: 1, at: new Date().toISOString(), actor: "app", kind: "network", action: "search", source: id, host, result: "ok", code: null });
     }
-    return searchPage(pageArg(args), source);
+    return searchPage(page, source);
   },
   sources_list: () => MOCK_SOURCES,
   largest_display: () => ({ width: 3024, height: 1964 }),
@@ -467,5 +407,3 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
 };
 
 console.info("[spiral] Tauri mock active. Browser visual-QA mode.");
-
-export {};

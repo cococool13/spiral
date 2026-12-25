@@ -23,7 +23,7 @@ Code:
 
 `posthog-js` loads only when the key is non-empty, the stored opt-out is off, `navigator.doNotTrack` is not `1`, Global Privacy Control is off, and the run is not a test. Otherwise every call does nothing and the package is not imported. The desktop window is WKWebView. That web view does not expose Do Not Track or Global Privacy Control, so those two gates stay open there. The same gates close the load in a browser that exposes either signal.
 
-Super-properties are `app` `spiral`, `platform` `macOS` or `Windows`, and `version` from `getVersion()`. There is no build number in this app, so the version is the semver. The client never calls `identify`. The distinct id stays anonymous.
+Super-properties are `app` `spiral`, `platform` `macOS` or `Windows`, and `version` from the boot value. There is no build number in this app, so the version is the semver. The client never calls `identify`. The distinct id stays anonymous.
 
 Events this app sends:
 

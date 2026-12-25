@@ -18,7 +18,6 @@ const stored: StoredDoc = {
 
 const saveDocument = vi.fn(async (_draft: Draft): Promise<void> => undefined);
 const loadDocument = vi.fn(async (): Promise<StoredDoc | null> => stored);
-const marks: string[] = [];
 
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({ onDragDropEvent: async () => () => undefined }),
@@ -32,12 +31,6 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string) => path,
   Channel: class {
       onmessage: ((value: unknown) => void) | null = null;
-  },
-}));
-
-vi.mock("../../bench", () => ({
-  mark: (name: string) => {
-    marks.push(name);
   },
 }));
 
@@ -59,7 +52,7 @@ vi.mock("./api", () => ({
 function show() {
   return render(
     <Frame>
-      <ModuleRoot setStatus={vi.fn()} onChooseWallpaper={vi.fn()} />
+      <ModuleRoot setStatus={vi.fn()} />
     </Frame>,
   );
 }
@@ -67,16 +60,13 @@ function show() {
 describe("Resume editor", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    marks.length = 0;
     loadDocument.mockResolvedValue(stored);
   });
 
-  it("marks the module ready and shows a saved resume before any preview", async () => {
+  it("shows a saved resume before any preview", async () => {
     show();
     expect(await screen.findByRole("heading", { name: "Drop a resume" })).toBeTruthy();
     await waitFor(() => expect(screen.getByText(/Saved from/)).toBeTruthy());
-    expect(marks).toContain("module_ready:resume");
-    expect(marks).not.toContain("first_useful_action:resume");
   });
 
   it("does not write anything back when the user has changed nothing", async () => {

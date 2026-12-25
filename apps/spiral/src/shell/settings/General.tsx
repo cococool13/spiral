@@ -5,7 +5,7 @@ import { Notice } from "../../ui/Notice";
 import { Segmented } from "../../ui/Segmented";
 import { Toggle } from "../../ui/Toggle";
 import { setSharing } from "../analytics/client";
-import { generalUpdate, type FitMode, type GeneralSettings } from "./api";
+import { saveGeneral, type FitMode, type GeneralSettings } from "./api";
 import { PinRows } from "./PinRows";
 import { renameApply, renameDecline, renameOffer, trashCopy, type RenameOffer } from "./rename";
 
@@ -40,18 +40,12 @@ export function General({ settings, onSettings }: GeneralProps) {
   }, []);
 
   async function patch(next: GeneralSettings) {
-    const previous = settings;
-    const sharingChanged = next.analyticsOptOut !== previous.analyticsOptOut;
+    const sharingChanged = next.analyticsOptOut !== settings.analyticsOptOut;
     if (sharingChanged) setSharing(!next.analyticsOptOut);
-    onSettings(next);
     setError(null);
-    try {
-      onSettings(await generalUpdate(next));
-    } catch {
-      if (sharingChanged) setSharing(!previous.analyticsOptOut);
-      onSettings(previous);
-      setError("That setting did not save. Try again.");
-    }
+    const failed = await saveGeneral(settings, next, onSettings);
+    if (failed && sharingChanged) setSharing(!settings.analyticsOptOut);
+    setError(failed);
   }
 
   async function clearCache() {

@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { mark } from "../../bench";
 import {
   importResumeFile,
   loadDocument,
@@ -9,7 +8,7 @@ import {
   takeImportedText,
 } from "./api";
 import { recommendTemplate } from "./lib/recommend";
-import { useDebounced } from "./lib/useDebounced";
+import { useDebounce } from "../../hooks/useDebounce";
 import { emptyDoc, type Draft, type ResumeDoc } from "./lib/types";
 
 function blank(): Draft {
@@ -103,7 +102,7 @@ function useResumeSession(): ResumeSession {
   const savedKey = useRef("");
   const saveGen = useRef(0);
   draftRef.current = draft;
-  const settled = useDebounced(draft);
+  const settled = useDebounce(draft, 400);
 
   function persist(current: Draft) {
     const key = JSON.stringify(current);
@@ -127,7 +126,6 @@ function useResumeSession(): ResumeSession {
     void invoke("module_activate", { id: "resume" })
       .then(() => {
         if (!live) return;
-        mark("module_ready:resume");
         return loadDocument();
       })
       .then((stored) => {
@@ -243,7 +241,6 @@ function useResumeSession(): ResumeSession {
     painted: () => {
       if (paintedOnce.current) return;
       paintedOnce.current = true;
-      mark("first_useful_action:resume");
     },
   };
 }

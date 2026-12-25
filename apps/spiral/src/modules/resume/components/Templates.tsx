@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { cacheSrc, listAccents, renderThumbnails } from "../api";
 import { styleName } from "../lib/styleHints";
 import type { Accent, ResumeDoc, Thumbnail } from "../lib/types";
-import { useDebounced } from "../lib/useDebounced";
+import { useDebounce } from "../../../hooks/useDebounce";
 import { useRadioGroup } from "../lib/useRadioGroup";
 
 function swatchFill(hex: string): string {
@@ -22,7 +22,7 @@ interface TemplatesProps {
 
 /** Your own resume in every template. ⌘1 to ⌘9 pick one. */
 export function Templates({ doc, chosen, accent, onChoose, onAccent, onList }: TemplatesProps) {
-  const settled = useDebounced(doc, 900);
+  const settled = useDebounce(doc, 900);
   const [thumbs, setThumbs] = useState<Thumbnail[] | null>(null);
   const [accents, setAccents] = useState<Accent[]>([]);
   const [error, setError] = useState("");

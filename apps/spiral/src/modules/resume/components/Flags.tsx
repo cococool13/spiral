@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { checkResume, type Finding } from "../api";
 import type { ResumeDoc } from "../lib/types";
-import { useDebounced } from "../lib/useDebounced";
+import { useDebounce } from "../../../hooks/useDebounce";
 
 interface Flag {
   key: string;
@@ -66,7 +66,7 @@ export function toFlag(finding: Finding, index: number): Flag {
 
 /** Parse flags before export, each with the one click that helps. */
 export function Flags({ doc, text }: { doc: ResumeDoc; text: string }) {
-  const settled = useDebounced(doc, 600);
+  const settled = useDebounce(doc, 600);
   const [findings, setFindings] = useState<Finding[] | null>(null);
   const [error, setError] = useState("");
 
