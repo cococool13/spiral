@@ -21,9 +21,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::activity;
 use crate::paths::Root;
 use crate::settings::FitMode;
+use crate::wallpaper::{ActivityEntry, ActivityLog};
 
 pub const BUNDLE_ID: &str = "app.spiral.wallpaper.live";
 pub const JOB_CHANGED: &str = "app.spiral.wallpaper.live.job";
@@ -349,7 +349,7 @@ pub fn pin(root: &Root, source: &Path, fit: FitMode) -> Result<PinState, String>
     };
     write_job(&paths, &job)?;
     start_or_tell(&helper, root)?;
-    activity::append(root, &activity::Entry::app("apply", "pin"));
+    ActivityLog::at(root.dir()).append(&ActivityEntry::app("apply", "pin"));
     finish(root, &paths, job.seq, true)
 }
 
@@ -361,7 +361,7 @@ pub fn unpin(root: &Root) -> Result<PinState, String> {
     write_job(&paths, &job)?;
     let was_running = helper_running();
     post_job_changed();
-    activity::append(root, &activity::Entry::app("apply", "unpin"));
+    ActivityLog::at(root.dir()).append(&ActivityEntry::app("apply", "unpin"));
     if was_running {
         wait_ack(&paths, job.seq, false);
     }
@@ -394,7 +394,7 @@ pub fn resume(root: &Root) -> Result<PinState, String> {
     };
     if !helper_running() {
         launch(&helper, root)?;
-        activity::append(root, &activity::Entry::app("live", "resumed"));
+        ActivityLog::at(root.dir()).append(&ActivityEntry::app("live", "resumed"));
     }
     finish(root, &paths, job.seq, true)
 }

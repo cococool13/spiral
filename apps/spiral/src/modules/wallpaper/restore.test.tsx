@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Activity } from "./Activity";
+import { Activity, describeRequest } from "./Activity";
 import { Frame, useWallpaper } from "./state";
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -12,6 +12,9 @@ function Harness() {
     <>
       <button type="button" onClick={() => void wall.apply({ id: "w-a", resolution: "3840x2160" })}>
         Set
+      </button>
+      <button type="button" onClick={() => void wall.apply({ id: "n-PIA1", resolution: "3840x2160" })}>
+        Set NASA
       </button>
       <button type="button" onClick={() => void wall.undo()}>
         Undo
@@ -51,7 +54,7 @@ afterEach(cleanup);
 describe("undo and restore", () => {
   it("undo uses the native undo and says what came back", async () => {
     setup({
-      wallpaper_apply: { displays: 2, spaces: "current" },
+      wallpaper_apply: { displays: 2 },
       wallpaper_undo: { displays: 2, missing: [], current: null },
       wallpaper_history: { supported: true, undo: 0, original: null },
     });
@@ -96,5 +99,57 @@ describe("undo and restore", () => {
     setup({ wallpaper_history: { supported: false, undo: 0, original: null } });
     await click("Open activity");
     expect(screen.queryByText("Your own wallpaper")).toBeNull();
+  });
+});
+
+describe("apply errors", () => {
+  it("names the picture's own source, in the toast", async () => {
+    setup({ wallpaper_apply: new Error("offline") });
+    await click("Set NASA");
+    expect(screen.getByTestId("toast").textContent).toBe(
+      "No connection. Spiral couldn't reach NASA. Check your network, then try again.",
+    );
+  });
+});
+
+describe("requests log", () => {
+  it("does not call a pin or a helper start a request", () => {
+    const line = (kind: string, action: string) =>
+      describeRequest({ at: "2026-10-26T14:03:11Z", kind, action, result: "ok" }, []);
+    expect(line("apply", "pin")).toBe("Pinned the wallpaper to all Spaces.");
+    expect(line("apply", "unpin")).toBe("Unpinned the wallpaper.");
+    expect(line("live", "resumed")).toBe("Started Spiral Live again.");
+    expect(line("live", "new-thing")).not.toContain("Asked");
+  });
+});
+
+describe("source key", () => {
+  it("pressing Return again after saving does not remove the key", async () => {
+    let keyed = false;
+    const base = { id: "smithsonian", name: "Smithsonian Open Access", licence: "", hosts: ["api.si.edu"] };
+    invoke.mockImplementation(async (cmd: string, args?: { key: string | null }) => {
+      if (cmd === "sources_list") return [{ ...base, optionalKey: true, keyed }];
+      if (cmd === "source_key_set") keyed = args?.key != null;
+      return undefined;
+    });
+    render(
+      <Frame>
+        <Harness />
+      </Frame>,
+    );
+    await click("Open activity");
+    const input = screen.getByLabelText(/Your Smithsonian/) as HTMLInputElement;
+    const form = input.closest("form") as HTMLFormElement;
+    fireEvent.change(input, { target: { value: "a".repeat(40) } });
+    for (let press = 0; press < 2; press += 1) {
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+    }
+    expect(keyed).toBe(true);
+    expect(screen.getByText(/\(saved\)/)).toBeTruthy();
+    await click("Remove");
+    expect(keyed).toBe(false);
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
   });
 });

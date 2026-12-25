@@ -1,3 +1,6 @@
+import { isRecord } from "../../boot";
+import type { DisplayPixels } from "./library";
+
 export interface Credit {
   /** Who made it and what it is, as the source words it. */
   line: string;
@@ -29,13 +32,7 @@ export type SourceFilter =
   | "space"
   | "museums"
   | "commons"
-  | "bing"
-  | "nasa"
-  | "esa"
-  | "aic"
-  | "cleveland"
-  | "smithsonian"
-  | "rijks";
+  | "bing";
 
 export interface SearchParams {
   query: string;
@@ -51,36 +48,24 @@ export interface SearchParams {
 
 export interface Applied {
   displays: number;
-  spaces: "current";
 }
 
 export interface SourceInfo {
   id: string;
-  prefix: string;
   name: string;
-  group: string;
   licence: string;
   hosts: string[];
   optionalKey: boolean;
   keyed: boolean;
 }
 
-export interface Display {
-  name: string;
-  width: number;
-  height: number;
-  scale: number;
-  isMain: boolean;
-}
-
-/** One line of `activity.jsonl`, written natively for each request. */
+/** One line of `activity.jsonl`, written natively for each request, wallpaper set or pin change. */
 export interface NativeActivity {
   at: string;
   kind: string;
   action: string;
   source?: string;
   host?: string;
-  item?: string;
   result: string;
   code?: string | null;
   credit?: string;
@@ -88,22 +73,6 @@ export interface NativeActivity {
 
 export const WALL_ID = /^[wnecambsr]-[A-Za-z0-9_-]{1,96}$/;
 const RESOLUTION = /^\d+x\d+$/;
-const CATEGORIES = new Set<Categories>(["111", "100", "010", "001"]);
-const FILTERS = new Set<SourceFilter>([
-  "all",
-  "wallhaven",
-  "space",
-  "museums",
-  "commons",
-  "bing",
-  "nasa",
-  "esa",
-  "aic",
-  "cleveland",
-  "smithsonian",
-  "rijks",
-]);
-const COLOUR = /^[0-9a-f]{6}$/;
 
 function text(value: unknown, max: number): string | undefined {
   return typeof value === "string" && value.length > 0 ? value.slice(0, max) : undefined;
@@ -150,35 +119,11 @@ export function parseSearchPage(value: unknown): SearchPage {
   };
 }
 
-export function parseSearchParams(value: SearchParams): SearchParams {
-  if (!CATEGORIES.has(value.categories) || (value.sorting !== "toplist" && value.sorting !== "relevance")) {
-    throw new Error("Spiral could not read that search.");
-  }
-  if (!Number.isInteger(value.page) || value.page < 1 || !FILTERS.has(value.source)) {
-    throw new Error("Spiral could not read that search.");
-  }
-  const params: SearchParams = {
-    query: value.query.trim(),
-    categories: value.categories,
-    sorting: value.sorting,
-    page: value.page,
-    source: value.source,
-    fit: value.fit === true,
-  };
-  if (value.colors !== undefined) {
-    if (value.source !== "wallhaven" || !COLOUR.test(value.colors)) {
-      throw new Error("Spiral could not read that search.");
-    }
-    params.colors = value.colors;
-  }
-  return params;
-}
-
 export function parseApplied(value: unknown): Applied {
-  if (!isRecord(value) || typeof value.displays !== "number" || value.spaces !== "current") {
+  if (!isRecord(value) || typeof value.displays !== "number") {
     throw new Error("Spiral could not set that wallpaper.");
   }
-  return { displays: value.displays, spaces: "current" };
+  return { displays: value.displays };
 }
 
 /** What an undo or a restore put back. */
@@ -228,9 +173,7 @@ export function parseSources(value: unknown): SourceInfo[] {
     return [
       {
         id: entry.id,
-        prefix: typeof entry.prefix === "string" ? entry.prefix : "",
         name: entry.name,
-        group: typeof entry.group === "string" ? entry.group : entry.id,
         licence: typeof entry.licence === "string" ? entry.licence : "",
         hosts: Array.isArray(entry.hosts) ? entry.hosts.filter((host): host is string => typeof host === "string") : [],
         optionalKey: entry.optionalKey === true,
@@ -240,21 +183,9 @@ export function parseSources(value: unknown): SourceInfo[] {
   });
 }
 
-export function parseDisplays(value: unknown): Display[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((entry) => {
-    if (!isRecord(entry) || typeof entry.width !== "number" || typeof entry.height !== "number") return [];
-    if (entry.width <= 0 || entry.height <= 0) return [];
-    return [
-      {
-        name: typeof entry.name === "string" ? entry.name : "Display",
-        width: entry.width,
-        height: entry.height,
-        scale: typeof entry.scale === "number" ? entry.scale : 1,
-        isMain: entry.isMain === true,
-      },
-    ];
-  });
+export function parseDisplay(value: unknown): DisplayPixels | null {
+  if (!isRecord(value) || typeof value.width !== "number" || typeof value.height !== "number") return null;
+  return { width: value.width, height: value.height };
 }
 
 export function parseActivity(value: unknown): NativeActivity[] {
@@ -268,15 +199,10 @@ export function parseActivity(value: unknown): NativeActivity[] {
         action: entry.action,
         source: text(entry.source, 40),
         host: text(entry.host, 120),
-        item: text(entry.item, 120),
         result: typeof entry.result === "string" ? entry.result : "ok",
         code: text(entry.code, 60) ?? null,
         credit: text(entry.credit, 400),
       },
     ];
   });
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }

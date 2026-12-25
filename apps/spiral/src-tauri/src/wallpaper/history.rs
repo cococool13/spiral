@@ -8,8 +8,7 @@
 //! Files that history points at are pinned: the wallpaper prune never deletes
 //! them, so an undo still has a picture to put back.
 
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -36,6 +35,9 @@ pub struct Screen {
     pub scaling: Option<i64>,
     #[serde(default)]
     pub clipping: Option<bool>,
+    /// Windows: the picture repeats across the screen (`TileWallpaper`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiled: Option<bool>,
 }
 
 /// The OS desktop, behind a trait so history can be tested without one.
@@ -184,15 +186,8 @@ pub fn load(root: &Root) -> History {
 
 pub fn save(root: &Root, history: &History) -> Result<(), UserError> {
     let failed = || UserError::new("history_failed");
-    fs::create_dir_all(root.dir()).map_err(|_| failed())?;
     let bytes = serde_json::to_vec(history).map_err(|_| failed())?;
-    let tmp = root.dir().join("history.json.tmp");
-    {
-        let mut out = File::create(&tmp).map_err(|_| failed())?;
-        out.write_all(&bytes).map_err(|_| failed())?;
-        out.sync_all().map_err(|_| failed())?;
-    }
-    paths::replace_file(&tmp, &file(root)).map_err(|_| failed())
+    paths::write_atomic(&file(root), &bytes).map_err(|_| failed())
 }
 
 /// Puts `screens` back through `desktop`, skipping screens whose file is gone.
@@ -263,6 +258,7 @@ mod tests {
             path: path.to_path_buf(),
             scaling: Some(3),
             clipping: Some(true),
+            tiled: None,
         }
     }
 

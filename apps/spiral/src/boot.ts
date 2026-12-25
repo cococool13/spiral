@@ -138,7 +138,7 @@ function isModuleId(value: unknown): value is ModuleId {
   return value === "wallpaper" || value === "resume";
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 

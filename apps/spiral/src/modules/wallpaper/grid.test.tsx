@@ -97,7 +97,7 @@ describe("wallpaper grid", () => {
 
   it("shows On this Space after apply", async () => {
     invoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "wallpaper_apply") return { displays: 1, spaces: "current" };
+      if (cmd === "wallpaper_apply") return { displays: 1 };
       return undefined;
     });
     const { readBoot, WallpaperGrid } = await loadGrid();

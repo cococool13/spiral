@@ -49,10 +49,6 @@ impl Root {
         self.dir.join("last_page.json")
     }
 
-    pub fn last_page_tmp(&self) -> PathBuf {
-        self.dir.join("last_page.json.tmp")
-    }
-
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -131,6 +127,36 @@ fn data_dir() -> PathBuf {
             .map(|home| PathBuf::from(home).join(".local/share"))
             .unwrap_or_else(std::env::temp_dir)
     }
+}
+
+/// Writes a private file (0600) whole or not at all. Each call has its own
+/// temporary name, so two writers never share one.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.tmp", SEQ.fetch_add(1, Ordering::Relaxed)));
+    let tmp = path.with_file_name(name);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let written = options
+        .open(&tmp)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()
+        })
+        .and_then(|()| replace_file(&tmp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 pub fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {

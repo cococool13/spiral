@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::activity::{ActivityLog, Entry};
+use super::cache;
 use super::model::UserError;
 use super::sources;
 
@@ -52,7 +53,10 @@ impl LiveTransport {
             client: reqwest::Client::builder()
                 .user_agent(USER_AGENT)
                 .redirect(redirects)
-                .timeout(Duration::from_secs(60))
+                // No limit on the whole request: a 40 MB picture on a slow line
+                // takes minutes. Only a stall ends it.
+                .connect_timeout(Duration::from_secs(15))
+                .read_timeout(Duration::from_secs(30))
                 .build()
                 .expect("Spiral could not start"),
         }
@@ -113,7 +117,7 @@ async fn fetch_bytes(
     query: &[(String, String)],
 ) -> Result<Vec<u8>, UserError> {
     host_allowed(url)?;
-    let response = client
+    let mut response = client
         .get(url)
         .query(query)
         .send()
@@ -121,6 +125,7 @@ async fn fetch_bytes(
         .map_err(transport_error)?;
     match response.status().as_u16() {
         429 => return Err(UserError::rate_limited()),
+        404 => return Err(UserError::missing()),
         status if !(200..300).contains(&status) => return Err(UserError::download()),
         _ => {}
     }
@@ -129,11 +134,14 @@ async fn fetch_bytes(
             return Err(UserError::too_large());
         }
     }
-    let bytes = response.bytes().await.map_err(|_| UserError::download())?;
-    if bytes.len() > MAX_BYTES {
-        return Err(UserError::too_large());
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| UserError::download())? {
+        if bytes.len() + chunk.len() > MAX_BYTES {
+            return Err(UserError::too_large());
+        }
+        bytes.extend_from_slice(&chunk);
     }
-    Ok(bytes.to_vec())
+    Ok(bytes)
 }
 
 fn transport_error(err: reqwest::Error) -> UserError {
@@ -199,27 +207,49 @@ impl Net {
         &self.log
     }
 
-    /// A JSON or HTML answer from a source's API. Served from the 24 h cache
-    /// when fresh (no request, no log line); otherwise it spends one token
-    /// from the host's bucket and writes one log line.
-    pub async fn api(&self, call: Call<'_>) -> Result<Vec<u8>, UserError> {
+    /// A JSON or HTML answer from a source's API, read by `parse`. Served from
+    /// the 24 h cache when fresh (no request, no log line); otherwise it spends
+    /// one token from the host's bucket and writes one log line. An answer
+    /// `parse` refuses is never kept, and a failed request gives its token back
+    /// unless the host itself said to slow down.
+    pub async fn api<T>(
+        &self,
+        call: Call<'_>,
+        parse: impl Fn(&[u8]) -> Result<T, UserError>,
+    ) -> Result<T, UserError> {
         let host = https_host(call.url).ok_or_else(UserError::bad)?;
-        let path = self
-            .cache_dir
-            .join(format!("{:016x}.bin", cache_key(call.url, call.query)));
-        if let Some(bytes) = read_fresh(&path) {
-            return Ok(bytes);
+        let name = format!("{:016x}.bin", cache_key(call.url, call.query));
+        let path = self.cache_dir.join(&name);
+        if fresh(&path) {
+            if let Some(answer) = fs::read(&path).ok().and_then(|bytes| parse(&bytes).ok()) {
+                return Ok(answer);
+            }
         }
         self.take(&host, call.rate)?;
-        let result = self.transport.get(call.url, call.query).await;
-        self.note(call.action, call.source, &host, None, &result);
-        let bytes = result?;
-        let _ = fs::create_dir_all(&self.cache_dir);
-        let tmp = path.with_extension("part");
-        if fs::write(&tmp, &bytes).is_ok() {
-            let _ = fs::rename(&tmp, &path);
+        let result = self
+            .transport
+            .get(call.url, call.query)
+            .await
+            .and_then(|bytes| Ok((parse(&bytes)?, bytes)));
+        self.note(
+            call.action,
+            call.source,
+            &host,
+            None,
+            result.as_ref().map(|(_, bytes)| bytes.len()),
+        );
+        match result {
+            Ok((answer, bytes)) => {
+                let _ = cache::write_bytes(&self.cache_dir, &name, &bytes);
+                Ok(answer)
+            }
+            Err(err) => {
+                if err != UserError::rate_limited() {
+                    self.give_back(&host);
+                }
+                Err(err)
+            }
         }
-        Ok(bytes)
     }
 
     /// An image file: a thumbnail or a full-size download. Not cached here
@@ -232,13 +262,14 @@ impl Net {
         item: &str,
     ) -> Result<Vec<u8>, UserError> {
         let host = https_host(url).ok_or_else(UserError::bad)?;
-        let source = item
-            .chars()
-            .next()
-            .and_then(sources::id_for_prefix)
-            .unwrap_or("unknown");
         let result = self.transport.get(url, &[]).await;
-        self.note(action, source, &host, Some(item), &result);
+        self.note(
+            action,
+            sources::id_for_item(item),
+            &host,
+            Some(item),
+            result.as_ref().map(Vec::len),
+        );
         result
     }
 
@@ -262,17 +293,24 @@ impl Net {
         }
     }
 
+    /// The next `take` caps this at the bucket's capacity.
+    fn give_back(&self, host: &str) {
+        if let Some(bucket) = self.buckets.lock().expect("buckets").get_mut(host) {
+            bucket.tokens += 1.0;
+        }
+    }
+
     fn note(
         &self,
         action: &str,
         source: &str,
         host: &str,
         item: Option<&str>,
-        result: &Result<Vec<u8>, UserError>,
+        result: Result<usize, &UserError>,
     ) {
         let mut entry = Entry::network(action, source, host, item);
         match result {
-            Ok(bytes) => entry.bytes = Some(bytes.len() as u64),
+            Ok(bytes) => entry.bytes = Some(bytes as u64),
             Err(err) => {
                 entry.result = "error".into();
                 entry.code = Some(err.code().into());
@@ -308,14 +346,6 @@ fn fresh(path: &Path) -> bool {
         .ok()
         .and_then(|modified| SystemTime::now().duration_since(modified).ok())
         .is_some_and(|age| age < CACHE_TTL)
-}
-
-fn read_fresh(path: &Path) -> Option<Vec<u8>> {
-    if fresh(path) {
-        fs::read(path).ok()
-    } else {
-        None
-    }
 }
 
 fn prune_cache(dir: &Path) {
@@ -393,6 +423,10 @@ mod tests {
     use super::testing::{scratch, Fixtures};
     use super::*;
 
+    fn raw(bytes: &[u8]) -> Result<Vec<u8>, UserError> {
+        Ok(bytes.to_vec())
+    }
+
     #[test]
     fn rejects_non_https_and_foreign_hosts() {
         assert!(host_allowed("http://wallhaven.cc/a.jpg").is_err());
@@ -439,13 +473,16 @@ mod tests {
         let query = vec![("q".to_string(), "nebula".to_string())];
         for _ in 0..3 {
             let body = net
-                .api(Call {
-                    source: "nasa",
-                    url: "https://images-api.nasa.gov/search",
-                    query: &query,
-                    rate: Rate::per_minute(30),
-                    action: "search",
-                })
+                .api(
+                    Call {
+                        source: "nasa",
+                        url: "https://images-api.nasa.gov/search",
+                        query: &query,
+                        rate: Rate::per_minute(30),
+                        action: "search",
+                    },
+                    raw,
+                )
                 .await
                 .unwrap();
             assert_eq!(body, b"{}");
@@ -476,13 +513,16 @@ mod tests {
         for page in 0..3 {
             let query = vec![("idx".to_string(), page.to_string())];
             let result = net
-                .api(Call {
-                    source: "bing",
-                    url: "https://www.bing.com/HPImageArchive.aspx",
-                    query: &query,
-                    rate,
-                    action: "search",
-                })
+                .api(
+                    Call {
+                        source: "bing",
+                        url: "https://www.bing.com/HPImageArchive.aspx",
+                        query: &query,
+                        rate,
+                        action: "search",
+                    },
+                    raw,
+                )
                 .await;
             if page < 2 {
                 assert!(result.is_ok());
@@ -501,13 +541,16 @@ mod tests {
         let net = Net::new(fixtures.clone(), &dir);
         for _ in 0..2 {
             let err = net
-                .api(Call {
-                    source: "aic",
-                    url: "https://api.artic.edu/api/v1/artworks/search",
-                    query: &[],
-                    rate: Rate::per_minute(30),
-                    action: "search",
-                })
+                .api(
+                    Call {
+                        source: "aic",
+                        url: "https://api.artic.edu/api/v1/artworks/search",
+                        query: &[],
+                        rate: Rate::per_minute(30),
+                        action: "search",
+                    },
+                    raw,
+                )
                 .await
                 .unwrap_err();
             assert_eq!(err.code(), "offline");
@@ -516,6 +559,36 @@ mod tests {
         let log = net.activity().list(10);
         assert_eq!(log[0].result, "error");
         assert_eq!(log[0].code.as_deref(), Some("offline"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn failed_requests_do_not_use_up_the_budget() {
+        let dir = scratch("refund");
+        let fixtures = Fixtures::new(Vec::new());
+        let net = Net::new(fixtures.clone(), &dir);
+        for _ in 0..6 {
+            let call = sources::bing::META.call("https://www.bing.com/x", &[], "search");
+            assert_eq!(net.api(call, raw).await.unwrap_err().code(), "offline");
+        }
+        assert_eq!(fixtures.hits(), 6);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn an_answer_the_source_cannot_read_is_not_kept() {
+        let dir = scratch("refused");
+        let fixtures = Fixtures::new(vec![("https://www.bing.com/", b"oops".to_vec())]);
+        let net = Net::new(fixtures.clone(), &dir);
+        let call = || sources::bing::META.call("https://www.bing.com/x", &[], "search");
+        let refuse = |_: &[u8]| Err::<(), _>(UserError::bad());
+        assert!(net.api(call(), refuse).await.is_err());
+        assert_eq!(net.activity().list(1)[0].result, "error");
+        assert_eq!(net.api(call(), raw).await.unwrap(), b"oops");
+        assert_eq!(fixtures.hits(), 2);
+        // A kept answer that no longer reads is asked for again.
+        assert!(net.api(call(), refuse).await.is_err());
+        assert_eq!(fixtures.hits(), 3);
         let _ = fs::remove_dir_all(dir);
     }
 }

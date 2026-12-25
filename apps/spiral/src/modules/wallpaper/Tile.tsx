@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type SyntheticEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from "react";
 import { stageFull } from "./api";
 import { sizeLabel } from "./library";
 import type { ApplyPhase } from "./state";
@@ -39,7 +39,8 @@ export function Tile({
   const [rendition, setRendition] = useState(renditionFor(0));
   const [loaded, setLoaded] = useState(false);
 
-  useEffect(() => {
+  // Before paint, so the small picture is not requested and then replaced.
+  useLayoutEffect(() => {
     const el = frame.current;
     if (!el) return;
     const long = Math.max(el.clientWidth, el.clientHeight) * window.devicePixelRatio;

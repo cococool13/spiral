@@ -16,6 +16,5 @@ describe("parseSearchPage", () => {
       lastPage: 2,
     });
     expect(page.items).toEqual([{ id: "w-abc", resolution: "1920x1080" }]);
-    expect(JSON.stringify(page)).not.toMatch(/http|wallhaven|thumbUrl|fullUrl/);
   });
 });

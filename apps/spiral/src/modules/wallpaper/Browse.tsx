@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { capabilities } from "../../capabilities";
 import { useDebounce } from "../../hooks/useDebounce";
 import { Button } from "../../ui/Button";
-import { cachedPage, displaysList, prefetchPage, search as searchWallpapers, sourcesList } from "./api";
+import { cachedPage, largestDisplay, prefetchPage, search as searchWallpapers, sourcesList } from "./api";
 import { Activity } from "./Activity";
 import { errorCopy } from "./errors";
 import { SkeletonGrid, WallpaperGrid } from "./grid";
-import { fitsDisplay, itemPage, sizeLabel, stepRecent, type DisplayPixels } from "./library";
+import { fitsDisplay, itemPage, sizeLabel, stepRecent, typing, type DisplayPixels } from "./library";
 import { ApplyTo, LiveGallery } from "./live/Parked";
 import { QuickLook } from "./QuickLook";
 import { PaletteSwatches, SourceFilterChips, SourceIntro } from "./Sources";
@@ -30,13 +30,6 @@ type Status = "loading" | "ready" | "error";
 
 interface BrowseProps {
   platform: ThumbPlatform;
-}
-
-function typing(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
-  );
 }
 
 export function Browse({ platform }: BrowseProps) {
@@ -69,14 +62,8 @@ export function Browse({ platform }: BrowseProps) {
     void sourcesList()
       .then(setInfos)
       .catch(() => undefined);
-    void displaysList()
-      .then((list) => {
-        const best = list.reduce<DisplayPixels | null>(
-          (top, entry) => (!top || entry.width * entry.height > top.width * top.height ? entry : top),
-          null,
-        );
-        if (best) setLargest({ width: best.width, height: best.height });
-      })
+    void largestDisplay()
+      .then(setLargest)
       .catch(() => undefined);
   }, []);
 
@@ -237,13 +224,15 @@ export function Browse({ platform }: BrowseProps) {
     <main className="browse">
       <h1 className="visually-hidden">Wallpaper</h1>
       <span className="visually-hidden" role="status">
-        {status === "loading"
-          ? `Searching ${asking}.`
-          : status === "ready" && !introducing
-            ? shown.length === 0
-              ? "No results."
-              : `${shown.length} wallpapers.`
-            : ""}
+        {introducing
+          ? ""
+          : status === "loading"
+            ? `Searching ${asking}.`
+            : status === "ready"
+              ? shown.length === 0
+                ? "No results."
+                : `${shown.length} wallpapers.`
+              : ""}
       </span>
 
       <div className="filters">
@@ -326,9 +315,9 @@ export function Browse({ platform }: BrowseProps) {
             </section>
           ) : null}
 
-          {unavailable.length > 0 && items.length > 0 ? (
+          {unavailable.length > 0 ? (
             <p className="notice" role="status">
-              {namesOf(unavailable, infos)} did not answer this time. Showing the others.
+              {namesOf(unavailable, infos)} did not answer this time.{items.length > 0 ? " Showing the others." : ""}
             </p>
           ) : null}
 

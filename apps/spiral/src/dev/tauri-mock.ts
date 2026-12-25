@@ -88,15 +88,15 @@ const mockUpdate = () =>
 const SIZES = ["3840x2160", "5120x2880", "2560x1440", "6016x3384", "3440x1440", "3840x2400", "1920x1080"];
 
 const MOCK_SOURCES = [
-  { id: "wallhaven", prefix: "w", name: "Wallhaven", group: "wallhaven", hosts: ["wallhaven.cc"], licence: "Wallhaven SFW." },
-  { id: "nasa", prefix: "n", name: "NASA", group: "space", hosts: ["images-api.nasa.gov"], licence: "NASA images, generally not copyrighted." },
-  { id: "esa", prefix: "e", name: "ESA/Webb and ESA/Hubble", group: "space", hosts: ["esawebb.org", "esahubble.org"], licence: "CC BY 4.0, credit required." },
-  { id: "commons", prefix: "c", name: "Wikimedia Commons", group: "commons", hosts: ["commons.wikimedia.org"], licence: "Featured pictures under free licences." },
-  { id: "aic", prefix: "a", name: "Art Institute of Chicago", group: "museums", hosts: ["api.artic.edu"], licence: "CC0." },
-  { id: "cleveland", prefix: "m", name: "Cleveland Museum of Art", group: "museums", hosts: ["openaccess-api.clevelandart.org"], licence: "CC0." },
-  { id: "bing", prefix: "b", name: "Bing daily", group: "bing", hosts: ["www.bing.com"], licence: "Personal use." },
-  { id: "smithsonian", prefix: "s", name: "Smithsonian Open Access", group: "museums", hosts: ["api.si.edu"], licence: "CC0.", optionalKey: true },
-  { id: "rijks", prefix: "r", name: "Rijksmuseum", group: "museums", hosts: ["data.rijksmuseum.nl"], licence: "Public domain." },
+  { id: "wallhaven", prefix: "w", name: "Wallhaven", hosts: ["wallhaven.cc"], licence: "Wallhaven SFW." },
+  { id: "nasa", prefix: "n", name: "NASA", hosts: ["images-api.nasa.gov"], licence: "NASA images, generally not copyrighted." },
+  { id: "esa", prefix: "e", name: "ESA/Webb and ESA/Hubble", hosts: ["esawebb.org", "esahubble.org"], licence: "CC BY 4.0, credit required." },
+  { id: "commons", prefix: "c", name: "Wikimedia Commons", hosts: ["commons.wikimedia.org"], licence: "Featured pictures under free licences." },
+  { id: "aic", prefix: "a", name: "Art Institute of Chicago", hosts: ["api.artic.edu"], licence: "CC0." },
+  { id: "cleveland", prefix: "m", name: "Cleveland Museum of Art", hosts: ["openaccess-api.clevelandart.org"], licence: "CC0." },
+  { id: "bing", prefix: "b", name: "Bing daily", hosts: ["www.bing.com"], licence: "Personal use." },
+  { id: "smithsonian", prefix: "s", name: "Smithsonian Open Access", hosts: ["api.si.edu"], licence: "CC0.", optionalKey: true },
+  { id: "rijks", prefix: "r", name: "Rijksmuseum", hosts: ["data.rijksmuseum.nl"], licence: "Public domain." },
 ].map((source) => ({ optionalKey: false, keyed: false, ...source }));
 
 const GROUPS: Record<string, string[]> = {
@@ -383,7 +383,7 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     return searchPage(pageArg(args), source);
   },
   sources_list: () => MOCK_SOURCES,
-  displays_list: () => [{ name: "Built-in Retina Display", width: 3024, height: 1964, scale: 2, isMain: true }],
+  largest_display: () => ({ width: 3024, height: 1964 }),
   source_credit: () => ({ line: "ESA/Webb, NASA & CSA", licence: "CC BY 4.0 · ESA/Webb", page: "esawebb.org/images/mock/" }),
   activity_list: () => mockRequests.slice(0, 200),
   activity_clear: () => {
@@ -398,7 +398,7 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
       mockRecent = [{ id: args.id, resolution: "3840x2160" }, ...mockRecent.filter((item) => item.id !== args.id)].slice(0, 12);
     }
     mockUndo += 1;
-    return { displays: 1, spaces: "current" };
+    return { displays: 1 };
   },
   wallpaper_recent: () => mockRecent,
   wallpaper_history: () => ({

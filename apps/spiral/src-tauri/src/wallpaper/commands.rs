@@ -1,10 +1,9 @@
-//! Commands for sources, displays, credits and the activity log. Registered in
+//! Commands for sources, the display, credits and the activity log. Registered in
 //! `lib.rs`; kept here so the shell file only lists them.
 
 use tauri::{AppHandle, State};
 
-use super::displays::{self, Display};
-use super::{ActivityEntry, Credit, SourceInfo, WallId};
+use super::{ActivityEntry, Credit, DisplaySize, SourceInfo, WallId};
 use crate::{license, shell};
 
 #[tauri::command]
@@ -12,10 +11,10 @@ pub async fn sources_list(shell: State<'_, shell::Shell>) -> Result<Vec<SourceIn
     Ok(shell.wallpaper()?.sources_info())
 }
 
-/// No network: reads the screens of this computer.
+/// The largest screen of this computer in device pixels. No network.
 #[tauri::command]
-pub async fn displays_list(app: AppHandle) -> Result<Vec<Display>, String> {
-    Ok(displays::list(&app))
+pub async fn largest_display(app: AppHandle) -> Result<Option<DisplaySize>, String> {
+    Ok(super::largest_display(&app))
 }
 
 #[tauri::command]
@@ -33,11 +32,8 @@ pub async fn source_credit(
 }
 
 #[tauri::command]
-pub async fn activity_list(
-    shell: State<'_, shell::Shell>,
-    limit: Option<usize>,
-) -> Result<Vec<ActivityEntry>, String> {
-    Ok(shell.wallpaper()?.activity(limit.unwrap_or(200).min(1000)))
+pub async fn activity_list(shell: State<'_, shell::Shell>) -> Result<Vec<ActivityEntry>, String> {
+    Ok(shell.wallpaper()?.activity(200))
 }
 
 #[tauri::command]

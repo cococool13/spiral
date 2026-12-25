@@ -18,7 +18,6 @@ pub static META: SourceMeta = SourceMeta {
     id: "esa",
     prefix: 'e',
     name: "ESA/Webb and ESA/Hubble",
-    group: "space",
     hosts: &[
         HostRule::exact("esawebb.org"),
         HostRule::exact("cdn.esawebb.org"),
@@ -27,7 +26,6 @@ pub static META: SourceMeta = SourceMeta {
     ],
     rate: Rate::per_minute(10),
     licence: "CC BY 4.0. The full credit line is shown with every image.",
-    optional_key: false,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,23 +96,33 @@ impl Source for Esa {
             let webb_url = Site::Webb.list_url(q.query.page);
             let hubble_url = Site::Hubble.list_url(q.query.page);
             let (webb, hubble) = tokio::join!(
-                net.api(META.call(&webb_url, &query, "search")),
-                net.api(META.call(&hubble_url, &query, "search")),
+                net.api(META.call(&webb_url, &query, "search"), |bytes| parse(
+                    Site::Webb,
+                    bytes,
+                    q
+                )),
+                net.api(META.call(&hubble_url, &query, "search"), |bytes| parse(
+                    Site::Hubble,
+                    bytes,
+                    q
+                )),
             );
             let mut lists = Vec::new();
             let mut more = false;
             let mut error = None;
-            for (site, answer) in [(Site::Webb, webb), (Site::Hubble, hubble)] {
-                match answer.and_then(|bytes| parse(site, &bytes, q)) {
+            for answer in [webb, hubble] {
+                match answer {
                     Ok((items, full_page)) => {
                         more |= full_page;
                         lists.push(items);
                     }
+                    // The archives answer 404 after their last page.
+                    Err(err) if q.query.page > 1 && err == UserError::missing() => {}
                     Err(err) => error = Some(err),
                 }
             }
-            if lists.is_empty() {
-                return Err(error.unwrap_or_else(UserError::unavailable));
+            if let Some(err) = error.filter(|_| lists.is_empty()) {
+                return Err(err);
             }
             let page = q.query.page;
             Ok(StoredPage::new(
@@ -136,14 +144,16 @@ impl Source for Esa {
                 return fallback;
             };
             let url = format!("https://{}/images/{name}/", site.host());
-            match net.api(META.call(&url, &[], "credit")).await {
-                Ok(bytes) => match credit_line(&String::from_utf8_lossy(&bytes)) {
-                    Some(line) => Some(Credit {
-                        line,
-                        ..fallback.unwrap_or_default()
-                    }),
-                    None => fallback,
-                },
+            let line = net
+                .api(META.call(&url, &[], "credit"), |bytes| {
+                    credit_line(&String::from_utf8_lossy(bytes)).ok_or_else(UserError::bad)
+                })
+                .await;
+            match line {
+                Ok(line) => Some(Credit {
+                    line,
+                    ..fallback.unwrap_or_default()
+                }),
                 Err(_) => fallback,
             }
         })
@@ -183,12 +193,9 @@ pub fn parse(
             continue;
         }
         let cdn = format!("https://cdn.{}/archives/images", site.host());
-        let Some(id) = WallId::make('e', &format!("{}_{name}", site.tag())) else {
-            continue;
-        };
         let item = (|| {
             Some(StoredItem {
-                id,
+                id: WallId::make('e', &format!("{}_{name}", site.tag()))?,
                 resolution: resolution(width, height),
                 thumb_small: META.own(&format!("{cdn}/thumb700x/{name}.jpg"))?,
                 thumb_large: META.own(&format!("{cdn}/screen/{name}.jpg"))?,
@@ -208,22 +215,19 @@ pub fn parse(
 
 /// The credit line printed under `<strong>Credit:</strong>` on an image page.
 pub fn credit_line(html: &str) -> Option<String> {
-    let start = html.find("<div class=\"credit\">")?;
-    let rest = &html[start + "<div class=\"credit\">".len()..];
-    let end = rest.find("</div>")?;
-    let line = plain_text(&rest[..end], 300);
+    let (_, rest) = html.split_once("<div class=\"credit\">")?;
+    let line = plain_text(rest.split_once("</div>")?.0, 300);
     (!line.is_empty()).then_some(line)
 }
 
 fn quoted<'a>(chunk: &'a str, key: &str) -> Option<&'a str> {
-    let start = chunk.find(key)? + key.len();
-    let rest = &chunk[start..];
-    Some(&rest[..rest.find('\'')?])
+    Some(chunk.split_once(key)?.1.split_once('\'')?.0)
 }
 
 fn number(chunk: &str, key: &str) -> Option<u32> {
-    let start = chunk.find(key)? + key.len();
-    let digits: String = chunk[start..]
+    let digits: String = chunk
+        .split_once(key)?
+        .1
         .chars()
         .take_while(char::is_ascii_digit)
         .collect();
@@ -237,7 +241,7 @@ mod tests {
 
     #[test]
     fn the_webb_list_parses_and_keeps_landscape_wallpapers() {
-        let q = query("esa", "", 1);
+        let q = query("space", "", 1);
         let (items, full_page) = parse(Site::Webb, &fixture("esa_webb_list.html"), &q).unwrap();
         assert!(!full_page);
         let first = items
@@ -265,7 +269,7 @@ mod tests {
         let (items, _) = parse(
             Site::Hubble,
             &fixture("esa_hubble_list.html"),
-            &query("esa", "", 1),
+            &query("space", "", 1),
         )
         .unwrap();
         let tapestry = items
@@ -290,7 +294,7 @@ mod tests {
 
     #[test]
     fn a_page_without_the_list_is_unavailable() {
-        let err = parse(Site::Webb, b"<html>moved</html>", &query("esa", "", 1)).unwrap_err();
+        let err = parse(Site::Webb, b"<html>moved</html>", &query("space", "", 1)).unwrap_err();
         assert_eq!(err.code(), "source_unavailable");
     }
 
@@ -319,7 +323,7 @@ mod tests {
                 ),
             ],
         );
-        let page = Esa.search(&query("esa", "", 1), &net).await.unwrap();
+        let page = Esa.search(&query("space", "", 1), &net).await.unwrap();
         assert_eq!(fixtures.hits(), 2);
         let ids: Vec<_> = page.items.iter().map(|item| item.id.as_str()).collect();
         assert!(ids.contains(&"e-webb_weic2425a"));
@@ -335,6 +339,27 @@ mod tests {
             assert_eq!(credit.licence, "CC BY 4.0");
         }
         assert_eq!(fixtures.hits(), 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_missing_later_page_means_the_archive_has_run_out() {
+        struct NotFound;
+        impl super::super::super::net::Transport for NotFound {
+            fn get<'a>(
+                &'a self,
+                _url: &'a str,
+                _query: &'a [(String, String)],
+            ) -> BoxFuture<'a, Result<Vec<u8>, UserError>> {
+                Box::pin(async { Err(UserError::missing()) })
+            }
+        }
+        let dir = super::super::super::net::testing::scratch("esa-end");
+        let net = Arc::new(Net::new(Arc::new(NotFound), &dir));
+        let page = Esa.search(&query("space", "comet", 2), &net).await.unwrap();
+        assert!(page.items.is_empty());
+        assert_eq!(page.last_page, 2);
+        assert!(Esa.search(&query("space", "comet", 1), &net).await.is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

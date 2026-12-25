@@ -1,7 +1,6 @@
 mod activity;
 mod cache;
 pub mod commands;
-pub mod displays;
 mod history;
 mod model;
 mod net;
@@ -15,9 +14,11 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
 
-use crate::paths::Root;
+use crate::paths::{self, Root};
 use crate::settings::FitMode;
 
+pub use activity::{ActivityLog, Entry as ActivityEntry};
+pub use cache::{clear_thumbs, thumb_cache_size};
 pub use history::{restore_original, undo, Desktop, HistoryView, Restored, Screen};
 pub use model::{
     Applied, DisplaySize, GalleryItem, Rendition, SearchPage, SearchParams, UserError, WallId,
@@ -33,18 +34,9 @@ pub fn history_view(root: &Root, desktop: &dyn Desktop) -> HistoryView {
     history::load(root).view(desktop.supported())
 }
 
-pub fn stored_thumb_bytes(root: &Root) -> u64 {
-    cache::thumb_cache_size(root)
-}
-
-pub fn clear_stored_thumbs(root: &Root) -> Result<(), UserError> {
-    cache::clear_thumbs(root)
-}
-
 #[cfg(debug_assertions)]
 pub use setter::current_wallpaper;
 
-pub use activity::Entry as ActivityEntry;
 pub use model::Credit;
 pub use sources::SourceInfo;
 
@@ -72,20 +64,16 @@ fn read_keys(root: &Root) -> SourceKeys {
 }
 
 fn write_keys(root: &Root, keys: &SourceKeys) -> Result<(), UserError> {
+    let failed = || UserError::new("key_failed");
     let path = keys_path(root);
     if keys.smithsonian.is_none() {
-        let _ = std::fs::remove_file(&path);
-        return Ok(());
+        return match std::fs::remove_file(&path) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(failed()),
+            _ => Ok(()),
+        };
     }
-    let bytes = serde_json::to_vec(keys).map_err(|_| UserError::bad())?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, bytes).map_err(|_| UserError::bad())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-    }
-    std::fs::rename(&tmp, &path).map_err(|_| UserError::bad())
+    let bytes = serde_json::to_vec(keys).map_err(|_| failed())?;
+    paths::write_atomic(&path, &bytes).map_err(|_| failed())
 }
 
 pub struct WallpaperEngine {
@@ -163,6 +151,8 @@ impl WallpaperEngine {
             Some(raw) => Some(sources::smithsonian::clean_key(raw).ok_or_else(UserError::bad)?),
             None => None,
         };
+        static KEYS: Mutex<()> = Mutex::new(());
+        let _guard = KEYS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         write_keys(
             &self.root,
             &SourceKeys {
@@ -203,17 +193,13 @@ impl WallpaperEngine {
         let resolved = ResolvedSearch::from_query(query, self.display);
         let rx = {
             let mut slot = self.search_job.lock().expect("search");
-            let join = slot.as_ref().and_then(|job| {
-                if job.resolved != resolved {
-                    return None;
-                }
-                match &*job.rx.borrow() {
-                    None | Some(Ok(_)) => Some(job.rx.clone()),
-                    Some(Err(_)) => None,
-                }
-            });
-            if let Some(rx) = join {
-                rx
+            // Joins the same search only while it runs. A finished one is asked
+            // again: the day cache answers for every source that did reply.
+            let running = slot
+                .as_ref()
+                .filter(|job| job.resolved == resolved && job.rx.has_changed().is_ok());
+            if let Some(job) = running {
+                job.rx.clone()
             } else {
                 self.prefetch_gen.fetch_add(1, Ordering::Relaxed);
                 let (tx, rx) = watch::channel(None);
@@ -306,28 +292,22 @@ impl WallpaperEngine {
             cache::download_full(&self.root.wallpapers(), &self.net, &id, &item.full).await?
         };
         let applied = set(path.clone(), fit)?;
+        let _guard = history::lock();
         let mut keep = history::load(&self.root).pinned();
         keep.push(path);
         cache::prune_wallpapers(&self.root.wallpapers(), &keep);
+        let credit = item
+            .credit
+            .as_ref()
+            .map(|credit| format!("{} · {}", credit.line, credit.licence));
         let mut recent = recent::load(&self.root);
         recent.add(item);
         let _ = recent::save(&self.root, &recent);
-        let source = id
-            .as_str()
-            .chars()
-            .next()
-            .and_then(sources::id_for_prefix)
-            .unwrap_or("unknown");
-        let credit = self
-            .catalog
-            .lock()
-            .expect("catalog")
-            .get(&id)
-            .and_then(|item| item.credit.as_ref())
-            .map(|credit| format!("{} · {}", credit.line, credit.licence));
-        self.net
-            .activity()
-            .append(&activity::Entry::applied(source, id.as_str(), credit));
+        self.net.activity().append(&activity::Entry::applied(
+            sources::id_for_item(id.as_str()),
+            id.as_str(),
+            credit,
+        ));
         Ok(applied)
     }
 
@@ -393,14 +373,12 @@ impl WallpaperEngine {
 async fn wait_search(
     mut rx: watch::Receiver<Option<Result<SearchPage, UserError>>>,
 ) -> Result<SearchPage, UserError> {
-    loop {
-        if let Some(result) = rx.borrow().clone() {
-            return result;
-        }
-        if rx.changed().await.is_err() {
-            return Err(UserError::bad());
-        }
-    }
+    let found = rx
+        .wait_for(Option::is_some)
+        .await
+        .map_err(|_| UserError::bad())?
+        .clone();
+    found.unwrap_or_else(|| Err(UserError::bad()))
 }
 
 pub fn parse_thumb_request(uri: &tauri::http::Uri) -> Option<(WallId, Rendition)> {
@@ -437,15 +415,8 @@ pub fn empty_thumb() -> tauri::http::Response<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::paths::Root;
-    use crate::settings::FitMode;
-    use model::{StoredItem, StoredPage};
-    use net::{BoxFuture, Transport};
+    use net::testing::Fixtures;
     use std::fs;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
-
-    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
     struct Dir(Root);
 
@@ -458,36 +429,20 @@ mod tests {
     }
 
     fn scratch(name: &str) -> Dir {
-        let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("spiral-engine-{name}-{}-{n}", std::process::id()));
-        fs::create_dir_all(&path).unwrap();
-        Dir(Root::at(path))
+        Dir(Root::at(net::testing::scratch(name)))
     }
 
-    struct Script {
-        hits: AtomicUsize,
-        body: Vec<u8>,
-        fail: bool,
+    fn engine(
+        dir: &Dir,
+        bodies: Vec<(&'static str, Vec<u8>)>,
+    ) -> (Arc<WallpaperEngine>, Arc<Fixtures>) {
+        let fixtures = Fixtures::new(bodies);
+        let engine = WallpaperEngine::with_transport(dir.0.clone(), fixtures.clone(), None);
+        (engine, fixtures)
     }
 
-    impl Transport for Script {
-        fn get<'a>(
-            &'a self,
-            _url: &'a str,
-            _query: &'a [(String, String)],
-        ) -> BoxFuture<'a, Result<Vec<u8>, UserError>> {
-            self.hits.fetch_add(1, Ordering::Relaxed);
-            let fail = self.fail;
-            let body = self.body.clone();
-            Box::pin(async move {
-                if fail {
-                    Err(UserError::offline())
-                } else {
-                    Ok(body)
-                }
-            })
-        }
+    fn jpeg_engine(dir: &Dir) -> (Arc<WallpaperEngine>, Arc<Fixtures>) {
+        engine(dir, vec![("https://", vec![0xFF, 0xD8, 0xFF, 0x00])])
     }
 
     fn seed(root: &Root, count: usize) {
@@ -509,18 +464,12 @@ mod tests {
     fn a_seeded_last_page_returns_eight_items_without_a_network_call() {
         let dir = scratch("page");
         seed(&dir.0, 8);
-        let script = Arc::new(Script {
-            hits: AtomicUsize::new(0),
-            body: Vec::new(),
-            fail: true,
-        });
-        let transport: SharedTransport = script.clone();
-        let engine = WallpaperEngine::with_transport(dir.0.clone(), transport, None);
+        let (engine, fixtures) = engine(&dir, Vec::new());
         let page = engine.cached_first_page().expect("seeded page");
         assert_eq!(page.items.len(), 8);
         assert_eq!(page.items[0].id.as_str(), "w-0");
         assert_eq!(page.items[7].resolution, "1920x1080");
-        assert_eq!(script.hits.load(Ordering::Relaxed), 0);
+        assert_eq!(fixtures.hits(), 0);
         let json = serde_json::to_string(&page).unwrap();
         assert!(!json.contains("http"));
         assert!(!json.contains("wallhaven"));
@@ -531,15 +480,7 @@ mod tests {
     #[test]
     fn a_new_prefetch_invalidates_the_previous_token() {
         let dir = scratch("token");
-        let engine = WallpaperEngine::with_transport(
-            dir.0.clone(),
-            Arc::new(Script {
-                hits: AtomicUsize::new(0),
-                body: Vec::new(),
-                fail: true,
-            }),
-            None,
-        );
+        let (engine, _) = engine(&dir, Vec::new());
         let first = engine.begin_prefetch();
         let second = engine.begin_prefetch();
         assert!(!engine.prefetch_current(first));
@@ -550,15 +491,9 @@ mod tests {
     async fn a_different_search_cancels_prefetch_and_does_not_read_the_cached_page_as_network() {
         let dir = scratch("cancel");
         seed(&dir.0, 8);
-        let script = Arc::new(Script {
-            hits: AtomicUsize::new(0),
-            body: Vec::new(),
-            fail: true,
-        });
-        let transport: SharedTransport = script.clone();
-        let engine = WallpaperEngine::with_transport(dir.0.clone(), transport, None);
+        let (engine, fixtures) = engine(&dir, Vec::new());
         assert_eq!(engine.cached_first_page().unwrap().items.len(), 8);
-        assert_eq!(script.hits.load(Ordering::Relaxed), 0);
+        assert_eq!(fixtures.hits(), 0);
         let token = engine.begin_prefetch();
         let err = engine
             .search(SearchParams {
@@ -572,25 +507,19 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.to_string(), "offline");
         assert!(!engine.prefetch_current(token));
-        assert_eq!(script.hits.load(Ordering::Relaxed), 1);
+        assert_eq!(fixtures.hits(), 1);
     }
 
     #[tokio::test]
     async fn staging_keeps_two_full_images_and_apply_reuses_the_file() {
         let dir = scratch("stage");
         seed(&dir.0, 3);
-        let script = Arc::new(Script {
-            hits: AtomicUsize::new(0),
-            body: vec![0xFF, 0xD8, 0xFF, 0x00],
-            fail: false,
-        });
-        let transport: SharedTransport = script.clone();
-        let engine = WallpaperEngine::with_transport(dir.0.clone(), transport, None);
+        let (engine, fixtures) = jpeg_engine(&dir);
         let page = engine.cached_first_page().unwrap();
         for item in &page.items {
             engine.stage_one(item.id.clone()).await.unwrap();
         }
-        assert_eq!(script.hits.load(Ordering::Relaxed), 3);
+        assert_eq!(fixtures.hits(), 3);
         let staged: Vec<_> = fs::read_dir(dir.0.staging())
             .unwrap()
             .flatten()
@@ -602,7 +531,7 @@ mod tests {
         let outside = dir.0.last_page().parent().unwrap().join("outside.jpg");
         fs::write(&outside, b"outside").unwrap();
         let id = WallId::parse(staged[0].split('.').next().unwrap()).unwrap();
-        let hits = script.hits.load(Ordering::Relaxed);
+        let hits = fixtures.hits();
         let applied = engine
             .apply(id, FitMode::Fill, |path, _fit| {
                 assert!(path.starts_with(dir.0.wallpapers()));
@@ -612,7 +541,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(applied, Applied::here(2));
-        assert_eq!(script.hits.load(Ordering::Relaxed), hits);
+        assert_eq!(fixtures.hits(), hits);
         assert!(outside.is_file());
         assert_eq!(fs::read(&outside).unwrap(), b"outside");
     }
@@ -628,6 +557,7 @@ mod tests {
                 path: path.to_path_buf(),
                 scaling: Some(3),
                 clipping: Some(true),
+                tiled: None,
             }))
         }
 
@@ -652,17 +582,6 @@ mod tests {
             *self.0.lock().unwrap() = screens[0].clone();
             Ok(1)
         }
-    }
-
-    fn jpeg_engine(dir: &Dir) -> (Arc<WallpaperEngine>, Arc<Script>) {
-        let script = Arc::new(Script {
-            hits: AtomicUsize::new(0),
-            body: vec![0xFF, 0xD8, 0xFF, 0x00],
-            fail: false,
-        });
-        let transport: SharedTransport = script.clone();
-        let engine = WallpaperEngine::with_transport(dir.0.clone(), transport, None);
-        (engine, script)
     }
 
     #[tokio::test]
@@ -736,19 +655,76 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(recent_items(&dir.0)[0].id, id);
+        let mut recent = recent::load(&dir.0);
+        recent.items[0].credit = Some(Credit {
+            line: "Ansel".into(),
+            licence: "CC0".into(),
+            page: None,
+        });
+        recent::save(&dir.0, &recent).unwrap();
 
         fs::remove_file(dir.0.last_page()).unwrap();
         fs::remove_dir_all(dir.0.wallpapers()).unwrap();
-        let (fresh, script) = jpeg_engine(&dir);
+        let (fresh, fixtures) = jpeg_engine(&dir);
         fresh
             .apply_tracked(id.clone(), FitMode::Fill, &desktop)
             .await
             .unwrap();
-        assert_eq!(script.hits.load(Ordering::Relaxed), 1);
+        assert_eq!(fixtures.hits(), 1);
         assert_eq!(desktop.path(), dir.0.wallpapers().join("w-2.jpg"));
+        assert_eq!(fresh.activity(1)[0].credit.as_deref(), Some("Ansel · CC0"));
         assert!(fresh
             .apply_tracked(WallId::parse("w-9").unwrap(), FitMode::Fill, &desktop)
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn a_finished_search_asks_the_sources_that_failed_again() {
+        let dir = scratch("partial");
+        let (engine, fixtures) = engine(
+            &dir,
+            vec![(
+                "https://images-api.nasa.gov/",
+                sources::test_support::fixture("nasa_search.json"),
+            )],
+        );
+        let params = SearchParams {
+            query: "nebula".into(),
+            categories: "111".into(),
+            sorting: "relevance".into(),
+            page: 1,
+            source: Some("space".into()),
+            ..Default::default()
+        };
+        // NASA answers; both ESA archives are offline.
+        for hits in [3, 5] {
+            let page = engine.search(params.clone()).await.unwrap();
+            assert_eq!(page.unavailable, ["esa"]);
+            assert_eq!(fixtures.hits(), hits);
+        }
+    }
+
+    #[test]
+    fn a_source_key_is_private_and_a_failed_removal_says_so() {
+        let dir = scratch("keys");
+        let (engine, _) = engine(&dir, Vec::new());
+        let path = keys_path(&dir.0);
+        engine.set_source_key("smithsonian", None).unwrap();
+        engine
+            .set_source_key("smithsonian", Some("a".repeat(40)))
+            .unwrap();
+        assert_eq!(read_keys(&dir.0).smithsonian, Some("a".repeat(40)));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let err = engine.set_source_key("smithsonian", None).unwrap_err();
+        assert_eq!(err.code(), "key_failed");
+        assert!(engine.sources_info().iter().any(|info| info.keyed));
     }
 }

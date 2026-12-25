@@ -1,4 +1,3 @@
-mod activity;
 mod bench;
 mod boot;
 mod bundle;
@@ -436,12 +435,12 @@ fn general_update(
 
 #[tauri::command]
 fn thumb_cache_size(shell: State<'_, shell::Shell>) -> u64 {
-    wallpaper::stored_thumb_bytes(shell.root())
+    wallpaper::thumb_cache_size(shell.root())
 }
 
 #[tauri::command]
 fn clear_thumb_cache(shell: State<'_, shell::Shell>) -> Result<(), String> {
-    wallpaper::clear_stored_thumbs(shell.root()).map_err(|err| err.to_string())
+    wallpaper::clear_thumbs(shell.root()).map_err(|err| err.to_string())
 }
 
 fn thumb_scheme(
@@ -660,7 +659,7 @@ pub fn run() {
             wallpaper_pin_keep,
             wallpaper_pin_resume,
             wallpaper::commands::sources_list,
-            wallpaper::commands::displays_list,
+            wallpaper::commands::largest_display,
             wallpaper::commands::source_credit,
             wallpaper::commands::activity_list,
             wallpaper::commands::activity_clear,

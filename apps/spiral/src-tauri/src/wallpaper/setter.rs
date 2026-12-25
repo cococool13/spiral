@@ -27,15 +27,24 @@ impl Desktop for NativeDesktop<'_> {
     }
 }
 
+/// Runs `job` on the main thread and waits for its answer.
+#[cfg(target_os = "macos")]
+fn on_main<T: Send + 'static>(
+    app: &tauri::AppHandle,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(job());
+    })
+    .ok()?;
+    rx.recv().ok()
+}
+
 fn capture_desktop(app: &tauri::AppHandle) -> Result<Vec<Screen>, UserError> {
     #[cfg(target_os = "macos")]
     {
-        let (tx, rx) = std::sync::mpsc::channel();
-        app.run_on_main_thread(move || {
-            let _ = tx.send(macos::capture());
-        })
-        .map_err(|_| UserError::apply("this Mac"))?;
-        rx.recv().map_err(|_| UserError::apply("this Mac"))?
+        on_main(app, macos::capture).unwrap_or_else(|| Err(UserError::apply("this Mac")))
     }
 
     #[cfg(windows)]
@@ -54,12 +63,8 @@ fn capture_desktop(app: &tauri::AppHandle) -> Result<Vec<Screen>, UserError> {
 fn restore_desktop(app: &tauri::AppHandle, screens: Vec<Screen>) -> Result<u32, UserError> {
     #[cfg(target_os = "macos")]
     {
-        let (tx, rx) = std::sync::mpsc::channel();
-        app.run_on_main_thread(move || {
-            let _ = tx.send(macos::restore(&screens));
-        })
-        .map_err(|_| UserError::apply("this Mac"))?;
-        rx.recv().map_err(|_| UserError::apply("this Mac"))?
+        on_main(app, move || macos::restore(&screens))
+            .unwrap_or_else(|| Err(UserError::apply("this Mac")))
     }
 
     #[cfg(windows)]
@@ -82,12 +87,8 @@ pub fn set_wallpaper(
 ) -> Result<Applied, UserError> {
     #[cfg(target_os = "macos")]
     {
-        let (tx, rx) = std::sync::mpsc::channel();
-        app.run_on_main_thread(move || {
-            let _ = tx.send(macos::set(&path, fit));
-        })
-        .map_err(|_| UserError::apply("this Mac"))?;
-        rx.recv().map_err(|_| UserError::apply("this Mac"))?
+        on_main(app, move || macos::set(&path, fit))
+            .unwrap_or_else(|| Err(UserError::apply("this Mac")))
     }
 
     #[cfg(windows)]
@@ -106,18 +107,16 @@ pub fn set_wallpaper(
 pub fn largest_display(app: &tauri::AppHandle) -> Option<DisplaySize> {
     #[cfg(target_os = "macos")]
     {
-        let (tx, rx) = std::sync::mpsc::channel();
-        app.run_on_main_thread(move || {
-            let _ = tx.send(macos::largest());
-        })
-        .ok()?;
-        rx.recv().ok().flatten()
+        on_main(app, macos::largest).flatten()
     }
 
     #[cfg(windows)]
     {
-        let _ = app;
-        return windows::largest();
+        let monitors = app.available_monitors().ok()?;
+        return largest(monitors.iter().map(|monitor| DisplaySize {
+            width: monitor.size().width,
+            height: monitor.size().height,
+        }));
     }
 
     #[cfg(not(any(target_os = "macos", windows)))]
@@ -127,16 +126,19 @@ pub fn largest_display(app: &tauri::AppHandle) -> Option<DisplaySize> {
     }
 }
 
+/// The display with the most pixels.
+#[cfg(any(target_os = "macos", windows))]
+fn largest(displays: impl Iterator<Item = DisplaySize>) -> Option<DisplaySize> {
+    displays
+        .filter(|size| size.width > 0 && size.height > 0)
+        .max_by_key(|size| u64::from(size.width) * u64::from(size.height))
+}
+
 #[cfg(debug_assertions)]
 pub fn current_wallpaper(app: &tauri::AppHandle) -> Result<Option<PathBuf>, UserError> {
     #[cfg(target_os = "macos")]
     {
-        let (tx, rx) = std::sync::mpsc::channel();
-        app.run_on_main_thread(move || {
-            let _ = tx.send(macos::current());
-        })
-        .map_err(|_| UserError::apply("this Mac"))?;
-        rx.recv().map_err(|_| UserError::apply("this Mac"))?
+        on_main(app, macos::current).unwrap_or_else(|| Err(UserError::apply("this Mac")))
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -191,16 +193,12 @@ mod macos {
             return Err(UserError::apply("this Mac"));
         }
         for (index, screen) in screens.iter().enumerate() {
-            let name = screen.localizedName().to_string();
-            let label = if name.is_empty() {
-                format!("Display {}", index + 1)
-            } else {
-                name
-            };
             unsafe {
                 workspace.setDesktopImageURL_forScreen_options_error(&url, &screen, &options)
             }
-            .map_err(|_| UserError::apply(&label))?;
+            .map_err(|_| {
+                UserError::apply(&screen_label(screen.localizedName().to_string(), index))
+            })?;
         }
         Ok(Applied::here(screens.len() as u32))
     }
@@ -245,6 +243,7 @@ mod macos {
                 path: path.to_string().into(),
                 scaling,
                 clipping,
+                tiled: None,
             });
         }
         Ok(out)
@@ -291,20 +290,14 @@ mod macos {
 
     pub fn largest() -> Option<DisplaySize> {
         let mtm = MainThreadMarker::new()?;
-        let mut best: Option<DisplaySize> = None;
-        let mut best_area = 0u64;
-        for screen in NSScreen::screens(mtm).iter() {
+        super::largest(NSScreen::screens(mtm).iter().map(|screen| {
             let frame = screen.frame();
             let scale = screen.backingScaleFactor();
-            let width = (frame.size.width * scale).round().max(0.0) as u32;
-            let height = (frame.size.height * scale).round().max(0.0) as u32;
-            let area = u64::from(width) * u64::from(height);
-            if area > best_area {
-                best_area = area;
-                best = Some(DisplaySize { width, height });
+            DisplaySize {
+                width: (frame.size.width * scale).round().max(0.0) as u32,
+                height: (frame.size.height * scale).round().max(0.0) as u32,
             }
-        }
-        best
+        }))
     }
 
     #[cfg(debug_assertions)]
@@ -322,11 +315,7 @@ mod macos {
 
     #[cfg(test)]
     mod tests {
-        use objc2_app_kit::{
-            NSWorkspaceDesktopImageAllowClippingKey, NSWorkspaceDesktopImageFillColorKey,
-            NSWorkspaceDesktopImageScalingKey,
-        };
-        use objc2_foundation::NSString;
+        use objc2_app_kit::NSWorkspaceDesktopImageFillColorKey;
 
         use super::*;
 
@@ -350,15 +339,30 @@ mod macos {
     }
 }
 
+#[cfg(all(test, any(target_os = "macos", windows)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_largest_display_wins_whatever_its_place_in_the_list() {
+        let size = |width, height| DisplaySize { width, height };
+        let displays = [size(1920, 1080), size(3840, 2160), size(0, 0)];
+        assert_eq!(largest(displays.into_iter()), Some(size(3840, 2160)));
+        assert_eq!(largest([size(0, 0)].into_iter()), None);
+    }
+}
+
 #[cfg(windows)]
 mod windows {
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
 
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+
     use crate::settings::FitMode;
 
     use super::super::history::Screen;
-    use super::super::model::{Applied, DisplaySize, UserError};
+    use super::super::model::{Applied, UserError};
 
     pub fn set(path: &Path, fit: FitMode) -> Result<Applied, UserError> {
         let style = match fit {
@@ -366,16 +370,17 @@ mod windows {
             FitMode::Fit => "6",
             FitMode::Center => "0",
         };
-        set_style(path, style)
+        set_style(path, style, false)
     }
 
-    /// The one desktop picture Windows keeps, and its `WallpaperStyle`.
+    /// The one desktop picture Windows keeps, its `WallpaperStyle` and whether
+    /// it repeats.
     pub fn capture() -> Result<Vec<Screen>, UserError> {
         use std::os::windows::ffi::OsStringExt;
         let mut buf = [0u16; 1024];
         let ok = unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(
-                windows_sys::Win32::UI::WindowsAndMessaging::SPI_GETDESKWALLPAPER,
+            wm::SystemParametersInfoW(
+                wm::SPI_GETDESKWALLPAPER,
                 buf.len() as u32,
                 buf.as_mut_ptr().cast(),
                 0,
@@ -389,17 +394,22 @@ mod windows {
             return Ok(Vec::new());
         }
         let path = std::ffi::OsString::from_wide(&buf[..len]);
-        let style = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        let desktop = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
             .open_subkey("Control Panel\\Desktop")
-            .ok()
-            .and_then(|key| key.get_value::<String, _>("WallpaperStyle").ok())
-            .and_then(|value| value.trim().parse::<i64>().ok());
+            .ok();
+        let number = |name: &str| {
+            desktop
+                .as_ref()
+                .and_then(|key| key.get_value::<String, _>(name).ok())
+                .and_then(|value| value.trim().parse::<i64>().ok())
+        };
         Ok(vec![Screen {
             name: String::new(),
             index: 0,
             path: path.into(),
-            scaling: style,
+            scaling: number("WallpaperStyle"),
             clipping: None,
+            tiled: number("TileWallpaper").map(|tile| tile == 1),
         }])
     }
 
@@ -408,10 +418,10 @@ mod windows {
             return Err(UserError::apply("this display"));
         };
         let style = saved.scaling.unwrap_or(10).to_string();
-        set_style(&saved.path, &style).map(|applied| applied.displays)
+        set_style(&saved.path, &style, saved.tiled == Some(true)).map(|applied| applied.displays)
     }
 
-    fn set_style(path: &Path, style: &str) -> Result<Applied, UserError> {
+    fn set_style(path: &Path, style: &str, tiled: bool) -> Result<Applied, UserError> {
         let desktop = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
             .open_subkey_with_flags("Control Panel\\Desktop", winreg::enums::KEY_SET_VALUE)
             .map_err(|_| UserError::apply("this display"))?;
@@ -419,7 +429,7 @@ mod windows {
             .set_value("WallpaperStyle", &style)
             .map_err(|_| UserError::apply("this display"))?;
         desktop
-            .set_value("TileWallpaper", &"0")
+            .set_value("TileWallpaper", &if tiled { "1" } else { "0" })
             .map_err(|_| UserError::apply("this display"))?;
 
         let mut wide: Vec<u16> = path
@@ -428,12 +438,11 @@ mod windows {
             .chain(std::iter::once(0))
             .collect();
         let ok = unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(
-                windows_sys::Win32::UI::WindowsAndMessaging::SPI_SETDESKWALLPAPER,
+            wm::SystemParametersInfoW(
+                wm::SPI_SETDESKWALLPAPER,
                 0,
                 wide.as_mut_ptr().cast(),
-                windows_sys::Win32::UI::WindowsAndMessaging::SPIF_UPDATEINIFILE
-                    | windows_sys::Win32::UI::WindowsAndMessaging::SPIF_SENDWININICHANGE,
+                wm::SPIF_UPDATEINIFILE | wm::SPIF_SENDWININICHANGE,
             )
         };
         if ok == 0 {
@@ -443,33 +452,8 @@ mod windows {
         }
     }
 
-    pub fn largest() -> Option<DisplaySize> {
-        let width = unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                windows_sys::Win32::UI::WindowsAndMessaging::SM_CXSCREEN,
-            )
-        };
-        let height = unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                windows_sys::Win32::UI::WindowsAndMessaging::SM_CYSCREEN,
-            )
-        };
-        if width <= 0 || height <= 0 {
-            None
-        } else {
-            Some(DisplaySize {
-                width: width as u32,
-                height: height as u32,
-            })
-        }
-    }
-
     fn monitor_count() -> u32 {
-        let count = unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                windows_sys::Win32::UI::WindowsAndMessaging::SM_CMONITORS,
-            )
-        };
+        let count = unsafe { wm::GetSystemMetrics(wm::SM_CMONITORS) };
         if count > 0 {
             count as u32
         } else {
