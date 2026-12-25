@@ -1,14 +1,12 @@
-mod bench;
 mod boot;
 mod bundle;
-
-pub use bundle::payload_after_archive_root;
 mod license;
 mod live;
 mod paths;
 mod resume;
 mod settings;
 mod shell;
+#[cfg(debug_assertions)]
 mod smoke;
 mod wallpaper;
 mod window;
@@ -33,19 +31,26 @@ async fn module_activate(
     }
     if id == ModuleId::Wallpaper {
         license::require(&app).await?;
-        if shell.wallpaper_engine().is_none() {
-            let display = wallpaper::largest_display(&app);
-            let engine = wallpaper::WallpaperEngine::open(shell.root().clone(), display);
-            shell.ensure_wallpaper(engine);
-        }
+        open_wallpaper(&app, &shell);
     }
     if id == ModuleId::Resume {
-        resume::migrate::adopt_app(shell.root(), &paths::LegacyRoots::detect())
+        let data_dir = app.path().data_dir().map_err(|err| err.to_string())?;
+        resume::migrate::adopt_app(shell.root(), &paths::LegacyRoots::detect(&data_dir))
             .map_err(|err| err.to_string())?;
         shell.resume_link().activate();
     }
     shell.set_active(id);
     Ok(())
+}
+
+/// The engine opens outside the shell's lock: finding the largest display
+/// waits for the main thread.
+fn open_wallpaper(app: &AppHandle, shell: &shell::Shell) {
+    if shell.wallpaper_engine().is_none() {
+        let display = wallpaper::largest_display(app);
+        let engine = wallpaper::WallpaperEngine::open(shell.root().clone(), display);
+        shell.ensure_wallpaper(engine);
+    }
 }
 
 #[tauri::command]
@@ -112,7 +117,6 @@ async fn resume(
             license::LicenseView::Licensed { .. }
         )
     };
-    let is_check = matches!(call, resume_proto::Call::Check { .. });
     let dir = shell.root().resume_dir();
     let job_dir = dir.clone();
     let app_for_job = app.clone();
@@ -143,9 +147,6 @@ async fn resume(
     })
     .await
     .map_err(|_| "Resume's engine did not answer in time. Try again.".to_string())??;
-    if is_check {
-        bench::mark("ats_check:resume");
-    }
     if let Some(files) = value.get("files").and_then(|files| files.as_array()) {
         let written: Vec<std::path::PathBuf> = files
             .iter()
@@ -211,12 +212,7 @@ async fn wallpaper_apply(
 ) -> Result<Applied, String> {
     license::require(&app).await?;
     let engine = shell.wallpaper()?;
-    let fit = app
-        .state::<SettingsState>()
-        .0
-        .lock()
-        .expect("settings")
-        .fit_mode;
+    let fit = fit_mode(&app);
     let root = shell.root().clone();
     engine
         .apply_tracked(
@@ -239,15 +235,12 @@ struct PinFollowing<'a> {
     root: &'a paths::Root,
 }
 
-impl PinFollowing<'_> {
-    fn fit(&self) -> settings::FitMode {
-        self.app
-            .state::<SettingsState>()
-            .0
-            .lock()
-            .expect("settings")
-            .fit_mode
-    }
+fn fit_mode(app: &AppHandle) -> settings::FitMode {
+    app.state::<SettingsState>()
+        .0
+        .lock()
+        .expect("settings")
+        .fit_mode
 }
 
 impl wallpaper::Desktop for PinFollowing<'_> {
@@ -268,7 +261,7 @@ impl wallpaper::Desktop for PinFollowing<'_> {
     fn restore(&self, screens: &[wallpaper::Screen]) -> Result<u32, wallpaper::UserError> {
         let changed = wallpaper::NativeDesktop(self.app).restore(screens)?;
         if let Ok(now) = live::current_desktop(self.app) {
-            live::follow_apply(self.root, &now, self.fit());
+            live::follow_apply(self.root, &now, fit_mode(self.app));
         }
         Ok(changed)
     }
@@ -293,19 +286,7 @@ async fn wallpaper_undo(
     app: AppHandle,
     shell: State<'_, shell::Shell>,
 ) -> Result<wallpaper::Restored, String> {
-    let root = shell.root().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        wallpaper::undo(
-            &root,
-            &PinFollowing {
-                app: &app,
-                root: &root,
-            },
-        )
-    })
-    .await
-    .map_err(|_| "apply_failed".to_string())?
-    .map_err(|err| err.to_string())
+    put_back(app, shell.root().clone(), wallpaper::undo).await
 }
 
 #[tauri::command]
@@ -313,9 +294,19 @@ async fn wallpaper_restore_original(
     app: AppHandle,
     shell: State<'_, shell::Shell>,
 ) -> Result<wallpaper::Restored, String> {
-    let root = shell.root().clone();
+    put_back(app, shell.root().clone(), wallpaper::restore_original).await
+}
+
+async fn put_back(
+    app: AppHandle,
+    root: paths::Root,
+    restore: fn(
+        &paths::Root,
+        &dyn wallpaper::Desktop,
+    ) -> Result<wallpaper::Restored, wallpaper::UserError>,
+) -> Result<wallpaper::Restored, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        wallpaper::restore_original(
+        restore(
             &root,
             &PinFollowing {
                 app: &app,
@@ -349,12 +340,7 @@ async fn wallpaper_pin_all_spaces(
     }
     license::require(&app).await?;
     let source = live::current_desktop(&app)?;
-    let fit = app
-        .state::<SettingsState>()
-        .0
-        .lock()
-        .expect("settings")
-        .fit_mode;
+    let fit = fit_mode(&app);
     tokio::task::spawn_blocking(move || live::pin(&root, &source, fit))
         .await
         .map_err(|_| "pin_failed".to_string())?
@@ -412,25 +398,31 @@ fn general_update(
     wallpaper: State<'_, SettingsState>,
     settings: GeneralSettings,
 ) -> Result<GeneralSettings, String> {
-    let previous = shell.snapshot();
-    if settings.launch_at_login != previous.launch_at_login {
-        let autolaunch = app.autolaunch();
-        let result = if settings.launch_at_login {
-            autolaunch.enable()
-        } else {
-            autolaunch.disable()
-        };
-        result.map_err(|err| format!("settings_failed:{err}"))?;
+    let login = shell.snapshot().launch_at_login;
+    let login_changed = settings.launch_at_login != login;
+    if login_changed {
+        set_login_item(&app, settings.launch_at_login)?;
     }
-    let mut shell_settings = shell.settings_mut();
-    let mut wallpaper_settings = wallpaper.0.lock().expect("settings");
     let stored = settings::apply_general(
         shell.root(),
-        &mut shell_settings,
-        &mut wallpaper_settings,
+        &mut shell.settings_mut(),
+        &mut wallpaper.0.lock().expect("settings"),
         &settings,
-    )?;
-    Ok(stored)
+    );
+    if stored.is_err() && login_changed {
+        let _ = set_login_item(&app, login);
+    }
+    stored
+}
+
+fn set_login_item(app: &AppHandle, on: bool) -> Result<(), String> {
+    let autolaunch = app.autolaunch();
+    if on {
+        autolaunch.enable()
+    } else {
+        autolaunch.disable()
+    }
+    .map_err(|err| format!("settings_failed:{err}"))
 }
 
 #[tauri::command]
@@ -473,20 +465,8 @@ async fn serve_thumb(
 }
 
 #[tauri::command]
-fn modules_set(
-    shell: State<'_, shell::Shell>,
-    wallpaper: State<'_, SettingsState>,
-    modules: Vec<ModuleId>,
-) -> Result<(), String> {
-    shell.set_modules(modules)?;
-    if shell.contains(ModuleId::Wallpaper) {
-        let mut settings = wallpaper.0.lock().unwrap();
-        if !settings.first_run_completed {
-            settings.first_run_completed = true;
-            settings::save(shell.root(), &settings)?;
-        }
-    }
-    Ok(())
+fn modules_set(shell: State<'_, shell::Shell>, modules: Vec<ModuleId>) -> Result<(), String> {
+    shell.set_modules(modules)
 }
 
 #[derive(serde::Serialize)]
@@ -515,45 +495,32 @@ fn rename_offer(shell: State<'_, shell::Shell>) -> RenameOffer {
 
 #[tauri::command]
 fn rename_decline(shell: State<'_, shell::Shell>) -> Result<(), String> {
-    let mut settings = shell.settings_mut();
-    settings.rename_choice = settings::RenameChoice::Declined;
-    settings.save(shell.root())
+    shell.update(|settings| settings.rename_choice = settings::RenameChoice::Declined)
 }
 
 #[tauri::command]
 fn rename_apply(app: AppHandle, shell: State<'_, shell::Shell>) -> Result<(), String> {
     let snapshot = shell.snapshot();
-    let Some(current) = bundle::current_bundle() else {
-        return Err("Spiral could not rename the app. Try again.".into());
-    };
+    let current = bundle::current_bundle().ok_or_else(bundle::rename_error)?;
     let facts = bundle::inspect(&current);
     if bundle::rename_block(snapshot.rename_choice, &facts).is_some() {
-        return Err("Spiral could not rename the app. Try again.".into());
+        return Err(bundle::rename_error());
     }
-    let Some(job) = bundle::job(&current) else {
-        return Err("Spiral could not rename the app. Try again.".into());
-    };
+    let job = bundle::job(&current).ok_or_else(bundle::rename_error)?;
     let plist = bundle::launch_agent_plist();
-    bundle::perform(&job, snapshot.launch_at_login, plist.as_deref(), |path| {
-        reopen(path)
-    })?;
-    {
-        let mut settings = shell.settings_mut();
-        settings.rename_choice = settings::RenameChoice::Done;
-        settings.save(shell.root())?;
-    }
+    bundle::perform(&job, snapshot.launch_at_login, plist.as_deref(), reopen)?;
+    // The renamed app is already open, so this copy must exit even when the
+    // choice cannot be saved. The new name alone keeps the offer away.
+    let _ = shell.update(|settings| settings.rename_choice = settings::RenameChoice::Done);
     app.exit(0);
     Ok(())
 }
 
 #[tauri::command]
 fn bundle_trash(path: String) -> Result<(), String> {
-    let Some(current) = bundle::current_bundle() else {
-        return Err("Spiral could not move that copy to the Trash.".into());
-    };
-    let Some(target) = bundle::trash_target(&current, &copy_roots(&current), &path) else {
-        return Err("Spiral could not move that copy to the Trash.".into());
-    };
+    let current = bundle::current_bundle().ok_or_else(bundle::trash_error)?;
+    let target = bundle::trash_target(&current, &copy_roots(&current), &path)
+        .ok_or_else(bundle::trash_error)?;
     move_to_trash(&target)
 }
 
@@ -572,9 +539,11 @@ fn copy_roots(current: &std::path::Path) -> Vec<std::path::PathBuf> {
 fn reopen(path: &std::path::Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let (program, target) = bundle::relaunch_open(path);
-        let status = std::process::Command::new(program)
-            .arg(&target)
+        // -n: this copy is still running, and without it `open` may only
+        // bring this copy forward instead of starting the renamed one.
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg("-n")
+            .arg(path)
             .status()
             .map_err(|_| "Spiral could not reopen the renamed app.".to_string())?;
         if status.success() {
@@ -593,43 +562,28 @@ fn reopen(path: &std::path::Path) -> Result<(), String> {
 fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let Some(text) = bundle::finder_delete_path(path) else {
-            return Err("Spiral could not move that copy to the Trash.".into());
-        };
+        let text = bundle::finder_delete_path(path).ok_or_else(bundle::trash_error)?;
         let status = std::process::Command::new("/usr/bin/osascript")
             .arg("-e")
             .arg(format!(
                 "tell application \"Finder\" to delete POSIX file \"{text}\""
             ))
             .status()
-            .map_err(|_| "Spiral could not move that copy to the Trash.".to_string())?;
+            .map_err(|_| bundle::trash_error())?;
         if status.success() {
             Ok(())
         } else {
-            Err("Spiral could not move that copy to the Trash.".into())
+            Err(bundle::trash_error())
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = path;
-        Err("Spiral could not move that copy to the Trash.".into())
+        Err(bundle::trash_error())
     }
 }
 
-#[tauri::command]
-fn bench_mark(mark: String) -> Result<(), String> {
-    if !bench::known(&mark) {
-        return Err("unknown mark".into());
-    }
-    bench::mark(&mark);
-    Ok(())
-}
-
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    bench::init_from_env();
-    bench::mark_process_start();
-
     let mut autostart = tauri_plugin_autostart::Builder::new().app_name("Spiral Wallpaper");
     #[cfg(target_os = "macos")]
     {
@@ -670,7 +624,6 @@ pub fn run() {
             clear_thumb_cache,
             modules_set,
             resume,
-            bench_mark,
             license::license_view,
             license::license_retry,
             license::license_use_legacy,
@@ -692,8 +645,8 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|err| std::io::Error::other(err.to_string()))?;
             let root = paths::Root::resolve(app_data);
-            let shell_settings =
-                settings::ShellSettings::load_or_derive(&root, &paths::LegacyRoots::detect());
+            let legacy = paths::LegacyRoots::detect(&app.path().data_dir()?);
+            let shell_settings = settings::ShellSettings::load_or_derive(&root, &legacy);
             let wallpaper = settings::load(&root);
             let boot = boot::BootState::from(&shell_settings, boot::resume_supported());
             app.manage(SettingsState(std::sync::Mutex::new(wallpaper)));
@@ -706,6 +659,7 @@ pub fn run() {
                 shell.resume_link().poll();
             });
             window::open(app.handle(), &boot)?;
+            #[cfg(debug_assertions)]
             smoke::maybe_run(app.handle().clone());
             Ok(())
         })

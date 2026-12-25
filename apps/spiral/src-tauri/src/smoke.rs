@@ -1,4 +1,3 @@
-#[cfg(debug_assertions)]
 pub fn maybe_run(app: tauri::AppHandle) {
     let mode = std::env::var("SPIRAL_SMOKE").unwrap_or_default();
     if mode != "1" && mode != "pin" {
@@ -21,10 +20,6 @@ pub fn maybe_run(app: tauri::AppHandle) {
     });
 }
 
-#[cfg(not(debug_assertions))]
-pub fn maybe_run(_app: tauri::AppHandle) {}
-
-#[cfg(debug_assertions)]
 async fn run(app: &tauri::AppHandle) -> Result<(), String> {
     use crate::settings::FitMode;
     use crate::shell::ModuleId;
@@ -35,22 +30,8 @@ async fn run(app: &tauri::AppHandle) -> Result<(), String> {
         return resume_pdf(app).await;
     }
 
-    if let Ok(restore) = std::env::var("SPIRAL_RESTORE") {
-        wallpaper::set_wallpaper(app, restore.into(), FitMode::Fill)
-            .map_err(|err| err.to_string())?;
-        println!(
-            "SMOKE restored {}",
-            std::env::var("SPIRAL_RESTORE").unwrap_or_default()
-        );
-        return Ok(());
-    }
-
     let shell = app.state::<crate::shell::Shell>();
-    if shell.wallpaper_engine().is_none() {
-        let display = wallpaper::largest_display(app);
-        let engine = wallpaper::WallpaperEngine::open(shell.root().clone(), display);
-        shell.ensure_wallpaper(engine);
-    }
+    crate::open_wallpaper(app, &shell);
     shell.set_active(ModuleId::Wallpaper);
     let engine = shell.wallpaper()?;
     let page = engine
@@ -101,7 +82,6 @@ async fn run(app: &tauri::AppHandle) -> Result<(), String> {
 /// `SPIRAL_SMOKE=pin`: pin the picture on this Space through Spiral Live,
 /// check the helper started, acknowledged the job and set the still, then
 /// unpin and check it exited. The desktop keeps the same picture throughout.
-#[cfg(debug_assertions)]
 async fn pin(app: &tauri::AppHandle) -> Result<(), String> {
     use crate::live;
     use crate::settings::FitMode;
@@ -148,7 +128,8 @@ async fn pin(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(debug_assertions)]
+/// `SPIRAL_RESUME_SMOKE=1`: import a small text resume through the engine and
+/// build it as a PDF. Leaves the person's tools and saved resume alone.
 async fn resume_pdf(app: &tauri::AppHandle) -> Result<(), String> {
     use crate::shell::ModuleId;
     use resume_proto::Call;
@@ -157,27 +138,25 @@ async fn resume_pdf(app: &tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
 
     let shell = app.state::<crate::shell::Shell>();
-    shell.set_modules(vec![ModuleId::Resume])?;
     shell.set_active(ModuleId::Resume);
     shell.resume_link().activate();
     let dir = shell.root().resume_dir();
     std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-    let fixture = dir.join("fixture.txt");
+    let fixture = std::env::temp_dir().join(format!("spiral-smoke-{}.txt", std::process::id()));
     let text = "Ada Lovelace\nada@example.com\n555-0100\nLondon\n\nEXPERIENCE\nAnalyst, Admiralty\nJan 2021 - Present\n- Wrote the first algorithm and filed the notes.\n";
     std::fs::write(&fixture, text).map_err(|err| err.to_string())?;
     let import_started = Instant::now();
-    let imported = {
-        let link = shell.resume_link();
-        link.dispatch(
-            &dir,
-            true,
-            &Call::ImportFile {
-                path: fixture.display().to_string(),
-            },
-            |_| Ok(None),
-            |_| {},
-        )?
-    };
+    let imported = shell.resume_link().dispatch(
+        &dir,
+        true,
+        &Call::ImportFile {
+            path: fixture.display().to_string(),
+        },
+        |_| Ok(None),
+        |_| {},
+    );
+    let _ = std::fs::remove_file(&fixture);
+    let imported = imported?;
     println!(
         "SMOKE resume import {} ms",
         import_started.elapsed().as_millis()

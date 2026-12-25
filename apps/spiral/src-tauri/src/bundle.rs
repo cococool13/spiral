@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use resume_proto::same_file;
+
 use crate::settings::RenameChoice;
 
 const BUNDLE_ID: &str = "app.spiral.wallpaper";
@@ -135,16 +137,6 @@ pub fn bundle_containing(exe: &Path) -> Option<PathBuf> {
     None
 }
 
-pub fn payload_after_archive_root(entry: &Path) -> PathBuf {
-    let mut parts = entry.components();
-    parts.next();
-    parts.as_path().to_path_buf()
-}
-
-pub fn relaunch_open(bundle: &Path) -> (&'static str, PathBuf) {
-    ("/usr/bin/open", bundle.to_path_buf())
-}
-
 pub fn login_executable(bundle: &Path) -> PathBuf {
     bundle.join("Contents/MacOS/spiral-wallpaper")
 }
@@ -160,7 +152,7 @@ pub fn other_copy(current: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
             if path.extension().and_then(|ext| ext.to_str()) != Some("app") {
                 continue;
             }
-            if same_path(&path, current) || !spiral_bundle(&path) {
+            if same_file(&path, current) || !spiral_bundle(&path) {
                 continue;
             }
             found.push(path);
@@ -172,7 +164,7 @@ pub fn other_copy(current: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
 }
 
 pub fn trash_allowed(current: &Path, target: &Path) -> bool {
-    !same_path(current, target) && spiral_bundle(target)
+    !same_file(current, target) && spiral_bundle(target)
 }
 
 pub fn trash_target(current: &Path, roots: &[PathBuf], requested: &str) -> Option<PathBuf> {
@@ -217,13 +209,6 @@ fn spiral_bundle(path: &Path) -> bool {
     contains_slice(&bytes, BUNDLE_ID.as_bytes())
 }
 
-fn same_path(left: &Path, right: &Path) -> bool {
-    match (left.canonicalize(), right.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => left == right,
-    }
-}
-
 fn has_component(path: &Path, name: &str) -> bool {
     path.components().any(|component| match component {
         Component::Normal(part) => part.eq_ignore_ascii_case(name),
@@ -231,30 +216,22 @@ fn has_component(path: &Path, name: &str) -> bool {
     })
 }
 
+/// Whether this person may rename things in `dir`. The OS decides, so every
+/// group they belong to and any access list count.
 fn directory_writable(dir: &Path) -> bool {
-    let Ok(meta) = fs::metadata(dir) else {
-        return false;
-    };
-    if !meta.is_dir() {
-        return false;
-    }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::MetadataExt;
-        let mode = meta.mode();
-        let uid = unsafe { geteuid() };
-        let gid = unsafe { getegid() };
-        if meta.uid() == uid {
-            mode & 0o200 != 0
-        } else if meta.gid() == gid {
-            mode & 0o020 != 0
-        } else {
-            mode & 0o002 != 0
+        extern "C" {
+            fn access(path: *const std::ffi::c_char, mode: i32) -> i32;
         }
+        const W_OK_X_OK: i32 = 2 | 1;
+        // SAFETY: a valid NUL-terminated string that outlives the call.
+        std::ffi::CString::new(path_bytes(dir))
+            .is_ok_and(|path| unsafe { access(path.as_ptr(), W_OK_X_OK) } == 0)
     }
     #[cfg(not(unix))]
     {
-        !meta.permissions().readonly()
+        fs::metadata(dir).is_ok_and(|meta| meta.is_dir() && !meta.permissions().readonly())
     }
 }
 
@@ -292,49 +269,22 @@ fn replace_slice(haystack: &[u8], needle: &[u8], replacement: &[u8]) -> Vec<u8> 
     out
 }
 
-fn rename_error() -> String {
+pub fn rename_error() -> String {
     "Spiral could not rename the app. Try again.".into()
+}
+
+pub fn trash_error() -> String {
+    "Spiral could not move that copy to the Trash.".into()
 }
 
 fn login_error() -> String {
     "Spiral could not update the login item. The name did not change.".into()
 }
 
-#[cfg(unix)]
-unsafe extern "C" {
-    fn geteuid() -> u32;
-    fn getegid() -> u32;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new() -> Self {
-            let n = SEQ.fetch_add(1, Ordering::Relaxed);
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let root = std::env::temp_dir().join("spiral-bundle-rename");
-            let path = root.join(format!("{}-{n}-{nanos}", std::process::id()));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::wallpaper::scratch;
 
     fn bundle_at(parent: &Path, name: &str) -> PathBuf {
         let bundle = parent.join(name);
@@ -361,8 +311,8 @@ mod tests {
             Some(RenameBlock::Translocation)
         );
 
-        let scratch = Scratch::new();
-        let parent = scratch.0.join("locked");
+        let dir = scratch("bundle");
+        let parent = dir.join("locked");
         fs::create_dir_all(&parent).unwrap();
         let bundle = bundle_at(&parent, OLD_NAME);
         lock_dir(&parent);
@@ -374,7 +324,7 @@ mod tests {
         );
         unlock_dir(&parent);
 
-        let open = scratch.0.join("open");
+        let open = dir.join("open");
         fs::create_dir_all(&open).unwrap();
         let ready = bundle_at(&open, OLD_NAME);
         assert_eq!(rename_block(RenameChoice::Pending, &inspect(&ready)), None);
@@ -392,8 +342,8 @@ mod tests {
 
     #[test]
     fn a_failed_relaunch_puts_the_old_name_back() {
-        let scratch = Scratch::new();
-        let bundle = bundle_at(&scratch.0, OLD_NAME);
+        let dir = scratch("bundle");
+        let bundle = bundle_at(&dir, OLD_NAME);
         let job = job(&bundle).unwrap();
         let err = perform(&job, false, None, |_| Err("open failed".into())).unwrap_err();
         assert_eq!(err, "open failed");
@@ -403,10 +353,10 @@ mod tests {
 
     #[test]
     fn a_login_rewrite_failure_puts_the_old_name_back() {
-        let scratch = Scratch::new();
-        let bundle = bundle_at(&scratch.0, OLD_NAME);
+        let dir = scratch("bundle");
+        let bundle = bundle_at(&dir, OLD_NAME);
         let job = job(&bundle).unwrap();
-        let plist = scratch.0.join("Spiral Wallpaper.plist");
+        let plist = dir.join("Spiral Wallpaper.plist");
         fs::write(&plist, b"ProgramArguments without the executable").unwrap();
         let err = perform(&job, true, Some(&plist), |_| Ok(())).unwrap_err();
         assert_eq!(err, login_error());
@@ -416,10 +366,10 @@ mod tests {
 
     #[test]
     fn rename_rewrites_the_login_item_and_keeps_the_new_name() {
-        let scratch = Scratch::new();
-        let bundle = bundle_at(&scratch.0, OLD_NAME);
+        let dir = scratch("bundle");
+        let bundle = bundle_at(&dir, OLD_NAME);
         let job = job(&bundle).unwrap();
-        let plist = scratch.0.join("Spiral Wallpaper.plist");
+        let plist = dir.join("Spiral Wallpaper.plist");
         fs::write(&plist, path_bytes(&job.old_exe)).unwrap();
         let mut opened = None;
         perform(&job, true, Some(&plist), |path| {
@@ -436,51 +386,37 @@ mod tests {
     }
 
     #[test]
-    fn updater_replacement_keeps_the_running_bundle_and_drops_the_archive_root() {
-        let running =
-            PathBuf::from("/Applications/Spiral Wallpaper.app/Contents/MacOS/spiral-wallpaper");
-        let bundle = bundle_containing(&running).unwrap();
-        assert_eq!(bundle, PathBuf::from("/Applications/Spiral Wallpaper.app"));
-        let entry = Path::new("Spiral.app/Contents/MacOS/spiral-wallpaper");
-        let installed = bundle.join(payload_after_archive_root(entry));
-        assert_eq!(installed, login_executable(&bundle));
-        assert_ne!(
-            installed,
-            PathBuf::from("/Applications/Spiral.app/Contents/MacOS/spiral-wallpaper")
-        );
+    fn the_running_executable_names_its_bundle_and_login_program() {
+        let bundle = PathBuf::from("/Applications/Spiral Wallpaper.app");
+        let running = bundle.join("Contents/MacOS/spiral-wallpaper");
+        assert_eq!(bundle_containing(&running), Some(bundle.clone()));
+        assert_eq!(login_executable(&bundle), running);
     }
 
+    /// An admin may write to /Applications through a second group only.
+    #[cfg(target_os = "macos")]
     #[test]
-    fn relaunch_opens_the_bundle_and_reads_the_plist_executable() {
-        let bundle = PathBuf::from("/Applications/Spiral Wallpaper.app");
-        let (program, target) = relaunch_open(&bundle);
-        assert_eq!(program, "/usr/bin/open");
-        assert_eq!(target, bundle);
-        let plist_executable = "spiral-wallpaper";
-        let started = bundle.join("Contents/MacOS").join(plist_executable);
-        assert_eq!(started, login_executable(&bundle));
-        let renamed_in_plist = bundle.join("Contents/MacOS").join("spiral");
-        assert_ne!(relaunch_open(&bundle).1, renamed_in_plist);
-        assert_eq!(relaunch_open(&bundle).1, bundle);
-    }
-
-    #[test]
-    fn login_launch_stores_the_executable_path() {
-        let bundle = PathBuf::from("/Applications/Spiral Wallpaper.app");
-        let program = login_executable(&bundle);
-        assert!(program.ends_with("Contents/MacOS/spiral-wallpaper"));
-        let (open_program, open_target) = relaunch_open(&bundle);
-        assert_eq!(open_program, "/usr/bin/open");
-        assert_ne!(open_target, program);
+    fn writable_agrees_with_the_system() {
+        for dir in ["/Applications", "/System", "/no/such/folder"] {
+            let system = std::process::Command::new("/bin/test")
+                .args(["-w", dir])
+                .status()
+                .unwrap();
+            assert_eq!(
+                directory_writable(Path::new(dir)),
+                system.success(),
+                "{dir}"
+            );
+        }
     }
 
     #[test]
     fn another_copy_is_reported_and_the_running_bundle_cannot_be_trashed() {
-        let scratch = Scratch::new();
-        let apps = scratch.0.join("Applications");
+        let dir = scratch("bundle");
+        let apps = dir.join("Applications");
         fs::create_dir_all(&apps).unwrap();
         let current = bundle_at(&apps, OLD_NAME);
-        let elsewhere = scratch.0.join("elsewhere");
+        let elsewhere = dir.join("elsewhere");
         let other = bundle_at(&elsewhere, "Spiral.app");
         let foreign = apps.join("Other.app");
         fs::create_dir_all(foreign.join("Contents")).unwrap();

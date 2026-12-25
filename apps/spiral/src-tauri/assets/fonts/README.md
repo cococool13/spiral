@@ -1,10 +1,8 @@
 # Resume faces — not brand faces
 
 These are **not** Spiral brand fonts and must never be used in the app chrome.
-The app chrome uses Host Grotesk, synced from `/brand`. These eight
-files are the opposite: they are what the *user's document* is set in, and the
-whole point of decision 6 in the design spec is that a resume must not look like
-a Spiral product.
+They are what the *user's document* is set in. They are committed here, not
+synced from `/brand`.
 
 | Family | Metrically identical to | Used for |
 | --- | --- | --- |
@@ -20,6 +18,3 @@ claim to show what you will get, in either format.
 Licence: SIL Open Font License 1.1. Liberation is a trademark of Red Hat, Inc.
 Source: the upstream 2.1.5 release, as shipped inside LibreOffice.
 Full licence text: <https://github.com/liberationfonts/liberation-fonts/blob/main/LICENSE>
-
-Committed, not synced — `scripts/sync-brand.mjs` has no business copying these,
-because they do not come from `/brand`.

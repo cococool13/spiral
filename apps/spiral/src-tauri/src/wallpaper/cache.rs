@@ -94,7 +94,7 @@ pub fn promote(src: &Path, dest_dir: &Path) -> Result<PathBuf, UserError> {
         let _ = fs::remove_file(src);
         return Ok(dest);
     }
-    match paths::replace_file(src, &dest) {
+    match fs::rename(src, &dest) {
         Ok(()) => Ok(dest),
         Err(_) => {
             fs::copy(src, &dest).map_err(|_| UserError::download())?;
@@ -193,7 +193,7 @@ pub fn write_bytes(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), UserError
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     fs::write(&tmp, bytes)
-        .and_then(|()| paths::replace_file(&tmp, &dir.join(name)))
+        .and_then(|()| fs::rename(&tmp, dir.join(name)))
         .map_err(|_| {
             let _ = fs::remove_file(&tmp);
             UserError::download()

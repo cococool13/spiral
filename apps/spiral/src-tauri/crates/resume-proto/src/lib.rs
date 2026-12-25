@@ -6,7 +6,7 @@ mod document;
 mod pid;
 
 pub use document::normalize_stored;
-pub use pid::{format_pid, live_matches, may_signal, parse_pid, PidRecord};
+pub use pid::{format_pid, live_matches, may_signal, parse_pid, same_file, PidRecord};
 
 pub const PROTO: u32 = 1;
 pub const CONTROL_MAX: usize = 64 * 1024;

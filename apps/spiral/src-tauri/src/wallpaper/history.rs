@@ -90,11 +90,12 @@ pub struct Restored {
 
 impl History {
     /// Called after a successful apply with the desktop as it was just before.
+    /// `ours` is Spiral's data folder, which holds both set and pinned pictures.
     pub fn record(&mut self, before: Vec<Screen>, ours: &Path) {
         if before.is_empty() {
             return;
         }
-        if !before.iter().any(|screen| is_ours(&screen.path, ours)) {
+        if !before.iter().any(|screen| screen.path.starts_with(ours)) {
             self.original = Some(before.clone());
         }
         self.push_undo(before);
@@ -230,12 +231,8 @@ fn file(root: &Root) -> PathBuf {
     root.dir().join("history.json")
 }
 
-fn is_ours(path: &Path, ours: &Path) -> bool {
-    path.parent() == Some(ours)
-}
-
 fn our_id(path: &Path, ours: &Path) -> Option<WallId> {
-    if !is_ours(path, ours) {
+    if path.parent() != Some(ours) {
         return None;
     }
     WallId::parse(path.file_stem()?.to_str()?).ok()
@@ -264,13 +261,14 @@ mod tests {
 
     #[test]
     fn the_first_non_spiral_desktop_becomes_the_original_and_spiral_files_never_replace_it() {
-        let ours = Path::new("/data/wallpapers");
+        let ours = Path::new("/data");
         let mut history = History::default();
         history.record(vec![screen(Path::new("/Users/me/beach.jpg"))], ours);
-        history.record(vec![screen(&ours.join("w-abc.jpg"))], ours);
+        history.record(vec![screen(&ours.join("wallpapers/w-abc.jpg"))], ours);
+        history.record(vec![screen(&ours.join("live/pinned/7/w-abc.jpg"))], ours);
         let original = history.original.clone().unwrap();
         assert_eq!(original[0].path, Path::new("/Users/me/beach.jpg"));
-        assert_eq!(history.undo.len(), 2);
+        assert_eq!(history.undo.len(), 3);
 
         history.record(vec![screen(Path::new("/Users/me/forest.png"))], ours);
         assert_eq!(

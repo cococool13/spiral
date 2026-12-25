@@ -34,8 +34,16 @@ pub fn history_view(root: &Root, desktop: &dyn Desktop) -> HistoryView {
     history::load(root).view(desktop.supported())
 }
 
+/// Every file an undo or restore may put back.
+pub fn history_files(root: &Root) -> Vec<std::path::PathBuf> {
+    history::load(root).pinned()
+}
+
 #[cfg(debug_assertions)]
 pub use setter::current_wallpaper;
+
+#[cfg(test)]
+pub use net::testing::scratch;
 
 pub use model::Credit;
 pub use sources::SourceInfo;
@@ -325,7 +333,7 @@ impl WallpaperEngine {
             let before = desktop.capture().unwrap_or_default();
             let applied = desktop.set(path, fit)?;
             let mut stored = history::load(&root);
-            stored.record(before, &root.wallpapers());
+            stored.record(before, root.dir());
             let _ = history::save(&root, &stored);
             Ok(applied)
         })

@@ -37,7 +37,7 @@ pub fn live_matches(pid: u32, expected: &Path, started: u64) -> bool {
     live.started == started && same_file(&live.exe, expected)
 }
 
-fn same_file(live: &Path, expected: &Path) -> bool {
+pub fn same_file(live: &Path, expected: &Path) -> bool {
     if live == expected {
         return true;
     }

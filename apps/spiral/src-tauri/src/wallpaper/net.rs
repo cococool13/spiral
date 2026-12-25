@@ -405,9 +405,11 @@ pub mod testing {
     }
 
     pub fn scratch(name: &str) -> PathBuf {
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
-            "spiral-net-{name}-{}-{}",
+            "spiral-test-{name}-{}-{}-{}",
             std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed),
             SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
