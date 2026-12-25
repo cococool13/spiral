@@ -5,104 +5,42 @@ import { gzipSync } from "node:zlib";
 
 const ENTRY_GZIP_BUDGET = 90_000;
 
-const appRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
-const graphPath = join(appRoot, "dist/.vite/static-modules.json");
+const dist = join(dirname(fileURLToPath(import.meta.url)), "../dist");
 const modulePath = /\/src\/modules\/(?:wallpaper|resume)\//;
 
-function readJson(path) {
+function fail(message) {
+  process.stderr.write(`check-chunks: ${message}\n`);
+  process.exit(1);
+}
+
+function readBuildFile(name) {
+  const path = join(dist, ".vite", name);
+  if (!existsSync(path)) fail(`dist/.vite/${name} is missing. Run the production build first.`);
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-function fromGraph() {
-  if (!existsSync(graphPath)) return [];
-  const graph = readJson(graphPath);
-  return (graph.staticIds ?? []).filter((id) => modulePath.test(id));
-}
-
-function chunkByRef(manifest, ref) {
-  if (manifest[ref]) return manifest[ref];
-  return Object.values(manifest).find((chunk) => chunk.file === ref) ?? null;
-}
-
-function fromManifest() {
-  const path = ["dist/.vite/manifest.json", "dist/manifest.json"]
-    .map((rel) => join(appRoot, rel))
-    .find((candidate) => existsSync(candidate));
-  if (!path) return [];
-  const manifest = readJson(path);
-  const hits = [];
-  const seen = new Set();
-  function visit(ref) {
-    const chunk = chunkByRef(manifest, ref);
-    if (!chunk || seen.has(chunk.file ?? ref)) return;
-    seen.add(chunk.file ?? ref);
-    if (typeof chunk.src === "string" && modulePath.test(`/${chunk.src}`)) hits.push(chunk.src);
-    for (const next of chunk.imports ?? []) visit(next);
+/** The entry and every chunk it imports statically. */
+function entryChunks(manifest) {
+  const chunks = new Set();
+  function visit(chunk) {
+    if (chunks.has(chunk)) return;
+    chunks.add(chunk);
+    for (const next of chunk.imports ?? []) visit(manifest[next]);
   }
-  for (const [key, chunk] of Object.entries(manifest)) {
-    if (chunk.isEntry) visit(key);
-  }
-  return hits;
+  for (const chunk of Object.values(manifest)) if (chunk.isEntry) visit(chunk);
+  if (chunks.size === 0) fail("the Vite manifest has no entry.");
+  return [...chunks];
 }
 
-if (!existsSync(graphPath)) {
-  process.stderr.write("check-chunks: dist/.vite/static-modules.json is missing. Run the production build first.\n");
-  process.exit(1);
-}
+const { staticIds } = readBuildFile("static-modules.json");
+const chunks = entryChunks(readBuildFile("manifest.json"));
 
-const hits = [...new Set([...fromGraph(), ...fromManifest()])];
-if (hits.length > 0) {
-  process.stderr.write(`check-chunks: the entry static graph includes a module:\n${hits.join("\n")}\n`);
-  process.exit(1);
-}
-
+const hits = [...staticIds, ...chunks.map((chunk) => `/${chunk.src ?? ""}`)].filter((id) => modulePath.test(id));
+if (hits.length > 0) fail(`the entry static graph includes a module:\n${hits.join("\n")}`);
 console.log("check-chunks: the entry static graph leaves Wallpaper and Resume out");
 
-const gzip = entryGzip();
-if (gzip > ENTRY_GZIP_BUDGET) {
-  process.stderr.write(
-    `check-chunks: entry gzip is ${gzip} bytes. The budget is ${ENTRY_GZIP_BUDGET}.\n`,
-  );
-  process.exit(1);
-}
+const gzip = chunks
+  .flatMap((chunk) => [chunk.file, ...(chunk.css ?? [])])
+  .reduce((total, file) => total + gzipSync(readFileSync(join(dist, file))).length, 0);
+if (gzip > ENTRY_GZIP_BUDGET) fail(`entry gzip is ${gzip} bytes. The budget is ${ENTRY_GZIP_BUDGET}.`);
 console.log(`check-chunks: entry gzip ${gzip} bytes, budget ${ENTRY_GZIP_BUDGET}`);
-
-function entryGzip() {
-  const path = ["dist/.vite/manifest.json", "dist/manifest.json"]
-    .map((rel) => join(appRoot, rel))
-    .find((candidate) => existsSync(candidate));
-  if (!path) {
-    process.stderr.write("check-chunks: the Vite manifest is missing. Run the production build first.\n");
-    process.exit(1);
-  }
-  const manifest = readJson(path);
-  const files = [];
-  const seen = new Set();
-  function visit(ref) {
-    const chunk = chunkByRef(manifest, ref);
-    if (!chunk) return;
-    const id = chunk.file ?? ref;
-    if (seen.has(id)) return;
-    seen.add(id);
-    if (typeof chunk.file === "string") files.push(chunk.file);
-    for (const css of chunk.css ?? []) files.push(css);
-    for (const next of chunk.imports ?? []) visit(next);
-  }
-  let entries = 0;
-  for (const [key, chunk] of Object.entries(manifest)) {
-    if (chunk.isEntry) {
-      entries += 1;
-      visit(key);
-    }
-  }
-  if (entries === 0) {
-    process.stderr.write("check-chunks: the Vite manifest has no entry.\n");
-    process.exit(1);
-  }
-  let total = 0;
-  for (const file of files) {
-    const bytes = readFileSync(join(appRoot, "dist", file));
-    total += gzipSync(bytes).length;
-  }
-  return total;
-}

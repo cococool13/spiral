@@ -8,15 +8,11 @@ import assert from "node:assert/strict";
 import {
   assertHelperEntitlements,
   bundleConfig,
-  missingHelpers,
-  signFile,
-  signLiveHelper,
-  liveHelperPath,
-  tauriCommand,
-  signHelpers,
+  notarizeRelease,
+  signingIdentity,
+  signLlamaServer,
   tauriBuildArgs,
-  llamaEntitlements,
-  emptyEntitlements,
+  tauriCommand,
 } from "./sign-helpers.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "spiral-sign-helpers-"));
@@ -35,53 +31,89 @@ test("pnpm tauri build passes the helper bundle config and builds the engine fir
     readFileSync(new URL("../package.json", import.meta.url), "utf8"),
   );
   assert.equal(pkg.scripts.tauri, "node scripts/tauri.mjs");
-  const build = tauriBuildArgs(["build"]);
-  assert.equal(build.buildEngine, true);
-  assert.deepEqual(build.args.slice(-2), ["--config", bundleConfig]);
-  const dev = tauriBuildArgs(["dev"]);
-  assert.equal(dev.buildEngine, false);
-  assert.equal(dev.args.includes("--config"), false);
-  const conf = JSON.parse(
+  assert.deepEqual(tauriBuildArgs(["build", "--debug"], "darwin"), {
+    buildEngine: true,
+    args: ["build", "--config", bundleConfig, "--debug"],
+  });
+  assert.deepEqual(tauriBuildArgs(["dev"], "darwin"), { buildEngine: false, args: ["dev"] });
+});
+
+test("a custom --config merges over the helper bundle config instead of replacing it", () => {
+  const { args } = tauriBuildArgs(["build", "--config", "mine.json"], "darwin");
+  assert.deepEqual(args, ["build", "--config", bundleConfig, "--config", "mine.json"]);
+});
+
+test("both helpers are bundled, and on macOS Tauri does not sign llama-server", () => {
+  const { bundle } = JSON.parse(
     readFileSync(new URL(`../${bundleConfig}`, import.meta.url), "utf8"),
   );
-  assert.deepEqual(conf.bundle.externalBin, [
+  assert.deepEqual(bundle.externalBin, ["binaries/spiral-resume-engine"]);
+  assert.equal(bundle.macOS.files["MacOS/llama-server"], "binaries/llama-server");
+
+  const windows = tauriBuildArgs(["build"], "win32").args;
+  assert.deepEqual(JSON.parse(windows.at(-1)).bundle.externalBin, [
     "binaries/spiral-resume-engine",
     "binaries/llama-server",
   ]);
 });
 
-test("a packaged app must contain both helpers", () => {
-  const app = join(scratch, "layout", "Spiral.app");
-  rmSync(app, { recursive: true, force: true });
-  const mac = join(app, "Contents", "MacOS");
-  mkdirSync(mac, { recursive: true });
-  writeFileSync(join(mac, "spiral-wallpaper"), "");
-  writeFileSync(join(mac, "spiral-resume-engine"), "");
-  assert.deepEqual(missingHelpers(app), ["llama-server"]);
-  writeFileSync(join(mac, "llama-server"), "");
-  assert.deepEqual(missingHelpers(app), []);
+test("the helpers get the identity Tauri signs the app with", () => {
+  const conf = JSON.parse(
+    readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"),
+  );
+  assert.equal(signingIdentity(["build"], {}), conf.bundle.macOS.signingIdentity);
+  assert.equal(signingIdentity(["build"], { APPLE_SIGNING_IDENTITY: "Someone" }), "Someone");
+  assert.equal(signingIdentity(["build"], { APPLE_SIGNING_IDENTITY: "-" }), "");
+  assert.equal(signingIdentity(["build", "--no-sign"], {}), "");
 });
 
-test("ad-hoc codesign gives llama the three keys and the other two none", () => {
-  rmSync(scratch, { recursive: true, force: true });
-  mkdirSync(scratch, { recursive: true });
-  const app = join(scratch, "Fixture.app");
+const seal = (file) =>
+  execFileSync("codesign", ["--force", "-s", "-", "--options", "runtime", file], { stdio: "pipe" });
+
+function fixtureApp(name) {
+  const app = join(scratch, name);
   const mac = join(app, "Contents", "MacOS");
   mkdirSync(mac, { recursive: true });
+  writeFileSync(
+    join(app, "Contents", "Info.plist"),
+    '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>app.spiral.fixture</string><key>CFBundleExecutable</key><string>spiral-wallpaper</string></dict></plist>',
+  );
   const source = join(scratch, "main.c");
   writeFileSync(source, "int main(void) { return 0; }\n");
-  for (const name of ["spiral-wallpaper", "spiral-resume-engine", "llama-server"]) {
-    execFileSync("cc", ["-o", join(mac, name), source], { stdio: "pipe" });
+  for (const binary of ["spiral-wallpaper", "spiral-resume-engine", "llama-server"]) {
+    execFileSync("cc", ["-o", join(mac, binary), source], { stdio: "pipe" });
   }
-  signHelpers(app, "-", { timestamp: false });
-  assertHelperEntitlements(app);
+  return { app, mac };
+}
 
-  signFile(join(mac, "llama-server"), emptyEntitlements, "-", { timestamp: false });
-  assert.throws(() => assertHelperEntitlements(app), /llama-server/);
-  signFile(join(mac, "llama-server"), llamaEntitlements, "-", { timestamp: false });
-  assertHelperEntitlements(app);
+test("llama-server keeps its three keys after the app is sealed, and then it is notarized", { skip: process.platform !== "darwin" }, () => {
+  const { app, mac } = fixtureApp("Good.app");
+  signLlamaServer(join(mac, "llama-server"), "");
+  for (const file of [join(mac, "spiral-resume-engine"), join(mac, "spiral-wallpaper"), app]) seal(file);
 
-  signFile(join(mac, "spiral-wallpaper"), llamaEntitlements, "-", { timestamp: false });
+  const calls = [];
+  notarizeRelease(app, "Spiral.dmg", (file, args) => {
+    calls.push([file, args[0], args.at(-1)]);
+    if (file === "codesign") execFileSync(file, args, { stdio: "pipe" });
+  });
+  assert.deepEqual(calls.map(([file, first]) => `${file} ${first}`), [
+    "codesign --verify",
+    "xcrun notarytool",
+    "xcrun stapler",
+    "xcrun stapler",
+  ]);
+  assert.deepEqual(calls.slice(2).map((call) => call[2]), ["Spiral.dmg", app]);
+});
+
+test("nothing is sent to Apple when a helper has the wrong entitlements", { skip: process.platform !== "darwin" }, () => {
+  const { app, mac } = fixtureApp("Bad.app");
+  for (const file of ["llama-server", "spiral-resume-engine", "spiral-wallpaper"]) seal(join(mac, file));
+  const calls = [];
+  assert.throws(() => notarizeRelease(app, "Spiral.dmg", (file) => calls.push(file)), /llama-server/);
+  assert.deepEqual(calls, ["codesign"]);
+
+  signLlamaServer(join(mac, "llama-server"), "");
+  signLlamaServer(join(mac, "spiral-wallpaper"), "");
   assert.throws(() => assertHelperEntitlements(app), /spiral-wallpaper/);
 });
 
@@ -93,23 +125,4 @@ test("the tauri CLI runs through node, so Windows needs no .cmd shim", () => {
   assert.deepEqual(args.slice(1), ["build", "--config", bundleConfig]);
   const source = readFileSync(new URL("./tauri.mjs", import.meta.url), "utf8");
   assert.equal(source.includes('execFileSync("tauri"'), false);
-});
-
-test("Spiral Live is required and signed inside-out with no entitlements", () => {
-  const app = join(scratch, "Live.app");
-  rmSync(app, { recursive: true, force: true });
-  mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
-  assert.throws(() => signLiveHelper(app, "-", { timestamp: false }), /Spiral Live\.app/);
-  const live = liveHelperPath(app);
-  const mac = join(live, "Contents", "MacOS");
-  mkdirSync(mac, { recursive: true });
-  writeFileSync(
-    join(live, "Contents", "Info.plist"),
-    '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>app.spiral.wallpaper.live</string><key>CFBundleExecutable</key><string>Spiral Live</string></dict></plist>',
-  );
-  const source = join(scratch, "live.c");
-  writeFileSync(source, "int main(void) { return 0; }\n");
-  execFileSync("cc", ["-o", join(mac, "Spiral Live"), source], { stdio: "pipe" });
-  signLiveHelper(app, "-", { timestamp: false });
-  execFileSync("codesign", ["--verify", "--strict", live], { stdio: "pipe" });
 });

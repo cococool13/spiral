@@ -20,14 +20,11 @@
 /brand/fonts/*
   Cache-Control: public, max-age=31536000, immutable
 
-# Token files and the hero plate — one day.
+# The token file and the hero plate — one day.
 /brand/hero/*
   Cache-Control: public, max-age=86400
 
 /brand/tokens.css
-  Cache-Control: public, max-age=86400
-
-/brand/tokens.json
   Cache-Control: public, max-age=86400
 
 # Catch-all. In this file `/*` is a path matcher, not a comment.

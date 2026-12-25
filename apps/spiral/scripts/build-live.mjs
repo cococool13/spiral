@@ -8,10 +8,10 @@
 // Signing, inside-out, before Tauri signs the outer app (Tauri does not sign
 // nested bundles, and codesign refuses an outer bundle whose nested code is
 // unsigned):
-//   - APPLE_SIGNING_IDENTITY set: Developer ID, hardened runtime, secure
-//     timestamp, no entitlements (entitlements/empty.plist).
+//   - APPLE_SIGNING_IDENTITY set (scripts/tauri.mjs sets it for a release
+//     build): Developer ID, hardened runtime, secure timestamp, no
+//     entitlements (entitlements/empty.plist).
 //   - otherwise: ad-hoc (`-`), so dev builds run unsigned by any certificate.
-// scripts/sign-helpers.mjs signs it again in CI with the same rules.
 //
 // tauri.bundle.conf.json maps the result to
 // Contents/Library/LoginItems/Spiral Live.app.
@@ -23,10 +23,10 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
-export const packageDir = join(root, "live");
+const packageDir = join(root, "live");
 export const appPath = join(packageDir, "build", "Spiral Live.app");
 export const bundleId = "app.spiral.wallpaper.live";
-export const executable = "Spiral Live";
+const executable = "Spiral Live";
 const emptyEntitlements = join(root, "src-tauri", "entitlements", "empty.plist");
 const icon = join(root, "src-tauri", "icons", "icon.icns");
 
@@ -81,10 +81,11 @@ export function signArgs(target, identity) {
   ];
 }
 
-export function build({ dev = false, identity = process.env.APPLE_SIGNING_IDENTITY } = {}) {
+function build(dev) {
+  const identity = process.env.APPLE_SIGNING_IDENTITY;
   if (process.platform !== "darwin") {
     console.log("build-live: Spiral Live is macOS only; skipped.");
-    return null;
+    return;
   }
   const args = swiftArgs({ dev });
   execFileSync("swift", args, { stdio: "inherit" });
@@ -105,10 +106,9 @@ export function build({ dev = false, identity = process.env.APPLE_SIGNING_IDENTI
   execFileSync("codesign", signArgs(appPath, identity), { stdio: "inherit" });
   execFileSync("codesign", ["--verify", "--strict", appPath], { stdio: "inherit" });
   console.log(`build-live: ${appPath} (${dev ? "debug, this arch" : "release, universal"}, ${identity ? "Developer ID" : "ad-hoc"})`);
-  return appPath;
 }
 
 const invoked = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 if (invoked) {
-  build({ dev: process.argv.includes("--dev") });
+  build(process.argv.includes("--dev"));
 }

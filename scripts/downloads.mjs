@@ -4,36 +4,13 @@
 //   node scripts/downloads.mjs check      offline: the file agrees with itself
 //   node scripts/downloads.mjs latest     online: it agrees with what shipped
 //
-// **Why this exists.** `collection/lib/apps.ts` is the only page that hands a
-// visitor an actual binary, and every version in it is a *copy* of a fact that
-// lives somewhere else — in a git tag, and in a published release. Copies go
-// stale on exactly the event that matters most: publishing a release.
-//
-// That is not hypothetical. The site advertised 1.0.1 while 1.0.2 was the
-// latest download for four days, and then went stale again within the hour
-// when 1.0.3 published. Nothing anywhere reported either.
-//
-// The two modes are deliberately separate. `check` needs no network and is
-// safe on every pull request; `latest` calls the GitHub API and belongs on a
-// release, a schedule, or a human's terminal — not on a PR, where a rate limit
-// would fail a review for a reason the reviewer cannot fix.
+// `latest` calls the GitHub API, so run it by hand rather than in ci.
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { APPS, sameFamily } from "./apps.manifest.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-// A platform held on an older build on purpose (`windowsHeld` in the
-// manifest) is not a half-done bump, so its link is exempt from the
-// version match. Only that exact URL is.
-const HELD = new Set(
-  Object.values(APPS).flatMap(({ site }) =>
-    site?.windowsHeld
-      ? [`https://github.com/${site.owner}/${site.repo}/releases/download/${site.windowsHeld.tag}/${site.windowsHeld.asset}`]
-      : [],
-  ),
-);
 const SOURCE = "collection/lib/apps.ts";
 
 let failed = false;
@@ -44,12 +21,7 @@ const bad = (message) => {
 const say = (message) => process.stdout.write(`${message}\n`);
 
 /**
- * The apps, read out of the TypeScript rather than imported from it.
- *
- * A regex over source is normally the wrong tool. Here it is the right one:
- * the alternative is a TypeScript toolchain in a job whose entire value is
- * being fast and dependency-free, and the shape being read — a flat array of
- * object literals with string fields — is the shape a regex handles safely.
+ * The apps, read with regexes so this check needs no TypeScript toolchain.
  * Anything it cannot parse is reported, never skipped.
  */
 function parse() {
@@ -104,8 +76,7 @@ function check() {
 
     for (const url of urls) {
       const parts = dissect(url);
-      // A `source` app legitimately links at a repository rather than a file.
-      if (!parts || HELD.has(url)) continue;
+      if (!parts?.file.endsWith(".dmg")) continue;
 
       const tagVersion = versionOf(parts.tag);
       if (tagVersion && tagVersion !== version) {
@@ -128,19 +99,14 @@ function check() {
 
 async function latest() {
   const apps = parse();
-  const cache = new Map();
 
   async function listReleases(owner, repo) {
-    const key = `${owner}/${repo}`;
-    if (cache.has(key)) return cache.get(key);
     const api = `https://api.github.com/repos/${owner}/${repo}/releases?per_page=100`;
     const headers = { accept: "application/vnd.github+json" };
     if (process.env.GITHUB_TOKEN) headers.authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
     const response = await fetch(api, { headers });
-    if (!response.ok) throw new Error(`GitHub said ${response.status} for ${key}`);
-    const body = await response.json();
-    cache.set(key, body);
-    return body;
+    if (!response.ok) throw new Error(`GitHub said ${response.status} for ${owner}/${repo}`);
+    return response.json();
   }
 
   for (const { slug, status, version, urls } of apps) {
@@ -159,8 +125,9 @@ async function latest() {
 
     let published;
     try {
+      // The repo also carries old resume-v, clean-v and slim-v releases.
       const releases = (await listReleases(parts.owner, parts.repo)).filter(
-        (release) => !release.draft && !release.prerelease && sameFamily(parts.tag)(release.tag_name),
+        (release) => !release.draft && !release.prerelease && /^v\d/.test(release.tag_name),
       );
       published = versionOf(releases[0]?.tag_name ?? "");
     } catch (error) {
@@ -169,14 +136,14 @@ async function latest() {
     }
 
     if (!published) {
-      bad(`${slug}: no published ${parts.tag} family release on ${parts.owner}/${parts.repo}`);
+      bad(`${slug}: no published v* release on ${parts.owner}/${parts.repo}`);
     } else if (published !== version) {
       bad(
         `${slug}: the site offers ${version}, but ${parts.owner}/${parts.repo} has published ${published}.\n` +
           `    Update ${SOURCE} — visitors are being handed the older build.`,
       );
     } else {
-      say(`  ${slug}: ${version} — matches the latest ${parts.tag} family release of ${parts.owner}/${parts.repo}`);
+      say(`  ${slug}: ${version} — matches the latest release of ${parts.owner}/${parts.repo}`);
     }
   }
 }

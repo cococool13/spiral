@@ -19,7 +19,6 @@
   --mill:#121214;    /* ink — text on paper islands */
   --steel:#8a8880;   /* mute — secondary on void */
   --helix:#d52e2b;   /* helix red */
-  --oxblood:#6f1011; /* pressed / hover red */
   --paper:#f1efe8;
   --unit:8px;
   --measure:64ch;
@@ -207,9 +206,9 @@ table.contrast td.r{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
     0 2px 6px rgba(16,24,27,.10),
     inset 0 1px 0 rgba(255,255,255,.55),
     inset 0 -1px 1px rgba(16,24,27,.10);
-  transition:transform var(--dur-fast,150ms) var(--ease),
-             box-shadow var(--dur-fast,150ms) var(--ease),
-             background var(--dur-fast,150ms) var(--ease);
+  transition:transform 150ms var(--ease),
+             box-shadow 150ms var(--ease),
+             background 150ms var(--ease);
 }
 .btn::before{ /* specular sheen */
   content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;
@@ -621,29 +620,7 @@ footer{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
       <h2>Tokens</h2>
       <span class="spec"><b>SPR-09</b> · Drop-in CSS</span>
     </div>
-    <p style="margin-bottom:calc(var(--unit)*3)">The live file is tokens.css. If a value is not there, it is not in the brand.</p>
-<pre>:root {
-  <span class="c">/* live values live in tokens.css — this is the map */</span>
-  --spiral-void:    #080809;  <span class="c">/* page */</span>
-  --spiral-lift:    #131315;  <span class="c">/* surface */</span>
-  --spiral-conc-03: #1c1c1f;  <span class="c">/* hairline */</span>
-  --spiral-paper:   #f1efe8;  <span class="c">/* type on void */</span>
-  --spiral-mute:    #8a8880;  <span class="c">/* secondary */</span>
-  --spiral-ink:     #121214;  <span class="c">/* text on paper islands only */</span>
-  --spiral-helix:   <span class="a">#d52e2b</span>;  <span class="c">/* mark, the one action, never body copy */</span>
-  --spiral-oxblood: <span class="a">#6f1011</span>;  <span class="c">/* pressed / hover */</span>
-
-  <span class="c">/* type */</span>
-  --spiral-font-display: "Host Grotesk", ui-sans-serif, system-ui, sans-serif;
-  --spiral-font-sans:    "Host Grotesk", ui-sans-serif, system-ui, sans-serif;
-  --spiral-font-mono:    ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-
-  <span class="c">/* rhythm */</span>
-  --spiral-unit: 8px;
-  --spiral-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --spiral-dur-fast: 150ms;  --spiral-dur-slow: 400ms;
-  --spiral-radius-ctl: 12px;
-}</pre>
+    <p style="margin-bottom:calc(var(--unit)*3)">The live file is <a href="tokens.css">tokens.css</a>. If a value is not there, it is not in the brand.</p>
   </div>
 </section>
 

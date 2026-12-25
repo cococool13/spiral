@@ -1,37 +1,24 @@
 #!/usr/bin/env node
-// One app version lives in four files read by four different tools — npm,
-// Tauri's bundler, Cargo, and Cargo's lockfile — and until now nothing
-// compared them. They have drifted before: Slim shipped as 1.0.0 while its
-// package.json still said 0.1.0, and nobody noticed until a production audit
-// read all three side by side.
+// One app version lives in four files read by four different tools: npm,
+// Tauri's bundler, Cargo, and Cargo's lockfile.
 //
 //   node scripts/version.mjs check              the live app
 //   node scripts/version.mjs check spiral       same
 //   node scripts/version.mjs set spiral 2.0.1   write the version files
 //   node scripts/version.mjs tag v2.0.0         does that tag match?
-//   node scripts/version.mjs tag clean-v0.1.2   prints "retired" and exits 0
 //
-// `tag` exists because `check` proves the four files agree with *each other*
-// and never that they agree with the tag being released. That gap shipped a
-// real failure: v1.0.3 and slim-v1.0.1 were both tagged before their bump
-// commits merged, so the files still said 1.0.2 and 1.0.0. Both builds signed
-// and notarized successfully and were thrown away at the publish step.
-//
-// `check` is deliberately dependency-free and never shells out, so CI can run
-// it on every push in under a second without a toolchain. `set` asks cargo to
-// update the lockfile when cargo is on PATH, because hand-editing a lockfile
-// is how you get one that resolves differently from the manifest beside it.
+// `check` only proves the files agree with each other; `tag` proves they agree
+// with the tag being released. `set` asks cargo to update the lockfile when
+// cargo is on PATH, because cargo revalidates the graph as it writes.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { APPS, isRetiredTag, parseTag } from "./apps.manifest.mjs";
+import { APPS, parseTag } from "./apps.manifest.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const SEMVER = /^\d+\.\d+\.\d+$/;
-
-export { parseTag };
 
 const fail = (message) => {
   process.stderr.write(`version: ${message}\n`);
@@ -57,17 +44,9 @@ const read = (relative) => {
 
 // Cargo.lock holds every dependency's version too, so the crate's own
 // [[package]] block has to be located by name rather than by first match.
-// Line endings and spacing around `=` are both tolerated: a Windows checkout
-// with core.autocrlf gets CRLF in Cargo.lock, and matching bare \n there would
-// report the crate as missing from its own lockfile — a confusing way to say
-// "you are on Windows". Windows builds this repo in CI, so this is a real path.
-function lockEntry(text, crate) {
-  const pattern = new RegExp(
-    `(\\[\\[package\\]\\]\\r?\\nname\\s*=\\s*"${crate}"\\r?\\nversion\\s*=\\s*")([^"]+)(")`,
-  );
-  const match = text.match(pattern);
-  if (!match) return null;
-  return { pattern, version: match[2] };
+// CRLF is tolerated because a Windows checkout with core.autocrlf has it.
+function lockVersion(text, crate) {
+  return text.match(new RegExp(`\\[\\[package\\]\\]\\r?\\nname\\s*=\\s*"${crate}"\\r?\\nversion\\s*=\\s*"([^"]+)"`))?.[1];
 }
 
 function versionsFor(app) {
@@ -79,14 +58,14 @@ function versionsFor(app) {
   );
   if (!cargoToml) fail(`could not read a [workspace.package] version from ${files["Cargo.toml"]}`);
 
-  const lock = lockEntry(read(files["Cargo.lock"]), crate);
+  const lock = lockVersion(read(files["Cargo.lock"]), crate);
   if (!lock) fail(`no [[package]] entry named "${crate}" in ${files["Cargo.lock"]}`);
 
   return {
     "package.json": JSON.parse(read(files["package.json"])).version,
     "tauri.conf.json": JSON.parse(read(files["tauri.conf.json"])).version,
     "Cargo.toml": cargoToml[1],
-    "Cargo.lock": lock.version,
+    "Cargo.lock": lock,
   };
 }
 
@@ -162,9 +141,14 @@ function set(app, version) {
     process.stdout.write(`${app}: set to ${version} (Cargo.lock updated by cargo)\n`);
   } else if (cargo.error?.code === "ENOENT") {
     const text = read(files["Cargo.lock"]);
-    const entry = lockEntry(text, crate);
-    if (!entry) fail(`no [[package]] entry named "${crate}" in ${files["Cargo.lock"]}`);
-    write(files["Cargo.lock"], text.replace(entry.pattern, `$1${version}$3`));
+    const from = lockVersion(text, crate);
+    if (!from) fail(`no [[package]] entry named "${crate}" in ${files["Cargo.lock"]}`);
+    // Every crate that inherits the workspace version. They have no `source`
+    // line, unlike a registry crate that happens to share the number.
+    const next = text.replace(/\[\[package\]\][^[]*/g, (entry) =>
+      /^source\s*=/m.test(entry) ? entry : entry.replace(`version = "${from}"`, `version = "${version}"`),
+    );
+    write(files["Cargo.lock"], next);
     process.stdout.write(`${app}: set to ${version} (Cargo.lock edited directly — cargo not installed)\n`);
   } else {
     fail(
@@ -176,21 +160,14 @@ function set(app, version) {
 
 /**
  * Does `tag` name a version this repository actually carries?
- *
- * The same comparison the publish job makes, available before a tag is pushed
- * rather than only after a thirty-minute signed build.
  */
 function checkTag(tag) {
   const parsed = parseTag(tag);
   if (!parsed) {
     fail(
       `"${tag}" is not a release tag this repo understands. ` +
-        `Expected v<x.y.z>, slim-v<x.y.z>, clean-v<x.y.z>, or resume-v<x.y.z>.`,
+        `Expected v<x.y.z>.`,
     );
-  }
-  if (isRetiredTag(parsed)) {
-    process.stdout.write(`${tag}: retired\n`);
-    process.exit(0);
   }
   const { app, version } = parsed;
   const found = versionsFor(app);

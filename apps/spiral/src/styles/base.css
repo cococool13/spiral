@@ -29,9 +29,6 @@
   --red-press: var(--glass-700);
   --red-text: color-mix(in srgb, var(--glass-400) 70%, var(--room-paper));
   --on-red: var(--on-glass);
-  --font-ui: var(--font-system);
-  --spiral-font-sans: var(--font-system);
-  --spiral-font-display: var(--font-system);
   --radius-ctl: 8px;
   --ease-spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.4%, 1.067, 1.099 24.3%, 1.108 26%, 1.1, 1.077 30.6%, 1.005 37.3%, 0.981 41.1%, 0.973 44.6%, 0.983 51.6%, 1.001 60.6%, 1.004 68.1%, 1);
   --shadow-recess: inset 0 2px 4px rgb(0 0 0 / 0.32), inset 0 -1px 0 rgb(255 255 255 / 0.14);

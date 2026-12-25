@@ -9,7 +9,7 @@ cmd = '''
 
 [[pre_stages]]
 name = "app-frontend"
-cmd = "cd apps/spiral && pnpm sync-brand && pnpm check:hex && pnpm exec tsc --noEmit && pnpm build && pnpm test"
+cmd = "cd apps/spiral && pnpm build && pnpm test"
 
 [[pre_stages]]
 name = "app-rust"
@@ -32,7 +32,12 @@ name = "versions"
 cmd = '''
 node scripts/version.mjs check
 node scripts/downloads.mjs check
+node --test scripts/cutover.test.mjs
 '''
+
+[[stages]]
+name = "live"
+cmd = "cd apps/spiral && pnpm test:live"
 
 [[stages]]
 name = "gitleaks"

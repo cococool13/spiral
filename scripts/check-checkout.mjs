@@ -10,30 +10,16 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CANONICAL, KEYS, MIRRORS } from "./sync-checkout.mjs";
+import { CANONICAL, KEYS, MIRRORS, readUrls } from "./sync-checkout.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-function parseExports(path) {
-  const text = readFileSync(path, "utf8");
-  const out = {};
-  for (const key of KEYS) {
-    const re = new RegExp(`export const ${key} = "([^"]+)"`);
-    const m = text.match(re);
-    if (!m) {
-      throw new Error(`${path}: missing export ${key}`);
-    }
-    out[key] = m[1];
-  }
-  return out;
-}
-
-const canonical = parseExports(CANONICAL);
+const canonical = readUrls(CANONICAL);
 let failed = false;
 
 for (const rel of MIRRORS) {
   const abs = join(ROOT, rel);
-  const mirror = parseExports(abs);
+  const mirror = readUrls(abs);
   for (const key of KEYS) {
     if (mirror[key] !== canonical[key]) {
       console.error(
