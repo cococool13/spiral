@@ -48,6 +48,10 @@ name = "live"
 cmd = "cd apps/spiral && pnpm test:live"
 
 [[stages]]
+name = "taste"
+cmd = 'python3 "$HOME/src/mecca/taste-kit/check.py"'
+
+[[stages]]
 name = "gitleaks"
 cmd = "ci gitleaks"
 

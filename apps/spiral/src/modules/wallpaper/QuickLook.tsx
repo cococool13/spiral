@@ -131,9 +131,9 @@ export function QuickLook({ items, platform, onStep }: QuickLookProps) {
       <div className="look__top">
         <p className="look__title">{item.title ?? sizeLabel(item.resolution)}</p>
         <p className="look__meta">
-          {item.title ? `${sizeLabel(item.resolution)} · ` : ""}
-          {item.id.startsWith("w-") ? wallhavenPage(item.id) : (credit?.page ?? "")}
-          {pinned ? " · On all Spaces" : onThisSpace ? " · On this Space" : ""}
+          {item.title ? <span>{sizeLabel(item.resolution)}</span> : null}
+          <span>{item.id.startsWith("w-") ? wallhavenPage(item.id) : (credit?.page ?? "")}</span>
+          {pinned ? <span>On all Spaces</span> : onThisSpace ? <span>On this Space</span> : null}
         </p>
         {credit ? (
           <p className="look__credit">
@@ -145,12 +145,11 @@ export function QuickLook({ items, platform, onStep }: QuickLookProps) {
             ref={pinRef}
             type="button"
             className={pinned ? "look__pin look__pin--on" : "look__pin"}
-            aria-pressed={pinned}
             aria-describedby="look-pin-promise"
             aria-disabled={pin.busy || undefined}
             onClick={() => void togglePin()}
           >
-            {pin.busy ? (pinned ? "Unpinning…" : "Starting Spiral Live…") : pinned ? "Pinned to all Spaces · Unpin" : "Pin to all Spaces"}
+            {pin.busy ? (pinned ? "Unpinning…" : "Starting Spiral Live…") : pinned ? "Unpin from all Spaces" : "Pin to all Spaces"}
           </button>
         ) : null}
         {canPin ? (

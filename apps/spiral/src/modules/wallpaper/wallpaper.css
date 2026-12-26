@@ -173,6 +173,8 @@
 }
 
 .tile .tile__line {
+  display: flex;
+  gap: 8px;
   position: absolute;
   right: 0;
   bottom: 0;
@@ -428,6 +430,9 @@
 }
 
 .look__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-12);
   color: rgb(255 255 255 / 0.7);
   font-size: 12.5px;
 }
