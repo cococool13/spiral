@@ -1,4 +1,6 @@
-// Mirrors src-tauri/src/model.rs. Rust serialises camelCase, so these names
+import type { ProviderId } from "../../../shell/license/types";
+
+// Mirrors crates/resume-core/src/model.rs. Rust serialises camelCase, so these names
 // must match field-for-field — there is no adapter layer between them.
 
 export interface Contact {
@@ -62,23 +64,19 @@ export interface ResumeDoc {
   skills: SkillGroup[];
 }
 
-/** PDF or Word. Chosen on the Format step, before anything is built. */
 export type ExportFormat = "pdf" | "docx";
 
-/** The five choices that make a build. They travel together everywhere — the
- *  same five are saved, built, and re-built — so they are one value rather
- *  than five parameters repeated at every call site. Mirrors `BuildRequest`
- *  in Rust. */
+/** The five choices that make a resume file. They are saved and exported
+ *  together, so they are one value. */
 export interface Draft {
   doc: ResumeDoc;
   template: string;
-  /** Empty until PDF or Word is chosen on Build — a closed set, not a free
-   *  string, so a bad value cannot travel to Rust and be rejected there. */
+  /** A closed set, not a free string, so a bad value cannot travel to Rust
+   *  and be rejected there. */
   format: ExportFormat | "";
   accent: string;
   tighten: boolean;
 }
-
 
 export interface StoredDoc extends Draft {
   savedAt: string;
@@ -92,19 +90,13 @@ export interface Accent {
   hex: string;
 }
 
-/** One card in the style picker. `error` is set instead of `svg` when a
+/** One card in the style picker. `error` is set instead of `file` when a
  *  template fails, so one bad style cannot blank the screen. */
 export interface Thumbnail {
   id: string;
   name: string;
-  svg: string;
+  file: string;
   error: string;
-  file?: string;
-}
-
-export interface StorageInfo {
-  path: string;
-  exists: boolean;
 }
 
 export function emptyDate(): DateMark {
@@ -139,7 +131,7 @@ export function emptyRole(id: string): Role {
 }
 
 /** A blank document ready to type into. One empty role with one empty bullet,
- *  so Check opens as a form rather than a heading and an Add button. Ids match
+ *  so the editor opens as a form rather than a heading and an Add button. Ids match
  *  the first experience entry Rust would mint. Empty bullets are skipped when
  *  typesetting — they do not print as holes. */
 export function scratchDoc(): ResumeDoc {
@@ -169,38 +161,14 @@ export function emptySchool(id: string): School {
   };
 }
 
-/** What tightening would do to one bullet, shown on the Check screen before
- *  anything is built. `notes` is advice, never a change. */
+/** What tightening would do to one bullet, shown before
+ *  anything is exported. `notes` is advice, never a change. */
 export interface BulletReview {
   bulletId: string;
   tightened: string;
   notes: string[];
 }
 
-/** One stage of the build, reported by Rust after the work it names finished. */
-export interface Progress {
-  stage: string;
-  percent: number;
-  /** What is doing the work, named while it works. Empty until it is known. */
-  engine: string;
-}
-
-export interface BuildResult {
-  pages: string[];
-  suggestedName: string;
-  /** What actually ran, stated plainly on the result. */
-  engine: string;
-  /** One line per rewrite the fact gate refused. Not errors. */
-  notes: string[];
-}
-
-/** A built file plus the style it was typeset in, so Result can name versions. */
-export interface BuiltVersion extends BuildResult {
-  style: string;
-}
-
-/** The optional offline model. `available: false` means this build ships no
- *  pinned model, and the UI says so rather than offering a broken download. */
 /** One offline model, as Settings shows it. */
 export interface ModelStatus {
   id: string;
@@ -221,16 +189,10 @@ export interface ModelList {
   models: ModelStatus[];
 }
 
-export interface DownloadProgress {
-  received: number;
-  total: number;
-  percent: number;
-}
-
 /** What Settings may know about the engine. There is deliberately no key
  *  field — the frontend can learn whether one exists, never what it is. */
 export interface EngineInfo {
-  provider: string;
+  provider: ProviderId | "local";
   model: string;
   baseUrl: string;
   hasKey: boolean;
@@ -243,3 +205,6 @@ export interface EngineInfo {
   /** Rules restyle the resume. A saved key or model stays on disk and is not called. */
   rulesOnly?: boolean;
 }
+
+/** The first choice of a model, or changing it later. */
+export type SetupView = "first" | "change";

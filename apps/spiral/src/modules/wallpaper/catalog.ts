@@ -118,6 +118,23 @@ export function sourceName(id: string, infos: SourceInfo[]): string {
   return infos.find((info) => info.id === id)?.name ?? NAMES[id] ?? id;
 }
 
+const PREFIXES: Record<string, string> = {
+  w: "wallhaven",
+  n: "nasa",
+  e: "esa",
+  c: "commons",
+  a: "aic",
+  m: "cleveland",
+  b: "bing",
+  s: "smithsonian",
+  r: "rijks",
+};
+
+/** The source a wallpaper came from, by the first letter of its id. */
+export function itemSource(itemId: string): string {
+  return sourceName(PREFIXES[itemId.charAt(0)] ?? "wallhaven", []);
+}
+
 /** Who to name in an error: the one source, or the chip's label. */
 export function errorSource(chip: FilterChip, infos: SourceInfo[]): string {
   return chip.members.length === 1 ? sourceName(chip.members[0], infos) : `the ${chip.label} sources`;

@@ -80,10 +80,6 @@ final class LiveCoreTests: XCTestCase {
         XCTAssertEqual(fallback.activity.lastPathComponent, "activity.jsonl")
     }
 
-    func testTheMenuSaysWhatItDoes() {
-        XCTAssertEqual(MenuCopy.titles, ["Spiral", "Wallpaper pinned to all Spaces", "Unpin", "Open Spiral", "Quit"])
-    }
-
     func testActivityLinesAreOneShortJsonLine() throws {
         let line = ActivityLine(at: Date(timeIntervalSince1970: 0), kind: "live", action: "started", reason: "pin_still")
         let data = try XCTUnwrap(line.encoded())

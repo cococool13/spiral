@@ -61,20 +61,6 @@ pub fn dropped(raw: &str) -> Result<String, String> {
     Ok(path.display().to_string())
 }
 
-pub fn pick_save(app: &AppHandle, name: &str) -> Result<Option<String>, String> {
-    let name = name.to_string();
-    let (tx, rx) = std::sync::mpsc::channel();
-    app.run_on_main_thread(move || {
-        let picked = rfd::FileDialog::new()
-            .set_title("Save the resume")
-            .set_file_name(&name)
-            .save_file();
-        let _ = tx.send(picked.map(|path| path.display().to_string()));
-    })
-    .map_err(|err| err.to_string())?;
-    rx.recv().map_err(|err| err.to_string())
-}
-
 /// The folder the person last chose for an export. The webview may name a
 /// folder only to repeat an export into it (after "Replace"); any other
 /// folder has to come from the picker.
@@ -119,16 +105,10 @@ fn pick_folder(app: &AppHandle) -> Result<Option<String>, String> {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("spiral-drop-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     #[test]
     fn a_dropped_resume_passes_and_its_type_is_read_from_any_case() {
-        let dir = scratch("ok");
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path();
         for name in ["ada.pdf", "ada.DOCX", "ada.txt", "ada.md"] {
             let path = dir.join(name);
             std::fs::write(&path, b"Ada Lovelace").unwrap();
@@ -137,7 +117,6 @@ mod tests {
                 path.display().to_string()
             );
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -154,7 +133,8 @@ mod tests {
 
     #[test]
     fn a_dropped_file_the_parser_cannot_read_is_refused_with_a_next_step() {
-        let dir = scratch("bad");
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path();
         let image = dir.join("photo.png");
         std::fs::write(&image, b"png").unwrap();
         let err = dropped(&image.display().to_string()).unwrap_err();
@@ -176,6 +156,5 @@ mod tests {
         file.set_len(DROP_MAX_BYTES + 1).unwrap();
         let err = dropped(&big.display().to_string()).unwrap_err();
         assert!(err.contains("over 20 MB"), "{err}");
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

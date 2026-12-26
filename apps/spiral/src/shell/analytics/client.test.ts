@@ -23,17 +23,13 @@ vi.mock("posthog-js", () => {
   return { default: sdk };
 });
 
-vi.mock("@tauri-apps/api/app", () => ({
-  getVersion: vi.fn(async () => "2.0.0"),
-}));
-
 const BUY = "https://licensing.cohencool.workers.dev/buy/spiral";
 const RESEND = "https://licensing.cohencool.workers.dev/resend";
 
 const input: BeginInput = {
   optedOut: false,
   platform: "macos",
-  fallbackVersion: "2.0.0",
+  version: "2.0.0",
   route: "picker",
   testRun: false,
 };

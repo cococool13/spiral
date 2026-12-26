@@ -15,9 +15,6 @@ pub enum ModuleId {
     Resume,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct EmptyModuleSet;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ModuleSet(NonZeroU8);
 
@@ -29,12 +26,13 @@ fn bit(id: ModuleId) -> u8 {
 }
 
 impl ModuleSet {
-    pub fn new(ids: impl IntoIterator<Item = ModuleId>) -> Result<Self, EmptyModuleSet> {
+    /// None when `ids` is empty.
+    pub fn new(ids: impl IntoIterator<Item = ModuleId>) -> Option<Self> {
         let mut bits = 0u8;
         for id in ids {
             bits |= bit(id);
         }
-        NonZeroU8::new(bits).map(Self).ok_or(EmptyModuleSet)
+        NonZeroU8::new(bits).map(Self)
     }
 
     pub fn contains(self, id: ModuleId) -> bool {
@@ -58,7 +56,7 @@ impl Serialize for ModuleSet {
 impl<'de> Deserialize<'de> for ModuleSet {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let ids = Vec::<ModuleId>::deserialize(deserializer)?;
-        Self::new(ids).map_err(|_| serde::de::Error::custom("module set is empty"))
+        Self::new(ids).ok_or_else(|| serde::de::Error::custom("module set is empty"))
     }
 }
 
@@ -93,34 +91,32 @@ impl Shell {
         self.settings.lock().expect("shell settings")
     }
 
-    pub fn contains(&self, id: ModuleId) -> bool {
-        self.settings
-            .lock()
-            .expect("shell settings")
-            .modules
-            .contains(id)
+    /// Saves a changed copy, then uses it. A failed save changes nothing.
+    pub fn update(&self, change: impl FnOnce(&mut ShellSettings)) -> Result<(), String> {
+        let mut settings = self.settings_mut();
+        let mut next = settings.clone();
+        change(&mut next);
+        next.save(&self.root)?;
+        *settings = next;
+        Ok(())
     }
 
-    #[cfg_attr(debug_assertions, allow(dead_code))]
-    pub fn launch_at_login(&self) -> bool {
-        self.settings
-            .lock()
-            .expect("shell settings")
-            .launch_at_login
+    pub fn contains(&self, id: ModuleId) -> bool {
+        self.snapshot().modules.contains(id)
     }
 
     pub fn set_modules(&self, ids: Vec<ModuleId>) -> Result<(), String> {
-        let modules = ModuleSet::new(ids).map_err(|_| "Keep one tool on.".to_string())?;
+        let modules = ModuleSet::new(ids).ok_or("Keep one tool on.")?;
         let last_module = if modules.contains(ModuleId::Wallpaper) {
             ModuleId::Wallpaper
         } else {
             ModuleId::Resume
         };
-        let mut settings = self.settings.lock().expect("shell settings");
-        settings.modules = modules;
-        settings.last_module = last_module;
-        settings.picker_done = true;
-        settings.save(&self.root)
+        self.update(|settings| {
+            settings.modules = modules;
+            settings.last_module = last_module;
+            settings.picker_done = true;
+        })
     }
 
     pub fn active(&self) -> Option<ModuleId> {
@@ -144,14 +140,10 @@ impl Shell {
     }
 
     pub fn wallpaper(&self) -> Result<Arc<WallpaperEngine>, String> {
-        let active = *self.active.lock().expect("active");
-        if active != Some(ModuleId::Wallpaper) || !self.contains(ModuleId::Wallpaper) {
+        if self.active() != Some(ModuleId::Wallpaper) || !self.contains(ModuleId::Wallpaper) {
             return Err("module_inactive".into());
         }
-        self.wallpaper
-            .lock()
-            .expect("wallpaper")
-            .clone()
+        self.wallpaper_engine()
             .ok_or_else(|| "module_inactive".into())
     }
 
@@ -166,15 +158,13 @@ mod tests {
 
     #[test]
     fn an_empty_module_set_is_rejected() {
-        assert!(ModuleSet::new(std::iter::empty()).is_err());
+        assert!(ModuleSet::new(std::iter::empty()).is_none());
         assert!(serde_json::from_str::<ModuleSet>("[]").is_err());
     }
 
     #[test]
     fn wallpaper_is_inactive_until_it_is_the_active_module() {
-        let path = std::env::temp_dir().join(format!("spiral-shell-active-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
+        let path = crate::wallpaper::scratch("shell-active");
         let root = Root::at(&path);
         let legacy = crate::paths::LegacyRoots::at(path.join("legacy"));
         let settings = ShellSettings::load_or_derive(&root, &legacy);
@@ -182,7 +172,20 @@ mod tests {
         assert!(shell.contains(ModuleId::Wallpaper) || shell.contains(ModuleId::Resume));
         assert_eq!(shell.wallpaper().err().as_deref(), Some("module_inactive"));
         assert!(shell.wallpaper_engine().is_none());
-        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_tools_that_were_on() {
+        let path = crate::wallpaper::scratch("shell-save");
+        let root = Root::at(&path);
+        let legacy = crate::paths::LegacyRoots::at(path.join("legacy"));
+        let settings = ShellSettings::load_or_derive(&root, &legacy);
+        // A folder in the way makes the rename onto spiral.json fail.
+        std::fs::remove_file(root.spiral_json()).unwrap();
+        std::fs::create_dir_all(root.spiral_json().join("x")).unwrap();
+        let shell = Shell::new(root, settings.clone());
+        assert!(shell.set_modules(vec![ModuleId::Resume]).is_err());
+        assert_eq!(shell.snapshot(), settings);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ModuleState } from "../boot";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readBoot, type ModuleId, type ModuleState } from "../boot";
 import { PillBar } from "./PillBar";
 
 const modules: ModuleState[] = [
@@ -8,13 +8,24 @@ const modules: ModuleState[] = [
   { id: "resume", enabled: true, available: true, unavailableReason: null },
 ];
 
+function boot(platform: "macos" | "windows") {
+  readBoot({
+    version: "2.0.0",
+    platform,
+    modules,
+    start: { kind: "module", id: "wallpaper" },
+    capabilities: { pinAllSpaces: false },
+  });
+}
+
+beforeEach(() => boot("macos"));
 afterEach(cleanup);
 
-function bar(onSelect = vi.fn(), current: "wallpaper" | "resume" = "wallpaper") {
+function bar(onSelect = vi.fn(), current: ModuleId = "wallpaper", enabled: ModuleId[] = ["wallpaper", "resume"]) {
   render(
     <PillBar
       modules={modules}
-      enabled={["wallpaper", "resume"]}
+      enabled={enabled}
       current={current}
       settingsOn={false}
       tools={null}
@@ -35,6 +46,14 @@ describe("PillBar", () => {
     expect(tabs.map((tab) => tab.textContent)).toEqual(["Wallpaper", "Resume"]);
     expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
     expect(tabs[0]?.getAttribute("aria-keyshortcuts")).toBe("Meta+1");
+  });
+
+  it("advertises Ctrl shortcuts on Windows", () => {
+    boot("windows");
+    bar();
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((tab) => tab.getAttribute("aria-keyshortcuts"))).toEqual(["Control+1", "Control+2"]);
+    expect(screen.getByRole("button", { name: "Settings" }).getAttribute("aria-keyshortcuts")).toBe("Control+,");
   });
 
   it("moves between tools with the arrow keys and wraps", () => {

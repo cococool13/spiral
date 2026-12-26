@@ -1,7 +1,6 @@
 // Timeline — the employment history is the document. A headline, a short skills
 // list, then role after role in reverse order. Structure follows Jobscan's
-// chronological template. Spiral's own wording and typography;
-// see docs/template-lineage.md.
+// chronological template. Spiral's own wording and typography.
 
 #set page(paper: "us-letter", margin: (x: 58pt, y: 54pt))
 #set text(font: "Liberation Serif", size: 10.5pt, fill: ink)
@@ -12,10 +11,7 @@
 ]
 
 #let role-entry(role) = {
-  text(weight: "bold")[#{
-    let parts = (role.organization, role.location).filter(p => p != "")
-    parts.join(", ")
-  }]
+  text(weight: "bold")[#join-parts((role.organization, role.location), ", ")]
   grid(
     columns: (1fr, auto),
     align: (left, right),
@@ -68,10 +64,10 @@
     #grid(
       columns: (1fr, auto),
       align: (left, right),
-      [#text(weight: "bold")[#school.institution]#if school.credential != "" [ — #school.credential]#if school.location != "" [, #school.location]],
+      [#text(weight: "bold")[#school.institution]#following(school.institution, " — ", school.credential)#following(school.institution + school.credential, ", ", school.location)],
       text[#date-range(school.start, school.end)],
     )
-    #for note in school.notes [ #linebreak() #note.text ]
+    #for note in notes-of(school) [ #linebreak() #note ]
     #v(4pt)
   ]
 ]

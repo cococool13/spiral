@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { FILTERS, PALETTE, introSentence, needsIntro, readIntroduced, swatchFill, writeIntroduced } from "./catalog";
+import { FILTERS, PALETTE, introSentence, itemSource, needsIntro, readIntroduced, swatchFill, writeIntroduced } from "./catalog";
 import { itemPage } from "./library";
-import { parseSearchPage, parseSearchParams, type SourceInfo } from "./types";
+import { parseSearchPage, type SourceInfo } from "./types";
 
 const INFOS: SourceInfo[] = [
-  { id: "nasa", prefix: "n", name: "NASA", group: "space", licence: "", hosts: ["images-api.nasa.gov", "images-assets.nasa.gov"], optionalKey: false, keyed: false },
-  { id: "esa", prefix: "e", name: "ESA/Webb and ESA/Hubble", group: "space", licence: "", hosts: ["esawebb.org"], optionalKey: false, keyed: false },
+  { id: "nasa", name: "NASA", licence: "", hosts: ["images-api.nasa.gov", "images-assets.nasa.gov"], optionalKey: false, keyed: false },
+  { id: "esa", name: "ESA/Webb and ESA/Hubble", licence: "", hosts: ["esawebb.org"], optionalKey: false, keyed: false },
 ];
 
 function memory(): Storage {
@@ -42,6 +42,12 @@ describe("source catalogue", () => {
 });
 
 describe("source items", () => {
+  it("names the source an item came from", () => {
+    expect(itemSource("w-abc")).toBe("Wallhaven");
+    expect(itemSource("n-PIA123")).toBe("NASA");
+    expect(itemSource("m-152006")).toBe("Cleveland Museum of Art");
+  });
+
   it("keeps titles and credits and refuses foreign ids", () => {
     const page = parseSearchPage({
       items: [
@@ -57,12 +63,5 @@ describe("source items", () => {
     expect(page.unavailable).toEqual(["rijks"]);
     expect(itemPage(page.items[0])).toBe("artic.edu/artworks/23119");
     expect(() => parseSearchPage({ items: [{ id: "x-1", resolution: "1x1" }], page: 1, lastPage: 1 })).toThrow();
-  });
-
-  it("sends colours only for Wallhaven", () => {
-    const base = { query: "", categories: "111", sorting: "toplist", page: 1, fit: true } as const;
-    expect(parseSearchParams({ ...base, source: "wallhaven", colors: "336600" }).colors).toBe("336600");
-    expect(() => parseSearchParams({ ...base, source: "museums", colors: "336600" })).toThrow();
-    expect(() => parseSearchParams({ ...base, source: "wallhaven", colors: "33660g" })).toThrow();
   });
 });

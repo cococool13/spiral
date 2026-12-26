@@ -5,8 +5,8 @@ import {
   offlineModelStatus,
   removeOfflineModel,
 } from "../api";
-import type { DownloadProgress, ModelList, ModelStatus } from "../lib/types";
-import { Notice } from "./Notice";
+import { Notice } from "../../../ui/Notice";
+import type { ModelList, ModelStatus } from "../lib/types";
 
 /**
  * The offline tier. Several models, one axis: the bigger one writes better and
@@ -23,7 +23,7 @@ export function OfflineModel({
 }: { onInstalled?: () => void; onChanged?: () => void } = {}) {
   const [list, setList] = useState<ModelList | null>(null);
   const [busy, setBusy] = useState("");
-  const [progress, setProgress] = useState<DownloadProgress | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -51,13 +51,13 @@ export function OfflineModel({
 
   const download = (model: ModelStatus) =>
     run(model.id, async () => {
-      setProgress({ received: 0, total: 0, percent: 0 });
+      setProgress(0);
       const next = await downloadOfflineModel(model.id, setProgress);
       if (next.models.some((entry) => entry.installed && entry.inUse)) onInstalled?.();
       return next;
     });
 
-  if (!list) return null;
+  if (!list) return error ? <Notice tone="error">{error}</Notice> : null;
 
   if (!list.available) {
     return (
@@ -87,7 +87,7 @@ export function OfflineModel({
             </div>
             {model.note ? <p className="model__note">{model.note}</p> : null}
 
-            {busy === model.id && progress ? (
+            {busy === model.id && progress !== null ? (
               <>
                 <p className="build__stage" aria-live="polite">
                   Downloading {model.size}…
@@ -95,10 +95,10 @@ export function OfflineModel({
                 <progress
                   className="build__bar"
                   max={100}
-                  value={progress.percent}
+                  value={progress}
                   aria-label={`${model.name} download progress`}
                 />
-                <p className="build__percent">{progress.percent}%</p>
+                <p className="build__percent">{progress}%</p>
               </>
             ) : (
               <div className="model__actions">
@@ -141,7 +141,7 @@ export function OfflineModel({
         ))}
       </ul>
 
-      {error ? <Notice tone="warn">{error}</Notice> : null}
+      {error ? <Notice tone="error">{error}</Notice> : null}
     </>
   );
 }

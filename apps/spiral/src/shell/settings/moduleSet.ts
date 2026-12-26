@@ -1,6 +1,4 @@
-import type { ModuleId } from "../../boot";
-
-const ORDER: ModuleId[] = ["wallpaper", "resume"];
+import { MODULE_IDS, type ModuleId } from "../../boot";
 
 export function nextModuleSet(
   enabled: readonly ModuleId[],
@@ -12,7 +10,7 @@ export function nextModuleSet(
   const chosen = new Set(enabled);
   if (on) chosen.add(id);
   else chosen.delete(id);
-  const next = ORDER.filter((item) => chosen.has(item));
+  const next = MODULE_IDS.filter((item) => chosen.has(item));
   if (!next.some((item) => available[item])) return null;
   return next;
 }

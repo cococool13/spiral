@@ -3,7 +3,7 @@
 Every colour, font, and mark used anywhere in this repo originates here.
 Nothing in `apps/` or `collection/` may define its own brand values.
 
-Materials are Identity 03: warm void, paper, helix red, Host Grotesk, sharp (0°) controls.
+Materials are Identity 04, red glass and a dark room: see [`docs/DESIGN.md`](../docs/DESIGN.md).
 The mark is the original filled helix — three bands, not a stroke redraw.
 
 ## What's here
@@ -11,11 +11,9 @@ The mark is the original filled helix — three bands, not a stroke redraw.
 | Path | What | Who consumes it |
 | --- | --- | --- |
 | `tokens.css` | Design tokens as CSS custom properties. **The only file allowed to contain hex values.** | `collection/` imports it; apps copy it via sync-brand |
-| `tokens.json` | The same tokens for non-CSS consumers | icon-generation scripts |
-| `fonts/` | Self-hosted Host Grotesk woff2 | both surfaces — no CDN at runtime |
+| `fonts/` | Self-hosted woff2: Familjen Grotesk, Bodoni Moda, Host Grotesk | site, app, and `guide.html` with the installer artwork scripts, in that order — no CDN at runtime |
 | `logo/mark.svg` | Original helix, three filled bands, `currentColor`, viewBox `337 154 352 566` | apps + reference |
 | `logo/mark-red.svg` | Mark in helix red | apps |
-| `logo/lockup-red.svg` | Helix + drawn SPIRAL. First-run screens only | `apps/spiral` |
 | `logo/png/mark-{16..1024}.png` | Icon-pipeline sources (tall helix) | Tauri icon generation |
 | `hero/og-card.png` | 1200 × 630 social card, rendered from the live hero by `scripts/render-og.mjs` (see `hero/HERO.md`) | Open Graph + Twitter card (synced to `/brand/hero/`) |
 | `guide.html` | Full brand reference | humans |
@@ -38,7 +36,7 @@ with a surface id — do not reintroduce per-app copies of the sync logic.
 | Surface | Destinations |
 | --- | --- |
 | `collection/` | `collection/public/brand/` (served at `/brand/…`) |
-| `apps/spiral/` | brand marks + `src/styles/tokens.css` + Host Grotesk |
+| `apps/spiral/` | red mark + `src/styles/tokens.css` + Bodoni Moda |
 
 All run on `predev` and `prebuild`.
 
@@ -47,10 +45,5 @@ Edit the file here instead.
 
 ## The rules that outlive any one file
 
-- Five colours. One grotesque (display and UI). System mono for data. Radius `0`
-  for surfaces and controls (Identity 03). Helix is CTA/mark/warning only.
-- All spacing is a multiple of 8px.
-- Red (`--spiral-red` / `--spiral-helix`) is for the mark, the one action, and warnings. Never a page fill. Never body text.
-- The mark is three filled bands, one colour at a time — helix, paper, or void. Never gradients, shadows, rotation, or other hues. Do not redraw it as a stroke.
-- The collection home is an Instrument Utility catalogue: warm void, paper type,
-  sharp frames, mono parts-sheet metadata, helix for Buy only.
+- Red is for the mark, the glass and warnings. Never body text.
+- The mark is three filled bands, one colour at a time — red, paper, or ink. Never gradients, shadows, rotation, or other hues. Do not redraw it as a stroke.

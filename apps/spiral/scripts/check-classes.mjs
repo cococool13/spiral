@@ -1,6 +1,6 @@
 // Fails when a static className in apps/spiral/src/**/*.tsx has no selector
-// in the app's CSS. Dynamic hooks belong in UNSTYLED, each with a reason.
-import { readdirSync, readFileSync, statSync } from "node:fs";
+// in the app's CSS.
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 // TypeScript 7 ships no JS compiler API; this scanner reads the AST through the 6.x package.
@@ -8,11 +8,6 @@ import ts from "@typescript/typescript6";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcRoot = join(here, "../src");
-
-// Intentionally unstyled. Add a name only when the class is a hook, and say why.
-export const UNSTYLED = [
-  // { name: "example-hook", why: "read by a test, no paint" },
-];
 
 const CLASS_OPS = new Set([
   ts.SyntaxKind.PlusToken,
@@ -117,27 +112,23 @@ export function classesInCss(css) {
   return found;
 }
 
-function walk(dir, suffix, files = []) {
-  for (const name of readdirSync(dir)) {
-    const abs = join(dir, name);
-    if (statSync(abs).isDirectory()) walk(abs, suffix, files);
-    else if (name.endsWith(suffix)) files.push(abs);
-  }
-  return files;
+function filesEnding(suffix) {
+  return readdirSync(srcRoot, { recursive: true })
+    .filter((name) => name.endsWith(suffix))
+    .map((name) => join(srcRoot, name));
 }
 
-export function audit(root = srcRoot) {
+function audit() {
   const defined = new Set();
-  for (const file of walk(root, ".css")) {
+  for (const file of filesEnding(".css")) {
     for (const name of classesInCss(readFileSync(file, "utf8"))) defined.add(name);
   }
-  const allow = new Set(UNSTYLED.map((entry) => entry.name));
   const missing = [];
-  for (const file of walk(root, ".tsx")) {
+  for (const file of filesEnding(".tsx")) {
     const used = classesInSource(file, readFileSync(file, "utf8"));
     for (const name of used) {
-      if (!defined.has(name) && !allow.has(name)) {
-        missing.push(`${relative(root, file)}: ${name}`);
+      if (!defined.has(name)) {
+        missing.push(`${relative(srcRoot, file)}: ${name}`);
       }
     }
   }
@@ -146,12 +137,6 @@ export function audit(root = srcRoot) {
 }
 
 function main() {
-  for (const entry of UNSTYLED) {
-    if (!entry.why?.trim()) {
-      console.error(`check-classes: allow ${entry.name} with a reason`);
-      process.exit(1);
-    }
-  }
   const missing = audit();
   if (missing.length > 0) {
     console.error(`check-classes: no CSS rule for:\n${missing.join("\n")}`);

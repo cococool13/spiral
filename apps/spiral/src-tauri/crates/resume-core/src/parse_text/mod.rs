@@ -5,10 +5,10 @@
 //! leaves in place rather than guessing, because the Check screen is where a
 //! human resolves ambiguity and a confident wrong guess is worse than a blank.
 //!
-//! The work splits into five stages, one module each: `lines` repairs how the
+//! The work splits into six stages, one module each: `lines` repairs how the
 //! text arrived, `headings` decides which section a line names, `contact` reads
-//! the block at the top, `dates` reads a range as written, and `entries` builds
-//! the roles and schools. This file is only the order they run in. Behaviour
+//! the block at the top, `wrap` rejoins sentences the page broke, `dates` reads
+//! a range as written, and `entries` builds the roles and schools. This file is only the order they run in. Behaviour
 //! tests live in `tests.rs`.
 
 mod contact;
@@ -16,9 +16,10 @@ mod dates;
 mod entries;
 mod headings;
 mod lines;
+mod wrap;
 
 use crate::model::ResumeDoc;
-use contact::{fill_missing_contact, parse_contact};
+use contact::{fill_missing_contact, is_in_contact, parse_contact};
 
 /// Whether a line already carries a bullet mark.
 ///
@@ -35,10 +36,23 @@ pub fn known_heading(line: &str) -> bool {
     headings::heading_of(line).is_some()
 }
 
-use dates::{parse_date_range, without_dates};
+/// Whether a line carries a date range, and whether it holds nothing else. The
+/// PDF importer asks before joining a line to the bullet above it.
+pub(crate) fn has_dates(line: &str) -> bool {
+    parse_date_range(line).is_some()
+}
+
+pub(crate) fn has_only_dates(line: &str) -> bool {
+    dates::is_only_dates(line)
+}
+
+pub(crate) use wrap::join as join_wrapped;
+
+use dates::{is_only_dates, parse_date_range};
 use entries::{parse_lines, parse_skills, roles_of, schools_of};
 use headings::{merge_repeats, split_sections, Section};
-use lines::{bullet_text, is_bullet, lines_of};
+use lines::{bullet_text, is_bullet, is_skip_heading, lines_of};
+use wrap::rejoin;
 
 /// Where the contact block stops and the first job starts, in a resume that
 /// names no sections at all. The first entry is the line above the first date
@@ -48,28 +62,23 @@ fn first_entry_line(lines: &[String]) -> Option<usize> {
         .iter()
         .position(|line| is_bullet(line) || parse_date_range(line).is_some())?;
     // A date on the heading line itself means the entry starts there.
-    Some(match parse_date_range(&lines[detail]) {
-        Some((start, end)) if !without_dates(&lines[detail], &start, &end).is_empty() => detail,
-        _ => detail.saturating_sub(1),
-    })
+    Some(
+        if has_dates(&lines[detail]) && !is_only_dates(&lines[detail]) {
+            detail
+        } else {
+            detail.saturating_sub(1)
+        },
+    )
 }
 
 /// Join summary lines into sentences. A bare space glued "analysis" onto
 /// "Led"; a full stop between them is what a reader expects.
-fn join_prose(parts: impl IntoIterator<Item = String>) -> String {
-    let parts: Vec<String> = parts.into_iter().collect();
-    if parts.is_empty() {
-        return String::new();
-    }
-    if parts.len() == 1 {
-        return parts[0].clone();
+fn join_prose(parts: &[String]) -> String {
+    if let [only] = parts {
+        return only.clone();
     }
     let mut out = String::new();
-    for part in &parts {
-        let part = part.trim();
-        if part.is_empty() {
-            continue;
-        }
+    for part in parts {
         if out.is_empty() {
             out.push_str(part);
             continue;
@@ -104,7 +113,7 @@ pub fn parse_text(input: &str) -> ResumeDoc {
             None => header = lines.clone(),
         }
     }
-    let header = parse_contact(&header);
+    let header = parse_contact(&rejoin(&header, None));
     let mut doc = ResumeDoc {
         contact: header.contact,
         // A paragraph above the first heading is the summary nobody labelled.
@@ -112,14 +121,18 @@ pub fn parse_text(input: &str) -> ResumeDoc {
         summary: header.prose.join(" "),
         ..ResumeDoc::empty()
     };
-    for (section, body) in &merge_repeats(sections) {
+    fill_missing_contact(&mut doc.contact, &lines);
+    for (section, mut body) in merge_repeats(sections) {
+        body.retain(|line| !is_skip_heading(line) && !is_in_contact(line, &doc.contact));
+        let body = &rejoin(&body, Some(section));
         match section {
             Section::Summary => {
-                doc.summary = join_prose(
-                    body.iter()
-                        .map(|line| bullet_text(line))
-                        .filter(|line| !line.is_empty()),
-                )
+                let parts: Vec<String> = body
+                    .iter()
+                    .map(|line| bullet_text(line))
+                    .filter(|line| !line.is_empty())
+                    .collect();
+                doc.summary = join_prose(&parts)
             }
             Section::Skills => doc.skills = parse_skills(body),
             Section::Experience => doc.experience = roles_of(body, "exp"),
@@ -130,7 +143,6 @@ pub fn parse_text(input: &str) -> ResumeDoc {
             Section::Interests => doc.interests = parse_lines(body),
         }
     }
-    fill_missing_contact(&mut doc.contact, &lines);
     doc
 }
 

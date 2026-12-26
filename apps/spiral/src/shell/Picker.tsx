@@ -3,53 +3,29 @@ import mark from "../assets/brand/mark-red.svg";
 import resumePlate from "../assets/picker/resume.webp";
 import wallpaperPlate from "../assets/picker/wallpaper.webp";
 import { notePickerOpened } from "./analytics/client";
-import { mark as benchMark } from "../bench";
-import type { ModuleId, ModuleState } from "../boot";
+import { isAvailable, type ModuleId, type ModuleState } from "../boot";
 import "./picker.css";
 
-const ORDER: ModuleId[] = ["wallpaper", "resume"];
-
 interface PickerProps {
-  wallpaper: ModuleState;
-  resume: ModuleState;
+  modules: ModuleState[];
   preselect: ModuleId[];
-  painted: boolean;
   busy: boolean;
   error: string | null;
   onContinue: (ids: ModuleId[]) => void;
 }
 
-export function Picker({
-  wallpaper,
-  resume,
-  preselect,
-  painted,
-  busy,
-  error,
-  onContinue,
-}: PickerProps) {
-  const modules = { wallpaper, resume };
+export function Picker({ modules, preselect, busy, error, onContinue }: PickerProps) {
   const [on, setOn] = useState<Record<ModuleId, boolean>>(() => ({
     wallpaper: preselect.includes("wallpaper"),
-    resume: resume.available && preselect.includes("resume"),
+    resume: isAvailable(modules, "resume") && preselect.includes("resume"),
   }));
   const [travel, setTravel] = useState<ModuleId | null>(null);
-  const plateRefs = useRef<Array<HTMLElement | null>>([]);
-  const continueRef = useRef<HTMLButtonElement>(null);
   const errorRef = useRef<HTMLParagraphElement>(null);
-  const onRef = useRef(on);
-  onRef.current = on;
 
-  const selected = ORDER.filter((id) => on[id]);
+  const selected = modules.map((module) => module.id).filter((id) => on[id]);
 
-  function commit() {
-    if (busy || selected.length === 0) return;
-    onContinue(selected);
-  }
-
-  function toggle(id: ModuleId) {
-    const module = modules[id];
-    if (!module.available) return;
+  function toggle({ id, available }: ModuleState) {
+    if (!available) return;
     const turningOn = !on[id];
     if (turningOn && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setTravel(id);
@@ -64,28 +40,17 @@ export function Picker({
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Enter" || event.repeat) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const current = ORDER.filter((id) => onRef.current[id]);
-      if (busy || current.length === 0) return;
+      if (busy || selected.length === 0) return;
       event.preventDefault();
-      onContinue(current);
+      onContinue(selected);
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [busy, onContinue]);
+  }, [busy, onContinue, selected]);
 
   useEffect(() => {
     if (error) errorRef.current?.focus();
   }, [error]);
-
-  useEffect(() => {
-    if (!painted) return;
-    const go = continueRef.current;
-    const plates = plateRefs.current;
-    if (!go || plates.length < 2 || plates.some((plate) => plate == null)) return;
-    const focusable = (el: HTMLElement) => el.tabIndex >= 0 && !el.hasAttribute("disabled");
-    if (!focusable(go) || !plates.every((plate) => plate != null && focusable(plate))) return;
-    benchMark("picker_ready");
-  }, [painted]);
 
   useEffect(() => {
     notePickerOpened();
@@ -98,27 +63,22 @@ export function Picker({
         <h1>Which tools do you want?</h1>
       </div>
       <div className="picker__plates">
-        {ORDER.map((id, index) => (
+        {modules.map((module) => (
           <Plate
-            key={id}
-            id={id}
-            module={modules[id]}
-            on={on[id]}
-            travel={travel === id}
-            plateRef={(el) => {
-              plateRefs.current[index] = el;
-            }}
-            onToggle={() => toggle(id)}
+            key={module.id}
+            module={module}
+            on={on[module.id]}
+            travel={travel === module.id}
+            onToggle={() => toggle(module)}
           />
         ))}
       </div>
       <div className="picker__foot">
         <button
-          ref={continueRef}
           type="button"
           className="picker__go"
           disabled={selected.length === 0 || busy}
-          onClick={commit}
+          onClick={() => onContinue(selected)}
         >
           Continue
         </button>
@@ -134,31 +94,33 @@ export function Picker({
 }
 
 interface PlateProps {
-  id: ModuleId;
   module: ModuleState;
   on: boolean;
   travel: boolean;
-  plateRef: (el: HTMLElement | null) => void;
   onToggle: () => void;
 }
 
-function Plate({ id, module, on, travel, plateRef, onToggle }: PlateProps) {
-  const name = id === "wallpaper" ? "Wallpaper" : "Resume";
+function Plate({ module, on, travel, onToggle }: PlateProps) {
+  const wallpaper = module.id === "wallpaper";
   const line = !module.available
     ? (module.unavailableReason ?? "Resume needs macOS 13.")
-    : id === "wallpaper"
+    : wallpaper
       ? "Wallhaven, SFW only. Click to apply."
       : "PDF or Word out. No fact changes.";
-  const art =
-    id === "wallpaper" ? (
-      <img className="picker__img" src={wallpaperPlate} alt="" />
-    ) : (
-      <img className="picker__img" src={resumePlate} alt="" />
-    );
-  const body = (
-    <>
+
+  return (
+    <button
+      type="button"
+      className="picker__choice"
+      role="checkbox"
+      aria-checked={module.available ? on : false}
+      aria-disabled={module.available ? undefined : true}
+      onClick={onToggle}
+    >
       <span className="picker__plate">
-        <span className="picker__art">{art}</span>
+        <span className="picker__art">
+          <img className="picker__img" src={wallpaper ? wallpaperPlate : resumePlate} alt="" />
+        </span>
         {on ? (
           <span className="picker__marks" data-travel={travel ? "from" : undefined} aria-hidden="true">
             <span className="mk tl" />
@@ -170,24 +132,9 @@ function Plate({ id, module, on, travel, plateRef, onToggle }: PlateProps) {
       </span>
       <span className="picker__name-row">
         <span className="picker__box" aria-hidden="true" />
-        <span className="picker__name">{name}</span>
+        <span className="picker__name">{wallpaper ? "Wallpaper" : "Resume"}</span>
       </span>
       <span className="picker__line">{line}</span>
-    </>
-  );
-
-  return (
-    <button
-      ref={plateRef}
-      type="button"
-      className="picker__choice"
-      role="checkbox"
-      aria-checked={module.available ? on : false}
-      aria-disabled={module.available ? undefined : true}
-      onClick={onToggle}
-    >
-      {body}
     </button>
   );
 }
-

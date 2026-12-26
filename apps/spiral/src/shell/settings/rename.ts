@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { isRecord } from "../../boot";
 
 export interface RenameOffer {
   visible: boolean;
@@ -29,8 +30,4 @@ export function renameApply(): Promise<void> {
 
 export function trashCopy(path: string): Promise<void> {
   return invoke("bundle_trash", { path });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }

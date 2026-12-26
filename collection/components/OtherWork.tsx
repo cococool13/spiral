@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useState } from "react";
 import { countLine, KIND_FILTERS, type OtherProject, otherWork } from "@/lib/otherWork";
 
 type KindFilter = (typeof KIND_FILTERS)[number];
@@ -17,44 +17,20 @@ function cx(...parts: Array<string | false | undefined>) {
 /**
  * Inverted section — light concrete on dark page — so it reads as outside
  * the Spiral product line.
- *
- * The projects are an editorial index, not a stack. Closed stacks hid most of
- * the work; this list is always on the page. Desktop is a numbered index with
- * a large 16:10 cover that follows hover and keyboard. Mobile is stacked
- * plates. Kind filters cut the list; they do not hide that the work exists.
  */
 export default function OtherWork() {
   const [kind, setKind] = useState<KindFilter>("All");
-  const filtered = useMemo(
-    () => (kind === "All" ? otherWork : otherWork.filter((p) => p.kind === kind)),
-    [kind],
-  );
-  const [activeId, setActiveId] = useState(filtered[0]?.id ?? otherWork[0].id);
-  const listId = useId();
-  const coverId = useId();
-
-  useEffect(() => {
-    if (!filtered.some((p) => p.id === activeId)) {
-      setActiveId(filtered[0]?.id ?? otherWork[0].id);
-    }
-  }, [filtered, activeId]);
-
+  const [activeId, setActiveId] = useState(otherWork[0].id);
+  const filtered = kind === "All" ? otherWork : otherWork.filter((p) => p.kind === kind);
   const active = filtered.find((p) => p.id === activeId) ?? filtered[0];
   const activeIndex = otherWork.findIndex((p) => p.id === active?.id);
-
-  function move(delta: number) {
-    if (!filtered.length) return;
-    const i = filtered.findIndex((p) => p.id === activeId);
-    const next = filtered[Math.max(0, Math.min(filtered.length - 1, i + delta))];
-    if (next) setActiveId(next.id);
-  }
 
   return (
     <section id="other-work" className="bg-paper text-ink">
       <div className="shell work-content">
         <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-xl">
-            <h1 className="work-title">Outside the Collection</h1>
+            <h1>Outside the Collection</h1>
             <p className="mt-4 text-sm text-steel" aria-live="polite">
               {countLine(kind, filtered.length)}
             </p>
@@ -76,24 +52,7 @@ export default function OtherWork() {
         </div>
 
         <div className="mt-16 hidden lg:grid lg:grid-cols-2 lg:items-start lg:gap-16">
-          <ol
-            id={listId}
-            aria-label="Other work"
-            className="border-t border-ink/10"
-            onKeyDown={(e) => {
-              // Only intercept arrows when a row is the event target — never
-              // steal page scroll from the list container itself.
-              if (!(e.target instanceof HTMLElement)) return;
-              if (!e.target.closest("a")) return;
-              if (e.key === "ArrowDown" || e.key === "ArrowRight") {
-                e.preventDefault();
-                move(1);
-              } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
-                e.preventDefault();
-                move(-1);
-              }
-            }}
-          >
+          <ol aria-label="Other work" className="border-t border-ink/10">
             {filtered.map((project) => {
               const index = otherWork.findIndex((p) => p.id === project.id);
               return (
@@ -110,7 +69,7 @@ export default function OtherWork() {
           </ol>
 
           {active ? (
-            <div id={coverId} className="sticky top-32">
+            <div className="sticky top-32">
               <CoverStage project={active} index={activeIndex} />
             </div>
           ) : null}
@@ -208,7 +167,7 @@ function CoverStage({ project, index }: { project: OtherProject; index: number }
       <div className="cover-frame relative aspect-work overflow-hidden bg-concrete">
         <Image
           key={project.id}
-          src={project.cover}
+          src={`/work/${project.id}.webp`}
           alt={project.coverAlt}
           fill
           sizes="(min-width: 1024px) 40vw, 100vw"
@@ -231,7 +190,7 @@ function Plate({ project, index }: { project: OtherProject; index: number }) {
     <>
       <div className="cover-frame relative aspect-work overflow-hidden bg-concrete">
         <Image
-          src={project.cover}
+          src={`/work/${project.id}.webp`}
           alt={project.coverAlt}
           fill
           sizes="100vw"

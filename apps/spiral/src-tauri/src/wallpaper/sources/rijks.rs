@@ -4,15 +4,15 @@
 //! size. No key. Public-domain images only. A page costs one search plus one
 //! request per object and per image size, all cached for a day.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde_json::Value;
-use tokio::task::JoinSet;
 
 use super::super::model::{Credit, ResolvedSearch, StoredItem, StoredPage, UserError, WallId};
 use super::super::net::{BoxFuture, Call, Net, Rate};
-use super::{capped, grade, pages, plain_text, readable, resolution, HostRule, Source, SourceMeta};
+use super::{
+    capped, fetch_all, grade, pages, plain_text, readable, resolution, HostRule, Source, SourceMeta,
+};
 
 const SEARCH: &str = "https://data.rijksmuseum.nl/search/collection";
 const API_PAGE: usize = 100;
@@ -26,7 +26,6 @@ pub static META: SourceMeta = SourceMeta {
     id: "rijks",
     prefix: 'r',
     name: "Rijksmuseum",
-    group: "museums",
     hosts: &[
         HostRule::exact("data.rijksmuseum.nl"),
         HostRule::exact("id.rijksmuseum.nl"),
@@ -34,15 +33,9 @@ pub static META: SourceMeta = SourceMeta {
     ],
     rate: Rate::per_minute(30),
     licence: "Public-domain paintings from the Rijksmuseum.",
-    optional_key: false,
 };
 
-/// Search pages chain by `pageToken`, so the tokens seen so far are kept per
-/// search text: `tokens[k]` opens API page `k`.
-#[derive(Default)]
-pub struct Rijks {
-    tokens: Mutex<HashMap<String, Vec<String>>>,
-}
+pub struct Rijks;
 
 pub struct Found {
     pub ids: Vec<String>,
@@ -72,8 +65,7 @@ impl Source for Rijks {
     ) -> BoxFuture<'a, Result<StoredPage, UserError>> {
         Box::pin(async move {
             let index = (q.query.page as usize - 1) * PER_PAGE;
-            let api_page = index / API_PAGE;
-            let found = self.api_page(&q.query.query, api_page, net).await?;
+            let found = api_page(&q.query.query, index / API_PAGE, net).await?;
             let slice: Vec<String> = found
                 .ids
                 .iter()
@@ -81,35 +73,17 @@ impl Source for Rijks {
                 .take(PER_PAGE)
                 .cloned()
                 .collect();
-            let candidates = fetch_all(net, slice, |net, url| async move {
-                let bytes = net
-                    .api(Call {
-                        source: META.id,
-                        url: &url,
-                        query: &[],
-                        rate: OBJECT_RATE,
-                        action: "search",
-                    })
-                    .await
-                    .ok()?;
-                candidate(&bytes)
+            let objects = fetch_all(net, slice, |net, url: String| async move {
+                object(&net, &url, candidate).await
             })
             .await;
-            let sized = fetch_all(net, candidates, |net, candidate| async move {
+            let candidates = answered(objects)?.into_iter().flatten().collect();
+            let sizes = fetch_all(net, candidates, |net, candidate: Candidate| async move {
                 let url = format!("{}/info.json", candidate.iiif);
-                let bytes = net
-                    .api(Call {
-                        source: META.id,
-                        url: &url,
-                        query: &[],
-                        rate: OBJECT_RATE,
-                        action: "search",
-                    })
-                    .await
-                    .ok()?;
-                Some((candidate, size(&bytes)?))
+                Ok((candidate, object(&net, &url, size).await?))
             })
             .await;
+            let sized = answered(sizes)?;
             let floor = q.floor();
             let items = sized
                 .into_iter()
@@ -124,63 +98,62 @@ impl Source for Rijks {
     }
 }
 
-impl Rijks {
-    async fn api_page(&self, text: &str, want: usize, net: &Arc<Net>) -> Result<Found, UserError> {
-        let mut page = 0;
-        let mut token: Option<String> = None;
-        {
-            let tokens = self.tokens.lock().expect("tokens");
-            if let Some(known) = tokens.get(text) {
-                let reach = want.min(known.len());
-                if reach > 0 {
-                    page = reach;
-                    token = Some(known[reach - 1].clone());
-                }
+/// Search pages chain by `pageToken`, so page `want` is reached by walking the
+/// ones before it, which the day cache already holds. Past the end, no ids.
+async fn api_page(text: &str, want: usize, net: &Net) -> Result<Found, UserError> {
+    let mut found = search_page(text, None, net).await?;
+    for _ in 0..want {
+        let Some(token) = found.next.take() else {
+            found.ids.clear();
+            break;
+        };
+        found = search_page(text, Some(&token), net).await?;
+    }
+    Ok(found)
+}
+
+async fn search_page(text: &str, token: Option<&str>, net: &Net) -> Result<Found, UserError> {
+    let query = params(text, token);
+    net.api(META.call(SEARCH, &query, "search"), parse_search)
+        .await
+}
+
+async fn object<T>(
+    net: &Net,
+    url: &str,
+    parse: fn(&[u8]) -> Result<T, UserError>,
+) -> Result<T, UserError> {
+    let call = Call {
+        rate: OBJECT_RATE,
+        ..META.call(url, &[], "search")
+    };
+    net.api(call, parse).await
+}
+
+/// The answers that arrived, or the first failure when none did.
+fn answered<T>(results: Vec<Result<T, UserError>>) -> Result<Vec<T>, UserError> {
+    let mut answers = Vec::new();
+    let mut error = None;
+    for result in results {
+        match result {
+            Ok(answer) => answers.push(answer),
+            Err(err) => {
+                error.get_or_insert(err);
             }
         }
-        loop {
-            let query = params(text, token.as_deref());
-            let bytes = net.api(META.call(SEARCH, &query, "search")).await?;
-            let found = parse_search(&bytes)?;
-            if page == want {
-                return Ok(found);
-            }
-            let next = found
-                .next
-                .ok_or_else(|| UserError::new("source_unavailable"))?;
-            {
-                let mut tokens = self.tokens.lock().expect("tokens");
-                let known = tokens.entry(text.to_string()).or_default();
-                if known.len() == page {
-                    known.push(next.clone());
-                }
-            }
-            token = Some(next);
-            page += 1;
-        }
+    }
+    match error {
+        Some(err) if answers.is_empty() => Err(err),
+        _ => Ok(answers),
     }
 }
 
-async fn fetch_all<T, U, F, Fut>(net: &Arc<Net>, inputs: Vec<T>, job: F) -> Vec<U>
-where
-    T: Send + 'static,
-    U: Send + 'static,
-    F: Fn(Arc<Net>, T) -> Fut,
-    Fut: std::future::Future<Output = Option<U>> + Send + 'static,
-{
-    let mut set = JoinSet::new();
-    for (index, input) in inputs.into_iter().enumerate() {
-        let fut = job(Arc::clone(net), input);
-        set.spawn(async move { (index, fut.await) });
-    }
-    let mut out = Vec::new();
-    while let Some(joined) = set.join_next().await {
-        if let Ok((index, Some(value))) = joined {
-            out.push((index, value));
-        }
-    }
-    out.sort_by_key(|(index, _)| *index);
-    out.into_iter().map(|(_, value)| value).collect()
+/// The answer as JSON, if it is the kind of Linked Art record asked for.
+fn record(bytes: &[u8], kind: &str) -> Result<Value, UserError> {
+    serde_json::from_slice(bytes)
+        .ok()
+        .filter(|value: &Value| value.get("type").and_then(Value::as_str) == Some(kind))
+        .ok_or_else(UserError::bad)
 }
 
 pub fn params(text: &str, token: Option<&str>) -> Vec<(String, String)> {
@@ -198,7 +171,7 @@ pub fn params(text: &str, token: Option<&str>) -> Vec<(String, String)> {
 }
 
 pub fn parse_search(bytes: &[u8]) -> Result<Found, UserError> {
-    let api: Value = serde_json::from_slice(bytes).map_err(|_| UserError::bad())?;
+    let api = record(bytes, "OrderedCollectionPage")?;
     let ids = api
         .get("orderedItems")
         .and_then(Value::as_array)
@@ -255,12 +228,15 @@ fn array<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
 
 /// The licence, IIIF image, title and maker from one Linked Art object, or
 /// nothing when the image is not public domain.
-pub fn candidate(bytes: &[u8]) -> Option<Candidate> {
-    let object: Value = serde_json::from_slice(bytes).ok()?;
+pub fn candidate(bytes: &[u8]) -> Result<Option<Candidate>, UserError> {
+    Ok(describe(&record(bytes, "HumanMadeObject")?))
+}
+
+fn describe(object: &Value) -> Option<Candidate> {
     let mut iiif = None;
     let mut public = false;
     let mut page = None;
-    for subject in array(&object, "subject_of") {
+    for subject in array(object, "subject_of") {
         for carrier in array(subject, "digitally_carried_by") {
             let licensed = array(carrier, "referred_to_by").any(|text| {
                 text.get("content")
@@ -286,7 +262,7 @@ pub fn candidate(bytes: &[u8]) -> Option<Candidate> {
     if !public {
         return None;
     }
-    let names: Vec<&Value> = array(&object, "identified_by").collect();
+    let names: Vec<&Value> = array(object, "identified_by").collect();
     let number = names
         .iter()
         .find(|name| name.get("type").and_then(Value::as_str) == Some("Identifier"))
@@ -325,11 +301,14 @@ pub fn candidate(bytes: &[u8]) -> Option<Candidate> {
     })
 }
 
-pub fn size(bytes: &[u8]) -> Option<(u32, u32)> {
-    let info: Value = serde_json::from_slice(bytes).ok()?;
-    let width = u32::try_from(info.get("width")?.as_u64()?).ok()?;
-    let height = u32::try_from(info.get("height")?.as_u64()?).ok()?;
-    Some((width, height))
+pub fn size(bytes: &[u8]) -> Result<(u32, u32), UserError> {
+    #[derive(serde::Deserialize)]
+    struct Info {
+        width: u32,
+        height: u32,
+    }
+    let info: Info = serde_json::from_slice(bytes).map_err(|_| UserError::bad())?;
+    Ok((info.width, info.height))
 }
 
 pub fn item(
@@ -382,7 +361,7 @@ mod tests {
 
     #[test]
     fn a_public_domain_object_names_its_image_title_and_maker() {
-        let candidate = candidate(&fixture("rijks_object.json")).unwrap();
+        let candidate = candidate(&fixture("rijks_object.json")).unwrap().unwrap();
         assert_eq!(candidate.number, "AK-MAK-1830");
         assert_eq!(candidate.iiif, "https://iiif.micr.io/tvgDM");
         assert_eq!(candidate.title, "Landscape in China");
@@ -398,14 +377,14 @@ mod tests {
     fn an_object_without_a_public_domain_mark_is_skipped() {
         let text = String::from_utf8(fixture("rijks_object.json")).unwrap();
         let closed = text.replace("creativecommons.org/publicdomain/", "example.org/rights/");
-        assert!(candidate(closed.as_bytes()).is_none());
+        assert!(candidate(closed.as_bytes()).unwrap().is_none());
     }
 
     #[test]
     fn the_image_size_decides_and_the_full_render_is_capped() {
-        let candidate = candidate(&fixture("rijks_object.json")).unwrap();
+        let candidate = candidate(&fixture("rijks_object.json")).unwrap().unwrap();
         // The recorded scroll is 6032x12553: portrait, so not a wallpaper.
-        assert_eq!(size(&fixture("rijks_info.json")), Some((6032, 12553)));
+        assert_eq!(size(&fixture("rijks_info.json")), Ok((6032, 12553)));
         assert!(item(candidate.clone(), 6032, 12553, WALLPAPER_GRADE).is_none());
         let wide = item(candidate, 12553, 6032, WALLPAPER_GRADE).unwrap();
         assert_eq!(wide.id.as_str(), "r-AK-MAK-1830");
@@ -430,21 +409,44 @@ mod tests {
                 ("https://iiif.micr.io/", fixture("rijks_info.json")),
             ],
         );
-        let page = Rijks::default()
-            .search(&query("rijks", "", 1), &net)
-            .await
-            .unwrap();
+        let page = Rijks.search(&query("museums", "", 1), &net).await.unwrap();
         // Three objects (the same recorded one); the portrait scroll is dropped.
         assert!(page.items.is_empty());
         assert_eq!(page.last_page, 18);
         // 1 search + 3 objects + 1 info (the three share one IIIF URL, cached).
         assert!(fixtures.hits() >= 5);
         let again = fixtures.hits();
-        Rijks::default()
-            .search(&query("rijks", "", 1), &net)
-            .await
-            .unwrap();
+        Rijks.search(&query("museums", "", 1), &net).await.unwrap();
         assert_eq!(fixtures.hits(), again);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_page_whose_objects_all_fail_is_an_error() {
+        let (_, net, dir) = net("rijks-down", vec![(SEARCH, fixture("rijks_search.json"))]);
+        let err = Rijks
+            .search(&query("museums", "", 1), &net)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "offline");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_page_past_the_last_token_is_empty() {
+        let mut last: Value = serde_json::from_slice(&fixture("rijks_search.json")).unwrap();
+        last.as_object_mut().unwrap().remove("next");
+        let body = serde_json::to_vec(&last).unwrap();
+        let (fixtures, net, dir) = net("rijks-end", vec![(SEARCH, body)]);
+        let page = Rijks.search(&query("museums", "", 6), &net).await.unwrap();
+        assert!(page.items.is_empty());
+        assert_eq!(fixtures.hits(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_error_body_is_not_an_empty_search() {
+        assert!(parse_search(br#"{"error":"down"}"#).is_err());
+        assert!(candidate(br#"{"error":"down"}"#).is_err());
     }
 }

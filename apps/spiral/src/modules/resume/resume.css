@@ -217,6 +217,7 @@
   min-height: 0;
   flex: 1;
   overflow: auto;
+  container-type: size;
   background: color-mix(in srgb, var(--room) 70%, black);
 }
 
@@ -224,11 +225,6 @@
   padding: var(--space-40);
   color: var(--room-mute);
   text-align: center;
-}
-
-/* The whole page fits the pane, as a proof would; more pages scroll. */
-.pane__body {
-  container-type: size;
 }
 
 .sheet {
@@ -239,6 +235,7 @@
   padding: 28px 24px;
 }
 
+/* The whole page fits the pane, as a proof would; more pages scroll. */
 .sheet__page {
   display: block;
   height: calc(100cqh - 56px);
@@ -587,20 +584,12 @@
   transition: border-color var(--dur-state) var(--ease-out);
 }
 
-.stage-tile:hover:not(:disabled):not([aria-checked="true"]) {
+.stage-tile:hover:not(:disabled) {
   border-color: rgb(239 228 215 / 0.4);
-}
-
-.stage-tile[aria-checked="true"] {
-  border-color: var(--glass-400);
 }
 
 .stage-tile:disabled {
   opacity: 0.55;
-}
-
-.stage-tile--compact {
-  min-height: 110px;
 }
 
 .stage-tile__name {
@@ -616,8 +605,7 @@
 
 /* ---------- fields (Details) ---------- */
 
-.panel,
-.panel--wide {
+.panel {
   width: 100%;
   min-width: 0;
 }
@@ -667,10 +655,6 @@
   border-top: 1px solid var(--room-line);
 }
 
-.panel__actions--generate {
-  justify-content: flex-start;
-}
-
 .field__label {
   display: block;
   margin-bottom: 6px;
@@ -694,21 +678,6 @@
 
 .field__input:focus {
   border-color: var(--room-paper);
-}
-
-textarea.field__input {
-  height: auto;
-  padding: 8px 10px;
-  line-height: 18px;
-  resize: vertical;
-}
-
-.field__input--tall {
-  min-height: 280px;
-}
-
-.field__input::placeholder {
-  color: var(--room-mute);
 }
 
 .entry {
@@ -768,22 +737,10 @@ textarea.field__input {
   color: var(--red-text);
 }
 
-.btn--inline {
-  display: inline;
-  height: auto;
+.bullet-note .link {
+  min-height: 0;
   margin-left: var(--space-8);
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--room-paper);
   font-weight: 500;
-  text-decoration: underline;
-  text-decoration-color: var(--room-line);
-  text-underline-offset: 3px;
-}
-
-.btn--inline:hover:not(:disabled) {
-  text-decoration-color: var(--room-paper);
 }
 
 .resume-toggle {
@@ -806,8 +763,7 @@ textarea.field__input {
   margin-top: var(--space-12);
 }
 
-.fact--edited .field > span::after,
-.fact-dot {
+.fact--edited .field > span::after {
   display: inline-block;
   width: 6px;
   height: 6px;
@@ -851,10 +807,6 @@ textarea.field__input {
 }
 
 .build__bar::-webkit-progress-value {
-  background: var(--red);
-}
-
-.build__bar::-moz-progress-bar {
   background: var(--red);
 }
 

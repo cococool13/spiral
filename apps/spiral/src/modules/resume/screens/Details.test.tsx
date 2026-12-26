@@ -37,9 +37,6 @@ describe("Details", () => {
     expect((screen.getByLabelText("Employer") as HTMLInputElement).value).toBe("Admiralty");
   });
 
-  /** Decision 9: Check is the only place a mis-parse can be caught. Summary,
-   *  links and a role's place were typeset but had no editor, so a wrong one
-   *  went to the page. */
   it("edits the summary, a link, and a role's place", () => {
     const onChange = vi.fn();
     const role = emptyRole("exp-0");
@@ -92,6 +89,23 @@ describe("Details", () => {
     render(<Details doc={docWithRole()} tighten={false} onChange={onChange} onTighten={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Grace" } });
     expect(onChange.mock.calls[0][0].contact.name).toBe("Grace");
+  });
+
+  it("reads the year from a typed date", () => {
+    const onChange = vi.fn();
+    const doc = { ...docWithRole(), education: [school()] };
+    render(<Details doc={doc} tighten={false} onChange={onChange} onTighten={vi.fn()} />);
+    const [roleStart, schoolStart] = screen.getAllByLabelText("Started");
+    const [roleEnd, schoolEnd] = screen.getAllByLabelText("Ended");
+
+    fireEvent.change(roleStart, { target: { value: "Mar 2022" } });
+    expect(onChange.mock.lastCall?.[0].experience[0].start).toEqual({ raw: "Mar 2022", year: 2022, month: 3, present: false });
+    fireEvent.change(roleEnd, { target: { value: "Present" } });
+    expect(onChange.mock.lastCall?.[0].experience[0].end.present).toBe(true);
+    fireEvent.change(schoolStart, { target: { value: "2018" } });
+    expect(onChange.mock.lastCall?.[0].education[0].start.year).toBe(2018);
+    fireEvent.change(schoolEnd, { target: { value: "2021" } });
+    expect(onChange.mock.lastCall?.[0].education[0].end.year).toBe(2021);
   });
 
   it("edits a bullet by id", () => {
@@ -161,13 +175,7 @@ describe("Details", () => {
 
     onChange.mockClear();
     rerender(
-      <Details
-        doc={afterRemoval}
-        tighten={false}
-        onChange={onChange}
-        onTighten={vi.fn()}
-       
-      />,
+      <Details doc={afterRemoval} tighten={false} onChange={onChange} onTighten={vi.fn()} />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Add a role" }));
 
@@ -189,14 +197,7 @@ describe("Details", () => {
 
   it("opens as a form when the person is typing from scratch", () => {
     render(
-      <Details
-        doc={scratchDoc()}
-        fromScratch
-        tighten={false}
-        onChange={vi.fn()}
-        onTighten={vi.fn()}
-       
-      />,
+      <Details doc={scratchDoc()} fromScratch tighten={false} onChange={vi.fn()} onTighten={vi.fn()} />,
     );
     expect(screen.getByRole("heading", { name: "Fill in the facts" })).toBeTruthy();
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("");
@@ -205,9 +206,6 @@ describe("Details", () => {
     expect(screen.getByLabelText(/Bullet in Title/)).toBeTruthy();
   });
 
-  /** Education and Projects parsed but had no editor at all: a school read out
-   *  of a PDF could not be corrected, and a wrong graduation year went to the
-   *  printed page. */
   it("edits a school the parser produced", () => {
     const onChange = vi.fn();
     const doc = { ...docWithRole(), education: [school()] };

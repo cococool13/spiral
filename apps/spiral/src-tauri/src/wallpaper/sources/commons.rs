@@ -9,17 +9,20 @@ use serde::Deserialize;
 
 use super::super::model::{Credit, ResolvedSearch, StoredItem, StoredPage, UserError, WallId};
 use super::super::net::{BoxFuture, Net, Rate};
-use super::{bare, grade, plain_text, readable, resolution, HostRule, Source, SourceMeta};
+use super::{
+    bare, grade, plain_text, readable, resolution, simple_source, HostRule, Source, SourceMeta,
+};
 
 const API: &str = "https://commons.wikimedia.org/w/api.php";
 const PER_PAGE: u32 = 50;
+/// MediaWiki's search refuses to go past 10 000 results.
+const LAST_PAGE: u32 = 10_000 / PER_PAGE;
 const MAX_FILE: u64 = 40 * 1024 * 1024;
 
 pub static META: SourceMeta = SourceMeta {
     id: "commons",
     prefix: 'c',
     name: "Wikimedia Commons",
-    group: "commons",
     hosts: &[
         HostRule::exact("commons.wikimedia.org"),
         HostRule::exact("upload.wikimedia.org"),
@@ -27,28 +30,9 @@ pub static META: SourceMeta = SourceMeta {
     ],
     rate: Rate::per_minute(30),
     licence: "Featured pictures under free licences. Each shows its own licence and author.",
-    optional_key: false,
 };
 
-pub struct Commons;
-
-impl Source for Commons {
-    fn meta(&self) -> &'static SourceMeta {
-        &META
-    }
-
-    fn search<'a>(
-        &'a self,
-        q: &'a ResolvedSearch,
-        net: &'a Arc<Net>,
-    ) -> BoxFuture<'a, Result<StoredPage, UserError>> {
-        Box::pin(async move {
-            let query = params(q);
-            let bytes = net.api(META.call(API, &query, "search")).await?;
-            parse(&bytes, q)
-        })
-    }
-}
+simple_source!(Commons, LAST_PAGE);
 
 pub fn params(q: &ResolvedSearch) -> Vec<(String, String)> {
     let floor = q.floor();
@@ -96,6 +80,10 @@ pub fn free(licence: &str) -> bool {
 
 pub fn parse(bytes: &[u8], q: &ResolvedSearch) -> Result<StoredPage, UserError> {
     let api: Api = serde_json::from_slice(bytes).map_err(|_| UserError::bad())?;
+    // MediaWiki reports its errors inside a 200 answer.
+    if api.error.is_some() {
+        return Err(UserError::unavailable());
+    }
     let floor = q.floor();
     let mut pages = api.query.map(|query| query.pages).unwrap_or_default();
     pages.sort_by_key(|page| page.index);
@@ -158,7 +146,7 @@ pub fn parse(bytes: &[u8], q: &ResolvedSearch) -> Result<StoredPage, UserError> 
     let page = q.query.page;
     Ok(StoredPage::new(
         page,
-        if api.continue_.is_some() {
+        if api.continue_.is_some() && page < LAST_PAGE {
             page + 1
         } else {
             page
@@ -171,6 +159,7 @@ pub fn parse(bytes: &[u8], q: &ResolvedSearch) -> Result<StoredPage, UserError> 
 struct Api {
     #[serde(rename = "continue")]
     continue_: Option<serde_json::Value>,
+    error: Option<serde_json::Value>,
     query: Option<Query>,
 }
 
@@ -274,6 +263,21 @@ mod tests {
             .unwrap();
         assert_eq!(page.items.len(), 6);
         assert_eq!(fixtures.hits(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn an_error_inside_a_200_answer_is_a_failure_and_is_not_kept() {
+        let body = br#"{"error":{"code":"maxlag","info":"Waiting for a database"}}"#;
+        let (fixtures, net, dir) = net("commons-error", vec![(API, body.to_vec())]);
+        for hits in 1..=2 {
+            let err = Commons
+                .search(&query("commons", "", 1), &net)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), "source_unavailable");
+            assert_eq!(fixtures.hits(), hits);
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }

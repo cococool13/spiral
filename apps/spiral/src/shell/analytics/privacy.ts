@@ -56,18 +56,8 @@ export function readGlobalPrivacyControl(nav: Navigator): boolean {
   return flag === true;
 }
 
-export function platformLabel(source: "macos" | "windows" | null, userAgent: string): PlatformLabel {
-  if (source === "windows") return "Windows";
-  if (source === "macos") return "macOS";
-  return /Windows/i.test(userAgent) ? "Windows" : "macOS";
-}
-
-export function versionLabel(version: string, build: string | null): string {
-  const clean = version.trim();
-  if (build === null) return clean;
-  const number = build.trim();
-  if (number.length === 0 || number === clean) return clean;
-  return `${clean} (${number})`;
+export function platformLabel(platform: "macos" | "windows"): PlatformLabel {
+  return platform === "windows" ? "Windows" : "macOS";
 }
 
 export function isLicensingBuyUrl(url: string): boolean {
@@ -79,10 +69,8 @@ export function isLicensingBuyUrl(url: string): boolean {
   }
 }
 
-export function withDistinctId(url: string, distinctId: string | null, enabled: boolean): string {
-  if (!enabled || distinctId === null || !DISTINCT_ID.test(distinctId) || !isLicensingBuyUrl(url)) {
-    return url;
-  }
+export function withDistinctId(url: string, distinctId: string): string {
+  if (!DISTINCT_ID.test(distinctId) || !isLicensingBuyUrl(url)) return url;
   const parsed = new URL(url);
   parsed.searchParams.set("ph", distinctId);
   return parsed.toString();

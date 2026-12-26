@@ -3,15 +3,11 @@ import { providerClear, providerSet } from "../../shell/license/api";
 import type { ProviderId } from "../../shell/license/types";
 import type {
   Accent,
-  BuildResult,
-  BuiltVersion,
   BulletReview,
   Draft,
   EngineInfo,
   ModelList,
-  Progress,
   ResumeDoc,
-  StorageInfo,
   StoredDoc,
   Thumbnail,
 } from "./lib/types";
@@ -23,9 +19,7 @@ export interface ResumeEvent {
 }
 
 export interface Finding {
-  type: "hiddenText" | "unknownHeading" | "unparsedDate" | "missingContact";
-  page?: number;
-  sample?: string;
+  type: "unknownHeading" | "unparsedDate" | "missingContact";
   raw?: string;
   field?: "name" | "email" | "phone" | "location";
 }
@@ -70,8 +64,9 @@ export async function importDroppedFile(path: string): Promise<ResumeDoc> {
 }
 
 export async function parsePastedText(text: string): Promise<ResumeDoc> {
+  const doc = await resume.call<ResumeDoc>({ type: "parse_text", text });
   pendingSource = text;
-  return resume.call<ResumeDoc>({ type: "parse_text", text });
+  return doc;
 }
 
 export function previewDocument(doc: ResumeDoc, template: string, accent: string): Promise<{ pages: string[] }> {
@@ -79,46 +74,12 @@ export function previewDocument(doc: ResumeDoc, template: string, accent: string
 }
 
 export async function renderThumbnails(accent: string, doc: ResumeDoc): Promise<Thumbnail[]> {
-  const reply = await resume.call<{
-    thumbs: Array<{ id: string; name: string; file: string; error: string }>;
-  }>({ type: "thumbnails", doc, accent });
-  return reply.thumbs.map((thumb) => ({
-    id: thumb.id,
-    name: thumb.name,
-    svg: "",
-    error: thumb.error,
-    file: thumb.file,
-  }));
+  const reply = await resume.call<{ thumbs: Thumbnail[] }>({ type: "thumbnails", doc, accent });
+  return reply.thumbs;
 }
 
 export function listAccents(): Promise<Accent[]> {
   return resume.call({ type: "list_accents" });
-}
-
-export function buildDocument(
-  draft: Draft,
-  onProgress: (progress: Progress) => void,
-  aim = "",
-): Promise<BuildResult> {
-  return resume.call(
-    {
-      type: "build",
-      doc: draft.doc,
-      look: draft.template,
-      accent: draft.accent,
-      aim: aim || "one_page",
-      tighten: draft.tighten,
-      format: draft.format || "pdf",
-    },
-    (event) => {
-      if (event.total === 0) return;
-      onProgress({
-        stage: "Building",
-        percent: Math.round((event.done / event.total) * 100),
-        engine: "",
-      });
-    },
-  );
 }
 
 export async function reviewWording(doc: ResumeDoc): Promise<BulletReview[]> {
@@ -186,14 +147,6 @@ export function saveDocument(draft: Draft): Promise<void> {
   return resume.call({ type: "save_document", stored });
 }
 
-export function storageInfo(): Promise<StorageInfo> {
-  return resume.call({ type: "storage_info" });
-}
-
-export function deleteStoredData(): Promise<void> {
-  return resume.call({ type: "delete_stored_data" });
-}
-
 export function engineInfo(): Promise<EngineInfo> {
   return resume.call({ type: "engine_info" });
 }
@@ -225,12 +178,9 @@ export function offlineModelStatus(): Promise<ModelList> {
 
 export function downloadOfflineModel(
   id: string,
-  onProgress: (progress: { received: number; total: number; percent: number }) => void,
+  onProgress: (percent: number) => void,
 ): Promise<ModelList> {
-  return resume.call({ type: "download_model", id }, (event) => {
-    const percent = event.total === 0 ? 0 : Math.round((event.done / event.total) * 100);
-    onProgress({ received: event.done, total: event.total, percent });
-  });
+  return resume.call({ type: "download_model", id }, (event) => onProgress(event.done));
 }
 
 export function removeOfflineModel(id: string): Promise<ModelList> {
@@ -242,26 +192,19 @@ export async function chooseOfflineModel(id: string): Promise<ModelList> {
   return offlineModelStatus();
 }
 
-function cloudProvider(provider: string): ProviderId {
-  if (provider === "openai" || provider === "compatible") return provider;
-  return "anthropic";
-}
-
-export async function saveApiKey(key: string): Promise<EngineInfo> {
-  const info = await engineInfo();
-  await providerSet(cloudProvider(info.provider), key);
+/** Saving a key chooses its service, so a key is never stored and then ignored. */
+export async function saveApiKey(
+  provider: ProviderId,
+  key: string,
+  model = "",
+  baseUrl = "",
+): Promise<EngineInfo> {
+  await saveEngine(provider, model, baseUrl);
+  await providerSet(provider, key.trim());
   return engineInfo();
 }
 
-export async function clearApiKey(): Promise<EngineInfo> {
-  const info = await engineInfo();
-  await providerClear(cloudProvider(info.provider));
+export async function clearApiKey(provider: ProviderId): Promise<EngineInfo> {
+  await providerClear(provider);
   return engineInfo();
 }
-
-export async function completeSetup(): Promise<EngineInfo> {
-  const info = await engineInfo();
-  return saveEngine(info.provider || "local", info.model, info.baseUrl);
-}
-
-export type { BuiltVersion };

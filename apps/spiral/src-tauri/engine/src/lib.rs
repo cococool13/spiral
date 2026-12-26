@@ -1,6 +1,6 @@
 mod dispatch;
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -10,8 +10,7 @@ use std::time::Duration;
 
 use resume_core::engine_run::ProviderKey;
 use resume_proto::{
-    decode_to, encode_from, Answer, Ask, Event, FromEngine, ProviderId, ToEngine, UserError,
-    DOCUMENT_MAX, PROTO,
+    decode_to, encode_from, Answer, Ask, Call, Event, FromEngine, ProviderId, ToEngine, UserError,
 };
 
 pub use dispatch::{Events, Session};
@@ -20,15 +19,12 @@ pub fn run() -> Result<(), String> {
     let root = std::env::var_os("SPIRAL_RESUME_DIR")
         .map(PathBuf::from)
         .ok_or_else(|| "SPIRAL_RESUME_DIR is not set.".to_string())?;
-    let cancel = Arc::new(AtomicBool::new(false));
-    let current = Arc::new(AtomicU64::new(0));
-    let (tx, rx) = mpsc::channel();
-    let cancel_reader = Arc::clone(&cancel);
-    let current_reader = Arc::clone(&current);
-    std::thread::spawn(move || {
-        read_stdin(std::io::stdin().lock(), tx, cancel_reader, current_reader);
-    });
-    serve_lines(&root, rx, std::io::stdout().lock(), cancel, current).map_err(|err| err.message)
+    serve(
+        &root,
+        BufReader::new(std::io::stdin()),
+        std::io::stdout().lock(),
+    )
+    .map_err(|err| err.message)
 }
 
 pub fn serve<R: BufRead + Send + 'static, W: Write>(
@@ -55,51 +51,49 @@ fn serve_lines<W: Write>(
     let mut port = Port {
         incoming,
         output,
-        ask: 0,
         cancel: Arc::clone(&cancel),
         current: Arc::clone(&current),
     };
     port.write(&FromEngine::Hello {
         version: env!("CARGO_PKG_VERSION").to_string(),
-        proto: PROTO,
     })?;
     let mut session = Session::open(root);
     session.watch(Arc::clone(&cancel));
-    while let Some(line) = port.next_line()? {
+    while let Ok(line) = port.incoming.recv() {
         if line.is_empty() {
             continue;
         }
-        let message = decode_to(&line).map_err(|err| UserError::new(err.message))?;
+        let message = decode_to(&line)?;
         match message {
-            ToEngine::Shutdown { .. } => break,
-            ToEngine::Cancel { .. } => session.cancel(),
+            ToEngine::Shutdown => break,
+            // `read_stdin` acts on these and never forwards them.
+            ToEngine::Cancel { .. } => {}
             ToEngine::Answer { .. } => {
                 return Err(UserError::new(
                     "Resume's engine received a key before it asked.",
                 ));
             }
-            ToEngine::Request {
-                id, licensed, call, ..
-            } => {
+            ToEngine::Request { id, licensed, call } => {
                 cancel.store(false, Ordering::SeqCst);
                 current.store(id, Ordering::SeqCst);
+                let importing = matches!(call, Call::ImportFile { .. });
                 let result = catch_unwind(AssertUnwindSafe(|| {
                     session.handle(id, licensed, call, &mut port)
                 }));
-                let reply = match result {
-                    Ok(body) => FromEngine::reply(id, body),
-                    Err(_) => FromEngine::reply(
-                        id,
-                        Err(UserError::new(
-                            "That file could not be read. Paste the text instead.",
-                        )),
-                    ),
-                };
-                port.write(&reply)?;
+                let body = result.unwrap_or_else(|_| Err(after_panic(importing)));
+                port.write(&FromEngine::reply(id, body))?;
             }
         }
     }
     Ok(())
+}
+
+fn after_panic(importing: bool) -> UserError {
+    UserError::new(if importing {
+        "That file could not be read. Paste the text instead."
+    } else {
+        "Resume's engine ran into a problem and could not finish. Try again."
+    })
 }
 
 fn read_stdin<R: BufRead>(
@@ -112,10 +106,7 @@ fn read_stdin<R: BufRead>(
         let Ok(line) = line else {
             break;
         };
-        if line.len() > DOCUMENT_MAX {
-            break;
-        }
-        if let Ok(ToEngine::Cancel { id, .. }) = decode_to(&line) {
+        if let Ok(ToEngine::Cancel { id }) = decode_to(&line) {
             if id == current.load(Ordering::SeqCst) && id != 0 {
                 cancel.store(true, Ordering::SeqCst);
             }
@@ -130,21 +121,13 @@ fn read_stdin<R: BufRead>(
 struct Port<W> {
     incoming: Receiver<String>,
     output: W,
-    ask: u32,
     cancel: Arc<AtomicBool>,
     current: Arc<AtomicU64>,
 }
 
 impl<W: Write> Port<W> {
-    fn next_line(&mut self) -> Result<Option<String>, UserError> {
-        match self.incoming.recv() {
-            Ok(line) => Ok(Some(line)),
-            Err(_) => Ok(None),
-        }
-    }
-
     fn write(&mut self, message: &FromEngine) -> Result<(), UserError> {
-        let bytes = encode_from(message).map_err(|err| UserError::new(err.message))?;
+        let bytes = encode_from(message)?;
         self.output
             .write_all(&bytes)
             .and_then(|_| self.output.write_all(b"\n"))
@@ -158,11 +141,8 @@ impl<W: Write> ProviderKey for Port<W> {
         let Some(provider) = ProviderId::parse(provider) else {
             return Ok(None);
         };
-        let ask = self.ask;
-        self.ask = self.ask.wrapping_add(1);
         self.write(&FromEngine::Ask {
             id: self.current.load(Ordering::SeqCst),
-            ask,
             question: Ask::ProviderKey { provider },
         })
         .map_err(|err| err.message)?;
@@ -176,14 +156,7 @@ impl<W: Write> ProviderKey for Port<W> {
                         ToEngine::Answer {
                             id,
                             answer: Answer::ProviderKey { key },
-                            ..
                         } if id == self.current.load(Ordering::SeqCst) => Ok(key),
-                        ToEngine::Cancel { id, .. }
-                            if id == self.current.load(Ordering::SeqCst) =>
-                        {
-                            self.cancel.store(true, Ordering::SeqCst);
-                            Err("Cancelled.".into())
-                        }
                         _ => Err("Spiral answered a key request with something else.".into()),
                     };
                 }
@@ -199,5 +172,16 @@ impl<W: Write> ProviderKey for Port<W> {
 impl<W: Write> dispatch::Events for Port<W> {
     fn emit(&mut self, id: u64, event: Event) {
         let _ = self.write(&FromEngine::Event { id, event });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_failed_import_blames_the_file() {
+        assert!(after_panic(true).message.contains("file"));
+        assert!(!after_panic(false).message.contains("file"));
     }
 }

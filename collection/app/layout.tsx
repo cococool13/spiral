@@ -1,41 +1,18 @@
 import type { Metadata, Viewport } from "next";
+import { DESCRIPTION } from "@/lib/jsonLd";
+import { OPEN_GRAPH } from "@/lib/openGraph";
 import "./globals.css";
-
-// The social card: the live hero, rendered by scripts/render-og.mjs (brand/hero/HERO.md).
-const OG_IMAGE = {
-  url: "/brand/hero/og-card.png",
-  width: 1200,
-  height: 630,
-  type: "image/png",
-  alt: "Spiral: the red glass toolbar with Wallpaper selected, a Resume tab and a buy button. Buy Spiral, $15 once. Mac and Windows.",
-};
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://spiralcc.tech"),
   title: "Spiral. Wallpaper and Resume.",
-  description:
-    "Spiral. Wallpaper and Resume. One $15 license. Anonymous, privacy-safe usage stats only: no personal data or content, IP discarded, and you can turn it off in Settings. The app quits when you close the window. Mac and Windows.",
+  description: DESCRIPTION,
   alternates: { canonical: "/" },
   icons: {
     icon: [{ url: "/icon.png", type: "image/png", sizes: "32x32" }],
     apple: [{ url: "/apple-icon.png", sizes: "256x256" }],
   },
-  openGraph: {
-    type: "website",
-    url: "/",
-    siteName: "Spiral",
-    title: "Spiral. Wallpaper and Resume.",
-    description:
-      "Spiral. Wallpaper and Resume. One $15 license. Anonymous, privacy-safe usage stats only: no personal data or content, IP discarded, and you can turn it off in Settings. The app quits when you close the window. Mac and Windows.",
-    images: [OG_IMAGE],
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: "Spiral. Wallpaper and Resume.",
-    description:
-      "Spiral. Wallpaper and Resume. One $15 license. Anonymous, privacy-safe usage stats only: no personal data or content, IP discarded, and you can turn it off in Settings. The app quits when you close the window. Mac and Windows.",
-    images: [OG_IMAGE],
-  },
+  openGraph: { ...OPEN_GRAPH, url: "/" },
 };
 
 // The hero's top edge: --glass-400 from brand/tokens.css. Metadata cannot read CSS.

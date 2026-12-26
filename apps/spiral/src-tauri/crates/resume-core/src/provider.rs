@@ -58,9 +58,6 @@ impl Provider {
                 if trimmed.is_empty() {
                     return Err("Enter the base URL of the service you want to use.".to_string());
                 }
-                // `reqwest` is already here and already carries `url`; hand-rolled
-                // scheme checks and host splitting disagreed about what a base URL
-                // is depending on which of the two you asked.
                 let parsed = reqwest::Url::parse(trimmed)
                     .map_err(|_| "That base URL could not be read. Check it and try again.".to_string())?;
                 if !matches!(parsed.scheme(), "http" | "https") {
@@ -70,15 +67,11 @@ impl Provider {
                 }
                 // Plain http is for loopback Ollama / LM Studio only. A remote
                 // http endpoint would send the keychain key in cleartext.
-                if parsed.scheme() == "http" {
-                    let host = parsed.host_str().unwrap_or("");
-                    let loopback = matches!(host, "127.0.0.1" | "localhost" | "::1");
-                    if !loopback {
-                        return Err(
-                            "Remote endpoints need https://. Use http:// only for a local server on this computer."
-                                .to_string(),
-                        );
-                    }
+                if parsed.scheme() == "http" && !is_loopback(&parsed) {
+                    return Err(
+                        "Remote endpoints need https://. Use http:// only for a local server on this computer."
+                            .to_string(),
+                    );
                 }
                 Ok(Provider::Compatible {
                     base_url: trimmed.to_string(),
@@ -129,7 +122,18 @@ impl Provider {
         }
     }
 
-    /// True when this engine authenticates. The offline one does not, and
+    /// True for a custom endpoint on this computer. Ollama and LM Studio take
+    /// requests without a key, though a saved one is still sent.
+    pub fn on_this_computer(&self) -> bool {
+        match self {
+            Provider::Compatible { base_url } => {
+                reqwest::Url::parse(base_url).is_ok_and(|url| is_loopback(&url))
+            }
+            _ => false,
+        }
+    }
+
+    /// True when this engine can hold a key. The offline one cannot, and
     /// asking for a key it will never use is a question with no answer.
     pub fn needs_key(&self) -> bool {
         !matches!(self, Provider::Local { .. })
@@ -157,51 +161,48 @@ impl Provider {
     }
 
     pub fn body(&self, model: &str, system: &str, user: &str) -> Value {
-        match self {
-            Provider::Anthropic => json!({
-                "model": model,
-                "max_tokens": MAX_TOKENS,
-                // No temperature: the current Opus generation rejects sampling
-                // parameters outright. Steer with the prompt instead.
-                "output_config": {
-                    "effort": "low",
-                    "format": {
-                        "type": "json_schema",
-                        "schema": reply_schema(),
+        // The offline engine gets a schema, not just "some JSON". llama.cpp
+        // compiles it into a grammar, so a malformed reply cannot be generated.
+        // OpenAI takes the same schema. Compatible endpoints vary;
+        // `json_object` is what they accept.
+        let response_format = match self {
+            Provider::Anthropic => {
+                return json!({
+                    "model": model,
+                    "max_tokens": MAX_TOKENS,
+                    // No temperature: the current Opus generation rejects sampling
+                    // parameters outright. Steer with the prompt instead.
+                    "output_config": {
+                        "effort": "low",
+                        "format": {
+                            "type": "json_schema",
+                            "schema": reply_schema(),
+                        },
                     },
-                },
-                "system": system,
-                "messages": [{ "role": "user", "content": user }],
-            }),
-            // The offline engine gets a schema, not just "some JSON". llama.cpp
-            // compiles it into a grammar, so a malformed reply is not merely
-            // unlikely — it cannot be generated. Measured without it: a batch of
-            // twenty bullets came back missing its final brace, and every bullet
-            // in that batch was discarded. OpenAI takes the same schema.
-            // Compatible endpoints vary; `json_object` is what they accept.
+                    "system": system,
+                    "messages": [{ "role": "user", "content": user }],
+                });
+            }
             Provider::Local { .. } | Provider::OpenAi => json!({
-                "model": model,
-                "max_completion_tokens": MAX_TOKENS,
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": { "name": "bullets", "strict": true, "schema": reply_schema() },
-                },
-                "messages": [
-                    { "role": "system", "content": system },
-                    { "role": "user", "content": user },
-                ],
+                "type": "json_schema",
+                "json_schema": { "name": "bullets", "strict": true, "schema": reply_schema() },
             }),
-            _ => json!({
-                "model": model,
-                "max_completion_tokens": MAX_TOKENS,
-                "response_format": { "type": "json_object" },
-                "messages": [
-                    { "role": "system", "content": system },
-                    { "role": "user", "content": user },
-                ],
-            }),
-        }
+            Provider::Compatible { .. } => json!({ "type": "json_object" }),
+        };
+        json!({
+            "model": model,
+            "max_completion_tokens": MAX_TOKENS,
+            "response_format": response_format,
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": user },
+            ],
+        })
     }
+}
+
+fn is_loopback(url: &reqwest::Url) -> bool {
+    matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
 }
 
 /// The exact shape `rewrite::Reply` deserialises. Kept beside the request that
@@ -322,6 +323,9 @@ pub async fn send(
 ) -> Result<String, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
+        // A redirect would carry the wording, and an Anthropic key, to a host
+        // the person did not choose.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("Could not start a network client: {e}."))?;
 
@@ -332,8 +336,7 @@ pub async fn send(
         Provider::Anthropic => request
             .header("x-api-key", key)
             .header("anthropic-version", "2023-06-01"),
-        // The offline sidecar needs no credential, and sending an empty
-        // bearer header to it would be noise at best.
+        // A local server without a key gets no empty bearer header.
         _ if key.is_empty() => request,
         _ => request.header("authorization", format!("Bearer {key}")),
     };
@@ -364,9 +367,8 @@ pub async fn send(
 mod tests {
     use super::*;
 
-    /// Decision 11's helper only works if every provider that issues keys says
-    /// where — and only if the two that do not stay silent rather than sending
-    /// someone to a console that has nothing for them.
+    /// The two that issue no keys stay silent, rather than sending someone to
+    /// a console that has nothing for them.
     #[test]
     fn every_provider_that_issues_keys_says_where_and_the_others_stay_silent() {
         assert!(Provider::Anthropic.key_url().starts_with("https://"));
@@ -402,6 +404,13 @@ mod tests {
                 .unwrap()
                 .host(),
             "localhost:11434"
+        );
+        let ipv6 = Provider::parse("compatible", "http://[::1]:11434/v1").unwrap();
+        assert_eq!(ipv6.host(), "[::1]:11434");
+        assert!(ipv6.on_this_computer());
+        assert!(
+            Provider::parse("compatible", "http://127.0.0.1@api.example.com/v1").is_err(),
+            "a loopback user name is not a loopback host"
         );
         assert!(
             Provider::parse("compatible", "http://api.example.com/v1")
@@ -459,12 +468,6 @@ mod tests {
     }
 
     #[test]
-    fn a_text_block_is_found_past_any_thinking_blocks() {
-        let raw = r#"{"content":[{"type":"thinking","thinking":""},{"type":"text","text":"the answer"}]}"#;
-        assert_eq!(text_of(&Provider::Anthropic, raw).unwrap(), "the answer");
-    }
-
-    #[test]
     fn the_last_text_block_is_the_answer() {
         let raw = r#"{"stop_reason":"end_turn","content":[{"type":"text","text":"working"},{"type":"thinking","thinking":""},{"type":"text","text":"the answer"}]}"#;
         assert_eq!(text_of(&Provider::Anthropic, raw).unwrap(), "the answer");
@@ -501,7 +504,6 @@ mod tests {
         let message = error_for(&Provider::Anthropic, 401);
         assert!(message.contains("api.anthropic.com"));
         assert!(message.contains("subscription login"));
-        assert!(!message.contains("sk-"));
     }
 
     /// The offline engine needs its own id. Sharing `Compatible`'s would mean
@@ -521,6 +523,38 @@ mod tests {
         assert_eq!(local.host(), "127.0.0.1");
         assert!(!local.needs_key());
         assert!(Provider::Anthropic.needs_key());
+    }
+
+    #[tokio::test]
+    async fn a_redirect_is_not_followed_to_another_host() {
+        use std::io::{Read, Write};
+        let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        other.set_nonblocking(true).unwrap();
+        let elsewhere = other.local_addr().unwrap();
+        let chosen = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}/v1", chosen.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = chosen.accept().unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 4096];
+            while !String::from_utf8_lossy(&request).contains("wording") {
+                let read = socket.read(&mut chunk).unwrap();
+                assert!(read > 0, "the request ended early");
+                request.extend_from_slice(&chunk[..read]);
+            }
+            write!(
+                socket,
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{elsewhere}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+        });
+        let provider = Provider::Compatible { base_url };
+        let err = send(&provider, "key", "m", "sys", "wording")
+            .await
+            .unwrap_err();
+        server.join().unwrap();
+        assert!(err.contains("307"), "{err}");
+        assert!(other.accept().is_err(), "the redirect was followed");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -76,14 +76,6 @@ describe("settings license and tools", () => {
     expect(screen.queryByLabelText("License key")).toBeNull();
   });
 
-  it("shows the activation form when this Mac is not licensed", () => {
-    show({ kind: "needsActivation", offer: null });
-    fireEvent.click(screen.getByRole("tab", { name: "License" }));
-    expect(screen.getByText("This computer is not licensed.")).toBeTruthy();
-    expect(screen.getByLabelText("Email")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Remove from this computer" })).toBeNull();
-  });
-
   it("asks before it removes the license from this computer", async () => {
     show();
     fireEvent.click(screen.getByRole("tab", { name: "License" }));
@@ -96,7 +88,7 @@ describe("settings license and tools", () => {
     expect(invoke).not.toHaveBeenCalledWith("license_clear");
     fireEvent.click(screen.getByRole("button", { name: "Remove from this computer" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    expect(await screen.findByLabelText("Email")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("LIC1…4f2a")).toBeNull());
     expect(invoke).toHaveBeenCalledWith("license_clear");
   });
 

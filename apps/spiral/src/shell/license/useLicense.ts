@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { licenseView } from "./api";
 import type { LicenseView } from "./types";
 
-const UNREAD: LicenseView = {
+export const UNREAD: LicenseView = {
   kind: "locked",
   message: "Spiral could not check the license. Close the window and open it again.",
 };

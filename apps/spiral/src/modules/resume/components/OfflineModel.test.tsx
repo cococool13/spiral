@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { DownloadProgress, ModelList, ModelStatus } from "../lib/types";
+import type { ModelList, ModelStatus } from "../lib/types";
 import { OfflineModel } from "./OfflineModel";
 
 const model = (over: Partial<ModelStatus> = {}): ModelStatus => ({
@@ -25,8 +25,8 @@ const three: ModelList = {
 
 const offlineModelStatus = vi.fn(async (): Promise<ModelList> => three);
 const downloadOfflineModel = vi.fn(
-  async (id: string, onProgress: (p: DownloadProgress) => void): Promise<ModelList> => {
-    onProgress({ received: 1_350_000_000, total: 2_700_000_000, percent: 50 });
+  async (id: string, onProgress: (percent: number) => void): Promise<ModelList> => {
+    onProgress(50);
     return {
       available: true,
       models: three.models.map((m) =>
@@ -43,7 +43,7 @@ const chooseOfflineModel = vi.fn(async (id: string): Promise<ModelList> => ({
 
 vi.mock("../api", () => ({
   offlineModelStatus: () => offlineModelStatus(),
-  downloadOfflineModel: (id: string, p: (x: DownloadProgress) => void) =>
+  downloadOfflineModel: (id: string, p: (percent: number) => void) =>
     downloadOfflineModel(id, p),
   removeOfflineModel: (id: string) => removeOfflineModel(id),
   chooseOfflineModel: (id: string) => chooseOfflineModel(id),
@@ -121,6 +121,12 @@ describe("OfflineModel", () => {
       expect(screen.getByText(/includes no offline model/)).toBeTruthy(),
     );
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("shows why the list of models did not load", async () => {
+    offlineModelStatus.mockRejectedValueOnce("The resume engine stopped.");
+    render(<OfflineModel />);
+    expect(await screen.findByText("The resume engine stopped.")).toBeTruthy();
   });
 
   it("shows a failed download as a sentence", async () => {

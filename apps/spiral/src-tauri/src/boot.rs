@@ -49,7 +49,6 @@ pub struct BootState {
     pub platform: Platform,
     pub modules: Vec<ModuleState>,
     pub start: Start,
-    pub bench: bool,
     pub capabilities: Capabilities,
 }
 
@@ -60,20 +59,12 @@ pub struct BootState {
 pub struct Capabilities {
     /// Pin still to all Spaces (Spiral Live): macOS 13+ with the helper.
     pub pin_all_spaces: bool,
-    pub pin_reason: Option<String>,
 }
 
 impl Capabilities {
     pub fn detect() -> Self {
-        match crate::live::availability() {
-            Ok(_) => Self {
-                pin_all_spaces: true,
-                pin_reason: None,
-            },
-            Err(reason) => Self {
-                pin_all_spaces: false,
-                pin_reason: Some(reason.to_string()),
-            },
+        Self {
+            pin_all_spaces: crate::live::availability().is_ok(),
         }
     }
 }
@@ -85,7 +76,6 @@ impl BootState {
             resume_supported,
             env!("CARGO_PKG_VERSION"),
             Platform::host(),
-            crate::bench::enabled(),
         );
         boot.capabilities = Capabilities::detect();
         boot
@@ -96,7 +86,6 @@ impl BootState {
         resume_supported: bool,
         version: &str,
         platform: Platform,
-        bench: bool,
     ) -> Self {
         let modules = [ModuleId::Wallpaper, ModuleId::Resume]
             .into_iter()
@@ -122,7 +111,6 @@ impl BootState {
             platform,
             modules,
             start,
-            bench,
             capabilities: Capabilities::default(),
         }
     }
@@ -142,19 +130,8 @@ fn module_state(settings: &ShellSettings, id: ModuleId, resume_supported: bool) 
     }
 }
 
-#[cfg(target_os = "macos")]
 pub fn resume_supported() -> bool {
-    macos_version() >= RESUME_MIN_MACOS
-}
-
-#[cfg(target_os = "windows")]
-pub fn resume_supported() -> bool {
-    true
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub fn resume_supported() -> bool {
-    true
+    macos_version_opt().is_none_or(|version| version >= RESUME_MIN_MACOS)
 }
 
 /// The macOS version, or None on any other OS.
@@ -195,7 +172,7 @@ mod tests {
     }
 
     fn boot(settings: &ShellSettings, resume_supported: bool) -> BootState {
-        BootState::with_context(settings, resume_supported, "2.0.0", Platform::Macos, false)
+        BootState::with_context(settings, resume_supported, "2.0.0", Platform::Macos)
     }
 
     #[test]
@@ -251,8 +228,6 @@ mod tests {
         assert_eq!(json["start"]["id"], "wallpaper");
         assert!(json["modules"][0]["unavailableReason"].is_null());
         assert_eq!(json["version"], "2.0.0");
-        assert!(!json["bench"].as_bool().unwrap());
         assert_eq!(json["capabilities"]["pinAllSpaces"], false);
-        assert!(json["capabilities"]["pinReason"].is_null());
     }
 }

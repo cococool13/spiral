@@ -9,7 +9,6 @@ interface TextFieldProps {
   type?: string;
   autoComplete?: string;
   autoFocus?: boolean;
-  id?: string;
   edited?: boolean;
   /** Spans both columns of a field grid, for values that run long. */
   wide?: boolean;
@@ -23,15 +22,14 @@ export function Field({
   type = "text",
   autoComplete,
   autoFocus = false,
-  id,
   edited = false,
   wide = false,
 }: TextFieldProps) {
-  const generated = useId();
+  const id = useId();
   return (
     <span className={["fact", edited && "fact--edited", wide && "fact--wide"].filter(Boolean).join(" ")}>
     <ShellField
-      id={id ?? generated}
+      id={id}
       label={label}
       value={value}
       type={type}

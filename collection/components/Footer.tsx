@@ -15,11 +15,7 @@ const COLUMNS: {
     links: [
       ...apps[0].sections.map((s) => ({ href: `/#${s.id}`, label: s.name })),
       { href: "/#price", label: "Price" },
-      {
-        href: apps[0].downloads?.all ?? "/#price",
-        label: "All downloads",
-        external: true,
-      },
+      { href: apps[0].downloads.all, label: "All downloads", external: true },
     ],
   },
   {

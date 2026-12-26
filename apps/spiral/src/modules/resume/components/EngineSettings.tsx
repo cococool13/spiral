@@ -1,21 +1,20 @@
-import { openExternal } from "../../../shell/license/open";
 import { useEffect, useState } from "react";
-import { clearApiKey, engineInfo, saveApiKey, saveEngine } from "../api";
+import { openExternal } from "../../../shell/license/open";
+import { Notice } from "../../../ui/Notice";
+import { clearApiKey, engineInfo, saveApiKey, saveEngine, useRulesOnly } from "../api";
 import type { EngineInfo } from "../lib/types";
 import { Field } from "./Field";
 import { OfflineModel } from "./OfflineModel";
-import { Notice } from "./Notice";
 
-const PROVIDERS = [
+const PROVIDERS: { id: EngineInfo["provider"]; name: string }[] = [
   { id: "anthropic", name: "Claude" },
   { id: "openai", name: "ChatGPT" },
   { id: "compatible", name: "Another service" },
   { id: "local", name: "On this computer" },
 ];
 
-/** The engine lives here and nowhere else. The main flow never asks and never
- *  sells — it only states, afterwards, what ran. */
-export function EngineSettings({ onChanged }: { onChanged: (info: EngineInfo) => void }) {
+/** Changes the wording engine after the first setup. */
+export function EngineSettings() {
   const [info, setInfo] = useState<EngineInfo | null>(null);
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
@@ -23,20 +22,15 @@ export function EngineSettings({ onChanged }: { onChanged: (info: EngineInfo) =>
 
   useEffect(() => {
     engineInfo()
-      .then((next) => {
-        setInfo(next);
-        onChanged(next);
-      })
+      .then(setInfo)
       .catch((e) => setError(`${e}`));
-  }, [onChanged]);
+  }, []);
 
   async function run(work: () => Promise<EngineInfo>, message: string) {
     setError("");
     setSaved("");
     try {
-      const next = await work();
-      setInfo(next);
-      onChanged(next);
+      setInfo(await work());
       setSaved(message);
     } catch (e) {
       setError(`${e}`);
@@ -44,7 +38,24 @@ export function EngineSettings({ onChanged }: { onChanged: (info: EngineInfo) =>
   }
 
   if (!info) {
-    return <Notice>Reading your engine settings…</Notice>;
+    return error ? <Notice tone="error">{error}</Notice> : <Notice>Reading your engine settings…</Notice>;
+  }
+
+  const { provider } = info;
+
+  function choose(current: EngineInfo, id: string) {
+    if (id === "rules") {
+      void run(useRulesOnly, "Saved.");
+      return;
+    }
+    // A custom service cannot be saved before its base URL is typed.
+    if (id === "compatible" && !current.baseUrl) {
+      setError("");
+      setSaved("");
+      setInfo({ ...current, provider: id, model: "", host: "", keyUrl: "", hasKey: false, rulesOnly: false });
+      return;
+    }
+    void run(() => saveEngine(id, "", current.baseUrl), "Saved.");
   }
 
   return (
@@ -57,24 +68,19 @@ export function EngineSettings({ onChanged }: { onChanged: (info: EngineInfo) =>
           <span className="field__label">Service</span>
           <select
             className="field__input"
-            value={info.provider}
-            // Local until saved, like the fields beside it. Saving on change
-            // made "Another service" unreachable: it was rejected for having no
-            // base URL, and the base URL field only appears once the provider
-            // has been accepted.
-            onChange={(e) =>
-              setInfo({ ...info, provider: e.target.value, model: "" })
-            }
+            value={info.rulesOnly ? "rules" : provider}
+            onChange={(e) => choose(info, e.target.value)}
           >
-            {PROVIDERS.map((provider) => (
-              <option key={provider.id} value={provider.id}>
-                {provider.name}
+            {PROVIDERS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
               </option>
             ))}
+            <option value="rules">Rules only</option>
           </select>
         </label>
 
-        {info.provider === "compatible" ? (
+        {provider === "compatible" && !info.rulesOnly ? (
           <Field
             label="Model, blank for the recommended one"
             value={info.model}
@@ -83,48 +89,44 @@ export function EngineSettings({ onChanged }: { onChanged: (info: EngineInfo) =>
         ) : null}
       </div>
 
-      {info.provider === "compatible" ? (
-        <Field
-          label="Base URL"
-          value={info.baseUrl}
-          onChange={(baseUrl) => setInfo({ ...info, baseUrl })}
-        />
+      {provider === "compatible" && !info.rulesOnly ? (
+        <>
+          <Field
+            label="Base URL"
+            value={info.baseUrl}
+            onChange={(baseUrl) => setInfo({ ...info, baseUrl, host: "" })}
+          />
+          <div className="panel__actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => run(() => saveEngine(provider, info.model, info.baseUrl), "Saved.")}
+            >
+              Save this service
+            </button>
+          </div>
+        </>
       ) : null}
 
-      <div className="panel__actions">
-        <button
-          type="button"
-          className="btn"
-          onClick={() => run(() => saveEngine(info.provider, info.model, info.baseUrl), "Saved.")}
-        >
-          Save these settings
-        </button>
-      </div>
-
-      {info.provider === "local" ? (
+      {provider === "local" && !info.rulesOnly ? (
         <OfflineModel
           onChanged={() => {
             void engineInfo()
-              .then((next) => {
-                setInfo(next);
-                onChanged(next);
-              })
+              .then(setInfo)
               .catch((e) => setError(`${e}`));
           }}
         />
       ) : null}
 
-      {info.provider === "local" ? null : (
+      {provider !== "local" && !info.rulesOnly ? (
         <>
           <h3 className="panel__heading">Your API key</h3>
           <p className="panel__lede">
-            This is an API key. A Claude or ChatGPT subscription is billed separately. The key stays in this computer&apos;s keychain and is sent only to {info.host}.
+            This is an API key. A Claude or ChatGPT subscription is billed separately. The key stays in this computer&apos;s keychain and is sent only to {info.host || "the base URL above"}.
           </p>
 
           {info.hasKey ? (
-            <Notice>
-              A key is saved for {PROVIDERS.find((p) => p.id === info.provider)?.name}.
-            </Notice>
+            <Notice>A key is saved for {providerName(provider)}.</Notice>
           ) : null}
 
           <label className="field">
@@ -139,9 +141,6 @@ export function EngineSettings({ onChanged }: { onChanged: (info: EngineInfo) =>
             />
           </label>
 
-          {saved ? <Notice>{saved}</Notice> : null}
-          {error ? <Notice tone="warn">{error}</Notice> : null}
-
           <div className="panel__actions">
             <button
               type="button"
@@ -150,7 +149,7 @@ export function EngineSettings({ onChanged }: { onChanged: (info: EngineInfo) =>
               onClick={() => {
                 if (key.trim().length === 0) return;
                 void run(async () => {
-                  const next = await saveApiKey(key);
+                  const next = await saveApiKey(provider, key, info.model, info.baseUrl);
                   setKey("");
                   return next;
                 }, "Key saved to your keychain.");
@@ -162,7 +161,7 @@ export function EngineSettings({ onChanged }: { onChanged: (info: EngineInfo) =>
               <button
                 type="button"
                 className="btn"
-                onClick={() => run(clearApiKey, "Key removed from your keychain.")}
+                onClick={() => run(() => clearApiKey(provider), "Key removed from your keychain.")}
               >
                 Remove the key
               </button>
@@ -180,21 +179,29 @@ export function EngineSettings({ onChanged }: { onChanged: (info: EngineInfo) =>
             ) : null}
           </div>
         </>
-      )}
-
-      {info.provider === "local" ? (
-        <>
-          {saved ? <Notice>{saved}</Notice> : null}
-          {error ? <Notice tone="warn">{error}</Notice> : null}
-        </>
       ) : null}
+
+      {saved ? <Notice>{saved}</Notice> : null}
+      {error ? <Notice tone="error">{error}</Notice> : null}
     </>
   );
 }
 
-function modeCopy(info: EngineInfo): string {
-  if (info.rulesOnly) return "Rules only. Tightening does not call a model.";
-  if (info.provider === "local") return "Tightening uses the model on this computer.";
-  const name = PROVIDERS.find((provider) => provider.id === info.provider)?.name ?? "the saved service";
-  return `Tightening uses ${name}.`;
+function providerName(id: EngineInfo["provider"]): string {
+  return PROVIDERS.find((provider) => provider.id === id)?.name ?? "the saved service";
+}
+
+export function modeCopy(info: EngineInfo): string {
+  if (info.rulesOnly) {
+    return info.hasKey
+      ? "Rules only. Your saved key is not used."
+      : "Rules only. Tightening does not call a model.";
+  }
+  if (info.provider === "local") {
+    return "Tightening uses the model on this computer, or built-in rules until one is downloaded.";
+  }
+  const name = info.provider === "compatible" ? "your own service" : providerName(info.provider);
+  return info.hasKey
+    ? `Tightening uses ${name}.`
+    : `Tightening uses built-in rules until you add a key for ${name}.`;
 }

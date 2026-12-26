@@ -19,70 +19,95 @@ pub struct Tightened {
     pub notes: Vec<String>,
 }
 
-/// Weak opener → the verb a reader expects, in (as written, past, present) form.
+/// Verbs put into the past in a role that has ended, as (written, past).
 /// Closed on purpose: an unknown verb is left exactly as the person wrote it.
-///
-/// Gerunds have their own rows rather than being derived. "Responsible for
-/// managing" is the commonest shape there is, and after the filler is stripped
-/// the bullet starts with "managing" — but deriving the stem would mean guessing
-/// at doubled consonants and dropped `e`s, and a guess here rewrites a verb on
-/// someone's resume. Listing them is duller and cannot be wrong.
-const VERBS: &[(&str, &str, &str)] = &[
-    ("run", "Ran", "Run"),
-    ("ran", "Ran", "Run"),
-    ("lead", "Led", "Lead"),
-    ("led", "Led", "Lead"),
-    ("write", "Wrote", "Write"),
-    ("wrote", "Wrote", "Write"),
-    ("build", "Built", "Build"),
-    ("built", "Built", "Build"),
-    ("manage", "Managed", "Manage"),
-    ("managed", "Managed", "Manage"),
-    ("develop", "Developed", "Develop"),
-    ("developed", "Developed", "Develop"),
-    ("create", "Created", "Create"),
-    ("created", "Created", "Create"),
-    ("design", "Designed", "Design"),
-    ("designed", "Designed", "Design"),
-    ("implement", "Implemented", "Implement"),
-    ("implemented", "Implemented", "Implement"),
-    ("deliver", "Delivered", "Deliver"),
-    ("delivered", "Delivered", "Deliver"),
-    ("coordinate", "Coordinated", "Coordinate"),
-    ("coordinated", "Coordinated", "Coordinate"),
-    ("improve", "Improved", "Improve"),
-    ("improved", "Improved", "Improve"),
-    ("reduce", "Reduced", "Reduce"),
-    ("reduced", "Reduced", "Reduce"),
-    ("increase", "Increased", "Increase"),
-    ("increased", "Increased", "Increase"),
-    ("maintain", "Maintained", "Maintain"),
-    ("maintained", "Maintained", "Maintain"),
-    ("launch", "Launched", "Launch"),
-    ("launched", "Launched", "Launch"),
-    ("train", "Trained", "Train"),
-    ("trained", "Trained", "Train"),
-    ("mentor", "Mentored", "Mentor"),
-    ("mentored", "Mentored", "Mentor"),
-    ("running", "Ran", "Running"),
-    ("leading", "Led", "Leading"),
-    ("writing", "Wrote", "Writing"),
-    ("building", "Built", "Building"),
-    ("managing", "Managed", "Managing"),
-    ("developing", "Developed", "Developing"),
-    ("creating", "Created", "Creating"),
-    ("designing", "Designed", "Designing"),
-    ("implementing", "Implemented", "Implementing"),
-    ("delivering", "Delivered", "Delivering"),
-    ("coordinating", "Coordinated", "Coordinating"),
-    ("improving", "Improved", "Improving"),
-    ("reducing", "Reduced", "Reducing"),
-    ("increasing", "Increased", "Increasing"),
-    ("maintaining", "Maintained", "Maintaining"),
-    ("launching", "Launched", "Launching"),
-    ("training", "Trained", "Training"),
-    ("mentoring", "Mentored", "Mentoring"),
+const VERBS: &[(&str, &str)] = &[
+    ("write", "Wrote"),
+    ("manage", "Managed"),
+    ("develop", "Developed"),
+    ("implement", "Implemented"),
+    ("deliver", "Delivered"),
+    ("improve", "Improved"),
+    ("reduce", "Reduced"),
+    ("maintain", "Maintained"),
 ];
+
+/// The same, for words that can also be a noun or an adjective: "Lead
+/// engineer", "Design system", "Create React App". Only an object after them
+/// shows that they are verbs.
+const UNSURE_VERBS: &[(&str, &str)] = &[
+    ("run", "Ran"),
+    ("lead", "Led"),
+    ("build", "Built"),
+    ("create", "Created"),
+    ("design", "Designed"),
+    ("coordinate", "Coordinated"),
+    ("increase", "Increased"),
+    ("launch", "Launched"),
+    ("train", "Trained"),
+    ("mentor", "Mentored"),
+];
+
+/// Read only after an opener such as "Responsible for" was removed. Listed
+/// rather than derived, because deriving the stem means guessing at doubled
+/// consonants and dropped `e`s.
+const GERUNDS: &[(&str, &str)] = &[
+    ("creating", "Created"),
+    ("implementing", "Implemented"),
+    ("delivering", "Delivered"),
+    ("coordinating", "Coordinated"),
+    ("improving", "Improved"),
+    ("reducing", "Reduced"),
+    ("increasing", "Increased"),
+    ("maintaining", "Maintained"),
+    ("launching", "Launched"),
+];
+
+/// The same, for words that can also be a noun or an adjective: "building
+/// maintenance", "training materials", "managing directors".
+const UNSURE_GERUNDS: &[(&str, &str)] = &[
+    ("running", "Ran"),
+    ("leading", "Led"),
+    ("writing", "Wrote"),
+    ("building", "Built"),
+    ("managing", "Managed"),
+    ("developing", "Developed"),
+    ("designing", "Designed"),
+    ("training", "Trained"),
+    ("mentoring", "Mentored"),
+];
+
+/// Words that can only start the object of a verb.
+const OBJECT_STARTS: &[&str] = &[
+    "a", "an", "the", "this", "these", "our", "my", "their", "its", "his", "her", "all", "both",
+    "each", "every", "several", "multiple", "two", "three", "four", "five", "six", "seven",
+    "eight", "nine", "ten",
+];
+
+fn starts_object(word: &str) -> bool {
+    word.trim_start_matches(['$', '€', '£', '~'])
+        .starts_with(|c: char| c.is_ascii_digit())
+        || OBJECT_STARTS.contains(&word.to_lowercase().as_str())
+}
+
+/// The past tense of a bullet's first word, when that word is surely a verb.
+fn past_tense(text: &str, after_opener: bool) -> Option<&'static str> {
+    let mut words = text.split_whitespace();
+    let head = words.next()?.to_lowercase();
+    let next = words.next()?;
+    let find = |verbs: &[(&str, &'static str)]| {
+        verbs
+            .iter()
+            .find(|(written, _)| *written == head)
+            .map(|(_, past)| *past)
+    };
+    let sure = find(VERBS).or_else(|| after_opener.then(|| find(GERUNDS)).flatten());
+    let unsure =
+        find(UNSURE_VERBS).or_else(|| after_opener.then(|| find(UNSURE_GERUNDS)).flatten());
+    // "building 7" can be an address.
+    let numbered = head == "building" && !OBJECT_STARTS.contains(&next.to_lowercase().as_str());
+    sure.or_else(|| unsure.filter(|_| starts_object(next) && !numbered))
+}
 
 /// Openers that stay weak even after the table has had its go. Flagged, not
 /// changed, because the fix is a decision only the person can make. Helped /
@@ -115,8 +140,7 @@ fn opener_boundary(opener: &str, rest: &str) -> bool {
     if rest.is_empty() {
         return true;
     }
-    // The opener already ate its trailing space (`"i "`, `"worked on "` is
-    // not how the list is written, but `"i "` is).
+    // The pronoun openers end in a space, so the word is already over.
     if opener.ends_with(|c: char| c.is_whitespace()) || opener.ends_with([':', ',', ';']) {
         return true;
     }
@@ -158,23 +182,19 @@ pub fn tighten_bullet(text: &str, present_tense: bool) -> Tightened {
     if let Some(rest) = strip_opener(&out, PRONOUN_OPENERS) {
         out = capitalise_first(&rest);
     }
-    if let Some(rest) = strip_opener(&out, FILLER_OPENERS) {
+    let filler = strip_opener(&out, FILLER_OPENERS);
+    let after_opener = filler.is_some();
+    if let Some(rest) = filler {
         out = capitalise_first(&rest);
     }
 
-    // The verb table only ever replaces the *first* word, which is why nothing
-    // downstream in the sentence can be touched.
-    let head = first_word(&out)
-        .trim_end_matches(&[',', ':'][..])
-        .to_lowercase();
-    if let Some((_, past, present)) = VERBS.iter().find(|(base, _, _)| *base == head) {
-        let replacement = if present_tense { present } else { past };
-        let rest = out[first_word(&out).len()..].trim_start();
-        out = if rest.is_empty() {
-            (*replacement).to_string()
-        } else {
-            format!("{replacement} {rest}")
-        };
+    // Only the *first* word is ever replaced, so nothing downstream in the
+    // sentence can be touched. A role still running keeps the tense it was
+    // written in: a finished achievement there is rightly in the past.
+    if !present_tense {
+        if let Some(past) = past_tense(&out, after_opener) {
+            out.replace_range(..first_word(&out).len(), past);
+        }
     }
 
     out = capitalise_first(&out);
@@ -302,15 +322,43 @@ mod tests {
     }
 
     #[test]
-    fn a_role_still_running_takes_the_present_tense() {
+    fn a_role_still_running_keeps_the_tense_it_was_written_in() {
+        for text in [
+            "Reduced costs by 40% in 2023",
+            "Built 3 APIs",
+            "Managed a team of 6",
+            "Manage a team of 6",
+        ] {
+            assert_eq!(tighten_bullet(text, true).text, text);
+        }
+    }
+
+    #[test]
+    fn a_first_word_that_may_not_be_a_verb_is_left_alone() {
+        for text in [
+            "Lead engineer on 3 projects",
+            "Lead for 3 projects",
+            "Building maintenance for 12 sites",
+            "Building the team took 3 months",
+            "Training materials for 40 staff",
+            "Design system used by 12 teams",
+            "Run rate of $2M",
+            "LED lighting for 3 sites",
+            "Create React App migration for 4 teams",
+            "Managing director of 2 companies",
+        ] {
+            assert_eq!(past(text), text);
+        }
         assert_eq!(
-            tighten_bullet("Manage a team of 6", true).text,
-            "Manage a team of 6"
+            past("Responsible for building maintenance at 12 sites"),
+            "Building maintenance at 12 sites"
         );
         assert_eq!(
-            tighten_bullet("Manage a team of 6", false).text,
-            "Managed a team of 6"
+            past("Responsible for building 7 maintenance"),
+            "Building 7 maintenance"
         );
+        assert_eq!(past("Lead a team of 6"), "Led a team of 6");
+        assert_eq!(past("Design 3 databases"), "Designed 3 databases");
     }
 
     #[test]
@@ -349,15 +397,8 @@ mod tests {
         assert!(helped.notes.iter().any(|n| n.contains("weakly")));
     }
 
-    // --- The guarantee -----------------------------------------------------
-
     /// The deterministic tier's fact gate. Every rule works on the opening
     /// clause; if one ever reaches into the body of a sentence, this fails.
-    ///
-    /// **Mutation proof:** widen any rule to operate on the whole string —
-    /// for example change the verb replacement to `out.replace(head, ...)`
-    /// instead of replacing only the first word — and this test fails on
-    /// "Ran 5 pilots and used 5 tools", because the second "used" changes too.
     #[test]
     fn preserves_every_number() {
         let cases = [

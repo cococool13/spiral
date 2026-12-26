@@ -4,13 +4,14 @@ import GlassPillCTA from "@/components/GlassPillCTA";
 import PageHeader from "@/components/PageHeader";
 import { apps } from "@/lib/apps";
 import { RESEND_URL } from "@/lib/checkout";
+import { OPEN_GRAPH } from "@/lib/openGraph";
 
 export const metadata: Metadata = {
   title: "You are in. Spiral",
   robots: { index: false, follow: false },
   description: "Download Spiral. Paste your license key on the Activate screen.",
   alternates: { canonical: "/thanks/" },
-  openGraph: { url: "/thanks/" },
+  openGraph: { ...OPEN_GRAPH, url: "/thanks/" },
 };
 
 const product = apps[0];
@@ -31,8 +32,8 @@ export default function ThanksPage() {
             <h2>Download</h2>
             <div>
               <p>
-                {product.name} {product.version}, the build that is published. Wallpaper
-                and Resume are both in it.
+                {product.name} {product.version} for Mac. Wallpaper and Resume are both in
+                it.
               </p>
               <p style={{ marginTop: 20 }}>
                 <GlassPillCTA app={product} />
@@ -43,15 +44,11 @@ export default function ThanksPage() {
           <section>
             <h2>Install</h2>
             <ol>
-              <li>Download the build for this machine.</li>
-              <li>
-                Mac: drag the app to Applications, then open it from there. Windows: More
-                info, then Run anyway. The installer is not code-signed yet.
-              </li>
+              <li>Download Spiral on your Mac.</li>
+              <li>Drag the app to Applications, then open it from there.</li>
               <li>
                 On Activate, paste the license key from your purchase email. It starts
-                with LIC1. A key from an earlier purchase still works when it starts with
-                mem_.
+                with LIC1.
               </li>
             </ol>
           </section>

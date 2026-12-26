@@ -1,3 +1,4 @@
+import { readDate } from "../lib/dates";
 import { nextBulletId } from "../lib/ids";
 import type { BulletReview, Role } from "../lib/types";
 import { Field } from "./Field";
@@ -47,12 +48,12 @@ export function RoleEditor({
         <Field
           label="Started"
           value={role.start.raw}
-          onChange={(raw) => onChange({ ...role, start: { ...role.start, raw } })}
+          onChange={(raw) => onChange({ ...role, start: readDate(raw) })}
         />
         <Field
           label="Ended"
           value={role.end.raw}
-          onChange={(raw) => onChange({ ...role, end: { ...role.end, raw } })}
+          onChange={(raw) => onChange({ ...role, end: readDate(raw, true) })}
         />
       </div>
       <span className="field__label">Bullets</span>
@@ -67,6 +68,8 @@ export function RoleEditor({
         ]
           .filter(Boolean)
           .join(" ") || undefined;
+        const setText = (text: string) =>
+          onChange({ ...role, bullets: role.bullets.map((b) => (b.id === bullet.id ? { ...b, text } : b)) });
         return (
           <div key={bullet.id}>
             <input
@@ -75,30 +78,12 @@ export function RoleEditor({
               aria-label={`Bullet in ${role.title || words.title}`}
               aria-describedby={describedBy}
               value={bullet.text}
-              onChange={(e) =>
-                onChange({
-                  ...role,
-                  bullets: role.bullets.map((b) =>
-                    b.id === bullet.id ? { ...b, text: e.target.value } : b,
-                  ),
-                })
-              }
+              onChange={(e) => setText(e.target.value)}
             />
             {review && review.tightened !== bullet.text ? (
               <p className="bullet-note" id={previewId}>
                 Will become: {review.tightened}{" "}
-                <button
-                  type="button"
-                  className="btn btn--inline"
-                  onClick={() =>
-                    onChange({
-                      ...role,
-                      bullets: role.bullets.map((b) =>
-                        b.id === bullet.id ? { ...b, text: review.tightened } : b,
-                      ),
-                    })
-                  }
-                >
+                <button type="button" className="link" onClick={() => setText(review.tightened)}>
                   Use it now
                 </button>
               </p>

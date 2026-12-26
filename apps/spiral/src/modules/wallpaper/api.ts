@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { DisplayPixels } from "./library";
 import {
   parseActivity,
   parseApplied,
@@ -6,16 +7,14 @@ import {
   parseHistory,
   parseRestored,
   parseCredit,
-  parseDisplays,
+  parseDisplay,
   parseSearchPage,
-  parseSearchParams,
   parseSources,
   type Applied,
   type GalleryItem,
   type HistoryView,
   type Restored,
   type Credit,
-  type Display,
   type NativeActivity,
   type SearchPage,
   type SearchParams,
@@ -27,11 +26,11 @@ export function cachedPage(): Promise<SearchPage | null> {
 }
 
 export function search(params: SearchParams): Promise<SearchPage> {
-  return invoke("wallpaper_search", { params: parseSearchParams(params) }).then(parseSearchPage);
+  return invoke("wallpaper_search", { params: params }).then(parseSearchPage);
 }
 
 export function prefetchPage(params: SearchParams): Promise<void> {
-  return invoke("wallpaper_prefetch_page", { params: parseSearchParams(params) });
+  return invoke("wallpaper_prefetch_page", { params: params });
 }
 
 export function stageFull(id: string): Promise<void> {
@@ -65,9 +64,9 @@ export function sourcesList(): Promise<SourceInfo[]> {
   return invoke("sources_list").then(parseSources);
 }
 
-/** Reads this computer's screens. No network. */
-export function displaysList(): Promise<Display[]> {
-  return invoke("displays_list").then(parseDisplays);
+/** The largest screen of this computer. No network. */
+export function largestDisplay(): Promise<DisplayPixels | null> {
+  return invoke("largest_display").then(parseDisplay);
 }
 
 /** ESA's credit lives on the image's own page: one cached request. */
@@ -75,8 +74,8 @@ export function sourceCredit(id: string): Promise<Credit | undefined> {
   return invoke("source_credit", { id }).then(parseCredit);
 }
 
-export function activityList(limit = 200): Promise<NativeActivity[]> {
-  return invoke("activity_list", { limit }).then(parseActivity);
+export function activityList(): Promise<NativeActivity[]> {
+  return invoke("activity_list").then(parseActivity);
 }
 
 export function activityClear(): Promise<void> {

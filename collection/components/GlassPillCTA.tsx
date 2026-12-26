@@ -4,13 +4,6 @@ import type { SpiralApp } from "@/lib/apps";
 import { offerFor } from "@/lib/downloadOffer";
 import { useOS } from "@/lib/useOS";
 
-interface Props {
-  /** The whole app, not just its downloads: what a visitor may be offered is
-   *  decided from the catalogue entry, so `noWindowsBinary` cannot be left
-   *  behind at a call site. */
-  app: SpiralApp;
-}
-
 /** Apple mark. Nominative use on a download control — no endorsement implied. */
 export function AppleMark() {
   return (
@@ -29,31 +22,14 @@ export function AppleMark() {
   );
 }
 
-/** Windows mark. Solid panes read heavier than the Apple glyph, so it runs smaller. */
-export function WindowsMark() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="14"
-      height="14"
-      fill="currentColor"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M0 3.449 9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699m10.949-8.099H24V24l-12.9-1.801" />
-    </svg>
-  );
-}
-
 /**
  * What it offers is decided by `offerFor`.
  *
- * On a platform with a mark, the OS name is replaced by its glyph. The full
- * label stays on aria-label, so assistive tech still hears "Download for Mac".
+ * On a Mac the OS name is replaced by its glyph. The full label stays on
+ * aria-label, so assistive tech still hears "Download for Mac".
  */
-export default function GlassPillCTA({ app }: Props) {
+export default function GlassPillCTA({ app }: { app: SpiralApp }) {
   const { os, ready } = useOS();
-  if (!app.downloads) return null;
 
   // Before we know the OS, do not claim a platform and do not use the same
   // words as the "All downloads" sibling on the card.
@@ -69,16 +45,15 @@ export default function GlassPillCTA({ app }: Props) {
     );
   }
 
+  if (os === "windows") {
+    return `${app.name} is for Mac today. Open this page on your Mac to download it.`;
+  }
+
   const offer = offerFor(app, os);
-  if (!offer) return null;
-
-  const Mark =
-    offer.mark === "apple" ? AppleMark : offer.mark === "windows" ? WindowsMark : null;
-
   return (
     <a href={offer.url} aria-label={offer.label} className="glass-pill">
-      {Mark ? "Download for" : offer.label}
-      {Mark && <Mark />}
+      {os === "mac" ? "Download for" : offer.label}
+      {os === "mac" ? <AppleMark /> : null}
     </a>
   );
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { checkResume, type Finding } from "../api";
 import type { ResumeDoc } from "../lib/types";
-import { useDebounced } from "../lib/useDebounced";
+import { useDebounce } from "../../../hooks/useDebounce";
 
 interface Flag {
   key: string;
@@ -56,17 +56,12 @@ export function toFlag(finding: Finding, index: number): Flag {
         key: `heading-${finding.raw}-${index}`,
         text: `“${finding.raw}” is not a heading Spiral knows. Its lines stay as text.`,
       };
-    case "hiddenText":
-      return {
-        key: `hidden-${finding.page}-${index}`,
-        text: `Page ${finding.page ?? 1} of the original has hidden text${finding.sample ? `: “${finding.sample}”` : ""}. Delete it in the source file.`,
-      };
   }
 }
 
 /** Parse flags before export, each with the one click that helps. */
 export function Flags({ doc, text }: { doc: ResumeDoc; text: string }) {
-  const settled = useDebounced(doc, 600);
+  const settled = useDebounce(doc, 600);
   const [findings, setFindings] = useState<Finding[] | null>(null);
   const [error, setError] = useState("");
 

@@ -1,29 +1,28 @@
 import { openExternal } from "../../../shell/license/open";
 import { useState } from "react";
 import { OfflineModel } from "../components/OfflineModel";
-import { Notice } from "../components/Notice";
-import { completeSetup, saveApiKey, saveEngine, useRulesOnly } from "../api";
-import type { EngineInfo } from "../lib/types";
+import { Notice } from "../../../ui/Notice";
+import { saveApiKey, saveEngine, useRulesOnly } from "../api";
 
-const KEY_URLS: Record<string, string> = {
+const KEY_URLS = {
   anthropic: "https://console.anthropic.com/settings/keys",
   openai: "https://platform.openai.com/api-keys",
 };
 
-/** First launch: pick how wording is rewritten before any resume is imported.
- *  A download starts only after a model is chosen. Skip is the rule-based pass. */
-export function Setup({ onDone }: { onDone: (info: EngineInfo) => void }) {
+/** Pick what tightens wording. Nothing downloads until a model is chosen. */
+export function Setup({ onDone }: { onDone: () => void }) {
   const [path, setPath] = useState<"" | "local" | "key">("");
-  const [provider, setProvider] = useState("anthropic");
+  const [provider, setProvider] = useState<keyof typeof KEY_URLS>("anthropic");
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function finish(work: () => Promise<EngineInfo>) {
+  async function finish(work: () => Promise<unknown>) {
     setBusy(true);
     setError("");
     try {
-      onDone(await work());
+      await work();
+      onDone();
     } catch (e) {
       setError(`${e}`);
     } finally {
@@ -36,15 +35,10 @@ export function Setup({ onDone }: { onDone: (info: EngineInfo) => void }) {
       <section className="stage">
         <h2 className="panel__title">Download a model</h2>
         <OfflineModel
-          onInstalled={() =>
-            void finish(async () => {
-              await saveEngine("local", "", "");
-              return completeSetup();
-            })
-          }
+          onInstalled={() => void finish(() => saveEngine("local", "", ""))}
         />
         {busy ? <Notice>Saving your choice…</Notice> : null}
-        {error ? <Notice tone="warn">{error}</Notice> : null}
+        {error ? <Notice tone="error">{error}</Notice> : null}
         <div className="panel__actions">
           <button type="button" className="btn" disabled={busy} onClick={() => setPath("")}>
             Back
@@ -74,7 +68,7 @@ export function Setup({ onDone }: { onDone: (info: EngineInfo) => void }) {
           <select
             className="field__input"
             value={provider}
-            onChange={(e) => setProvider(e.target.value)}
+            onChange={(e) => setProvider(e.target.value === "openai" ? "openai" : "anthropic")}
           >
             <option value="anthropic">Claude</option>
             <option value="openai">ChatGPT</option>
@@ -93,7 +87,7 @@ export function Setup({ onDone }: { onDone: (info: EngineInfo) => void }) {
         </label>
         {key.trim().length === 0 ? <Notice>Paste your key to continue.</Notice> : null}
         {busy ? <Notice>Saving your choice…</Notice> : null}
-        {error ? <Notice tone="warn">{error}</Notice> : null}
+        {error ? <Notice tone="error">{error}</Notice> : null}
         <div className="panel__actions">
           <button
             type="button"
@@ -102,10 +96,7 @@ export function Setup({ onDone }: { onDone: (info: EngineInfo) => void }) {
             disabled={busy}
             onClick={() => {
               if (key.trim().length === 0) return;
-              void finish(async () => {
-                await saveEngine(provider, "", "");
-                return saveApiKey(key);
-              });
+              void finish(() => saveApiKey(provider, key));
             }}
           >
             Save the key and continue
@@ -113,11 +104,7 @@ export function Setup({ onDone }: { onDone: (info: EngineInfo) => void }) {
           <button
             type="button"
             className="btn"
-            onClick={() => {
-              const url = KEY_URLS[provider];
-              if (!url) return;
-              openExternal(url, setError);
-            }}
+            onClick={() => openExternal(KEY_URLS[provider], setError)}
           >
             Get your key
           </button>
@@ -154,13 +141,13 @@ export function Setup({ onDone }: { onDone: (info: EngineInfo) => void }) {
         >
           <span className="stage-tile__name">Rules only</span>
           <span className="stage-tile__note">
-            No download, no key. Style your resume as written. Turn tightening on later for
-            built-in rules, or come back and download a model.
+            No download, no key. Tightening uses built-in rules. Add a model later with Change model,
+            under Tighten wording.
           </span>
         </button>
       </div>
       {busy ? <Notice>Saving your choice…</Notice> : null}
-      {error ? <Notice tone="warn">{error}</Notice> : null}
+      {error ? <Notice tone="error">{error}</Notice> : null}
     </section>
   );
 }

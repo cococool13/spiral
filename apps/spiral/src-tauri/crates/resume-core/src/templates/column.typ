@@ -54,11 +54,11 @@
   #section("Education")
   #for school in doc.education [
     #heading-row(
-      [#text(weight: "bold")[#school.institution]#if school.credential != "" [ — #school.credential]],
+      [#text(weight: "bold")[#school.institution]#following(school.institution, " — ", school.credential)],
       text(size: 9.5pt, fill: quiet)[#date-range(school.start, school.end)],
     )
     #if school.location != "" [ #text(size: 9.5pt, fill: quiet)[#school.location] ]
-    #for note in school.notes [ #block(inset: (left: 12pt), above: 3pt, below: 3pt)[#note.text] ]
+    #for note in notes-of(school) [ #block(inset: (left: 12pt), above: 3pt, below: 3pt)[#note] ]
   ]
 ]
 

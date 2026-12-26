@@ -1,6 +1,6 @@
 # Spiral
 
-Set wallpapers and turn a resume into a typeset PDF or Word document. Spiral runs on macOS 13 or later. A separate Wallpaper build is available for Windows.
+Set wallpapers and turn a resume into a typeset PDF or Word document. Spiral is for Mac today and runs on macOS 13 or later.
 
 ## Install
 
@@ -12,7 +12,7 @@ With Homebrew, the `spiral-wallpaper` cask installs both Wallpaper and Resume.
 brew install --cask cococool13/spiral/spiral-wallpaper
 ```
 
-For Windows 10 or later, use [Spiral Wallpaper 1.0.4](https://github.com/cococool13/spiral/releases/tag/v1.0.4). The installer is unsigned. Each release includes `SHA256SUMS.txt` to verify downloads.
+There is no Windows version. Each release includes `SHA256SUMS.txt` to verify downloads.
 
 ## Licensing
 

@@ -28,10 +28,10 @@ fn normalize_doc(value: Value) -> Value {
         "contact": normalize_contact(obj.and_then(|map| map.get("contact"))),
         "headline": text(obj, "headline"),
         "summary": text(obj, "summary"),
-        "experience": roles(obj, "experience"),
-        "education": schools(obj, "education"),
-        "projects": roles(obj, "projects"),
-        "leadership": roles(obj, "leadership"),
+        "experience": list(obj, "experience", normalize_role),
+        "education": list(obj, "education", normalize_school),
+        "projects": list(obj, "projects", normalize_role),
+        "leadership": list(obj, "leadership", normalize_role),
         "awards": strings(obj.and_then(|map| map.get("awards"))),
         "interests": strings(obj.and_then(|map| map.get("interests"))),
         "skills": skills(obj.and_then(|map| map.get("skills"))),
@@ -49,11 +49,11 @@ fn normalize_contact(value: Option<&Value>) -> Value {
     })
 }
 
-fn roles(obj: Option<&Map<String, Value>>, key: &str) -> Value {
-    let Some(Value::Array(items)) = obj.and_then(|map| map.get(key)) else {
-        return json!([]);
-    };
-    Value::Array(items.iter().map(normalize_role).collect())
+fn list(obj: Option<&Map<String, Value>>, key: &str, each: fn(&Value) -> Value) -> Value {
+    match obj.and_then(|map| map.get(key)) {
+        Some(Value::Array(items)) => items.iter().map(each).collect(),
+        _ => json!([]),
+    }
 }
 
 fn normalize_role(value: &Value) -> Value {
@@ -65,15 +65,8 @@ fn normalize_role(value: &Value) -> Value {
         "location": text(obj, "location"),
         "start": date(obj.and_then(|map| map.get("start"))),
         "end": date(obj.and_then(|map| map.get("end"))),
-        "bullets": bullets(obj.and_then(|map| map.get("bullets"))),
+        "bullets": list(obj, "bullets", normalize_bullet),
     })
-}
-
-fn schools(obj: Option<&Map<String, Value>>, key: &str) -> Value {
-    let Some(Value::Array(items)) = obj.and_then(|map| map.get(key)) else {
-        return json!([]);
-    };
-    Value::Array(items.iter().map(normalize_school).collect())
 }
 
 fn normalize_school(value: &Value) -> Value {
@@ -85,7 +78,7 @@ fn normalize_school(value: &Value) -> Value {
         "location": text(obj, "location"),
         "start": date(obj.and_then(|map| map.get("start"))),
         "end": date(obj.and_then(|map| map.get("end"))),
-        "notes": bullets(obj.and_then(|map| map.get("notes"))),
+        "notes": list(obj, "notes", normalize_bullet),
     })
 }
 
@@ -113,22 +106,12 @@ fn month(obj: Option<&Map<String, Value>>) -> Value {
     }
 }
 
-fn bullets(value: Option<&Value>) -> Value {
-    let Some(Value::Array(items)) = value else {
-        return json!([]);
-    };
-    Value::Array(
-        items
-            .iter()
-            .map(|item| {
-                let obj = item.as_object();
-                json!({
-                    "id": text(obj, "id"),
-                    "text": text(obj, "text"),
-                })
-            })
-            .collect(),
-    )
+fn normalize_bullet(value: &Value) -> Value {
+    let obj = value.as_object();
+    json!({
+        "id": text(obj, "id"),
+        "text": text(obj, "text"),
+    })
 }
 
 fn skills(value: Option<&Value>) -> Value {

@@ -1,25 +1,15 @@
 import type { ReactNode } from "react";
 
-interface PlateProps {
-  marked?: boolean;
-  travel?: boolean;
-  className?: string;
-  children: ReactNode;
-}
-
-export function Plate({ marked = false, travel = false, className, children }: PlateProps) {
-  const classes = className ? `plate ${className}` : "plate";
+export function Plate({ travel, children }: { travel: boolean; children: ReactNode }) {
   return (
-    <div className={classes}>
+    <div className="plate plate--code">
       {children}
-      {marked ? (
-        <span className="plate__marks" data-travel={travel ? "from" : undefined} aria-hidden="true">
-          <span className="mk tl" />
-          <span className="mk tr" />
-          <span className="mk bl" />
-          <span className="mk br" />
-        </span>
-      ) : null}
+      <span className="plate__marks" data-travel={travel ? "from" : undefined} aria-hidden="true">
+        <span className="mk tl" />
+        <span className="mk tr" />
+        <span className="mk bl" />
+        <span className="mk br" />
+      </span>
     </div>
   );
 }

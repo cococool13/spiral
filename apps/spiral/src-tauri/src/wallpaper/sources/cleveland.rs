@@ -9,9 +9,9 @@ use serde_json::Value;
 
 use super::super::model::{Credit, ResolvedSearch, StoredItem, StoredPage, UserError, WallId};
 use super::super::net::{BoxFuture, Net, Rate};
-use super::{grade, pages, plain_text, resolution, HostRule, Source, SourceMeta};
+use super::{grade, pages, plain_text, resolution, simple_source, HostRule, Source, SourceMeta};
 
-const API: &str = "https://openaccess-api.clevelandart.org/api/artworks/";
+pub const API: &str = "https://openaccess-api.clevelandart.org/api/artworks/";
 const PER_PAGE: u64 = 48;
 pub const DEFAULT_QUERY: &str = "landscape";
 
@@ -19,44 +19,19 @@ pub static META: SourceMeta = SourceMeta {
     id: "cleveland",
     prefix: 'm',
     name: "Cleveland Museum of Art",
-    group: "museums",
     hosts: &[
         HostRule::exact("openaccess-api.clevelandart.org"),
         HostRule::exact("openaccess-cdn.clevelandart.org"),
     ],
     rate: Rate::per_minute(30),
     licence: "Open Access works, released CC0 by the Cleveland Museum of Art.",
-    optional_key: false,
 };
 
-pub struct Cleveland;
-
-impl Source for Cleveland {
-    fn meta(&self) -> &'static SourceMeta {
-        &META
-    }
-
-    fn search<'a>(
-        &'a self,
-        q: &'a ResolvedSearch,
-        net: &'a Arc<Net>,
-    ) -> BoxFuture<'a, Result<StoredPage, UserError>> {
-        Box::pin(async move {
-            let query = params(q);
-            let bytes = net.api(META.call(API, &query, "search")).await?;
-            parse(&bytes, q)
-        })
-    }
-}
+simple_source!(Cleveland, u32::MAX);
 
 pub fn params(q: &ResolvedSearch) -> Vec<(String, String)> {
-    let text = if q.query.query.is_empty() {
-        DEFAULT_QUERY.to_string()
-    } else {
-        q.query.query.clone()
-    };
     vec![
-        ("q".into(), text),
+        ("q".into(), q.text_or(DEFAULT_QUERY)),
         ("cc0".into(), "1".into()),
         ("has_image".into(), "1".into()),
         ("limit".into(), PER_PAGE.to_string()),
@@ -171,7 +146,7 @@ mod tests {
     fn cc0_landscapes_use_the_print_jpeg() {
         let page = parse(
             &fixture("cleveland_search.json"),
-            &query("cleveland", "landscape", 1),
+            &query("museums", "landscape", 1),
         )
         .unwrap();
         let ids: Vec<_> = page.items.iter().map(|item| item.id.as_str()).collect();
@@ -189,7 +164,7 @@ mod tests {
 
     #[test]
     fn only_cc0_works_with_images_are_asked_for() {
-        let pairs = params(&query("cleveland", "", 3));
+        let pairs = params(&query("museums", "", 3));
         assert!(pairs.contains(&("cc0".into(), "1".into())));
         assert!(pairs.contains(&("has_image".into(), "1".into())));
         assert!(pairs.contains(&("skip".into(), "96".into())));
@@ -199,7 +174,7 @@ mod tests {
     async fn search_goes_through_net() {
         let (fixtures, net, dir) = net("cleveland", vec![(API, fixture("cleveland_search.json"))]);
         let page = Cleveland
-            .search(&query("cleveland", "", 1), &net)
+            .search(&query("museums", "", 1), &net)
             .await
             .unwrap();
         assert_eq!(page.items.len(), 4);

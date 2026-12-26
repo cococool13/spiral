@@ -1,18 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { begin, noteToolChosen, setAnalyticsRoute, type AnalyticsRoute } from "./analytics/client";
-import { mark } from "../bench";
-import { readBoot, type ModuleId, type ModuleState } from "../boot";
+import { isAvailable, readBoot, type ModuleId } from "../boot";
+import { commandOnly } from "../lib/shortcuts";
 import { ActivateRoute } from "./license/ActivateRoute";
 import { useLicense } from "./license/useLicense";
 import type { LicenseView } from "./license/types";
-import { ModuleHost, useModuleBundle } from "./ModuleHost";
+import { useModuleBundle } from "./ModuleHost";
 import { Picker } from "./Picker";
 import { SettingsPane } from "./settings/SettingsPane";
 import { generalView, type GeneralSettings } from "./settings/api";
 import { PillBar } from "./PillBar";
-import "./picker.css";
 
 type Route = { kind: "picker" } | { kind: "module"; id: ModuleId } | { kind: "settings" };
 
@@ -32,15 +31,10 @@ export default function Shell() {
   const [settingsError, setSettingsError] = useState(false);
   const [update, setUpdate] = useState<Update | null>(null);
   const [license, setLicense] = useLicense();
-  const setStatusLine = useCallback((line: string) => setStatus(line), []);
 
-  const screen = analyticsRoute(route, license.kind, boot.start.kind === "picker");
+  const screen = analyticsRoute(route, license.kind);
   const screenRef = useRef(screen);
   screenRef.current = screen;
-
-  useEffect(() => {
-    mark("first_paint");
-  }, []);
 
   useEffect(() => {
     setAnalyticsRoute(screen);
@@ -55,7 +49,7 @@ export default function Shell() {
         void begin({
           optedOut: next.analyticsOptOut,
           platform: boot.platform,
-          fallbackVersion: boot.version,
+          version: boot.version,
           route: screenRef.current,
         });
       })
@@ -65,7 +59,7 @@ export default function Shell() {
         void begin({
           optedOut: true,
           platform: boot.platform,
-          fallbackVersion: boot.version,
+          version: boot.version,
           route: screenRef.current,
         });
       });
@@ -74,32 +68,43 @@ export default function Shell() {
     };
   }, [boot.platform, boot.start.kind, boot.version]);
 
+  const licensed = license.kind === "licensed";
+  const autoUpdateCheck = settings?.autoUpdateCheck ?? false;
+  const updateChecked = useRef(false);
   useEffect(() => {
-    if (license.kind !== "licensed" || !settings?.autoUpdateCheck) return;
+    if (!licensed || !autoUpdateCheck || updateChecked.current) return;
+    updateChecked.current = true;
     void check()
       .then((found) => {
         if (found) setUpdate(found);
       })
       .catch(() => undefined);
-  }, [license.kind, settings]);
+  }, [licensed, autoUpdateCheck]);
+
+  function openModule(id: ModuleId) {
+    setActive(id);
+    setRoute({ kind: "module", id });
+  }
+
+  function toggleSettings() {
+    setRoute((current) =>
+      current.kind === "settings" ? { kind: "module", id: active } : { kind: "settings" },
+    );
+  }
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (route.kind === "picker" || event.defaultPrevented) return;
-      if (!event.metaKey || event.shiftKey || event.altKey || event.ctrlKey) return;
+      if (!commandOnly(event)) return;
       if (event.key === ",") {
         event.preventDefault();
-        setRoute((current) =>
-          current.kind === "settings" ? { kind: "module", id: active } : { kind: "settings" },
-        );
+        toggleSettings();
         return;
       }
-      if (enabled.length < 2) return;
-      const id = event.key === "1" ? "wallpaper" : event.key === "2" ? "resume" : null;
-      if (!id || !enabled.includes(id) || !isAvailable(boot.modules, id)) return;
+      const id = enabled[Number(event.key) - 1];
+      if (!id || !isAvailable(boot.modules, id)) return;
       event.preventDefault();
-      setActive(id);
-      setRoute({ kind: "module", id });
+      openModule(id);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -112,10 +117,8 @@ export default function Shell() {
     try {
       await invoke("modules_set", { modules: ids });
       for (const id of ids) noteToolChosen(id);
-      const id = ids.includes("wallpaper") ? "wallpaper" : "resume";
       setEnabled(ids);
-      setActive(id);
-      setRoute({ kind: "module", id });
+      openModule(ids.includes("wallpaper") ? "wallpaper" : "resume");
     } catch {
       setBusy(false);
       setError("Spiral could not save this choice. Try again.");
@@ -125,10 +128,8 @@ export default function Shell() {
   if (route.kind === "picker" && boot.start.kind === "picker") {
     return (
       <Picker
-        wallpaper={findModule(boot.modules, "wallpaper")}
-        resume={findModule(boot.modules, "resume")}
+        modules={boot.modules}
         preselect={boot.start.preselect}
-        painted
         busy={busy}
         error={error}
         onContinue={(ids) => {
@@ -142,7 +143,7 @@ export default function Shell() {
     return <ActivateRoute view={license} platform={boot.platform} onView={setLicense} />;
   }
 
-  const moduleId = route.kind === "module" && license.kind === "licensed" ? route.id : null;
+  const moduleId = route.kind === "module" && licensed ? route.id : null;
   return (
     <Frame
       boot={boot}
@@ -155,17 +156,11 @@ export default function Shell() {
       settings={settings}
       settingsError={settingsError}
       moduleId={moduleId}
-      onSettings={() =>
-        setRoute((current) =>
-          current.kind === "settings" ? { kind: "module", id: active } : { kind: "settings" },
-        )
-      }
-      onSelect={(id) => {
-        setActive(id);
-        setRoute({ kind: "module", id });
-      }}
+      onSettings={toggleSettings}
+      onSelect={openModule}
       onTools={(next, nextActive) => {
         const added = next.filter((id) => !enabled.includes(id));
+        setError(null);
         void invoke("modules_set", { modules: next })
           .then(() => {
             for (const id of added) noteToolChosen(id);
@@ -180,10 +175,7 @@ export default function Shell() {
       onSettingsChange={setSettings}
       onUpdateFound={setUpdate}
       onLicense={setLicense}
-      setStatus={setStatusLine}
-      onChooseWallpaper={() => {
-        void choose(["wallpaper"]);
-      }}
+      setStatus={setStatus}
       saveError={error}
     />
   );
@@ -207,7 +199,6 @@ interface FrameProps {
   onUpdateFound: (update: Update) => void;
   onLicense: (view: LicenseView) => void;
   setStatus: (line: string) => void;
-  onChooseWallpaper: () => void;
   saveError: string | null;
 }
 
@@ -243,15 +234,15 @@ function Frame(props: FrameProps) {
   if (props.moduleId && bundle) {
     const Root = bundle.default;
     return (
-      <ModuleHost bundle={bundle}>
+      <bundle.Frame>
         {chrome(
           <bundle.Tools />,
           <bundle.Dome />,
           <div className="room">
-            <Root setStatus={props.setStatus} onChooseWallpaper={props.onChooseWallpaper} />
+            <Root setStatus={props.setStatus} />
           </div>,
         )}
-      </ModuleHost>
+      </bundle.Frame>
     );
   }
 
@@ -292,26 +283,9 @@ function initialActive(boot: ReturnType<typeof readBoot>): ModuleId {
   return boot.start.preselect[0] ?? "wallpaper";
 }
 
-function findModule(modules: ModuleState[], id: ModuleId): ModuleState {
-  const found = modules.find((module) => module.id === id);
-  if (!found) {
-    throw new Error("Spiral could not read its start state. A tool is missing.");
-  }
-  return found;
-}
-
-function isAvailable(modules: ModuleState[], id: ModuleId): boolean {
-  return modules.find((module) => module.id === id)?.available ?? false;
-}
-
-function analyticsRoute(
-  route: Route,
-  licenseKind: LicenseView["kind"],
-  pickerFirst: boolean,
-): AnalyticsRoute {
-  if (route.kind === "picker" && pickerFirst) return "picker";
+function analyticsRoute(route: Route, licenseKind: LicenseView["kind"]): AnalyticsRoute {
+  if (route.kind === "picker") return "picker";
   if (licenseKind === "needsActivation" || licenseKind === "locked" || licenseKind === "retry") return "activate";
   if (route.kind === "settings") return "settings";
-  if (route.kind === "module") return route.id;
-  return "picker";
+  return route.id;
 }

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readBoot } from "../../boot";
 import { capabilities } from "../../capabilities";
@@ -27,12 +27,13 @@ function boot(pinAllSpaces: boolean) {
       { id: "resume", enabled: true, available: true, unavailableReason: null },
     ],
     start: { kind: "module", id: "wallpaper" },
-    bench: false,
-    capabilities: { pinAllSpaces, pinReason: pinAllSpaces ? null : "pin_needs_macos13" },
+    capabilities: { pinAllSpaces },
   });
 }
 
-beforeEach(() => invoke.mockReset());
+beforeEach(() => {
+  invoke.mockReset();
+});
 afterEach(cleanup);
 
 describe("pin capability", () => {
@@ -41,20 +42,6 @@ describe("pin capability", () => {
     expect(capabilities().pinAllSpaces).toBe(false);
     boot(true);
     expect(capabilities().pinAllSpaces).toBe(true);
-  });
-
-  it("an older boot without capabilities turns pin off", () => {
-    readBoot({
-      version: "2.0.0",
-      platform: "macos",
-      modules: [
-        { id: "wallpaper", enabled: true, available: true, unavailableReason: null },
-        { id: "resume", enabled: true, available: true, unavailableReason: null },
-      ],
-      start: { kind: "module", id: "wallpaper" },
-      bench: false,
-    });
-    expect(capabilities().pinAllSpaces).toBe(false);
   });
 });
 
@@ -92,6 +79,28 @@ describe("PinRows", () => {
     expect(keep.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(keep);
     expect(await screen.findByText("Spiral Live opens at login and keeps this wallpaper pinned.")).toBeTruthy();
+  });
+
+  it("does not say Unpinning while the keep setting saves", async () => {
+    boot(true);
+    const pinned = { ...off, pinned: true, running: true };
+    let saved: (state: PinState) => void = () => undefined;
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "wallpaper_pin_state"
+        ? Promise.resolve(pinned)
+        : new Promise((resolve) => {
+            saved = resolve;
+          }),
+    );
+    render(<PinRows />);
+    const keep = await screen.findByRole("switch", { name: "Keep pinned after restart" });
+    fireEvent.click(keep);
+    expect((keep as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("status").textContent).toBe("Pinned. Spiral Live is in the menu bar.");
+    await act(async () => saved({ ...pinned, keepAfterRestart: true }));
+
+    fireEvent.click(screen.getByRole("switch", { name: "Pin wallpaper to all Spaces" }));
+    expect(screen.getByRole("status").textContent).toBe("Unpinning…");
   });
 
   it("names the problem and a next step when the helper does not answer", async () => {

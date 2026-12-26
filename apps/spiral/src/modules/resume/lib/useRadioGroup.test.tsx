@@ -22,8 +22,6 @@ function Group({
 }
 
 describe("useRadioGroup", () => {
-  /** A radiogroup is one Tab stop. Twelve style cards as twelve stops is both
-   *  slower and not what "radio, 1 of 12" tells a screen-reader user to expect. */
   it("puts exactly one option in the tab order", () => {
     render(<Group chosen="ledger" onChoose={vi.fn()} />);
     const stops = screen
@@ -33,9 +31,8 @@ describe("useRadioGroup", () => {
     expect(stops[0].textContent).toBe("ledger");
   });
 
-  /** Before anything is chosen Tab still has to land somewhere. */
-  it("falls back to the first option when nothing is chosen", () => {
-    render(<Group chosen="" onChoose={vi.fn()} />);
+  it.each(["", "retired"])("falls back to the first option when %j is chosen", (chosen) => {
+    render(<Group chosen={chosen} onChoose={vi.fn()} />);
     expect(screen.getByRole("radio", { name: "column" }).getAttribute("tabindex")).toBe("0");
   });
 

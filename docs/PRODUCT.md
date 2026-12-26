@@ -10,7 +10,7 @@ those disagree, those are right and this file is stale.
 
 ## Platform
 
-Desktop, macOS and Windows. The website under `collection/` is a separate product.
+Desktop, for Mac today. The code still builds for Windows, which is not released. The website under `collection/` is a separate product.
 
 ## Users
 
@@ -33,7 +33,7 @@ stated on screen, and has nothing still running afterwards.
 
 | Module | What it is for |
 | --- | --- |
-| Wallpaper | A wallpaper setter over Wallhaven's free API. Click a wallpaper, it downloads and applies. The app quits when the window closes. A Spiral license covers it. |
+| Wallpaper | A wallpaper setter over Wallhaven, museum, space and Commons sources. Click a wallpaper, it downloads and applies. The app quits when the window closes. A Spiral license covers it. |
 | Resume | A resume goes in. A typeset PDF or Word file comes out. The wording can be tightened. No fact is allowed to change. Digit runs and capitalized names are compared in order after every rewrite. |
 
 ## Positioning
@@ -66,7 +66,7 @@ Settings names the thumbnail cache cap.
 Shared, and not treated as gaps:
 
 - No account.
-- Anonymous, privacy-safe usage stats only: no personal data or content, IP discarded, and you can turn it off in Settings.
+- Anonymous, privacy-safe usage stats only, sent to `us.i.posthog.com`: no personal data or content, IP discarded, and you can turn it off in Settings.
 - Where Spiral talks to the internet, it names the host and talks to nothing else.
 - Nothing is uploaded for processing.
 - No undisclosed background process.
@@ -77,11 +77,13 @@ Shared, and not treated as gaps:
 
 Per module:
 
-- Wallpaper reaches Wallhaven's public SFW API when you search or apply. It
-  validates an image before writing or applying it, and caches thumbnails
-  locally with a cap the person can see. On open it calls `license_ensure`
-  against the spiral-license worker, and the updater may ask GitHub once
-  whether a newer build exists. Closing the window quits.
+- Wallpaper reaches the source you chose when you search or apply. Wallhaven
+  is the default and stays SFW; the others are listed in
+  [`CONTEXT.md`](../apps/spiral/CONTEXT.md). It validates an image before
+  writing or applying it, and caches thumbnails locally with a cap the person
+  can see. On open the app checks its license, asking Spiral's licensing Worker
+  about once a week, and the updater may ask GitHub once whether a newer build
+  exists. Closing the window quits.
 - Resume's free pass never opens a connection. A model runs only if you add
   your own API key or download one to disk, and the app names which engine did
   the work. Titles, employers, dates, schools and numbers are extracted before
@@ -112,10 +114,8 @@ Visual recipes live in [`DESIGN.md`](DESIGN.md), not here.
 
 - Brand system: [`brand/`](../brand/), including `brand/guide.html` and
   `brand/tokens.css`.
-- Published download: Spiral Wallpaper v1.0.4. macOS is signed and notarized.
-  Windows is built and unsigned. Checksums ship as `SHA256SUMS.txt`.
-- Resume 0.1.2 remains at its release tag. Spiral 2.0.0 in this tree is not
-  published.
+- Published downloads: `collection/lib/apps.ts`. The Mac build is signed and
+  notarized. Checksums ship as `SHA256SUMS.txt`.
 
 Do not fabricate testimonials, download counts, employer placements, ATS pass
 rates, or "users say" copy. This repo does not contain those numbers.
@@ -130,56 +130,10 @@ rates, or "users say" copy. This repo does not contain those numbers.
 5. **Lightweight is a feature**, with one measured exception: Resume embeds
    Typst in a helper so preview and export cannot disagree, and the README says so.
 
-## Privacy position
-
-No account. Anonymous, privacy-safe usage stats only: no personal data or
-content, IP discarded, and you can turn it off in Settings. Where Spiral talks
-to the internet, it names the host and talks to nothing else. Nothing is
-uploaded for processing. Where the work can stay on the machine, it does.
-
-- When Share anonymous usage stats is on, the window sends anonymous events to
-  `us.i.posthog.com`. Turn it off in Settings.
-- Wallpaper reaches Wallhaven's public API when you search or apply. On open
-  it calls `license_ensure` against the spiral-license worker, and the updater
-  may ask GitHub once for a newer build. It validates that a download is an
-  image before it writes it.
-- Resume's free pass never opens a connection. A model runs only because you
-  chose one, your own API key or a model downloaded to your disk, and the app
-  names which engine did the work.
-
-## Brand personality
-
-"Complex but simple." Modern industrial: a concrete warehouse. Sophisticated,
-professional, calm. Three pillars: privacy, ease of use, super lightweight.
-Voice states, never sells.
-
-## Anti-references
-
-- Electron-style heavyweight apps. Anything that needs a loading spinner to boot.
-- Warm editorial softness. Spiral is concrete, not cream.
-- Apps that upsell, gate content behind accounts, or run background services
-  nobody asked for.
-- "Oops! Something went wrong" error voice.
-
-## Design principles
-
-1. Everything is stated. No behavior that matters is left obvious, from
-   network calls to cache caps.
-2. Depth from material, not decoration. Flat black surfaces, hairline rules.
-   Glass exists only on controls, and sparingly.
-3. Red has one job. The mark, interaction, warnings. Never body copy, never mood.
-4. Motion explains state, never decorates. One easing curve. Entrances rise,
-   exits fade.
-5. Lightweight is a feature. Every dependency and frame spent must earn its
-   place. Resume is the measured exception, and the README says so.
-
-These are the app's rules. **The website plays by different ones.** Decorative
-motion is wanted there, and video belongs there. See
-[`collection/README.md`](../collection/README.md) before working in `collection/`.
+**The website plays by different rules.** Decorative motion is wanted there, and
+video belongs there. See [`collection/README.md`](../collection/README.md)
+before working in `collection/`.
 
 ## Accessibility and inclusion
 
-WCAG AA target using the brand guide's measured contrast table (gray on black
-for secondary; paper labels on red-fill at bold 15px or larger). Full keyboard
-navigation including grid arrows. 2px helix focus outline at 3px offset.
-`prefers-reduced-motion` honored globally. Nothing interactive below 44 by 44 px.
+WCAG AA. The visual and keyboard rules are in [`DESIGN.md`](DESIGN.md).

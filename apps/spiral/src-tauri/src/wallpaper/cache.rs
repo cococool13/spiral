@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -35,24 +36,15 @@ pub fn read_last_page(root: &Root) -> Option<StoredPage> {
 }
 
 pub fn write_last_page(root: &Root, page: &StoredPage) -> Result<(), UserError> {
-    if let Some(dir) = root.last_page().parent() {
-        fs::create_dir_all(dir).map_err(|_| UserError::download())?;
-    }
     let bytes = serde_json::to_vec(page).map_err(|_| UserError::download())?;
-    let tmp = root.last_page_tmp();
-    {
-        let mut file = File::create(&tmp).map_err(|_| UserError::download())?;
-        file.write_all(&bytes).map_err(|_| UserError::download())?;
-        file.sync_all().map_err(|_| UserError::download())?;
-    }
-    paths::replace_file(&tmp, &root.last_page()).map_err(|_| UserError::download())
+    paths::write_atomic(&root.last_page(), &bytes).map_err(|_| UserError::download())
 }
 
 pub fn read_thumb(root: &Root, id: &WallId, rendition: Rendition) -> Option<Vec<u8>> {
     let path = find_named(&root.thumbs(), &thumb_stem(id, rendition))?;
     let bytes = fs::read(&path).ok()?;
     let name = path.file_name()?.to_str()?.to_string();
-    touch_ledger(root, &name, bytes.len() as u64);
+    note_thumb(root, &name, bytes.len() as u64);
     Some(bytes)
 }
 
@@ -102,7 +94,7 @@ pub fn promote(src: &Path, dest_dir: &Path) -> Result<PathBuf, UserError> {
         let _ = fs::remove_file(src);
         return Ok(dest);
     }
-    match paths::replace_file(src, &dest) {
+    match fs::rename(src, &dest) {
         Ok(()) => Ok(dest),
         Err(_) => {
             fs::copy(src, &dest).map_err(|_| UserError::download())?;
@@ -191,18 +183,28 @@ fn find_named(dir: &Path, stem: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-fn write_bytes(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), UserError> {
+/// Whole or not at all, but not synced to disk: everything written here can be
+/// fetched again.
+pub fn write_bytes(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), UserError> {
     fs::create_dir_all(dir).map_err(|_| UserError::download())?;
-    let dest = dir.join(name);
-    if !inside_lexical(dir, &dest) {
-        return Err(UserError::bad());
-    }
-    let tmp = dir.join(format!("{name}.part"));
-    fs::write(&tmp, bytes).map_err(|_| UserError::download())?;
-    paths::replace_file(&tmp, &dest).map_err(|_| UserError::download())
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let tmp = dir.join(format!(
+        "{name}.{}.part",
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::write(&tmp, bytes)
+        .and_then(|()| fs::rename(&tmp, dir.join(name)))
+        .map_err(|_| {
+            let _ = fs::remove_file(&tmp);
+            UserError::download()
+        })
 }
 
 fn note_thumb(root: &Root, name: &str, bytes: u64) {
+    static LEDGER: Mutex<()> = Mutex::new(());
+    let _guard = LEDGER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut ledger = load_ledger(root);
     ledger.files.insert(
         name.to_string(),
@@ -212,19 +214,9 @@ fn note_thumb(root: &Root, name: &str, bytes: u64) {
         },
     );
     enforce_cap(root, &mut ledger);
-    let _ = save_ledger(root, &ledger);
-}
-
-fn touch_ledger(root: &Root, name: &str, bytes: u64) {
-    let mut ledger = load_ledger(root);
-    ledger.files.insert(
-        name.to_string(),
-        LedgerEntry {
-            bytes,
-            touched: now_ms(),
-        },
-    );
-    let _ = save_ledger(root, &ledger);
+    if let Ok(bytes) = serde_json::to_vec(&ledger) {
+        let _ = write_bytes(&root.thumbs(), "ledger.json", &bytes);
+    }
 }
 
 fn load_ledger(root: &Root) -> Ledger {
@@ -232,12 +224,6 @@ fn load_ledger(root: &Root) -> Ledger {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
-}
-
-fn save_ledger(root: &Root, ledger: &Ledger) -> Result<(), ()> {
-    fs::create_dir_all(root.thumbs()).map_err(|_| ())?;
-    let bytes = serde_json::to_vec(ledger).map_err(|_| ())?;
-    fs::write(root.thumb_ledger(), bytes).map_err(|_| ())
 }
 
 fn enforce_cap(root: &Root, ledger: &mut Ledger) {
@@ -290,40 +276,14 @@ fn inside(dir: &Path, path: &Path) -> bool {
     path.parent() == Some(dir.as_path())
 }
 
-fn inside_lexical(dir: &Path, path: &Path) -> bool {
-    path.parent() == Some(dir)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::paths::Root;
-
-    fn scratch(name: &str) -> Root {
-        let path = std::env::temp_dir().join(format!(
-            "spiral-wallpaper-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_nanos())
-                .unwrap_or(0)
-        ));
-        fs::create_dir_all(&path).unwrap();
-        Root::at(path)
-    }
-
-    struct Dir(Root);
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(self.0.last_page().parent().unwrap());
-        }
-    }
+    use crate::wallpaper::net::testing::scratch;
 
     #[test]
     fn prune_removes_other_wallpapers_and_leaves_a_file_outside_the_directory() {
-        let dir = Dir(scratch("prune"));
-        let root = &dir.0;
+        let root = Root::at(scratch("prune"));
         fs::create_dir_all(root.wallpapers()).unwrap();
         let keep = root.wallpapers().join("w-keep.jpg");
         fs::write(&keep, b"keep").unwrap();
@@ -341,5 +301,41 @@ mod tests {
         assert!(pinned.is_file());
         assert!(!root.wallpapers().join("w-old.jpg").exists());
         assert_eq!(fs::read(&outside_file).unwrap(), b"outside");
+        let _ = fs::remove_dir_all(root.dir());
+    }
+
+    #[test]
+    fn thumbnails_written_at_once_are_all_in_the_ledger() {
+        let root = Root::at(scratch("ledger"));
+        std::thread::scope(|scope| {
+            for n in 0..24 {
+                let root = &root;
+                scope.spawn(move || {
+                    let name = format!("w-{n}.sm.jpg");
+                    write_bytes(&root.thumbs(), &name, b"thumb").unwrap();
+                    note_thumb(root, &name, 5);
+                });
+            }
+        });
+        assert_eq!(load_ledger(&root).files.len(), 24);
+        let _ = fs::remove_dir_all(root.dir());
+    }
+
+    #[test]
+    fn two_downloads_of_one_file_both_succeed() {
+        let dir = scratch("same-file");
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..50 {
+                        start.wait();
+                        write_bytes(&dir, "w-a.sm.jpg", b"thumb").unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(dir);
     }
 }
