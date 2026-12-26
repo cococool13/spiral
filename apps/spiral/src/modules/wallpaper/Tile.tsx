@@ -96,9 +96,12 @@ export function Tile({
           ? `Downloading ${item.title ?? sizeLabel(item.resolution)}…`
           : state === "error"
             ? phase?.error
-            : item.title
-              ? `${item.title} · ${sizeLabel(item.resolution)}`
-              : sizeLabel(item.resolution)}
+            : (
+                <>
+                  {item.title ? <span>{item.title}</span> : null}
+                  <span>{sizeLabel(item.resolution)}</span>
+                </>
+              )}
       </figcaption>
     </figure>
   );

@@ -87,7 +87,7 @@ export function EmailUnlock({ onDone }: EmailUnlockProps) {
       <Plate travel={travel}>
         <CodeField value={code} disabled={busy} invalid={Boolean(error)} onChange={setCode} />
       </Plate>
-      <p className="tile__line">6-digit code · Checked by Spiral's license server</p>
+      <p className="tile__line">6-digit code, checked by Spiral's license server</p>
       {error ? <p className="notice notice--error" role="alert">{error}</p> : null}
       <Button variant="primary" size="large" type="submit" disabled={busy || code.length !== 6}>
         {busy ? "Checking…" : "Activate"}

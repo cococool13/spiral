@@ -83,7 +83,7 @@ export function LiveGallery({ onClose }: LiveGalleryProps) {
               {posters[index] ? <img src={posters[index]} alt="" /> : null}
               <span className="tile__badge tile__badge--live">Live</span>
             </button>
-            <figcaption className="tile__line">Spiral · {palette.name}</figcaption>
+            <figcaption className="tile__line">{palette.name}</figcaption>
           </figure>
         ))}
       </div>
@@ -102,7 +102,7 @@ export function LiveGallery({ onClose }: LiveGalleryProps) {
         >
           <LiveShader className="look__art" palette={open} speed={speed} />
           <div className="look__top">
-            <p className="look__title">Spiral · {open.name}</p>
+            <p className="look__title">{open.name}</p>
             <p className="look__meta">Drawn on this Mac. No download.</p>
           </div>
           <div className="look__bottom">
