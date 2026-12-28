@@ -48,7 +48,8 @@ if (identity && target === "universal-apple-darwin") {
   const built = statSync(dmg, { throwIfNoEntry: false })?.mtimeMs >= started;
   if (built && existsSync(app)) {
     // Tauri's own image can only be dragged. mac-dmg's installs with a double-click.
-    execFileSync("mac-dmg", [app, dmg], { stdio: "inherit" });
+    const art = join(here, "../src-tauri/dmg/art.jpg");
+    execFileSync("mac-dmg", [app, dmg, "--art", art], { stdio: "inherit" });
     execFileSync("codesign", ["--force", "--timestamp", "--sign", identity, dmg], { stdio: "inherit" });
     notarizeRelease(app, dmg);
   }
