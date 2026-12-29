@@ -1,0 +1,215 @@
+/// What a PDF font's codes mean: which characters, and how wide.
+namespace paper
+
+/// The font called `name`, read the first time it is used.
+priv fn font_named(mut r: Reader, resources: Option<Node>, name: str) -> Option<u64> needs { ReadSys, Sys, mac.Cf } {
+    let fonts = dict_in(resources ?? return .None, c"Font") ?? return .None
+    let d = dict_named(fonts, name) ?? return .None
+    for i in 0..r.seen.len() { if r.seen[i] == d { return .Some(i) } }
+    r.seen.push(d)
+    r.fonts.push(read_font(d, r.names))
+    .Some(r.fonts.len() - 1)
+}
+
+priv fn read_font(d: Node, names: Map<str, u32>) -> Type needs { ReadSys, Sys, mac.Cf } {
+    let kind = name_in(d, c"Subtype")
+    let f = Type { wide: kind == "Type0", text: Map.new(), widths: Map.new(), other_width: 0.0, scale: 0.001 }
+    if f.wide { wide_widths(mut f, d) } else {
+        simple_codes(mut f, d, kind, names)
+        simple_widths(mut f, d)
+    }
+    if kind == "Type3" && array_in(d, c"FontMatrix") is .Some(m) { f.scale = matrix_of(numbers_at(m)).a }
+    if stream_in(d, c"ToUnicode") is .Some(s) { read_map(mut f, unpacked(s)) }
+    // "ﬁrst" is one character short of "first", and nobody searches for it.
+    let joined: Vec<(u32, u64)> = []
+    for (code, text) in f.text.entries() { for i in 0..LIGATURES.len() { if text == LIGATURES[i].0 { joined.push((code, i)) } } }
+    for j in joined { f.text.insert(j.0, LIGATURES[j.1].1.clone()) }
+    f
+}
+priv const LIGATURES: [(str, str); 7] = [("ﬀ", "ff"), ("ﬁ", "fi"), ("ﬂ", "fl"), ("ﬃ", "ffi"), ("ﬄ", "ffl"), ("ﬅ", "st"), ("ﬆ", "st")]
+
+priv fn wide_widths(mut f: Type, d: Node) needs { ReadSys } {
+    f.other_width = 1000.0
+    let below: Option<Node> = .None
+    let list = array_in(d, c"DescendantFonts") ?? return
+    if !ReadSys.dict_at(list, 0, mut below) { return }
+    let inner = below ?? return
+    if number_in(inner, c"DW") is .Some(w) { f.other_width = w }
+    let w = array_in(inner, c"W") ?? return
+    // Either a code and the widths from there on, or two codes and the width of all between.
+    let i: u64 = 0
+    let n = ReadSys.count(w)
+    while i + 1 < n {
+        let first = 0.0
+        let _ = ReadSys.number_at(w, i, mut first)
+        let some: Option<Node> = .None
+        if ReadSys.array_at(w, i + 1, mut some) && some is .Some(a) {
+            let each = numbers_at(a)
+            for k in 0..each.len() { f.widths.insert(first.to_u32() + k.to_u32(), each[k]) }
+            i += 2
+            continue
+        }
+        let last = 0.0
+        let width = 0.0
+        let _ = ReadSys.number_at(w, i + 1, mut last)
+        let _ = ReadSys.number_at(w, i + 2, mut width)
+        if first >= 0.0 && last <= 65535.0 && last >= first { for code in first.to_u32()..last.to_u32() + 1 { f.widths.insert(code, width) } }
+        i += 3
+    }
+}
+
+priv fn simple_widths(mut f: Type, d: Node) needs { ReadSys, Sys, mac.Cf } {
+    if dict_in(d, c"FontDescriptor") is .Some(about) { f.other_width = number_in(about, c"MissingWidth") ?? 0.0 }
+    if array_in(d, c"Widths") is .Some(a) {
+        let first = (number_in(d, c"FirstChar") ?? 0.0).max(0.0).to_u32()
+        let each = numbers_at(a)
+        for k in 0..each.len() { f.widths.insert(first + k.to_u32(), each[k]) }
+        return
+    }
+    // One of the fonts every reader has, so the file leaves its widths out.
+    let base = name_in(d, c"BaseFont")
+    let bold = if base.contains("Bold") { "-Bold" } else { "" }
+    let name = cf_text(if base.contains("Courier") { "Courier$bold" } else if base.contains("Times") { if bold.is_empty() { "Times-Roman" } else { "Times-Bold" } } else { "Helvetica$bold" })
+    defer mac.Cf.release(name)
+    let font = Sys.system_font(name, 1000.0, .None)
+    defer mac.Cf.release(font)
+    for code in 32..256 {
+        let unit: Vec<u16> = [0]
+        if f.text.lookup(code.to_u32()) is .Some(s) { for c in s.chars() { if c < 65536 { unit[0] = c.to_u16() } } }
+        let glyph: Vec<u16> = [0]
+        if unit[0] != 0 && Sys.glyphs(font, unit, mut glyph, 1) { f.widths.insert(code.to_u32(), Sys.advance(font, 0, glyph, .None, 1)) }
+    }
+}
+
+/// The characters of a one-byte font: its base encoding, then what the font file and the page say.
+priv fn simple_codes(mut f: Type, d: Node, kind: str, names: Map<str, u32>) needs { ReadSys, mac.Cf } {
+    let encoding = dict_in(d, c"Encoding")
+    let base = if encoding is .Some(e) { name_in(e, c"BaseEncoding") } else { name_in(d, c"Encoding") }
+    let mac_high = [c for c in MAC_ROMAN.chars()]
+    for code in 32..256 {
+        let c: u32 = if code < 128 { code.to_u32() } else if base == "MacRomanEncoding" { mac_high[code - 128] } else { std.text.windows_1252_char(code.to_u8()) }
+        if c != 127 { f.text.insert(code.to_u32(), std.text.from_scalar(c)) }
+    }
+    if base == "StandardEncoding" || (base.is_empty() && kind != "TrueType") {
+        for code in 128..256 { let _ = f.text.remove(code.to_u32()) }
+        let parts = std.text.split_whitespace(STANDARD)
+        for i in 0..parts.len() / 2 { f.text.insert(hex_of(parts[i * 2]), std.text.from_scalar(hex_of(parts[i * 2 + 1]))) }
+        if base.is_empty() && dict_in(d, c"FontDescriptor") is .Some(about) && stream_in(about, c"FontFile") is .Some(file) { own_codes(mut f, unpacked(file), names) }
+    }
+    let list = array_in(encoding ?? return, c"Differences") ?? return
+    let code: u32 = 0
+    for i in 0..ReadSys.count(list) {
+        let n = 0.0
+        let word: Option<std.ffi.CStr> = .None
+        if ReadSys.number_at(list, i, mut n) { code = n.max(0.0).to_u32() } else if ReadSys.name_at(list, i, mut word) && word is .Some(s) {
+            f.text.insert(code, named(said_c(s) ?? "", names))
+            code += 1
+        }
+    }
+}
+
+/// The encoding a Type 1 font file opens with, as TeX writes them: `dup 12 /fi put`.
+priv fn own_codes(mut f: Type, file: Vec<u8>, names: Map<str, u32>) {
+    let from = find_bytes(file, "/Encoding", 0) ?? return
+    let end = find_bytes(file, "eexec", from) ?? return
+    let words = Words { b: file[from + 9..end].to_vec() }
+    let code: Option<u32> = .None
+    while next_word(mut words) is .Some(w) {
+        match w {
+            .Number(n) => code = .Some(n.max(0.0).to_u32())
+            .Name(name) => if code is .Some(c) && c < 256 { f.text.insert(c, named(name, names)) }
+            .Op(op) => {
+                if op == "def" { return }
+                code = .None
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The character a glyph is named for: `fi`, `uni2022`, `u1F600`, `a_b`, `Aacute.sc`. Empty when the
+/// name says nothing.
+priv fn named(name: str, names: Map<str, u32>) -> str {
+    if names.lookup(name) is .Some(c) { return std.text.from_scalar(c) }
+    let out = ""
+    let stem = std.text.split(name, ".")
+    for part in std.text.split(if stem.is_empty() { name } else { stem[0] }, "_") {
+        if names.lookup(part) is .Some(c) { out.push_scalar(c) } else if part.starts_with("uni") && part.len() >= 7 { out.push(from_hex(part[3..7])) } else if part.starts_with("u") && part.len() >= 5 && part.len() <= 7 { out.push(from_hex(part[1..])) }
+    }
+    out
+}
+
+priv fn from_hex(s: str) -> str {
+    let n: u32 = 0
+    for c in s.chars() { n = n * 16 + (hex_digit(if c < 128 { c.to_u8() } else { 0 }) ?? return "") }
+    if n > 0 && n < 0x110000 && (n < 0xD800 || n > 0xDFFF) { std.text.from_scalar(n) } else { "" }
+}
+
+priv fn hex_of(s: str) -> u32 {
+    let n: u32 = 0
+    for c in s.chars() { n = n << 4 | (hex_digit(c.to_u8()) ?? 0) }
+    n
+}
+
+priv fn glyph_names() -> Map<str, u32> {
+    let out: Map<str, u32> = Map.with_capacity(1200)
+    for row in GLYPH_NAMES {
+        let parts = std.text.split_whitespace(row)
+        for i in 0..parts.len() / 2 { out.insert(parts[i * 2].clone(), hex_of(parts[i * 2 + 1])) }
+    }
+    out
+}
+
+/// A font's own table from codes to characters. It wins over every encoding.
+priv fn read_map(mut f: Type, move table: Vec<u8>) {
+    let words = Words { b: move table }
+    let args: Vec<Word> = []
+    while next_word(mut words) is .Some(w) {
+        let .Op(op) = w else {
+            args.push(move w)
+            continue
+        }
+        if op == "endcodespacerange" && f.wide && args.len() >= 2 && args[0] is .Text(low) && low.len() == 1 && args.len() == 2 { f.wide = false }
+        if op == "endbfchar" {
+            for i in 0..args.len() / 2 { if args[i * 2] is .Text(code) && args[i * 2 + 1] is .Text(to) { f.text.insert(code_of(code), utf16(to, 1)) } }
+        }
+        if op == "endbfrange" { read_ranges(mut f, args) }
+        args.clear()
+    }
+}
+
+priv fn read_ranges(mut f: Type, args: Vec<Word>) {
+    let i: u64 = 0
+    while i + 2 < args.len() {
+        let low = if args[i] is .Text(s) { code_of(s) } else { 0 }
+        let high = if args[i + 1] is .Text(s) { code_of(s) } else { 0 }
+        i += 2
+        if args[i] is .Open {
+            i += 1
+            let code = low
+            while i < args.len() && args[i] is .Text(to) {
+                f.text.insert(code, utf16(to, 1))
+                code += 1
+                i += 1
+            }
+        } else if args[i] is .Text(first) && high >= low && high - low < 65536 && first.len() >= 2 {
+            // Only the last byte pair counts up.
+            let head = first[0..first.len() - 2].to_vec()
+            let last = first[first.len() - 2].to_u32() << 8 | first[first.len() - 1].to_u32()
+            for code in low..high + 1 {
+                let to = head.clone()
+                let unit = last + (code - low)
+                to.push((unit >> 8 & 255).to_u8())
+                to.push((unit & 255).to_u8())
+                f.text.insert(code, utf16(to, 1))
+            }
+        }
+        i += 1
+    }
+}
+
+priv fn code_of(s: Vec<u8>) -> u32 {
+    let n: u32 = 0
+    for c in s { n = n << 8 | c.to_u32() }
+    n
+}

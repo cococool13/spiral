@@ -1,0 +1,48 @@
+/// Files in, plain text out. Nothing here understands a resume: a file becomes lines and
+/// `resume` reads them, which is what keeps a PDF, a Word file and a paste the same.
+namespace paper
+
+/// A file that can't be read, and what the person can do about it.
+@derive(Eq, Show)
+pub struct Unreadable { pub why: str }
+
+/// The text of a file's bytes. What a file is comes from how it starts, because a name is only a
+/// claim: portals hand back PDFs called .docx. `extension` is used to name a file nobody can read.
+pub fn read(bytes: [u8], extension: Option<str>) -> str needs { ReadSys, Sys, mac.Cf } fails { Unreadable } {
+    if starts(bytes, "%PDF-") { return read_pdf(bytes)? }
+    if starts(bytes, "PK\x03\x04") { return read_word(bytes)? }
+    if bytes.len() >= 8 && bytes[0] == 0xD0 && bytes[1] == 0xCF && bytes[2] == 0x11 && bytes[3] == 0xE0 && bytes[4] == 0xA1 && bytes[5] == 0xB1 {
+        fail Unreadable { why: "That is an older Word file (.doc). Open it in Word and use Save As to make a .docx, or paste the text instead." }
+    }
+    if starts(bytes, "{\\rtf") { fail Unreadable { why: "That is a Rich Text file (.rtf). Open it and save it as a .docx or a PDF, or paste the text instead." } }
+    if plain(bytes) is .Some(text) { return text }
+    let named = if extension is .Some(e) { "A .$e file is not something Spiral Resume can read. " } else { "" }
+    fail Unreadable { why: "${named}It reads PDF, Word (.docx) and plain text. For anything else, copy the text and paste it instead." }
+}
+
+priv fn starts(b: [u8], with: str) -> bool {
+    let w: [u8] = with
+    b.len() >= w.len() && b[0..w.len()] == w
+}
+
+/// Text in UTF-8, or in the UTF-16 Notepad writes. When a tenth of it can't be decoded the file is
+/// something else, not a resume with a few odd characters.
+priv fn plain(b: [u8]) -> Option<str> {
+    let text = if b.len() >= 2 && b[0] == 0xFF && b[1] == 0xFE { utf16(b[2..], 0) } else if b.len() >= 2 && b[0] == 0xFE && b[1] == 0xFF { utf16(b[2..], 1) } else {
+        let skip: u64 = if b.len() >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF { 3 } else { 0 }
+        std.text.from_utf8_lossy(b[skip..])
+    }
+    let odd: u64 = 0
+    let all: u64 = 0
+    for c in text.chars() {
+        all += 1
+        if c == 0xFFFD || c == 127 || (c >= 128 && c < 160 && c != 0x85) || (c < 32 && (c < 9 || c > 13)) { odd += 1 }
+    }
+    if odd * 10 >= all || std.text.trim(text).is_empty() { .None } else { .Some(text) }
+}
+
+/// `high` is which byte of a pair holds the upper half.
+priv fn utf16(b: [u8], high_first: u64) -> str {
+    let units: Vec<u16> = [b[i * 2 + 1 - high_first].to_u16() << 8 | b[i * 2 + high_first].to_u16() for i in 0..b.len() / 2]
+    std.utf16.utf16_to_utf8_lossy(units)
+}

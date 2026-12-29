@@ -1,0 +1,126 @@
+namespace resume.dates_tests
+
+priv fn range(line: str) -> resume.dates.Range fails { NotFound } {
+    let .Some(r) = resume.dates.split(line) else { fail NotFound {} }
+    r
+}
+
+test "a month and year range" {
+    let r = range("Jan 2021 - Mar 2023")?
+    assert r.start == resume.DateMark { raw: "Jan 2021", year: .Some(2021), month: .Some(1) }
+    assert r.end == resume.DateMark { raw: "Mar 2023", year: .Some(2023), month: .Some(3) }
+}
+
+test "present is an open end" {
+    let r = range("2021 – Present")?
+    assert r.end == resume.DateMark { raw: "Present", present: true }
+    assert range("2021 to date")?.end.present
+}
+
+test "the raw text is kept exactly as written" {
+    assert range("September 2019 to May 2023")?.start.raw == "September 2019"
+}
+
+test "a line without a range is not a date line" {
+    for line in ["Analyst, Admiralty", "Graduated 2019", "Call 555-123-4567"] {
+        assert resume.dates.split(line) is .None
+    }
+}
+
+test "a dash without spaces is still a range" {
+    let r = range("Jan 2021–Mar 2023")?
+    assert r.start.month == .Some(1) && r.end.year == .Some(2023)
+    let years = range("2019-2021")?
+    assert years.start.year == .Some(2019) && years.end.year == .Some(2021)
+}
+
+test "months written as numbers" {
+    let r = range("01/2021 - 03/2023")?
+    assert r.start == resume.DateMark { raw: "01/2021", year: .Some(2021), month: .Some(1) }
+    assert r.end.year == .Some(2023) && r.end.month == .Some(3)
+    let hyphens = range("01-2021 - 03-2023")?
+    assert hyphens.start == resume.DateMark { raw: "01-2021", year: .Some(2021), month: .Some(1) }
+    assert hyphens.end.year == .Some(2023) && hyphens.end.month == .Some(3)
+}
+
+test "a hyphenated title does not hide the date beside it" {
+    let r = range("Full-Stack Engineer, Acme 2021 - 2023")?
+    assert r.start.year == .Some(2021) && r.end.year == .Some(2023)
+}
+
+test "nothing is left of a line of only dates" {
+    for line in ["Sept 2019 to May 2023", "From 2019 until 2021", "(Jan 2021 - Mar 2023)", "2019 – 2021.", "(2019) - (2021)", "1 January 2020 - 15 March 2021", "January 1, 2020 - March 15, 2021", "2021-01 - 2023-03", "01.2021 – 03.2023", "Fall 2019 - Spring 2021", "2021 to the present"] {
+        assert range(line)?.rest == ""
+    }
+}
+
+test "taking the dates out keeps the punctuation of the text" {
+    let cases: Vec<(str, str)> = [
+        ("Analyst, Admiralty (Remote) 2021 - 2023", "Analyst, Admiralty (Remote)")
+        ("Analyst, Admiralty (Jan 2021 - Mar 2023)", "Analyst, Admiralty")
+        ("Analyst (2021 - 2023, remote)", "Analyst (remote)")
+        ("Analyst (London, 2021 - 2023)", "Analyst (London)")
+        ("Acme Inc. 2021 - 2023", "Acme Inc.")
+        ("Developer, C++ 2021 - 2023", "Developer, C++")
+        ("Analyst - 2021 - 2023", "Analyst")
+        ("2021 - 2023 | Analyst", "Analyst")
+        ("Analyst 2021 - 2023 | London", "Analyst | London")
+        ("Analyst, Acme, 2021 - 2023, London", "Analyst, Acme, London")
+        ("Analyste, Acme janvier 2020 - mars 2021", "Analyste, Acme janvier mars")
+    ]
+    for c in cases { assert range(c.0)?.rest == c.1 }
+}
+
+test "a word for now inside a name is not a date" {
+    let r = range("Producer, Today Show 2019 - 2021")?
+    assert r.start.year == .Some(2019) && r.end.year == .Some(2021)
+    assert r.rest == "Producer, Today Show"
+    assert range("Editor, Date Magazine 2019 - Today")?.rest == "Editor, Date Magazine"
+}
+
+test "quantities are not years" {
+    for line in ["Cut latency from 2000 to 1500 ms", "Cut latency from 2000 to 1900 ms", "Raised signups from 1950 to 2010", "Served 1900 to 2000 customers a day", "Moved 1200 - 1500 crates"] {
+        assert resume.dates.split(line) is .None
+    }
+    assert range("Analyst, Acme from 2019 to 2021")?.rest == "Analyst, Acme"
+}
+
+test "a full numeric date is read whole" {
+    let r = range("15.01.2021 - 03/20/2023")?
+    assert r.start.raw == "15.01.2021" && r.start.month == .Some(1)
+    assert r.end.raw == "03/20/2023" && r.end.month == .Some(3)
+    let unclear = range("03/04/2021 - Present")?.start
+    assert unclear.year == .Some(2021) && unclear.month == .None
+}
+
+test "a typed date is read the way a file's is" {
+    let cases: Vec<(str, u64, Option<u64>)> = [
+        ("2022", 2022, .None)
+        ("Jan 2021", 2021, .Some(1))
+        ("Sept. 2019", 2019, .Some(9))
+        ("January 1, 2020", 2020, .Some(1))
+        ("1 January 2020", 2020, .Some(1))
+        ("2021-03", 2021, .Some(3))
+        ("01/2021", 2021, .Some(1))
+        ("15.01.2021", 2021, .Some(1))
+        ("03/20/2023", 2023, .Some(3))
+        ("03/04/2021", 2021, .None)
+        ("Fall 2019", 2019, .None)
+        ("Expected May 2025", 2025, .Some(5))
+        ("2019 (part-time)", 2019, .None)
+    ]
+    for c in cases { assert resume.dates.read(c.0) == resume.DateMark { raw: c.0.clone(), year: .Some(c.1), month: c.2 } }
+}
+
+test "a typed date with no year has none" {
+    for raw in ["", "Fall term", "1500", "555-2019", "31/2021", "20/20/2021"] {
+        assert resume.dates.read(raw) == resume.DateMark { raw: raw.clone() }
+    }
+}
+
+test "only an end date can be open" {
+    for raw in ["Present", "now", "the present", "Current"] {
+        assert resume.dates.read(raw, true) == resume.DateMark { raw: raw.clone(), present: true }
+        assert !resume.dates.read(raw).present
+    }
+}

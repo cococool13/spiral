@@ -1,0 +1,237 @@
+namespace mac
+
+/// One request. Redirects are never followed: a 3xx comes back with its `location`, so the
+/// caller decides which hosts may be asked.
+pub struct Request {
+    pub url: str
+    pub method: str = "GET"
+    pub headers: Vec<(str, str)> = []
+    pub body: Vec<u8> = []
+    /// Most bytes to accept before giving up with `TooLarge`.
+    pub limit: u64 = 41943040
+    /// Seconds without a byte before giving up.
+    pub stall: f64 = 30.0
+    /// Seconds for the whole exchange before giving up with `TimedOut`. Zero means no limit.
+    pub total: f64 = 0.0
+    /// Lets another thread give the request up, before or while it is sent.
+    pub cancel: Option<Cancel> = .None
+}
+
+/// Stops the requests that carry it. Copies are one handle: any thread may hold one, until
+/// whoever opened it closes it.
+@derive(Copy)
+pub struct Cancel { priv progress: Obj }
+
+pub fn Cancel.open() -> Cancel needs { Ns, HttpSys } { Cancel { progress: Ns.new(HttpSys.progress_class()) } }
+
+/// The request ends with `Cancelled`; one already answered is not changed.
+pub fn Cancel.cancel(c: Cancel) needs { HttpSys } { HttpSys.cancel(c.progress) }
+
+pub fn Cancel.close(c: Cancel) needs { Cf } { Cf.release(c.progress) }
+
+pub struct Response {
+    pub status: i64
+    pub location: str = ""
+    pub body: Vec<u8> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum HttpError {
+    BadUrl
+    /// No connection: offline, no such host or refused.
+    Offline
+    /// Nothing arrived for `stall` seconds, or the whole exchange took longer than `total`.
+    TimedOut
+    /// Its `Cancel` was used.
+    Cancelled
+    TooLarge
+    /// The connection dropped part way, or the certificate was refused.
+    Broken
+}
+
+pub shareable service Http {
+    /// Blocks until the answer is in. Call it off the main thread.
+    fn send(r: Request) -> Response fails { HttpError }
+}
+
+@derive(Copy)
+@repr(transparent)
+pub struct Semaphore { priv raw: u64 }
+
+pub shareable extern service HttpSys {
+    @c_symbol("spiral_http_redirect") priv fn redirect_imp() -> std.ffi.CFn<fn(Obj, Selector, Obj, Obj, Obj, Obj, std.ffi.Ptr<u64>) -> ()>
+    @c_symbol("spiral_http_data") priv fn data_imp() -> std.ffi.CFn<fn(Obj, Selector, Obj, Obj, Obj) -> ()>
+    @c_symbol("spiral_http_done") priv fn done_imp() -> std.ffi.CFn<fn(Obj, Selector, Obj, Obj, Option<Obj>) -> ()>
+    priv fn semaphore(n: i64) -> Semaphore = "dispatch_semaphore_create"
+    priv fn signal(s: Semaphore) -> i64 = "dispatch_semaphore_signal"
+    priv fn wait(s: Semaphore, until: u64) -> i64 = "dispatch_semaphore_wait"
+    priv fn moment(from: u64, ns: i64) -> u64 = "dispatch_time"
+    priv fn end_semaphore(s: Semaphore) = "dispatch_release"
+    @objc_class("NSObject") priv fn object_class() -> Class
+    @objc_class("NSMutableData") priv fn data_class() -> Class
+    @objc_class("NSMutableURLRequest") priv fn request_class() -> Class
+    @objc_class("NSURLSession") priv fn session_class() -> Class
+    @objc_class("NSProgress") priv fn progress_class() -> Class
+    @objc_class("NSURLSessionConfiguration") priv fn config_class() -> Class
+    priv fn new_class(parent: Class, name: std.ffi.CStr, extra: u64) -> Option<Class> = "objc_allocateClassPair"
+    priv fn add_word(cls: Class, name: std.ffi.CStr, size: u64, align: u8, types: std.ffi.CStr) -> bool = "class_addIvar"
+    priv fn on_redirect(cls: Class, sel: Selector, imp: std.ffi.CFn<fn(Obj, Selector, Obj, Obj, Obj, Obj, std.ffi.Ptr<u64>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn on_data(cls: Class, sel: Selector, imp: std.ffi.CFn<fn(Obj, Selector, Obj, Obj, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn on_done(cls: Class, sel: Selector, imp: std.ffi.CFn<fn(Obj, Selector, Obj, Obj, Option<Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn register(cls: Class) = "objc_registerClassPair"
+    priv fn set_word(o: Obj, name: std.ffi.CStr, v: u64) -> u64 = "object_setInstanceVariable"
+    priv fn get_word(o: Obj, name: std.ffi.CStr, @ptr mut out: [u64]) -> u64 = "object_getInstanceVariable"
+    priv fn find_class(name: std.ffi.CStr) -> Option<Class> = "objc_getClass"
+    priv fn selector(name: std.ffi.CStr) -> Selector = "sel_registerName"
+    @objc("appendData:") priv fn append(d: Obj, more: Obj)
+    @objc("length") priv fn length(d: Obj) -> u64
+    @objc("cancel") priv fn cancel(t: Obj)
+    @objc("isCancelled") priv fn cancelled(p: Obj) -> bool
+    @objc("progress") priv fn progress(t: Obj) -> Obj
+    @objc("addChild:withPendingUnitCount:") priv fn add_child(p: Obj, child: Obj, units: i64)
+    @objc("code") priv fn code(e: Obj) -> i64
+    @objc("requestWithURL:") priv fn request(cls: Class, u: Obj) -> Obj
+    @objc("setHTTPMethod:") priv fn set_method(r: Obj, m: Obj)
+    @objc("setHTTPBody:") priv fn set_body(r: Obj, d: Obj)
+    @objc("setTimeoutInterval:") priv fn set_timeout(r: Obj, s: f64)
+    @objc("setHTTPShouldHandleCookies:") priv fn set_cookies(r: Obj, on: bool)
+    @objc("setValue:forHTTPHeaderField:") priv fn set_header(r: Obj, v: Obj, k: Obj)
+    @objc("ephemeralSessionConfiguration") priv fn ephemeral(cls: Class) -> Obj
+    @objc("sessionWithConfiguration:delegate:delegateQueue:") priv fn session(cls: Class, c: Obj, d: Obj, q: Option<Obj>) -> Obj
+    @objc("dataTaskWithRequest:") priv fn task(s: Obj, r: Obj) -> Obj
+    @objc("resume") priv fn resume(t: Obj)
+    @objc("finishTasksAndInvalidate") priv fn finish(s: Obj)
+    @objc("response") priv fn response(t: Obj) -> Option<Obj>
+    @objc("statusCode") priv fn status(r: Obj) -> i64
+    @objc("valueForHTTPHeaderField:") priv fn header(r: Obj, k: Obj) -> Option<Obj>
+}
+
+/// Calls the block Cocoa handed the delegate; its code address is the third word.
+priv extern service Handler {
+    @indirect fn answer(invoke: u64, block: std.ffi.Ptr<u64>, request: Option<Obj>)
+}
+
+priv const FOREVER: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+/// The delegate keeps its request's state in word-sized instance variables of its own.
+priv fn word(o: Obj, name: std.ffi.CStr) -> u64 needs { HttpSys } {
+    let out: [u64; 1] = [0]
+    let _ = HttpSys.get_word(o, name, mut out)
+    out[0]
+}
+
+/// Refuses every redirect, so the 3xx itself is the answer.
+@c_fn("spiral_http_redirect")
+pub fn http_redirect(_this: Obj, _cmd: Selector, _session: Obj, _task: Obj, _response: Obj, _request: Obj, handler: std.ffi.Ptr<u64>) {
+    provide { std.Unsafe } {
+        provide { Handler } { Handler.answer(handler.read_at(2), handler, .None) }
+    }
+}
+
+@c_fn("spiral_http_data")
+pub fn http_data(this: Obj, _cmd: Selector, _session: Obj, task: Obj, more: Obj) {
+    provide { HttpSys } {
+        let data = Obj { raw: word(this, c"_data") }
+        if HttpSys.length(data) + HttpSys.length(more) > word(this, c"_limit") {
+            let _ = HttpSys.set_word(this, c"_large", 1)
+            HttpSys.cancel(task)
+        } else {
+            HttpSys.append(data, more)
+        }
+    }
+}
+
+@c_fn("spiral_http_done")
+pub fn http_done(this: Obj, _cmd: Selector, _session: Obj, _task: Obj, error: Option<Obj>) {
+    provide { HttpSys } {
+        if error is .Some(e) { let _ = HttpSys.set_word(this, c"_code", HttpSys.code(e).to_u64()) }
+        let _ = HttpSys.signal(Semaphore { raw: word(this, c"_done") })
+    }
+}
+
+/// Registers the delegate class once per process.
+priv fn make_delegate() -> bool needs { HttpSys } {
+    if HttpSys.find_class(c"SpiralHttpDelegate").is_some() { return true }
+    let .Some(cls) = HttpSys.new_class(HttpSys.object_class(), c"SpiralHttpDelegate", 0) else { return false }
+    let ok = HttpSys.add_word(cls, c"_data", 8, 3, c"Q")
+        && HttpSys.add_word(cls, c"_done", 8, 3, c"Q")
+        && HttpSys.add_word(cls, c"_limit", 8, 3, c"Q")
+        && HttpSys.add_word(cls, c"_code", 8, 3, c"Q")
+        && HttpSys.add_word(cls, c"_large", 8, 3, c"Q")
+        && HttpSys.on_redirect(cls, HttpSys.selector(c"URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:"), HttpSys.redirect_imp(), c"v@:@@@@@?")
+        && HttpSys.on_data(cls, HttpSys.selector(c"URLSession:dataTask:didReceiveData:"), HttpSys.data_imp(), c"v@:@@@")
+        && HttpSys.on_done(cls, HttpSys.selector(c"URLSession:task:didCompleteWithError:"), HttpSys.done_imp(), c"v@:@@@")
+    HttpSys.register(cls)
+    ok
+}
+
+/// `NSURLErrorDomain` codes that mean there was no conversation at all.
+priv fn why(code: i64) -> HttpError {
+    match code {
+        -1003 | -1004 | -1006 | -1009 | -1018 | -1020 => .Offline
+        -1001 => .TimedOut
+        -1000 | -1002 => .BadUrl
+        _ => .Broken
+    }
+}
+
+/// `NSURLSession` with no cookies, no cache on disk and no automatic redirects.
+pub layer Http.Live: Http needs { Cf, Ns, HttpSys } {
+    let ready: bool = make_delegate()
+
+    fn send(r: Request) -> Response fails { HttpError } {
+        if !ready { fail .Broken }
+        let .Some(cls) = HttpSys.find_class(c"SpiralHttpDelegate") else { fail .Broken }
+        with_pool() { exchange(cls, r)? }
+    }
+}
+
+priv fn exchange(cls: Class, r: Request) -> Response needs { Cf, Ns, HttpSys } fails { HttpError } {
+    let .Some(url) = Ns.url_with(Ns.url_class(), string(r.url)) else { fail .BadUrl }
+    let request = HttpSys.request(HttpSys.request_class(), url)
+    HttpSys.set_method(request, string(r.method))
+    HttpSys.set_timeout(request, r.stall)
+    HttpSys.set_cookies(request, false)
+    for i in 0..r.headers.len() {
+        HttpSys.set_header(request, string(r.headers[i].1), string(r.headers[i].0))
+    }
+    if r.body.len() > 0 {
+        let body = Cf.data(.None, r.body)
+        HttpSys.set_body(request, body)
+        Cf.release(body)
+    }
+
+    let data = Ns.new(HttpSys.data_class())
+    defer Cf.release(data)
+    let done = HttpSys.semaphore(0)
+    defer HttpSys.end_semaphore(done)
+    let delegate = Ns.new(cls)
+    defer Cf.release(delegate)
+    let _ = HttpSys.set_word(delegate, c"_data", data.raw)
+    let _ = HttpSys.set_word(delegate, c"_done", done.raw)
+    let _ = HttpSys.set_word(delegate, c"_limit", r.limit)
+    let session = HttpSys.session(HttpSys.session_class(), HttpSys.ephemeral(HttpSys.config_class()), delegate, .None)
+    let task = HttpSys.task(session, request)
+    if r.cancel is .Some(c) {
+        HttpSys.add_child(c.progress, HttpSys.progress(task), 1)
+        if HttpSys.cancelled(c.progress) { HttpSys.cancel(task) }
+    }
+    HttpSys.resume(task)
+    HttpSys.finish(session)
+    let until = if r.total > 0.0 { HttpSys.moment(0, (r.total * 1.0e9).to_i64()) } else { FOREVER }
+    let late = HttpSys.wait(done, until) != 0
+    if late {
+        // The delegate still writes to `data` and `done`, so its last call has to come first.
+        HttpSys.cancel(task)
+        let _ = HttpSys.wait(done, FOREVER)
+    }
+
+    if r.cancel is .Some(c) && HttpSys.cancelled(c.progress) { fail .Cancelled }
+    if late { fail .TimedOut }
+    if word(delegate, c"_large") == 1 { fail .TooLarge }
+    let code = word(delegate, c"_code").to_i64()
+    if code != 0 { fail why(code) }
+    let .Some(answer) = HttpSys.response(task) else { fail .Broken }
+    let location = match HttpSys.header(answer, string("Location")) { .Some(l) => text(l), .None => "" }
+    Response { status: HttpSys.status(answer), location, body: bytes(data) }
+}

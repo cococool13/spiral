@@ -1,5 +1,11 @@
 # changelog
 
+## 2026-12-28 — Spiral 3.0.0
+
+Spiral is rebuilt. Your resume preview now follows every key you type, the app is a third of the size, and it uses less memory. Needs macOS 14.4 or later.
+
+The whole app is now Blood (`apps/spiral-blood`), replacing React, Rust and Tauri. The new Resume screen has a Copy text button, and dropping a file also works while a resume is open. Spiral 2 does not offer this update by itself, because it cannot tell which macOS an update needs; `latest.json` stays on 2.0.2 and Spiral 3 reads `spiral-3.json`.
+
 ## 2026-10-22 — License keys survive a quit (Wallpaper 1.0.5, Slim 1.0.2, Clean 0.1.2, Resume 0.1.3)
 
 `crates/spiral-license` depended on `keyring = "3"` with no platform feature, and keyring 3 then uses an in-memory mock store. Activation said it worked, nothing reached the Keychain (or Windows Credential Manager), and every app asked for the key again after a quit. The crate now enables `apple-native` and `windows-native`, reads every write back, reports a locked keychain as a keychain error instead of "no key", and a macOS/Windows test fails if the mock store comes back. Versions bumped; not tagged.

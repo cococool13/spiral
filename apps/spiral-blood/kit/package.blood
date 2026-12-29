@@ -1,0 +1,5 @@
+/// The controls every Spiral screen is made of, in the brand's colours.
+Package {
+    name: "kit"
+    deps: [Dep { name: "motion", source: .Blood }, Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+}

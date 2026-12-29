@@ -1,0 +1,50 @@
+namespace live
+
+/// macOS could not open the helper.
+@derive(Copy, Eq, Show)
+pub struct NotOpened {}
+
+/// Spiral Live as another process sees it.
+pub shareable service Helper {
+    fn running() -> bool
+    /// Says `job.json` changed.
+    fn tell()
+    /// Opens `app` behind the window in front, as a process of its own.
+    fn open(app: str, root: str) fails { NotOpened }
+}
+
+pub shareable extern service HelperSys {
+    @objc_class("NSRunningApplication") priv fn class() -> mac.Class
+    @objc("runningApplicationsWithBundleIdentifier:") priv fn with_id(cls: mac.Class, id: mac.Obj) -> mac.Obj
+    @objc("count") priv fn count(a: mac.Obj) -> u64
+    @objc("objectAtIndex:") priv fn at(a: mac.Obj, i: u64) -> mac.Obj
+    @objc("isTerminated") priv fn ended(a: mac.Obj) -> bool
+    @objc("processIdentifier") priv fn pid(a: mac.Obj) -> i32
+    priv fn post(name: std.ffi.CStr) -> u32 = "notify_post"
+}
+
+/// True when a copy of Spiral Live other than process `me` is running.
+priv fn another(me: u32) -> bool needs { mac.Cf, mac.Ns, HelperSys } {
+    mac.with_pool() {
+        let apps = HelperSys.with_id(HelperSys.class(), mac.string(HELPER_ID))
+        let found = false
+        for i in 0..HelperSys.count(apps) {
+            let app = HelperSys.at(apps, i)
+            if !HelperSys.ended(app) && HelperSys.pid(app).to_u32() != me { found = true }
+        }
+        found
+    }
+}
+
+/// `-g` keeps the focus where it is.
+pub fn open_args(app: str, root: str) -> Vec<str> { ["-g", "-a", app.clone(), "--args", "--root", root.clone()] }
+
+pub layer Helper.Live: Helper needs { mac.Cf, mac.Ns, HelperSys, std.sys.Process } {
+    fn running() -> bool { another(0) }
+    fn tell() { let _ = HelperSys.post(c"app.spiral.wallpaper.live.job") }
+    fn open(app: str, root: str) fails { NotOpened } {
+        let cmd = std.sys.Command { args: open_args(app, root), ..std.sys.command("/usr/bin/open") }
+        let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail NotOpened {} }
+        if !(out.status is .Code(0)) { fail NotOpened {} }
+    }
+}

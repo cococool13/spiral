@@ -1,0 +1,304 @@
+/// Word files in, as lines of text. Two things the parser needs are not characters in a Word file
+/// and are put back: a paragraph is a line, and a bullet Word draws itself becomes a "- ".
+namespace paper
+
+priv const DAMAGED_WORD: str = "That Word file could not be read: it is damaged. Try saving it again."
+
+priv fn read_word(bytes: [u8]) -> str fails { Unreadable } {
+    let entries = zip_entries(bytes) catch { BadZip {} => fail Unreadable { why: "That file is not a Word document. Choose a .docx file." } }
+    let main: Option<u64> = .None
+    let margins: Vec<(str, u64)> = []
+    for i in 0..entries.len() {
+        let name: view str = entries[i].name
+        if name == "word/document.xml" { main = .Some(i) }
+        if (name.starts_with("word/header") || name.starts_with("word/footer")) && name.ends_with(".xml") { margins.push((name.to_owned(), i)) }
+    }
+    let .Some(at) = main else { fail Unreadable { why: other_zip(entries) } }
+    let body = std.text.lines(std.text.join(word_lines(part_text(bytes, entries[at])?, false), "\n"))
+
+    // Many templates keep the name or the contact details in the page header or footer.
+    margins.sort()
+    let above: Vec<str> = []
+    let below: Vec<str> = []
+    let seen = letters_of(std.text.join(body, ""))
+    for m in margins {
+        for line in word_lines(part_text(bytes, entries[m.1])?, true) {
+            // The same name on every page is not a second name.
+            if !says_more(line, seen) { continue }
+            seen.push(letters_of(line))
+            if m.0.starts_with("word/header") { above.push(line.clone()) } else { below.push(line.clone()) }
+        }
+    }
+    // A footer goes at the foot of the contact block, not after the last job.
+    let out = move above
+    let placed = false
+    for line in body {
+        if !placed && resume.known_heading(line) {
+            for l in below { out.push(l.clone()) }
+            placed = true
+        }
+        out.push(line.clone())
+    }
+    if !placed { for l in below { out.push(l.clone()) } }
+    std.text.join(out, "\n")
+}
+
+priv fn part_text(bytes: [u8], e: Entry) -> str fails { Unreadable } {
+    let raw = zip_read(bytes, e) catch { BadZip {} => fail Unreadable { why: DAMAGED_WORD.clone() } }
+    std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => fail Unreadable { why: DAMAGED_WORD.clone() } }
+}
+
+/// The letters and digits of a text, for telling whether it repeats another.
+priv fn letters_of(s: str) -> str {
+    let out = ""
+    for c in s.chars() { if std.text.is_alphanumeric(c) { out.push_scalar(std.text.lower_char(c)) } }
+    out
+}
+
+priv fn says_more(line: str, seen: str) -> bool {
+    let part = ""
+    for c in line.chars() {
+        if c != '|' && c != 0xB7 && c != 0x2022 { part.push_scalar(c) } else {
+            if !seen.contains(letters_of(part)) { return true }
+            part = ""
+        }
+    }
+    !seen.contains(letters_of(part))
+}
+
+priv fn holds(entries: Vec<Entry>, start: str) -> bool {
+    for e in entries { if e.name.starts_with(start) { return true } }
+    false
+}
+
+/// Every modern document is a zip, so a file without Word's part gets told what it is instead.
+priv fn other_zip(entries: Vec<Entry>) -> str {
+    if holds(entries, "content.xml") { return "That is an OpenDocument file (.odt), not a Word file. Save it as .docx or PDF, or paste the text instead." }
+    if holds(entries, "Index/") || holds(entries, "index.xml") || holds(entries, "QuickLook/") { return "That is a Pages document. Open it in Pages and use Export To → Word or PDF, or paste the text instead." }
+    if holds(entries, "ppt/") || holds(entries, "xl/") { return "That is a slide deck or a spreadsheet, not a resume document. Choose a PDF or a Word file, or paste the text instead." }
+    "That Word file has no document inside it. Open it in Word, save it again, and retry."
+}
+
+/// A table being read: the lines of each cell of each row.
+priv struct Grid {
+    rows: Vec<Vec<Vec<str>>> = []
+    /// Where the lines go: into the open cell, or nowhere.
+    cell: bool = false
+}
+
+/// The paragraphs and tables of a part, in reading order. `margin` drops the page numbers Word fills
+/// in for a header or footer.
+priv fn word_lines(xml: str, margin: bool) -> Vec<str> {
+    let b: [u8] = xml
+    let lines: Vec<str> = []
+    let grids: Vec<Grid> = []
+    let inside = false
+    let text = ""
+    let bullet = false
+    let i: u64 = 0
+    while next_tag(b, i) is .Some(t) {
+        let (open, close) = t
+        i = close + 1
+        let empty = b[close - 1] == '/'
+        let name = tag_name(b, open)
+        if inside {
+            match name {
+                "w:t" => if !empty {
+                    let end = find_bytes(b, "</w:t>", i) ?? break
+                    push_unescaped(mut text, b[i..end])
+                    i = end + 6
+                }
+                "w:tab" => if b[open + 6] == '/' || (empty && std.text.trim(std.text.from_utf8_lossy(b[open + 6..close - 1])).is_empty()) { text.push(" ") }
+                "w:br" => text.push("\n")
+                "w:numPr" => bullet = true
+                "w:fldSimple" => if margin && !empty && find_bytes(b[open..close], "PAGE", 0) is .Some(_) {
+                    if find_bytes(b, "</w:fldSimple>", i) is .Some(end) { i = end }
+                }
+                "w:instrText" => if margin && !empty {
+                    let stop = find_bytes(b, "<", i) ?? b.len()
+                    if find_bytes(b[i..stop], "PAGE", 0) is .Some(_) && find_bytes(b, "w:fldCharType=\"end\"", stop) is .Some(end) { i = end }
+                }
+                "/w:p" => {
+                    inside = false
+                    keep_line(mut lines, mut grids, finished(text, bullet, margin))
+                }
+                _ => {}
+            }
+            continue
+        }
+        let table = grids.len()
+        match name {
+            "w:p" => if !empty && (table == 0 || grids[table - 1].cell) {
+                inside = true
+                text = ""
+                bullet = false
+            }
+            "w:tbl" => if !empty && (table == 0 || grids[table - 1].cell) { grids.push(Grid {}) }
+            "w:tr" => if table > 0 && !empty && !grids[table - 1].cell { grids[table - 1].rows.push([]) }
+            "w:tc" => if table > 0 && !empty && !grids[table - 1].cell && grids[table - 1].rows.len() > 0 {
+                let row = grids[table - 1].rows.len() - 1
+                grids[table - 1].rows[row].push([])
+                grids[table - 1].cell = true
+            }
+            "/w:tc" => if table > 0 { grids[table - 1].cell = false }
+            "/w:tbl" => if grids.try_pop() is .Some(g) { keep_line(mut lines, mut grids, table_lines(g)) }
+            _ => {}
+        }
+    }
+    if inside { keep_line(mut lines, mut grids, finished(text, bullet, margin)) }
+    while grids.try_pop() is .Some(g) { keep_line(mut lines, mut grids, table_lines(g)) }
+    lines
+}
+
+/// Adds lines to the innermost open cell, or to the page.
+priv fn keep_line(mut lines: Vec<str>, mut grids: Vec<Grid>, move more: Vec<str>) {
+    if grids.is_empty() {
+        lines.append_move(move more)
+        return
+    }
+    let g = grids.len() - 1
+    let row = grids[g].rows.len()
+    if row == 0 || grids[g].rows[row - 1].is_empty() { return }
+    let cell = grids[g].rows[row - 1].len() - 1
+    grids[g].rows[row - 1][cell].append_move(move more)
+}
+
+/// Where the next tag starts and its `>`.
+priv fn next_tag(b: [u8], from: u64) -> Option<(u64, u64)> {
+    let open = find_bytes(b, "<", from) ?? return .None
+    let close = find_bytes(b, ">", open + 1) ?? return .None
+    .Some((open, close))
+}
+
+priv fn find_bytes(b: [u8], needle: str, from: u64) -> Option<u64> {
+    let at = if from >= b.len() { b.len() } else { std.bytes.find(b, from, b.len(), needle) }
+    if at < b.len() { .Some(at) } else { .None }
+}
+
+priv fn tag_name(b: [u8], open: u64) -> str {
+    let end = open + 1
+    if end < b.len() && b[end] == '/' { end += 1 }
+    while end < b.len() && b[end] != '>' && b[end] != '/' && b[end] > ' ' { end += 1 }
+    std.text.from_utf8_lossy(b[open + 1..end])
+}
+
+/// The lines of a finished paragraph; none when it says nothing.
+priv fn finished(text: str, bullet: bool, margin: bool) -> Vec<str> {
+    let whole = std.text.trim(text)
+    if margin { 
+        let out: Vec<str> = []
+        for l in whole.lines() {
+            let kept = without_page(l)
+            if !kept.is_empty() { out.push(move kept) }
+        }
+        return out
+     }
+    if whole.is_empty() { return [] }
+    if bullet && !resume.looks_bulleted(whole) { [std.text.concat("- ", whole)] } else { [move whole] }
+}
+
+/// A margin line without the "Page" or "Page of" its number left behind.
+priv fn without_page(line: str) -> str {
+    let kept = std.text.trim(line)
+    let low = std.text.lower(kept)
+    if low.len() != kept.len() { return kept }
+    for tail in ["page", "page of", "page /"] {
+        let words = std.text.join(std.text.split_whitespace(low), " ")
+        if !words.ends_with(tail) { continue }
+        let at = low.rfind("page") catch { std.NotFound {} => continue }
+        let before = [c for c in kept[0..at].chars()]
+        if before.len() > 0 && std.text.is_alphanumeric(before[before.len() - 1]) { continue }
+        while before.len() > 0 && joins(before[before.len() - 1]) { let _ = before.try_pop() }
+        let out = ""
+        for c in before { out.push_scalar(c) }
+        return out
+    }
+    kept
+}
+
+/// A mark that only stood between the text and its page number.
+priv fn joins(c: std.text.Char) -> bool {
+    std.text.is_whitespace(c) || c == '|' || c == ',' || c == '-' || c == 0xB7 || c == 0x2022 || c == 0x2013 || c == 0x2014
+}
+
+/// Two columns of a page are read one after the other; dates beside headings stay on their rows.
+priv fn table_lines(g: Grid) -> Vec<str> {
+    let columns: u64 = 0
+    for r in g.rows { if r.len() > columns { columns = r.len() } }
+    let out: Vec<str> = []
+    if columns >= 2 && g.rows.len() >= 2 && !dates_on_the_right(g) {
+        for c in 0..columns {
+            for r in g.rows { if c < r.len() { for l in r[c] { out.push(l.clone()) } } }
+        }
+        return out
+    }
+    for r in g.rows { for c in r { for l in c { out.push(l.clone()) } } }
+    out
+}
+
+priv fn dates_on_the_right(g: Grid) -> bool {
+    let cells: u64 = 0
+    let dates: u64 = 0
+    for r in g.rows {
+        if r.len() < 2 { continue }
+        let text = std.text.trim(std.text.join(r[1], " "))
+        if text.is_empty() { continue }
+        cells += 1
+        let digits: u64 = 0
+        let long: u64 = 0
+        for c in text.chars() {
+            long += 1
+            if c >= '0' && c <= '9' { digits += 1 }
+        }
+        if long <= 36 && digits >= 2 { dates += 1 }
+    }
+    dates * 2 >= cells
+}
+
+/// XML text with its five names and its numbered characters read once. Anything else stays as written.
+priv fn push_unescaped(mut out: str, raw: [u8]) {
+    let from: u64 = 0
+    while find_bytes(raw, "&", from) is .Some(at) {
+        out.push(std.text.from_utf8_lossy(raw[from..at]))
+        let end = at + 1
+        while end < raw.len() && end - at < 12 && raw[end] != ';' && raw[end] != '&' { end += 1 }
+        let code: Option<u32> = if end < raw.len() && raw[end] == ';' { entity(std.text.from_utf8_lossy(raw[at + 1..end])) } else { .None }
+        if code is .Some(c) {
+            out.push_scalar(c)
+            from = end + 1
+        } else {
+            out.push("&")
+            from = at + 1
+        }
+    }
+    out.push(std.text.from_utf8_lossy(raw[from..]))
+}
+
+priv fn entity(name: str) -> Option<u32> {
+    match name {
+        "amp" => return .Some('&')
+        "lt" => return .Some('<')
+        "gt" => return .Some('>')
+        "quot" => return .Some('"')
+        "apos" => return .Some('\'')
+        _ => {}
+    }
+    let b: [u8] = name
+    if b.len() < 2 || b[0] != '#' { return .None }
+    let hex = b[1] == 'x'
+    let digits = b[if hex { 2 } else { 1 }..]
+    if digits.is_empty() || digits.len() > 7 { return .None }
+    let n: u32 = 0
+    for c in digits {
+        let d = hex_digit(c) ?? return .None
+        if !hex && d > 9 { return .None }
+        n = n * (if hex { 16 } else { 10 }) + d
+    }
+    if n < 0x110000 && (n < 0xD800 || n > 0xDFFF) { .Some(n) } else { .None }
+}
+
+priv fn hex_digit(c: u8) -> Option<u32> {
+    if c >= '0' && c <= '9' { return .Some((c - '0').to_u32()) }
+    let low = c | 32
+    if low >= 'a' && low <= 'f' { .Some((low - 'a').to_u32() + 10) } else { .None }
+}

@@ -1,0 +1,2 @@
+# Signs Mac updates by hand: the updater key exists only as an Actions secret. Cohen approved it on 2026-12-28.
+no-github-actions:.github/workflows/sign-update.yml

@@ -1,0 +1,24 @@
+/// The Spiral window: the pill, and whichever screen is open under it.
+Package {
+    name: "app"
+    entry: "app.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "desk", allow_ffi: true }
+        Dep { name: "engine" }
+        Dep { name: "guard", allow_ffi: true }
+        Dep { name: "install", allow_ffi: true }
+        Dep { name: "kit" }
+        Dep { name: "live", allow_ffi: true }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "paper", allow_ffi: true }
+        Dep { name: "prefs", allow_ffi: true }
+        Dep { name: "wall", allow_ffi: true }
+        Dep { name: "words", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+    ]
+}

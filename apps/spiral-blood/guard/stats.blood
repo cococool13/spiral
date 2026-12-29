@@ -1,0 +1,158 @@
+/// Anonymous counts: that Spiral was opened, which tool was picked, and the first time it did its
+/// job. Never what was searched for, chosen or written.
+namespace guard
+
+/// The public project key ships in the app. An empty one sends nothing.
+priv const STATS_URL: str = "https://us.i.posthog.com/i/v0/e/"
+priv const BUY: str = "https://licensing.cohencool.workers.dev/buy/"
+
+@derive(Copy, Eq, Show)
+pub enum Event { PickerOpened, ToolChosen(Tool), WallpaperApplied, ResumeExported }
+
+/// The part of the app in front. It stands in for every address a web page would send.
+@derive(Copy, Eq, Show)
+pub enum Route { Picker, Wallpaper, Resume, Settings, Activate }
+
+/// Everything a count may carry. A field that is not here cannot be sent.
+@derive(Eq, Show, std.Json)
+priv struct Props {
+    app: str = "spiral"
+    platform: str = "macOS"
+    version: str
+    @std.Json(omit_empty: true) tool: Option<str> = .None
+    @std.Json(omit_empty: true) activation: Option<str> = .None
+    @std.Json(rename: "$$current_url") current_url: str
+    @std.Json(rename: "$$pathname") pathname: str
+    @std.Json(rename: "$$referrer") referrer: str
+    @std.Json(rename: "$$host") host: str
+    /// No person is made from a count, and no place is worked out from its address.
+    @std.Json(rename: "$$process_person_profile") person: bool = false
+    @std.Json(rename: "$$geoip_disable") no_geoip: bool = true
+}
+
+@derive(Eq, Show, std.Json)
+priv struct Count { api_key: str, event: str, distinct_id: str, properties: Props }
+
+/// `stats.json`: a random id tied to nothing, and which first was already counted.
+@derive(Eq, Show, std.Json)
+priv struct Counted { id: str = "", activated: str = "" }
+
+@derive(Copy, Eq, Show)
+priv enum Phase { Waiting, On, Off }
+
+/// Lives on the main thread. `take` hands out what `send_count` should post from a worker.
+pub struct Stats {
+    priv root: str
+    priv key: str
+    priv phase: Phase = .Waiting
+    priv test_run: bool
+    priv kept: Counted
+    priv outbox: Vec<Count> = []
+    /// Set whenever another part of the app comes to the front.
+    pub route: Route = .Picker
+}
+
+/// Until `begin`, counts wait here and nothing is sent. Someone who already set a wallpaper with an
+/// earlier Spiral was counted then.
+pub fn Stats.open(root: str, key: str, test_run: bool) -> Stats needs { std.sys.Fs } {
+    let kept = try { std.json.decode_bytes<Counted>(std.sys.Fs.read(stats_path(root))?)? } catch {
+        std.sys.IoError { .. } | std.json.Bad { .. } => Counted { activated: if is_file(std.path.join(root, "history.json")) { "first_wallpaper_applied" } else { "" } }
+    }
+    Stats { root: root.clone(), key: key.clone(), test_run, kept }
+}
+
+/// Starts sending, or drops what waited: when the person opted out, on a test run, or without a key.
+pub fn Stats.begin(mut s: Stats, opted_out: bool) needs { std.sys.Fs, std.sys.Random } { s.set_sharing(!opted_out) }
+
+/// The switch in Settings. Turning it off drops everything not yet handed out.
+pub fn Stats.set_sharing(mut s: Stats, share: bool) needs { std.sys.Fs, std.sys.Random } {
+    if !share || s.test_run || !public_key(s.key) || !s.identify() {
+        s.phase = .Off
+        s.outbox = []
+        return
+    }
+    s.phase = .On
+    for i in 0..s.outbox.len() { s.outbox[i].distinct_id = s.kept.id.clone() }
+}
+
+/// Makes the random id the first time it is needed. Without one nothing is sent.
+priv fn Stats.identify(mut s: Stats) -> bool needs { std.sys.Fs, std.sys.Random } {
+    if good_id(s.kept.id) { return true }
+    let raw = std.sys.Random.bytes(16) catch { std.os.Errno { .. } => return false }
+    s.kept.id = std.enc.hex_str(raw)
+    s.remember()
+    true
+}
+
+pub fn Stats.note(mut s: Stats, event: Event) needs { std.sys.Fs } {
+    match event {
+        .PickerOpened => s.add("picker_opened", .None, .None)
+        .ToolChosen(tool) => s.add("tool_chosen", .Some(if tool is .Resume { "resume" } else { "wallpaper" }), .None)
+        .WallpaperApplied => s.activate("first_wallpaper_applied")
+        .ResumeExported => s.activate("first_resume_exported")
+    }
+}
+
+/// Counted once ever, for whichever comes first, and marked even while sharing is off.
+priv fn Stats.activate(mut s: Stats, what: str) needs { std.sys.Fs } {
+    if !s.kept.activated.is_empty() { return }
+    s.kept.activated = what.clone()
+    s.remember()
+    s.add("activated", .None, .Some(what.clone()))
+}
+
+priv fn Stats.add(mut s: Stats, event: str, tool: Option<str>, activation: Option<str>) {
+    if s.phase is .Off { return }
+    let at = route_name(s.route)
+    let properties = Props {
+        version: core.VERSION.clone(), tool: tool.clone(), activation: activation.clone()
+        current_url: at.clone(), pathname: at.clone(), referrer: at.clone(), host: at
+    }
+    s.outbox.push(Count { api_key: s.key.clone(), event: event.clone(), distinct_id: s.kept.id.clone(), properties })
+}
+
+/// The counts to send now, as the bodies `send_count` posts.
+pub fn Stats.take(mut s: Stats) -> Vec<str> {
+    if !(s.phase is .On) { return [] }
+    let out = s.outbox.map({ c => std.json.encode(c) })
+    s.outbox = []
+    out
+}
+
+/// Posts one count. A count that does not arrive is dropped: the app never waits for one.
+pub fn send_count(body: str) needs { mac.Http } {
+    let r = mac.Request { url: STATS_URL, method: "POST", headers: [("Content-Type", "application/json")], body: std.bytes.of_str(body), limit: 65536, stall: 15.0 }
+    let _ = (try mac.Http.send(r)).ok()
+}
+
+/// A buy link carries the random id while sharing is on, so a sale can be counted. No other link does.
+pub fn Stats.checkout_url(s: Stats, url: str) -> str {
+    if !(s.phase is .On) || !url.starts_with(BUY) { return url.clone() }
+    "$url${if url.contains("?") { "&" } else { "?" }}ph=${s.kept.id}"
+}
+
+priv fn Stats.remember(s: Stats) needs { std.sys.Fs } { let _ = (try write_json(stats_path(s.root), s.kept)).ok() }
+
+priv fn stats_path(root: str) -> str { std.path.join(root, "stats.json") }
+
+priv fn route_name(r: Route) -> str {
+    match r {
+        .Picker => "picker"
+        .Wallpaper => "wallpaper"
+        .Resume => "resume"
+        .Settings => "settings"
+        .Activate => "activate"
+    }
+}
+
+/// A public project key, never a personal one.
+priv fn public_key(key: str) -> bool { key.starts_with("phc_") && key.len() > 4 && plain(key, ['_', '-']) }
+priv fn good_id(id: str) -> bool { !id.is_empty() && id.len() <= 200 && plain(id, ['.', '_', ':', '-']) }
+priv fn plain(text: str, also: [u8]) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !alnum && !also.any({ a => a == c }) { return false }
+    }
+    true
+}

@@ -1,0 +1,177 @@
+/// Lines a page broke in the middle of a sentence, put back together. A line is only rejoined on
+/// evidence that the sentence was still running. Without it the line stays where it was.
+namespace resume.wrap
+
+/// Shorter than this, a line did not reach the margin of any page.
+const WRAP_LENGTH: u64 = 45
+
+/// Words no sentence ends on.
+const DANGLING: [str; 41] = [
+    "the", "a", "an", "and", "or", "of", "for", "with", "from", "by", "as", "at", "that", "which", "into", "using",
+    "including", "between", "within", "than", "via", "per", "across", "und", "oder", "der", "die", "das", "für", "mit",
+    "von", "et", "le", "la", "les", "des", "du", "de", "el", "con", "para"
+]
+
+/// Words a sentence seldom ends on, though "helped customers log in" does.
+const LEANING: [str; 6] = ["in", "on", "to", "over", "through", "under"]
+
+const ABBREVIATIONS: [str; 17] = ["inc.", "ltd.", "co.", "corp.", "llc.", "bros.", "vs.", "e.g.", "i.e.", "etc.", "dr.", "mr.", "ms.", "st.", "no.", "approx.", "dept."]
+
+/// A full stop that ends a sentence, not the one in "Acme Inc." or "U.S.".
+pub fn ends_a_sentence(s: str) -> bool {
+    if !s.ends_with(".") && !s.ends_with("!") && !s.ends_with("?") { return false }
+    let last = resume.chars.last_word(s)
+    if are_initials(last) { return false }
+    let word = resume.chars.trim_start_by(last, { c => c == '(' })
+    word.len() > 8 || !resume.chars.listed(ABBREVIATIONS, std.text.lower(word))
+}
+
+priv fn are_initials(word: str) -> bool {
+    if word.len() <= 2 || !resume.chars.starts(word, { c => resume.chars.is_letter(c) }) { return false }
+    let part: u64 = 0
+    for c in word.chars() {
+        if c != '.' {
+            part += 1
+            if part > 1 { return false }
+        } else {
+            if part != 1 { return false }
+            part = 0
+        }
+    }
+    true
+}
+
+/// "engine" but not "iOS" or "eBay".
+priv fn starts_lower(line: str) -> bool {
+    let word = resume.chars.first_word(line)
+    resume.chars.starts(word, { c => resume.chars.is_lower(c) }) && !resume.chars.any(word, { c => resume.chars.is_upper(c) })
+}
+
+priv fn is_dangling(line: str, next: str) -> bool {
+    let word = resume.chars.last_word(line)
+    if resume.chars.listed(DANGLING, word) || word == "&" || word == "+" { return true }
+    if (word.ends_with("/") || word.ends_with("-") || word.ends_with("\u{ad}")) && word.char_count() > 3 { return true }
+    next.contains(")") && line.count("(") > line.count(")")
+}
+
+priv fn is_leaning(line: str) -> bool { line.ends_with(",") || resume.chars.listed(LEANING, resume.chars.last_word(line)) }
+
+/// Every word is capitalised, the way a job title or an employer is.
+priv fn is_heading_shaped(line: str) -> bool {
+    let (from, to) = resume.chars.next_word(line, 0)
+    while from < to {
+        let word: view str = line[from..to]
+        let letters = resume.chars.trim_start_by(word, { c => !resume.chars.is_alnum(c) })
+        if resume.chars.starts(letters, { c => resume.chars.is_lower(c) }) && !resume.chars.listed(DANGLING, word) && !resume.chars.listed(LEANING, word) { return false }
+        let (a, b) = resume.chars.next_word(line, to)
+        from = a
+        to = b
+    }
+    true
+}
+
+/// "- Taught communication and" over "leadership": the second line is the end of the sentence, not
+/// the name of a section.
+pub fn is_wrapped_word(above: resume.lines.Line, line: str) -> bool {
+    starts_lower(line) && !ends_a_sentence(above.text) && (above.bullet || above.chars >= WRAP_LENGTH) && (is_dangling(above.text, line) || is_leaning(above.text) || line.ends_with("."))
+}
+
+/// Adds the second half of a wrapped line. A word broken at a hyphen or a slash gets no space; the
+/// hyphen stays, because "full-" over "stack" needs it.
+pub fn join(mut first: str, second: str) {
+    if first.ends_with("\u{ad}") {
+        first = first[..first.len() - 2].clone()
+    } else {
+        let broken = (first.ends_with("/") || (first.ends_with("-") && starts_lower(second))) && resume.chars.last_word(first).len() > 1
+        if !broken { first.push(" ") }
+    }
+    first.push(second)
+}
+
+/// What one section, or the header when `section` is `.None`, says about its own shape.
+@derive(Copy)
+priv struct Page {
+    section: Option<resume.headings.Section>
+    /// The longest line, which is where the page's margin was.
+    width: u64
+    dated: bool
+}
+
+/// Whether a sentence was running on the line above at all: a bullet, or a plain line too long and too
+/// wordy to be a heading or an address.
+priv fn is_running(page: Page, above: resume.lines.Line, in_bullet: bool) -> bool {
+    if in_bullet || page.section is .Some(.Summary) { return true }
+    if page.section is .None { return resume.contact.is_prose(above.text) && resume.contact.email(above.text, 0) is .None }
+    above.chars >= WRAP_LENGTH && !above.dated() && !is_heading_shaped(above.text)
+}
+
+priv fn continues(page: Page, body: [resume.lines.Line], i: u64, in_bullet: bool) -> bool {
+    let above: view resume.lines.Line = body[i - 1]
+    let line: view resume.lines.Line = body[i]
+    if line.bullet || !is_running(page, above, in_bullet) { return false }
+    let reached_margin = above.chars >= WRAP_LENGTH && above.chars + 1 + resume.chars.first_word(line.text).char_count() > page.width
+    if ends_a_sentence(above.text) { return reached_margin && !line.dated() && ends_a_sentence(line.text) }
+    if is_dangling(above.text, line.text) { return true }
+    if line.dated() || resume.contact.is_only_details(line.text) { return false }
+    let dates_below = i + 1 < body.len() && body[i + 1].only_dates()
+    if starts_lower(line.text) {
+        // In a resume written without capitals this could be a job title.
+        return !dates_below || resume.chars.starts(resume.chars.trim_start_by(above.text, { c => !resume.chars.is_alnum(c) }), { c => resume.chars.is_upper(c) })
+    }
+    if is_leaning(above.text) { return !dates_below }
+    if !reached_margin || resume.entries.opens_with_a_verb(line.text) { return false }
+    match page.section {
+        .Some(.Summary) => true
+        .Some(.Experience) | .Some(.Education) | .Some(.Projects) | .Some(.Leadership) => {
+            if !is_heading_shaped(line.text) { return !dates_below && (page.dated || resume.entries.title_and_organization(line.text).1 == "") }
+            // Where the other entries have dates, so would this one.
+            in_bullet && page.dated && page.section != .Some(.Education) && !dates_soon(body, i + 1)
+        }
+        _ => !is_heading_shaped(line.text)
+    }
+}
+
+priv fn dates_soon(body: [resume.lines.Line], from: u64) -> bool {
+    for i in from..from + 3 {
+        if i >= body.len() || body[i].bullet { return false }
+        if body[i].dated() { return true }
+    }
+    false
+}
+
+/// The wrapped lines of one section, or of the header when `section` is `.None`, put back together.
+pub fn rejoin(move body: Vec<resume.lines.Line>, section: Option<resume.headings.Section>) -> Vec<resume.lines.Line> {
+    // A list of skills has no sentences in it, and joining two would make one.
+    if section is .Some(.Skills) || body.len() < 2 { return body }
+    let page = Page { section, width: 0, dated: false }
+    for l in body {
+        if l.chars > page.width { page.width = l.chars }
+        page.dated = page.dated || l.dated()
+    }
+    let joins: Vec<bool> = Vec.with_capacity(body.len())
+    let in_bullet = false
+    let some = false
+    for i in 0..body.len() {
+        let joined = i > 0 && continues(page, body, i, in_bullet)
+        if !joined { in_bullet = body[i].bullet }
+        some = some || joined
+        joins.push(joined)
+    }
+    if !some { return body }
+    let out: Vec<resume.lines.Line> = Vec.with_capacity(body.len())
+    let i: u64 = 0
+    while i < body.len() {
+        let line = std.mem.take(mut body[i])
+        i += 1
+        if i < body.len() && joins[i] {
+            let whole = std.mem.take(mut line.text)
+            while i < body.len() && joins[i] {
+                join(mut whole, body[i].text)
+                i += 1
+            }
+            line = resume.lines.line_of(whole)
+        }
+        out.push(line)
+    }
+    out
+}

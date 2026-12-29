@@ -1,0 +1,119 @@
+namespace resume.store_tests
+
+const AT: str = "/r/resume.json"
+const LEFT: str = "/r/resume.json.tmp"
+
+priv fn record(name: str) -> resume.Stored {
+    resume.Stored {
+        doc: resume.Doc { contact: resume.Contact { name: name.clone() } }
+        saved_at: "2026-08-11T10:00:00Z", template: "column", format: "pdf", accent: "ink", tighten: true
+    }
+}
+
+priv fn lay(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/r")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn text_at(path: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return "gone" }
+    std.text.from_utf8(bytes) catch { std.Malformed { .. } => "not text" }
+}
+
+priv fn complaint(text: str) -> str {
+    try { let _ = resume.read_stored(std.bytes.of_str(text), AT)?; "read" } catch { resume.Unreadable { message } => message.clone() }
+}
+
+test "nothing is loaded before anything is saved" {
+    provide { std.sys.MemFs } { assert resume.load("/r")? is .None }
+}
+
+test "a saved resume comes back unchanged, and the newer one wins" {
+    provide { std.sys.MemFs } {
+        resume.save("/r", record("Ada"))?
+        assert resume.load("/r")? == .Some(record("Ada"))
+        let second = resume.Stored { template: "ledger", format: "docx", accent: "navy", tighten: false, ..record("Grace") }
+        resume.save("/r", second)?
+        assert resume.load("/r")? == .Some(second)
+    }
+}
+
+test "a resume survives a real disk" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.path.join(dir.path(), "deep/resume")
+        let doc = resume.parse("Ada Lovelace\nada@example.com\n\nEXPERIENCE\nAnalyst, Admiralty\nJan 2021 - Present\n- Wrote \"it\" — 9 → 2\n\nSKILLS\nTechnical: Rust\n")
+        let stored = resume.Stored { doc, ..record("") }
+        resume.save(root, stored)?
+        assert resume.load(root)? == .Some(stored)
+    }
+}
+
+/// Written before the Style screen, headlines, accents, and labels on skills.
+test "the oldest files still load" {
+    let old = "{\"doc\":{\"contact\":{\"name\":\"Ada\",\"email\":\"\",\"phone\":\"\",\"location\":\"\",\"links\":[]},\"summary\":\"\",\"experience\":[],\"education\":[],\"projects\":[],\"skills\":[\"Rust\",\"Analysis\"]},\"savedAt\":\"2026-08-11T10:00:00Z\"}"
+    let stored = resume.read_stored(std.bytes.of_str(old), AT)?
+    assert stored == resume.Stored {
+        saved_at: "2026-08-11T10:00:00Z"
+        doc: resume.Doc { contact: resume.Contact { name: "Ada" }, skills: [resume.SkillGroup { items: ["Rust", "Analysis"] }] }
+    }
+}
+
+test "a field of the wrong kind costs only itself" {
+    let odd = "{\"doc\":{\"contact\":{\"name\":7,\"email\":\"a@b.co\",\"links\":[\"x\",3,\"y\"]},\"experience\":[{\"title\":\"Analyst\",\"start\":{\"raw\":\"2021\",\"year\":70000,\"month\":13},\"end\":{\"raw\":\"Now\",\"year\":2022,\"month\":12,\"present\":true},\"bullets\":[{\"text\":\"Did it\"},5]},null],\"education\":{},\"skills\":[\"Rust\",{\"label\":\"L\",\"items\":[\"French\",null]}]},\"tighten\":1,\"accent\":null}"
+    let doc = resume.read_stored(std.bytes.of_str(odd), AT)?.doc
+    assert doc.contact == resume.Contact { email: "a@b.co", links: ["x", "y"] }
+    assert doc.experience.len() == 2 && doc.experience[0].title == "Analyst"
+    assert doc.experience[0].start == resume.DateMark { raw: "2021" }
+    assert doc.experience[0].end == resume.DateMark { raw: "Now", year: .Some(2022), month: .Some(12), present: true }
+    assert doc.experience[0].bullets == [resume.Bullet { text: "Did it" }, resume.Bullet {}]
+    assert doc.education.is_empty()
+    assert doc.skills == [resume.SkillGroup {}, resume.SkillGroup { label: "L", items: ["French"] }]
+}
+
+test "a file that is not a resume says so" {
+    assert complaint("{ not json") == "Could not read the saved resume: /r/resume.json is not valid JSON. The file was left in place."
+    assert complaint("") == complaint("{ not json")
+    assert complaint("[1]") == "Could not read the saved resume: the file is not a document. The file was left in place."
+    assert complaint("{}") == "read"
+}
+
+test "a broken file is reported and left as it was" {
+    provide { std.sys.MemFs } {
+        lay(AT, "{ not json")?
+        let said = try { let _ = resume.load("/r")?; "read" } catch { resume.Unreadable { message } => message.clone() }
+        assert said.contains("not valid JSON")
+        assert text_at(AT) == "{ not json"
+    }
+}
+
+test "an unfinished save never replaces a finished one" {
+    provide { std.sys.MemFs } {
+        resume.save("/r", record("Ada"))?
+        lay(LEFT, "{\"doc\":{\"contact\":{\"name\":\"Grace\"}}}")?
+        assert resume.load("/r")? == .Some(record("Ada"))
+    }
+}
+
+test "a missing file is recovered from an unfinished save, unless that is broken too" {
+    provide { std.sys.MemFs } {
+        lay(LEFT, std.json.encode(record("Grace")))?
+        assert resume.load("/r")? == .Some(record("Grace"))
+        assert text_at(LEFT) == "gone" && text_at(AT) != "gone"
+    }
+    provide { std.sys.MemFs } {
+        lay(LEFT, "{\"doc\":")?
+        assert (try { let _ = resume.load("/r")?; "read" } catch { resume.Unreadable { .. } => "refused" }) == "refused"
+        assert text_at(LEFT) == "{\"doc\":" && text_at(AT) == "gone"
+    }
+}
+
+test "a resume over 64 KiB saves and loads" {
+    provide { std.sys.MemFs } {
+        let stored = resume.Stored { doc: resume.Doc { summary: "\"".repeat(40000) }, ..record("Ada") }
+        resume.save("/r", stored)?
+        assert text_at(AT).len() > 65536
+        assert resume.load("/r")? == .Some(stored)
+    }
+}

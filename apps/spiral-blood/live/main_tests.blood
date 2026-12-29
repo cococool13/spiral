@@ -1,0 +1,117 @@
+namespace live
+
+/// Three pretend screens, each showing a path; `stuck` refuses to change.
+priv layer Desk.Memory(move start: Vec<Option<str>>, stuck: Option<u64>): Desk {
+    let now: std.sync.Mutex<Vec<Option<str>>> = std.sync.Mutex.new(move start)
+    fn shown() -> Vec<Option<str>> { now.with({ mut n => n.clone() }) }
+    fn set(screen: u64, still: Still) fails { mac.Refused } {
+        if stuck == .Some(screen) { fail mac.Refused { screen: "LG" } }
+        now.with({ mut n => n[screen] = .Some(still.path.clone()) })
+    }
+}
+
+test "a pin reaches the screens that lack it, a new job moves it, and turning it off stops the helper" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("live")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let one = t.join("one.jpg")?
+        let two = t.join("two.jpg")?
+        std.sys.Fs.write(one, [1])?
+        std.sys.Fs.write(two, [2])?
+        let job = Job.pin(.None, 7, one, .Fill)
+        job.keep_after_restart = true
+        write_job(root, job)?
+        provide { Desk.Memory([.Some(one.clone()), .Some("/other.jpg"), .None], .None), LoginItem.Memory(.Off, false) } {
+            let m = Memory {}
+            assert on_change(root, mut m, true) is .None
+            assert m == Memory { started: true, seq: 7, applied: 2, login: .Enabled }
+            assert on_change(root, mut m, true) is .None
+            assert m.applied == 2
+            let .Some(s) = read_status(root) else { assert false; return }
+            assert s.running && s.ack == 7 && s.applied == 2 && s.login is .Enabled && s.pinned == .Some(one.clone())
+
+            write_job(root, Job.pin(.Some(job), 8, two, .Fit))?
+            assert on_change(root, mut m, true) is .None
+            assert Desk.shown() == [.Some(two.clone()), .Some(two.clone()), .Some(two.clone())]
+
+            write_job(root, Job.off(9))?
+            assert on_change(root, mut m, true) == .Some("unpinned")
+            assert LoginItem.status() is .Off
+            let .Some(end) = read_status(root) else { assert false; return }
+            assert !end.running && end.ack == 9 && end.pinned is .None && end.login is .Off
+        }
+        let log = std.sys.Fs.read_text(t.join("activity.jsonl")?)?
+        assert log.count("\"action\":\"started\"") == 1
+        assert log.count("\"action\":\"registered\"") == 1
+        assert log.count("\"action\":\"removed\"") == 1
+        assert log.count("\"reason\":\"unpinned\"") == 1
+    }
+}
+
+test "a refused screen and a refused login item are reported, and a bare build never asks for one" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("live")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let one = t.join("one.jpg")?
+        std.sys.Fs.write(one, [1])?
+        let job = Job.pin(.None, 7, one, .Fill)
+        job.keep_after_restart = true
+        write_job(root, job)?
+        provide { Desk.Memory([.None, .None], .Some(1)), LoginItem.Memory(.Off, true) } {
+            let m = Memory {}
+            assert on_change(root, mut m, true) is .None
+            let .Some(s) = read_status(root) else { assert false; return }
+            assert s.error == .Some("set_failed:LG") && s.applied == 1 && s.login is .Failed
+            let bare = Memory {}
+            assert on_change(root, mut bare, false) is .None
+            assert bare.login is .Off
+        }
+        assert std.sys.Fs.read_text(t.join("activity.jsonl")?)?.contains("login_item_failed")
+    }
+}
+
+test "a picture that went missing stops the helper but keeps the login item" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("live")?
+        defer std.test.TempDir.close_quiet(move t)
+        write_job(t.path(), Job.pin(.None, 1, "/nowhere/gone.jpg", .Fill))?
+        provide { Desk.Memory([.None], .None), LoginItem.Memory(.Enabled, false) } {
+            let m = Memory {}
+            assert on_change(t.path(), mut m, true) == .Some("file_missing")
+            assert LoginItem.status() is .Enabled
+            assert Desk.shown() == [.None]
+        }
+    }
+}
+
+test "the menu says what is on and offers three things" {
+    provide { mac.Cf, mac.Ns, AppSys } {
+        let .Some(d) = make_delegate() else { assert false; return }
+        let menu = make_menu(d)
+        let titles: Vec<str> = []
+        for i in 0..AppSys.item_count(menu) { titles.push(mac.text(AppSys.title(AppSys.item_at(menu, i)))) }
+        assert titles == ["Spiral", "Wallpaper pinned to all Spaces", "", "Unpin", "Open Spiral", "", "Quit"]
+        let m = Memory { started: true, seq: 1761487200000, applied: 3, login: .RequiresApproval }
+        remember(d, m)
+        assert remembered(d) == m
+        mac.Cf.release(menu)
+        mac.Cf.release(d)
+    }
+}
+
+test "Open Spiral finds the app around the helper" {
+    assert outer_app("/Applications/Spiral.app/Contents/Library/LoginItems/Spiral Live.app") == .Some("/Applications/Spiral.app")
+    assert outer_app("/dev/build/Spiral Live.app") is .None
+}
+
+test "the helper opens in the background with the data folder" {
+    assert open_args("/A/Spiral Live.app", "/R") == ["-g", "-a", "/A/Spiral Live.app", "--args", "--root", "/R"]
+}
+
+test "the system answers about this process's own login item" {
+    provide { mac.Cf, LoginSys } {
+        provide { LoginItem.Live } { assert !(LoginItem.status() is .Enabled) }
+    }
+}

@@ -1,0 +1,516 @@
+namespace prefs
+
+pub const BUY_URL: str = "https://licensing.cohencool.workers.dev/buy/spiral"
+pub const RESEND_URL: str = "https://licensing.cohencool.workers.dev/resend"
+/// Public: it can only add counts, and ships in every copy of the app.
+priv const STATS_KEY: str = "phc_tUUmWuYY8EkEmZf5JTeKLxcHGnVTEqHnZ2yY7gL4StKG"
+
+/// Where Spiral runs. The same for the whole life of the window.
+pub struct Here {
+    pub places: guard.Places
+    pub home: str
+    /// The app bundle, or empty when Spiral runs outside one. Renaming, updating and pinning need it.
+    pub app: str = ""
+    /// The folder with the picker's pictures and the mark.
+    pub art: str
+    pub shop: guard.Shop
+    pub feed: guard.Feed = guard.Feed.here()
+    /// Nothing is counted and the login item is left alone.
+    pub test_run: bool = false
+}
+
+/// What the person asked for.
+@derive(Copy, Eq, Show)
+pub enum Place { Picker, Tool, Settings }
+
+/// What the window shows, once the license has had its say.
+@derive(Copy, Eq, Show)
+pub enum Screen {
+    Picker
+    /// The whole window, without the pill.
+    Activate
+    /// The pill over an empty room.
+    Checking
+    Settings
+    /// The open tool draws the room.
+    Room
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tab { General, Tools, License, Updates }
+
+pub enum Msg {
+    /// A tab in the pill.
+    Open { tool: guard.Tool }
+    /// The gear: opens Settings, or goes back to the tool.
+    Settings
+    Choose { tool: guard.Tool }
+    Continue
+    ByKey { on: bool }
+    KeyEdit { change: ui.FieldChange }
+    SubmitKey
+    Email { text: str }
+    SendCode
+    Code { change: ui.FieldChange }
+    SubmitCode
+    OtherEmail
+    Retry
+    UseOld
+    EmailInstead
+    Buy
+    Resend
+    Show { tab: Tab }
+    Share
+    AtLogin
+    AutoCheck
+    Fit { fit: live.Fit }
+    Pin
+    Keep
+    ClearCache
+    Rename
+    KeepName
+    Trash
+    Tool { tool: guard.Tool }
+    PasteEdit { at: u64, change: ui.FieldChange }
+    SavePaste { at: u64 }
+    DropPaste { at: u64 }
+    Remove
+    KeepLicense
+    ReallyRemove
+    CheckUpdate
+    Install
+}
+
+/// Work for a worker thread. The ones with a key or a code are used once and never written down.
+pub enum Job {
+    Art
+    /// The last known answer about the license, without the network.
+    Peek
+    Check
+    Retry
+    UseOld { app: guard.OldApp }
+    Activate { key: str }
+    SendCode { email: str }
+    Redeem { email: str, code: str }
+    Forget
+    Provider { at: u64 }
+    SaveProvider { at: u64, key: str }
+    DropProvider { at: u64 }
+    Cache
+    ClearCache
+    PinState
+    PinOn { picture: str, fit: live.Fit }
+    PinOff
+    PinKeep { on: bool }
+    Copies { choice: guard.RenameChoice }
+    Rename { choice: guard.RenameChoice }
+    Trash { choice: guard.RenameChoice, path: str }
+    CheckUpdate { quiet: bool }
+    Install { update: guard.Update }
+    Count { body: str }
+    Tidy
+}
+
+/// A worker's answer.
+pub enum Done {
+    Art { mark: Option<mac.Picture>, plates: Vec<mac.Picture> }
+    Peeked { view: guard.LicenseView }
+    License { view: guard.LicenseView }
+    /// Activation, or an old app's key, did not work.
+    Refused { line: str }
+    OldRefused { line: str, view: guard.LicenseView }
+    CodeSent { email: str }
+    Forgot { failed: bool, view: guard.LicenseView }
+    Provider { at: u64, view: guard.ProviderView }
+    ProviderFailed { at: u64, line: str }
+    Cache { bytes: u64 }
+    CacheStuck
+    Pin { state: guard.PinState }
+    PinFailed { line: str, state: guard.PinState }
+    Copies { rename: bool, other: str }
+    Renamed
+    BundleFailed { line: str }
+    Update { found: Option<guard.Update> }
+    UpdateFailed
+    Installed { reopened: bool }
+    NotInstalled
+}
+
+/// What only the main thread may do. `act` empties these each turn.
+priv enum Wish {
+    Choose
+    Tools { next: Vec<guard.Tool> }
+    Save
+    KeepName
+    PinOn
+    Go { url: str }
+    Note { event: guard.Event }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Updating { Idle, Checking, Current, CheckFailed, Installing, InstallFailed, RestartFailed }
+
+@derive(Copy, Eq, Show)
+pub enum Pinning { Idle, Pin, Keep }
+
+/// The form on the license screen.
+pub struct Form {
+    pub by_key: bool = false
+    pub key: Secret = Secret {}
+    pub email: str = ""
+    /// The address the code went to, or empty before that.
+    pub sent_to: str = ""
+    pub code: ui.TextField = ui.TextField {}
+    pub busy: bool = false
+    pub error: str = ""
+    /// An old app's key was offered and turned down.
+    pub declined_old: bool = false
+}
+
+/// One writing service in Settings > Tools.
+pub struct Paste {
+    pub provider: guard.Provider
+    pub label: str
+    pub view: Option<guard.ProviderView> = .None
+    pub key: Secret = Secret {}
+    pub busy: bool = false
+    pub error: str = ""
+}
+
+pub struct State {
+    /// Where the shell calls `draw`, so fields can take focus.
+    pub room: ui.Id = ui.Id.none()
+    pub place: Place
+    /// In the order the pill shows them.
+    pub tools: Vec<guard.Tool>
+    pub active: guard.Tool
+    /// Spiral must close: a renamed or updated copy has taken over.
+    pub quit: bool = false
+    /// A tool set that was not saved, for the line under the pill.
+    pub save_error: str = ""
+    pub outbox: Vec<Job> = []
+
+    pub chosen: Vec<guard.Tool>
+    /// Nothing until the first look.
+    pub license: Option<guard.LicenseView> = .None
+    /// The real check has answered; before it, a due check is no reason to say anything.
+    pub checked: bool = false
+    pub form: Form = Form {}
+    pub open_error: str = ""
+
+    pub tab: Tab = .General
+    pub general: guard.General
+    pub general_error: str = ""
+    pub busy: bool = false
+    pub cache: Option<u64> = .None
+    pub pin: Option<guard.PinState> = .None
+    pub pinning: Pinning = .Idle
+    pub pin_error: str = ""
+    pub rename: bool = false
+    pub other_copy: str = ""
+    pub pastes: Vec<Paste>
+    pub removing: bool = false
+    pub remove_error: str = ""
+    pub update: Option<guard.Update> = .None
+    pub updating: Updating = .Idle
+
+    pub mark: Option<ui.ImageId> = .None
+    pub plates: Vec<ui.ImageId> = []
+
+    priv settings: guard.Settings
+    priv stats: guard.Stats
+    priv wishes: Vec<Wish> = []
+    priv auto_checked: bool = false
+    priv begun: bool = false
+    priv remembered: guard.Tool
+}
+
+pub fn State.licensed(s: State) -> bool { s.license is .Some(.Licensed { .. }) }
+
+/// The license blocks everything but itself, and the first run comes before it.
+pub fn State.screen(s: State) -> Screen {
+    if s.place is .Picker { return .Picker }
+    match s.license {
+        .Some(.Licensed { .. }) => if s.place is .Settings { .Settings } else { .Room }
+        .Some(_) => .Activate
+        .None => if s.place is .Settings { .Settings } else { .Checking }
+    }
+}
+
+/// The pill's update line, or nothing.
+pub fn State.update_ready(s: State) -> str { if s.update is .Some(u) { "Spiral ${u.version} is ready" } else { "" } }
+
+/// What a count says about where it happened.
+pub fn State.route(s: State) -> guard.Route {
+    match s.screen() {
+        .Picker => .Picker
+        .Activate => .Activate
+        .Settings => .Settings
+        .Room | .Checking => if s.active is .Resume { .Resume } else { .Wallpaper }
+    }
+}
+
+/// Counts something that happened in a tool, when the person shares that.
+pub fn State.note(mut s: State, event: guard.Event) { s.wishes.push(.Note { event }) }
+
+/// The tools after turning one on or off, or nothing when that would leave none.
+pub fn next_tools(on: [guard.Tool], tool: guard.Tool) -> Option<Vec<guard.Tool>> {
+    let next: Vec<guard.Tool> = []
+    for t in [guard.Tool.Wallpaper, guard.Tool.Resume] {
+        let has = on.any({ o => o == t })
+        if has != (t == tool) { next.push(t) }
+    }
+    if next.is_empty() { .None } else { .Some(next) }
+}
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Open { tool } => {
+            if s.place is .Picker || !s.tools.any({ t => t == tool }) { return }
+            s.active = tool
+            s.place = .Tool
+        }
+        .Settings => match s.screen() {
+            .Settings => s.place = .Tool
+            .Room | .Checking => { s.place = .Settings; s.enter(.General) }
+            .Picker | .Activate => {}
+        }
+        .Choose { tool } => {
+            s.save_error = ""
+            if s.chosen.any({ t => t == tool }) { s.chosen = s.chosen.filter({ t => t != tool }) } else { s.chosen.push(tool) }
+        }
+        .Continue => if s.place is .Picker && !s.chosen.is_empty() { s.save_error = ""; s.wishes.push(.Choose) }
+        .ByKey { on } => if !s.form.busy && s.form.by_key != on {
+            s.form.by_key = on
+            s.form.error = ""
+            cmds.focus(s.room.child("activate").child("form").child(if on { "key" } else if s.form.sent_to.is_empty() { "email" } else { "code" }))
+        }
+        .KeyEdit { change } => if !s.form.busy { s.form.key.edit(change) }
+        .SubmitKey => if !s.form.busy && !s.form.key.is_empty() { s.submit(.Activate { key: s.form.key.text.clone() }) }
+        .Email { text } => if !s.form.busy { s.form.email = move text }
+        .SendCode => {
+            let to = if s.form.sent_to.is_empty() { std.text.trim(s.form.email) } else { s.form.sent_to.clone() }
+            if !s.form.busy && !to.is_empty() { s.submit(.SendCode { email: to }) }
+        }
+        .Code { change } => if !s.form.busy { s.type_code(change) }
+        .SubmitCode => if !s.form.busy && s.form.code.value.len() == 6 {
+            s.submit(.Redeem { email: s.form.sent_to.clone(), code: s.form.code.value.clone() })
+        }
+        .OtherEmail => if !s.form.busy {
+            s.form.sent_to = ""
+            s.form.code.set("")
+            s.form.error = ""
+            cmds.focus(s.room.child("activate").child("form").child("email"))
+        }
+        .Retry => if !s.form.busy { s.submit(.Retry) }
+        .UseOld => if !s.form.busy { if s.offer() is .Some(app) { s.submit(.UseOld { app }) } }
+        .EmailInstead => if !s.form.busy { s.form.declined_old = true }
+        .Buy => { s.open_error = ""; s.wishes.push(.Go { url: BUY_URL }) }
+        .Resend => { s.open_error = ""; s.wishes.push(.Go { url: RESEND_URL }) }
+
+        .Show { tab } => if tab != s.tab { s.enter(tab) }
+        .Share => { s.general.analytics_opt_out = !s.general.analytics_opt_out; s.save() }
+        .AtLogin => { s.general.launch_at_login = !s.general.launch_at_login; s.save() }
+        .AutoCheck => { s.general.auto_update_check = !s.general.auto_update_check; s.save() }
+        .Fit { fit } => if fit != s.general.fit { s.general.fit = fit; s.save() }
+        .Pin => if s.pinning is .Idle {
+            let .Some(p) = s.pin else { return }
+            s.pinning = .Pin
+            s.pin_error = ""
+            if p.pinned { s.outbox.push(.PinOff) } else { s.wishes.push(.PinOn) }
+        }
+        .Keep => if s.pinning is .Idle {
+            let .Some(p) = s.pin else { return }
+            s.pinning = .Keep
+            s.pin_error = ""
+            s.outbox.push(.PinKeep { on: !p.keep_after_restart })
+        }
+        .ClearCache => { s.general_error = ""; s.outbox.push(.ClearCache) }
+        .Rename => if !s.busy { s.start(.Rename { choice: s.settings.rename_choice() }) }
+        .KeepName => if !s.busy { s.general_error = ""; s.wishes.push(.KeepName) }
+        .Trash => if !s.busy && !s.other_copy.is_empty() { s.start(.Trash { choice: s.settings.rename_choice(), path: s.other_copy.clone() }) }
+        .Tool { tool } => if next_tools(s.tools, tool) is .Some(next) { s.save_error = ""; s.wishes.push(.Tools { next: next.clone() }) }
+        .PasteEdit { at, change } => if !s.pastes[at].busy { s.pastes[at].key.edit(change) }
+        .SavePaste { at } => if !s.pastes[at].busy && !s.pastes[at].key.is_empty() {
+            s.pastes[at].busy = true
+            s.pastes[at].error = ""
+            s.outbox.push(.SaveProvider { at, key: s.pastes[at].key.text.clone() })
+        }
+        .DropPaste { at } => if !s.pastes[at].busy {
+            s.pastes[at].busy = true
+            s.pastes[at].error = ""
+            s.outbox.push(.DropProvider { at })
+        }
+        .Remove => {
+            s.removing = true
+            s.remove_error = ""
+            cmds.focus(s.sheet().child("place").child("confirm").child("actions").child("cancel"))
+        }
+        .KeepLicense => if !s.busy {
+            s.removing = false
+            cmds.focus(s.sheet().child("card").child("remove"))
+        }
+        .ReallyRemove => if s.removing && !s.busy {
+            s.busy = true
+            s.remove_error = ""
+            s.outbox.push(.Forget)
+        }
+        .CheckUpdate => if !(s.updating is .Checking || s.updating is .Installing) {
+            s.updating = .Checking
+            s.outbox.push(.CheckUpdate { quiet: false })
+        }
+        .Install => if !(s.updating is .Installing) {
+            let .Some(u) = s.update else { return }
+            s.updating = .Installing
+            s.outbox.push(.Install { update: u.clone() })
+        }
+    }
+}
+
+priv fn State.sheet(s: State) -> ui.Id { s.room.child("settings").child("center").child("sheet").child("body") }
+
+/// The old app whose key can still be used, unless the person chose email.
+pub fn State.offer(s: State) -> Option<guard.OldApp> {
+    if s.form.declined_old { return .None }
+    match s.license { .Some(.NeedsActivation { offer }) => offer, _ => .None }
+}
+
+priv fn State.submit(mut s: State, move job: Job) {
+    s.form.busy = true
+    s.form.error = ""
+    s.outbox.push(move job)
+}
+
+priv fn State.start(mut s: State, move job: Job) {
+    s.busy = true
+    s.general_error = ""
+    s.outbox.push(move job)
+}
+
+priv fn State.save(mut s: State) {
+    s.general_error = ""
+    s.wishes.push(.Save)
+}
+
+/// Six digits and nothing else, however they were typed or pasted.
+priv fn State.type_code(mut s: State, change: ui.FieldChange) {
+    let _ = s.form.code.apply_change(change)
+    let kept = digits(s.form.code.value)
+    if kept != s.form.code.value { s.form.code.set(kept) }
+}
+
+/// Opens one part of Settings and looks up what it shows.
+priv fn State.enter(mut s: State, tab: Tab) {
+    s.tab = tab
+    s.general_error = ""
+    s.removing = false
+    s.remove_error = ""
+    match tab {
+        .General => {
+            s.outbox.push(.Cache)
+            s.outbox.push(.PinState)
+            look_for_copies(mut s)
+        }
+        .Tools => {
+            s.wishes.push(.Note { event: .PickerOpened })
+            for at in 0..s.pastes.len() { if !s.pastes[at].busy { s.outbox.push(.Provider { at }) } }
+        }
+        .License | .Updates => {}
+    }
+}
+
+priv fn look_for_copies(mut s: State) { s.outbox.push(.Copies { choice: s.settings.rename_choice() }) }
+
+/// Takes one worker answer that needs nothing from the window.
+pub fn State.take(mut s: State, move answer: Done) {
+    match move answer {
+        .Art { .. } | .Renamed => {}
+        .Peeked { view } => {
+            // Only the network or a person can settle a `Retry`, and neither was asked yet.
+            if s.license is .None && !(view is .Retry { .. }) { s.set_license(move view) }
+            s.outbox.push(.Check)
+        }
+        .License { view } => {
+            s.checked = true
+            s.form.busy = false
+            s.set_license(move view)
+        }
+        .Refused { line } => {
+            s.form.busy = false
+            s.form.error = move line
+        }
+        .OldRefused { line, view } => {
+            s.checked = true
+            s.form.busy = false
+            s.set_license(move view)
+            if !s.licensed() {
+                s.form.declined_old = true
+                s.form.error = move line
+            }
+        }
+        .CodeSent { email } => {
+            s.form.busy = false
+            s.form.sent_to = move email
+            s.form.code.set("")
+        }
+        .Forgot { failed, view } => {
+            s.busy = false
+            s.set_license(move view)
+            if s.licensed() {
+                if failed { s.remove_error = "Spiral could not remove the license from this computer. Try again." }
+            } else {
+                s.removing = false
+            }
+        }
+        .Provider { at, view } => {
+            s.pastes[at].busy = false
+            s.pastes[at].error = ""
+            if view is .Present { s.pastes[at].key.clear() }
+            s.pastes[at].view = .Some(view)
+        }
+        .ProviderFailed { at, line } => {
+            s.pastes[at].busy = false
+            s.pastes[at].error = move line
+        }
+        .Cache { bytes } => s.cache = .Some(bytes)
+        .CacheStuck => s.general_error = "Spiral could not clear the cache. Try again."
+        .Pin { state } => {
+            s.pinning = .Idle
+            s.pin = .Some(move state)
+        }
+        .PinFailed { line, state } => {
+            s.pinning = .Idle
+            s.pin_error = move line
+            s.pin = .Some(move state)
+        }
+        .Copies { rename, other } => {
+            s.busy = false
+            s.rename = rename
+            s.other_copy = move other
+        }
+        .BundleFailed { line } => {
+            s.busy = false
+            s.general_error = move line
+        }
+        .Update { found } => {
+            s.updating = if found is .Some(_) { .Idle } else { .Current }
+            if found is .Some(_) { s.update = move found }
+        }
+        .UpdateFailed => s.updating = .CheckFailed
+        .Installed { reopened } => if reopened { s.quit = true } else { s.updating = .RestartFailed }
+        .NotInstalled => s.updating = .InstallFailed
+    }
+}
+
+/// A key or code that worked leaves with the form.
+priv fn State.set_license(mut s: State, move view: guard.LicenseView) {
+    s.license = .Some(move view)
+    if !s.licensed() { return }
+    s.form.key.clear()
+    s.form = Form {}
+    s.open_error = ""
+    if s.general.auto_update_check && !s.auto_checked {
+        s.auto_checked = true
+        s.outbox.push(.CheckUpdate { quiet: true })
+    }
+}

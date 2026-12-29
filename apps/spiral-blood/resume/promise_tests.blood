@@ -1,0 +1,122 @@
+/// The one hard rule of the product: no fact on a resume ever changes. Every kind of fact goes through
+/// everything here that can alter wording.
+namespace resume.promise_tests
+
+/// A sentence around a fact, how a model may put it, and the same with that fact moved.
+struct Kind { name: str, fact: str, moved: Vec<str> }
+
+const KINDS: [Kind; 22] = [
+    Kind { name: "count", fact: "6 engineers", moved: ["7 engineers", "60 engineers", "6 designers", "six hundred engineers", "engineers"] }
+    Kind { name: "spelled count", fact: "six engineers", moved: ["seven engineers", "sixty engineers", "engineers"] }
+    Kind { name: "share", fact: "40% of staff", moved: ["41% of staff", "4% of staff", "40 of staff", "140% of staff"] }
+    Kind { name: "money", fact: "$2.4M in sales", moved: ["$24M in sales", "$2.4B in sales", "$2.4K in sales", "2.4M in sales", "€2.4M in sales"] }
+    Kind { name: "large number", fact: "12,000 orders", moved: ["12,500 orders", "1,200 orders", "120,000 orders"] }
+    Kind { name: "multiple", fact: "3x growth", moved: ["4x growth", "3% growth", "30x growth"] }
+    Kind { name: "word multiple", fact: "double the output", moved: ["triple the output", "half the output"] }
+    Kind { name: "rank", fact: "the first office", moved: ["the second office", "the third office"] }
+    Kind { name: "range", fact: "reports from 9 days to 2 days", moved: ["reports from 2 days to 9 days", "reports from 9 days to 3 days", "reports from 9 weeks to 2 weeks"] }
+    Kind { name: "rate", fact: "40 tickets per day", moved: ["40 tickets per hour", "40 tickets per week", "45 tickets per day"] }
+    Kind { name: "year", fact: "audits in 2019", moved: ["audits in 2020", "audits in 2018", "audits"] }
+    Kind { name: "years", fact: "audits from 2016 to 2019", moved: ["audits from 2016 to 2020", "audits from 2019 to 2016"] }
+    Kind { name: "month", fact: "audits in March 2021", moved: ["audits in April 2021", "audits in March 2022"] }
+    Kind { name: "length of time", fact: "audits for 18 months", moved: ["audits for 18 years", "audits for 8 months"] }
+    Kind { name: "employer", fact: "audits at Admiralty", moved: ["audits at Barclays", "audits at Admiralty and Barclays"] }
+    Kind { name: "long employer", fact: "audits at Halden Health", moved: ["audits at Halden Bank", "audits at Mercy Health"] }
+    Kind { name: "school", fact: "labs at University of London", moved: ["labs at University of Leeds", "labs at London School of Economics"] }
+    Kind { name: "person", fact: "notes with Charles Babbage", moved: ["notes with Charles Darwin", "notes with Ada Babbage"] }
+    Kind { name: "place", fact: "clinics in Oakland", moved: ["clinics in Portland", "clinics in Oakland and Portland"] }
+    Kind { name: "product", fact: "models in PostgreSQL", moved: ["models in MySQL", "models in PostgreSQL and MySQL"] }
+    Kind { name: "initials", fact: "claims for the NHS", moved: ["claims for the NHL", "claims for the NHS and FDA"] }
+    Kind { name: "accented name", fact: "sales at Nestlé", moved: ["sales at Nestor", "sales at Danone"] }
+]
+
+test "the gate refuses every kind of changed fact and passes it unchanged" {
+    for k in KINDS {
+        let source = "Was responsible for managing ${k.fact}"
+        let kept = "Managed ${k.fact}"
+        std.test.assert_msg(resume.gate.check(source, kept) == .Accepted(kept.clone()), "${k.name}: a kept fact was refused")
+        std.test.assert_msg(resume.gate.check(source, source) is .Unchanged, "${k.name}: the same words were not seen as the same")
+        for m in k.moved {
+            std.test.assert_msg(resume.gate.check(source, "Managed $m") is .Rejected(_), "${k.name}: “${k.fact}” became “$m”")
+        }
+    }
+}
+
+test "tightening keeps every kind of fact, and the gate agrees" {
+    for opener in ["", "Responsible for ", "Was responsible for managing ", "I helped to manage ", "Duties included writing ", "manage ", "Worked on "] {
+        for k in KINDS {
+            for running in [true, false] {
+                let source = "$opener${k.fact}"
+                let own = resume.tighten_bullet(source, running).text
+                // The first letter of a sentence may become a capital.
+                std.test.assert_msg(own.ends_with(k.fact[1..]), "${k.name}: “$source” became “$own”")
+                std.test.assert_msg(std.text.lower(own).contains(std.text.lower(k.fact)), "${k.name}: “$source” became “$own”")
+                std.test.assert_msg(resume.gate.numbers_of(own) == resume.gate.numbers_of(source), "${k.name}: a number moved in “$own”")
+            }
+        }
+    }
+}
+
+/// A resume with every fact in it, and an opener in front of each that the rules take off.
+priv fn full() -> resume.Doc {
+    let start = resume.DateMark { raw: "Jan 2021", year: .Some(2021), month: .Some(1) }
+    let end = resume.DateMark { raw: "manage 2022", year: .Some(2022) }
+    let lines: Vec<resume.Bullet> = []
+    for k in KINDS { lines.push(resume.Bullet { id: "line ${k.name}", text: "  was responsible for  managing ${k.fact}" }) }
+    let role = resume.Role { id: "exp-0", title: "responsible for audits", organization: "managed  Care", location: "helped to, KY", start: start.clone(), end: end.clone(), bullets: lines }
+    let school = resume.School { id: "edu-0", institution: "worked on College", credential: "write  BA", location: "I Leeds", start, end, notes: [resume.Bullet { id: "n", text: "responsible for  GPA 3.9" }] }
+    resume.Doc {
+        contact: resume.Contact { name: "managing  Director", email: "i@helped.to", phone: "(555) 123-4567", location: "lead, SD", links: ["responsible.for/x"] }
+        headline: "responsible for 6 things", summary: "helped to  write 6 things"
+        experience: [role.clone()], projects: [role.clone()], leadership: [role], education: [school]
+        awards: ["managed  Medal 1"], interests: ["write  6 poems"], skills: [resume.SkillGroup { label: "helped to", items: ["manage  2"] }]
+    }
+}
+
+priv fn without_bullets(doc: resume.Doc) -> resume.Doc {
+    let out = doc.clone()
+    for r in mut out.experience { r.bullets = [] }
+    for r in mut out.projects { r.bullets = [] }
+    for r in mut out.leadership { r.bullets = [] }
+    out
+}
+
+test "tightening a resume touches nothing but its bullets" {
+    let doc = full()
+    let own = resume.tighten(doc)
+    assert own != doc
+    assert without_bullets(own) == without_bullets(doc)
+    own.each_role({ r =>
+        assert r.bullets.len() == KINDS.len()
+        for i in 0..KINDS.len() { assert r.bullets[i].id == "line ${KINDS[i].name}" && r.bullets[i].text.ends_with(KINDS[i].fact[1..]) }
+    })
+    for change in resume.review(doc) {
+        let kept = false
+        for k in KINDS { kept = kept || ("line ${k.name}" == change.bullet && change.text.ends_with(k.fact[1..])) }
+        std.test.assert_msg(kept, change.text)
+    }
+}
+
+test "saving, loading and comparing change nothing" {
+    let doc = full()
+    provide { std.sys.MemFs } {
+        resume.save("/r", resume.Stored { doc: doc.clone(), tighten: true })?
+        let back = resume.load("/r")? ?? resume.Stored {}
+        assert back.doc == doc
+        for row in resume.compare_facts(doc, back.doc) { assert row.state is .Unchanged }
+    }
+    let said = resume.plain_text(doc)
+    for k in KINDS { assert said.contains(k.fact) }
+}
+
+test "a changed fact of any kind shows on the facts screen" {
+    for k in KINDS {
+        let before = resume.Doc { experience: [resume.Role { id: "exp-0", bullets: [resume.Bullet { id: "b", text: k.fact.clone() }] }] }
+        for m in k.moved {
+            let now = before.clone()
+            now.experience[0].bullets[0].text = m.clone()
+            let rows = resume.compare_facts(before, now)
+            assert rows.len() == 1 && rows[0].state is .Edited && rows[0].original == k.fact && rows[0].current == m
+        }
+    }
+}

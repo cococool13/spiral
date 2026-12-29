@@ -1,0 +1,35 @@
+/// The name this Mac goes by at the license server.
+namespace guard
+
+pub extern service MachineSys {
+    priv fn matching(name: std.ffi.CStr) -> Option<mac.Obj> = "IOServiceMatching"
+    /// Takes the dictionary with it.
+    priv fn service(port: u32, matching: Option<mac.Obj>) -> u32 = "IOServiceGetMatchingService"
+    priv fn property(entry: u32, key: mac.Obj, alloc: Option<mac.Obj>, options: u32) -> Option<mac.Obj> = "IORegistryEntryCreateCFProperty"
+    priv fn done(entry: u32) -> i32 = "IOObjectRelease"
+}
+
+pub fn sha256_hex(text: str) -> str { std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text))) }
+
+/// The server counts computers by this, so one Mac's must never change. Only the hash leaves it.
+pub fn device_id() -> str needs { std.sys.Env, MachineSys, mac.Cf, mac.Ns } {
+    let id = hardware_uuid()
+    if !id.is_empty() { return sha256_hex(id) }
+    let host = std.sys.Env.var("HOSTNAME") ?? "unknown-host"
+    let user = std.sys.Env.var("USER") ?? "unknown-user"
+    sha256_hex(sha256_hex("$host:$user"))
+}
+
+/// `IOPlatformUUID`, or nothing when the hardware does not say.
+priv fn hardware_uuid() -> str needs { MachineSys, mac.Cf, mac.Ns } {
+    mac.with_pool() {
+        let entry = MachineSys.service(0, MachineSys.matching(c"IOPlatformExpertDevice"))
+        if entry == 0 { "" } else {
+            defer { let _ = MachineSys.done(entry) }
+            match MachineSys.property(entry, mac.string("IOPlatformUUID"), .None, 0) {
+                .Some(id) => { let text = mac.text(id); mac.Cf.release(id); text }
+                .None => ""
+            }
+        }
+    }
+}

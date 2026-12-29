@@ -1,0 +1,182 @@
+namespace guard
+
+priv fn spots(t: str) -> Places { Places { root: std.path.join(t, "spiral"), old_resume: std.path.join(t, "old") } }
+priv fn lay(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+priv fn text_at(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "(nothing)" }
+
+priv const KEPT: str = "{\"schema\":1,\"modules\":[\"wallpaper\"],\"picker_done\":true,\"last_module\":\"wallpaper\",\"launch_at_login\":false,\"auto_update_check\":true,\"rename_choice\":\"pending\"}"
+
+test "the first tools offered follow what was used before" {
+    let both: Vec<Tool> = [.Wallpaper, .Resume]
+    let cases: [(str, Vec<Tool>); 8] = [
+        ("", both.clone())
+        ("spiral/thumbs/x", [.Wallpaper])
+        ("spiral/wallpapers/x", [.Wallpaper])
+        ("spiral/settings.json", [.Wallpaper])
+        ("old/resume.json", [.Resume])
+        ("old/engine.json", [.Resume])
+        ("old/models/x", [.Resume])
+        ("spiral/thumbs/x old/resume.json", both.clone())
+    ]
+    for case in cases {
+        provide { std.sys.MemFs } {
+            for path in case.0.split(" ") { if path.len() > 0 { lay("/$path", "{}")? } }
+            let s = Settings.open(spots("/"))
+            assert s.start() == Start.Picker { chosen: case.1.clone() }
+            assert s.shell.last_module == case.1[0]
+            assert s.rename_choice() is .Pending
+            assert Settings.open(spots("/")) == s
+            assert is_file("/spiral/spiral.json")
+        }
+    }
+}
+
+test "the first spiral.json takes over the login and update choices and leaves settings.json alone" {
+    provide { std.sys.MemFs } {
+        let old = "{\"launchAtLogin\":true,\"fitMode\":\"fit\",\"autoUpdateCheck\":false}"
+        lay("/spiral/settings.json", old)?
+        let s = Settings.open(spots("/"))
+        assert text_at("/spiral/settings.json") == old
+        assert s.general() == General { launch_at_login: true, auto_update_check: false, fit: .Fit, analytics_opt_out: false }
+        assert s.start() is .Picker { .. }
+    }
+}
+
+test "a saved spiral.json is not worked out again, and one from before the opt-out reads as sharing" {
+    provide { std.sys.MemFs } {
+        lay("/spiral/spiral.json", KEPT)?
+        lay("/old/resume.json", "{}")?
+        let s = Settings.open(spots("/"))
+        assert s.start() == Start.Open(.Wallpaper)
+        assert s.tools() == [Tool.Wallpaper]
+        assert !s.general().analytics_opt_out
+        assert text_at("/spiral/spiral.json") == KEPT
+    }
+}
+
+test "a broken file is kept aside as .bad and the picker returns" {
+    for text in ["{", KEPT.replace("\"last_module\":\"wallpaper\"", "\"last_module\":\"resume\""), KEPT.replace("[\"wallpaper\"]", "[]"), KEPT.replace("\"schema\":1", "\"schema\":2")] {
+        provide { std.sys.MemFs } {
+            lay("/spiral/spiral.json", text)?
+            assert Settings.open(spots("/")).start() is .Picker { .. }
+            assert text_at("/spiral/spiral.json.bad") == text
+            assert read_shell("/spiral") is .Some(_)
+        }
+    }
+    provide { std.sys.MemFs } {
+        lay("/spiral/spiral.json", "")?
+        std.sys.Fs.write("/spiral/spiral.json", [0xff, 0xfe])?
+        let _ = Settings.open(spots("/"))
+        assert std.sys.Fs.read("/spiral/spiral.json.bad")? == [0xff, 0xfe]
+    }
+    provide { std.sys.MemFs } {
+        lay("/spiral/settings.json", "{\"fitMode\":\"ce")?
+        let s = Settings.open(spots("/"))
+        assert s.tools() == [Tool.Wallpaper]
+        assert s.general().fit is .Fill
+        assert text_at("/spiral/settings.json.bad") == "{\"fitMode\":\"ce"
+    }
+}
+
+test "general settings survive a restart in the files the earlier app reads" {
+    provide { std.sys.MemFs, live.LoginItem.Memory(.Off, false) } {
+        let s = Settings.open(spots("/"))
+        let next = General { launch_at_login: true, auto_update_check: false, fit: .Center, analytics_opt_out: true }
+        s.set_general(next)?
+        assert s.general() == next
+        assert live.LoginItem.status() is .Enabled
+        assert Settings.open(spots("/")).general() == next
+        assert text_at("/spiral/settings.json") == "{\n  \"launchAtLogin\": false,\n  \"fitMode\": \"center\",\n  \"autoUpdateCheck\": true\n}\n"
+        assert text_at("/spiral/spiral.json") == "{\n  \"schema\": 1,\n  \"modules\": [\n    \"wallpaper\",\n    \"resume\"\n  ],\n  \"picker_done\": false,\n  \"last_module\": \"wallpaper\",\n  \"launch_at_login\": true,\n  \"auto_update_check\": false,\n  \"analytics_opt_out\": true,\n  \"rename_choice\": \"pending\"\n}\n"
+        s.set_general(General { analytics_opt_out: false, ..next })?
+        assert !Settings.open(spots("/")).general().analytics_opt_out
+    }
+}
+
+test "a change that cannot be saved, or a login item macOS refuses, changes nothing" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let at = spots(t.path())
+        let s = Settings.open(at)
+        let before = s.clone()
+        let next = General { launch_at_login: true, auto_update_check: false, fit: .Center, analytics_opt_out: true }
+        provide { live.LoginItem.Memory(.Off, true) } {
+            let why = try { s.set_general(next)?; "" } catch { e => e.text() }
+            assert why == "macOS did not change the login item. Try again."
+        }
+        // A folder in the way makes the save fail.
+        std.sys.Fs.remove(shell_path(at.root))?
+        lay(std.path.join(shell_path(at.root), "x"), "")?
+        provide { live.LoginItem.Memory(.Off, false) } {
+            assert (try s.set_general(next)).is_err()
+            assert live.LoginItem.status() is .Off
+        }
+        assert (try s.set_tools([.Resume])).is_err()
+        assert s == before
+        assert (read_or_set_aside<Looks>(looks_path(at.root)) ?? Looks {}).fit is .Fill
+    }
+}
+
+test "choosing tools finishes the picker, keeps one on, and opens Wallpaper first" {
+    provide { std.sys.MemFs } {
+        let s = Settings.open(spots("/"))
+        let why = try { s.set_tools([])?; "" } catch { e => e.text() }
+        assert why == "Keep one tool on."
+        assert s.start() is .Picker { .. }
+        s.set_tools([.Resume, .Wallpaper])?
+        assert s.start() == Start.Open(.Wallpaper)
+        s.opened(.Resume)?
+        assert Settings.open(spots("/")).start() == Start.Open(.Resume)
+        s.set_tools([.Resume])?
+        s.opened(.Wallpaper)?
+        assert s.start() == Start.Open(.Resume)
+        s.set_rename(.Declined)?
+        assert Settings.open(spots("/")).rename_choice() is .Declined
+    }
+}
+
+test "the data folder can be chosen, and then the old Resume app is left alone" {
+    assert places(.None, "/Users/x") == Places { root: "/Users/x/Library/Application Support/app.spiral.wallpaper", old_resume: "/Users/x/Library/Application Support/app.spiral.resume" }
+    assert places(.Some(""), "/Users/x") == places(.None, "/Users/x")
+    assert places(.Some("/dev/spiral"), "/Users/x").chosen
+}
+
+test "the old launch agent goes only once the new login item holds" {
+    for case in [(true, false, false), (true, true, true), (false, false, false)] {
+        provide { std.sys.MemFs, live.LoginItem.Memory(.Off, case.1) } {
+            let plist = old_login_plist("/h")
+            lay(plist, "x")?
+            lay("/spiral/settings.json", "{\"launchAtLogin\":${case.0}}")?
+            Settings.open(spots("/")).settle_login("/h")
+            assert is_file(plist) == case.2
+            assert live.is_on(live.LoginItem.status()) == (case.0 && !case.1)
+        }
+    }
+}
+
+/// Whether a new copy would get to run.
+priv fn free(root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    match claim_instance(root)? {
+        .Some(lock) => { lock.release(); true }
+        .None => false
+    }
+}
+
+test "only one Spiral runs on a data folder" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = std.path.join(t.path(), "spiral")
+        assert free(root)?
+        if claim_instance(root)? is .Some(lock) {
+            let second = free(root) ?? true
+            lock.release()
+            assert !second
+        }
+        assert free(root)?
+    }
+}

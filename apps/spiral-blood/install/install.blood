@@ -1,0 +1,336 @@
+/// Double-click install. Opened from its disk image, the app copies itself to Applications, opens
+/// that copy and ejects the image. The same rules as `SelfInstall.swift` in mac-dmg, whose tool
+/// reads `mark` and `check_flag` out of the finished program.
+namespace install
+
+/// Names the shell that finishes the job; `mac-dmg` looks for it to know the app installs itself.
+priv fn mark() -> str needs { mac.Ns, InstallSys } { whole(c"mac-dmg-self-install") }
+priv fn check_flag() -> str needs { mac.Ns, InstallSys } { whole(c"--self-install-check") }
+
+/// Text the program file must hold in one piece. The compiler may split up a short `str`.
+priv fn whole(s: std.ffi.CStr) -> str needs { mac.Ns, InstallSys } { mac.text(InstallSys.string(InstallSys.string_class(), s)) }
+
+/// Why nothing was installed, in words for the person.
+@derive(Eq, Show)
+pub struct Failure { pub message: str }
+
+/// Call first in `main`, before any window or data. `.Some(status)` means the work is done and the
+/// program must return that status; `.None` means the app was opened from anywhere else.
+pub fn run() -> Option<u8> needs { Door } {
+    let status = Door.enter()
+    if status == NOT_AN_INSTALL { .None } else { .Some(status.to_u8()) }
+}
+
+priv const NOT_AN_INSTALL: i32 = -1
+
+/// The one service `main` provides. A C entry point may wire its own services, so the many calls
+/// behind it stay in this package.
+pub extern service Door { priv fn enter() -> i32 = "spiral_install" }
+
+@c_fn("spiral_install")
+pub fn enter() -> i32 {
+    provide { std.sys.Host, mac.Cf, mac.Ns, InstallSys, FlightSys, std.Unsafe } {
+        provide { Original } {
+            mac.with_pool() {
+                let args = std.os.args()
+                let flag = check_flag()
+                if args.find_index({ a => a == flag }) is .Some(i) { return check(args.get_cloned(i + 1)).to_i32() }
+                if image_app(bundle()) is .Some(source) { install_and_open(source).to_i32() } else { NOT_AN_INSTALL }
+            }
+        }
+    }
+}
+
+priv fn install_and_open(source: str) -> u8 needs { std.sys.Host, mac.Cf, mac.Ns, InstallSys, FlightSys } {
+    let flight = take_off()
+    try {
+        let installed = install(source, applications()?)?
+        open_after_exit(installed, std.path.parent(source) ?? "/")?
+        if flight is .Some(f) { land(f) }
+        0
+    } catch {
+        Failure { message } => {
+            if flight is .Some(f) { call_off(f) }
+            show_failure(message)
+            1
+        }
+    }
+}
+
+/// For `mac-dmg --check`: installs into `folder`, or with none just proves this copy launches.
+/// The app itself never starts, so a release check touches no one's data.
+priv fn check(folder: Option<str>) -> u8 needs { std.sys.Host, mac.Cf, mac.Ns, InstallSys, Original } {
+    let why = try {
+        if folder is .Some(into) {
+            let .Some(source) = image_app(bundle()) else { fail Failure { message: "Not on a disk image." } }
+            let _ = install(source, into)?
+        }
+        std.sys.Stdio.write_out("mac-dmg-check-ok\n") catch { std.sys.IoError { .. } => fail Failure { message: "Could not write." } }
+        return 0
+    } catch { Failure { message } => message }
+    std.sys.Stdio.eprintln(why)
+    1
+}
+
+/// The app's real path when it sits at the top of a mounted, read-only volume.
+priv fn image_app(bundle: str) -> Option<str> needs { mac.Ns, InstallSys, Original } {
+    let app = original(bundle)
+    let volume = std.path.parent(app) ?? "/"
+    if (std.path.parent(volume) ?? "/") != "/Volumes" { return .None }
+    let url = file_url(volume)
+    if says(url, "NSURLIsVolumeKey") && says(url, "NSURLVolumeIsReadOnlyKey") { .Some(app) } else { .None }
+}
+
+/// macOS runs a downloaded app from a random path. Security knows the real one, through the same
+/// unlisted call Sparkle uses. Without it the app just runs from the image.
+priv fn original(app: str) -> str needs { mac.Ns, InstallSys, Original } {
+    if !app.contains("/AppTranslocation/") { return app.clone() }
+    let security = InstallSys.library(c"/System/Library/Frameworks/Security.framework/Security", 1)
+    if security == 0 { return app.clone() }
+    let find = InstallSys.symbol(security, c"SecTranslocateCreateOriginalPathForURL")
+    if find == 0 { return app.clone() }
+    let .Some(url) = Original.path(find, file_url(app), .None) else { return app.clone() }
+    if InstallSys.path(url) is .Some(p) { mac.text(p) } else { app.clone() }
+}
+
+/// `/Applications`, or the person's own for an account that may not write there.
+priv fn applications() -> str needs { std.sys.Fs, mac.Ns, InstallSys } fails { Failure } {
+    if InstallSys.writable(files(), mac.string("/Applications")) { return "/Applications" }
+    let own = std.path.join(mac.text(InstallSys.home()), "Applications")
+    std.sys.Fs.make_dir_all(own) catch { std.sys.IoError { kind, .. } => fail Failure { message: kind.message() } }
+    own
+}
+
+/// Puts `source` in `folder` and returns where it is. An older copy there is quit and replaced; a
+/// newer one is kept, because opening an old download must not downgrade the app.
+priv fn install(source: str, folder: str) -> str needs { std.sys.Host, mac.Cf, mac.Ns, InstallSys } fails { Failure } {
+    let file = std.path.file_name(source) ?? ""
+    let target = std.path.join(folder, file)
+    let replacing = std.sys.Fs.exists(target) ?? true
+    if replacing {
+        let taken = Failure { message: "A different app named ${name()} is already in Applications." }
+        let .Some(there) = info(target) else { fail taken }
+        let .Some(new) = info(source) else { fail taken }
+        if there.id != new.id { fail taken }
+        if !is_newer(new.build, there.build) { return target }
+    }
+
+    let error: Option<mac.Obj> = .None
+    let staged = InstallSys.folder_for(files(), REPLACEMENT_FOLDER, USER_DOMAIN, .Some(file_url(target)), true, mut error)
+    let .Some(stage) = staged else { fail because(error) }
+    defer drop_folder(stage)
+    let copy = std.path.join(url_path(stage), file)
+    if !InstallSys.copy(files(), mac.string(source), mac.string(copy), mut error) { fail because(error) }
+    if !intact(copy) { fail Failure { message: "The download is damaged. Download ${name()} again." } }
+    clear_quarantine(copy)
+
+    if replacing {
+        quit_running()?
+        let result: Option<mac.Obj> = .None
+        if !InstallSys.replace(files(), file_url(target), file_url(copy), .None, 0, mut result, mut error) { fail because(error) }
+    } else if !InstallSys.move_to(files(), mac.string(copy), mac.string(target), mut error) {
+        fail because(error)
+    }
+    target
+}
+
+/// `NSItemReplacementDirectory`: a temporary folder on the same volume, so the swap is one rename.
+priv const REPLACEMENT_FOLDER: u64 = 99
+priv const USER_DOMAIN: u64 = 1
+
+priv fn drop_folder(url: mac.Obj) needs { mac.Ns, InstallSys } {
+    let error: Option<mac.Obj> = .None
+    let _ = InstallSys.remove(files(), url, mut error)
+}
+
+@derive(Eq, Show)
+priv struct Info { id: str, build: str }
+
+priv fn info(app: str) -> Option<Info> needs { mac.Ns, InstallSys } {
+    let error: Option<mac.Obj> = .None
+    let plist = file_url(std.path.join(app, "Contents/Info.plist"))
+    let .Some(d) = InstallSys.dict_at(InstallSys.dict_class(), plist, mut error) else { return .None }
+    let .Some(id) = InstallSys.get(d, mac.string("CFBundleIdentifier")) else { return .None }
+    let .Some(build) = InstallSys.get(d, mac.string("CFBundleVersion")) else { return .None }
+    .Some(Info { id: mac.text(id), build: mac.text(build) })
+}
+
+/// Compares runs of digits as numbers, so 1.10 is newer than 1.9.
+priv fn is_newer(build: str, other: str) -> bool needs { mac.Ns, InstallSys } {
+    InstallSys.compare(mac.string(build), mac.string(other), 64) > 0
+}
+
+/// The copy must be whole and signed as this running app, because clearing quarantine skips the
+/// check macOS would do.
+priv fn intact(copy: str) -> bool needs { mac.Cf, mac.Ns, InstallSys } {
+    let running: Option<mac.Obj> = .None
+    let ours: Option<mac.Obj> = .None
+    let theirs: Option<mac.Obj> = .None
+    let rule: Option<mac.Obj> = .None
+    if InstallSys.code_self(0, mut running) != 0 { return false }
+    let .Some(me) = running else { return false }
+    defer mac.Cf.release(me)
+    if InstallSys.code_static(me, 0, mut ours) != 0 { return false }
+    let .Some(mine) = ours else { return false }
+    defer mac.Cf.release(mine)
+    if InstallSys.code_rule(mine, 0, mut rule) != 0 { return false }
+    let .Some(signer) = rule else { return false }
+    defer mac.Cf.release(signer)
+    if InstallSys.code_at(file_url(copy), 0, mut theirs) != 0 { return false }
+    let .Some(copied) = theirs else { return false }
+    defer mac.Cf.release(copied)
+    InstallSys.code_valid(copied, EVERY_PART, signer) == 0
+}
+
+/// `kSecCSCheckAllArchitectures | kSecCSCheckNestedCode`.
+priv const EVERY_PART: u32 = 9
+
+/// macOS already asked about this app when it was opened from the image; without this it asks again.
+priv fn clear_quarantine(app: str) needs { mac.Ns, InstallSys } {
+    unmark(app)
+    let error: Option<mac.Obj> = .None
+    let .Some(inside) = InstallSys.everything_in(files(), mac.string(app), mut error) else { return }
+    for i in 0..InstallSys.count(inside) { unmark(std.path.join(app, mac.text(InstallSys.at(inside, i)))) }
+}
+
+priv fn unmark(path: str) needs { InstallSys } {
+    provide { std.mem.Arena } {
+        let p = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return }
+        let no_follow: i32 = 1
+        let _ = InstallSys.remove_attribute(p, c"com.apple.quarantine", no_follow)
+    }
+}
+
+priv const QUIT_LOOKS: u64 = 300
+
+priv fn quit_running() needs { std.sys.Host, mac.Ns, InstallSys } fails { Failure } {
+    let .Some(id) = InstallSys.bundle_id(InstallSys.main_bundle(InstallSys.bundle_class())) else { return }
+    let apps = InstallSys.with_id(InstallSys.running_class(), id)
+    let pids: Vec<u64> = []
+    for i in 0..InstallSys.count(apps) {
+        let app = InstallSys.at(apps, i)
+        let pid = InstallSys.pid(app).to_u64()
+        if pid == std.sys.Process.pid().to_u64() { continue }
+        let _ = InstallSys.terminate(app)
+        pids.push(pid)
+    }
+    for _look in 0..QUIT_LOOKS {
+        if !pids.any({ p => (try std.sys.Process.kill(p, 0)).is_ok() }) { return }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+    fail Failure { message: "Quit ${name()}, then open this again." }
+}
+
+/// The image is busy, and the app counts as running, until this process ends. A shell outlives it.
+priv fn open_after_exit(app: str, volume: str) needs { std.sys.Host, mac.Ns, InstallSys } fails { Failure } {
+    let script = """
+        while kill -0 "$$1" 2>/dev/null; do sleep 0.05; done
+        open "$$2"
+        for _ in 1 2 3 4 5; do diskutil quiet eject "$$3" && exit; sleep 1; done
+        """
+    let cmd = std.sys.Command { args: ["-c", script, mark(), "${std.sys.Process.pid()}", app.clone(), volume.clone()], cwd: "/", ..std.sys.command("/bin/sh") }
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true }
+    let shell = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { kind, .. } => fail Failure { message: kind.message() } }
+    match shell.detach() {
+        .Ok(_) => {}
+        .Err(kept) => {
+            let std.sys.IoDetachError { child, .. } = move kept
+            child.abort()
+            fail Failure { message: "Could not open ${name_of(app)}." }
+        }
+    }
+}
+
+priv fn show_failure(message: str) needs { mac.Cf, mac.Ns, InstallSys } {
+    let app = InstallSys.shared_app(InstallSys.app_class())
+    let _ = InstallSys.set_policy(app, 0)
+    InstallSys.activate(app, true)
+    let alert = InstallSys.new(InstallSys.alert_class())
+    defer mac.Cf.release(alert)
+    InstallSys.set_title(alert, mac.string("${name()} was not installed"))
+    InstallSys.set_detail(alert, mac.string(message))
+    let _ = InstallSys.add_button(alert, mac.string("Quit"))
+    let _ = InstallSys.run_modal(alert)
+}
+
+priv fn because(error: Option<mac.Obj>) -> Failure needs { mac.Ns, InstallSys } {
+    Failure { message: match error { .Some(e) => mac.text(InstallSys.reason(e)), .None => "macOS did not say why." } }
+}
+
+priv fn name_of(app: str) -> str { (std.path.file_name(app) ?? "").replace(".app", "") }
+
+priv fn name() -> str needs { mac.Ns, InstallSys } {
+    mac.text(InstallSys.display_name(files(), mac.string(bundle()))).replace(".app", "")
+}
+
+priv fn bundle() -> str needs { mac.Ns, InstallSys } { mac.text(InstallSys.bundle_path(InstallSys.main_bundle(InstallSys.bundle_class()))) }
+priv fn files() -> mac.Obj needs { InstallSys } { InstallSys.default_files(InstallSys.files_class()) }
+priv fn file_url(path: str) -> mac.Obj needs { mac.Ns, InstallSys } { InstallSys.url(InstallSys.url_class(), mac.string(path)) }
+priv fn url_path(url: mac.Obj) -> str needs { mac.Ns, InstallSys } { match InstallSys.path(url) { .Some(p) => mac.text(p), .None => "" } }
+
+/// A yes-or-no fact about a file.
+priv fn says(url: mac.Obj, key: str) -> bool needs { mac.Ns, InstallSys } {
+    let value: Option<mac.Obj> = .None
+    let error: Option<mac.Obj> = .None
+    if !InstallSys.fact(url, mut value, mac.string(key), mut error) { return false }
+    match value { .Some(v) => InstallSys.is_true(v), .None => false }
+}
+
+pub extern service InstallSys {
+    @objc_class("NSString") priv fn string_class() -> mac.Class
+    @objc_class("NSBundle") priv fn bundle_class() -> mac.Class
+    @objc_class("NSFileManager") priv fn files_class() -> mac.Class
+    @objc_class("NSURL") priv fn url_class() -> mac.Class
+    @objc_class("NSDictionary") priv fn dict_class() -> mac.Class
+    @objc_class("NSRunningApplication") priv fn running_class() -> mac.Class
+    @objc_class("NSApplication") priv fn app_class() -> mac.Class
+    @objc_class("NSAlert") priv fn alert_class() -> mac.Class
+    @objc("stringWithUTF8String:") priv fn string(cls: mac.Class, s: std.ffi.CStr) -> mac.Obj
+    @objc("new") priv fn new(cls: mac.Class) -> mac.Obj
+    @objc("mainBundle") priv fn main_bundle(cls: mac.Class) -> mac.Obj
+    @objc("bundlePath") priv fn bundle_path(b: mac.Obj) -> mac.Obj
+    @objc("bundleIdentifier") priv fn bundle_id(b: mac.Obj) -> Option<mac.Obj>
+    @objc("fileURLWithPath:") priv fn url(cls: mac.Class, p: mac.Obj) -> mac.Obj
+    @objc("path") priv fn path(u: mac.Obj) -> Option<mac.Obj>
+    @objc("getResourceValue:forKey:error:") priv fn fact(u: mac.Obj, mut v: Option<mac.Obj>, key: mac.Obj, mut e: Option<mac.Obj>) -> bool
+    @objc("boolValue") priv fn is_true(n: mac.Obj) -> bool
+    @objc("count") priv fn count(a: mac.Obj) -> u64
+    @objc("objectAtIndex:") priv fn at(a: mac.Obj, i: u64) -> mac.Obj
+    @objc("dictionaryWithContentsOfURL:error:") priv fn dict_at(cls: mac.Class, u: mac.Obj, mut e: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("objectForKey:") priv fn get(d: mac.Obj, k: mac.Obj) -> Option<mac.Obj>
+    @objc("compare:options:") priv fn compare(a: mac.Obj, b: mac.Obj, options: u64) -> i64
+    @objc("localizedDescription") priv fn reason(e: mac.Obj) -> mac.Obj
+    @objc("defaultManager") priv fn default_files(cls: mac.Class) -> mac.Obj
+    @objc("displayNameAtPath:") priv fn display_name(f: mac.Obj, p: mac.Obj) -> mac.Obj
+    @objc("isWritableFileAtPath:") priv fn writable(f: mac.Obj, p: mac.Obj) -> bool
+    @objc("URLForDirectory:inDomain:appropriateForURL:create:error:") priv fn folder_for(f: mac.Obj, kind: u64, domain: u64, near: Option<mac.Obj>, create: bool, mut e: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("copyItemAtPath:toPath:error:") priv fn copy(f: mac.Obj, from: mac.Obj, to: mac.Obj, mut e: Option<mac.Obj>) -> bool
+    @objc("moveItemAtPath:toPath:error:") priv fn move_to(f: mac.Obj, from: mac.Obj, to: mac.Obj, mut e: Option<mac.Obj>) -> bool
+    @objc("replaceItemAtURL:withItemAtURL:backupItemName:options:resultingItemURL:error:") priv fn replace(f: mac.Obj, old: mac.Obj, with: mac.Obj, backup: Option<mac.Obj>, options: u64, mut result: Option<mac.Obj>, mut e: Option<mac.Obj>) -> bool
+    @objc("removeItemAtURL:error:") priv fn remove(f: mac.Obj, u: mac.Obj, mut e: Option<mac.Obj>) -> bool
+    @objc("subpathsOfDirectoryAtPath:error:") priv fn everything_in(f: mac.Obj, p: mac.Obj, mut e: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("runningApplicationsWithBundleIdentifier:") priv fn with_id(cls: mac.Class, id: mac.Obj) -> mac.Obj
+    @objc("processIdentifier") priv fn pid(a: mac.Obj) -> i32
+    @objc("terminate") priv fn terminate(a: mac.Obj) -> bool
+    @objc("sharedApplication") priv fn shared_app(cls: mac.Class) -> mac.Obj
+    @objc("setActivationPolicy:") priv fn set_policy(a: mac.Obj, p: i64) -> bool
+    @objc("activateIgnoringOtherApps:") priv fn activate(a: mac.Obj, yes: bool)
+    @objc("setMessageText:") priv fn set_title(a: mac.Obj, s: mac.Obj)
+    @objc("setInformativeText:") priv fn set_detail(a: mac.Obj, s: mac.Obj)
+    @objc("addButtonWithTitle:") priv fn add_button(a: mac.Obj, s: mac.Obj) -> mac.Obj
+    @objc("runModal") priv fn run_modal(a: mac.Obj) -> i64
+    priv fn home() -> mac.Obj = "NSHomeDirectory"
+    priv fn library(path: std.ffi.CStr, mode: i32) -> u64 = "dlopen"
+    priv fn symbol(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    priv fn remove_attribute(path: std.ffi.CStr, name: std.ffi.CStr, options: i32) -> i32 = "removexattr"
+    priv fn code_self(flags: u32, mut code: Option<mac.Obj>) -> i32 = "SecCodeCopySelf"
+    priv fn code_static(code: mac.Obj, flags: u32, mut on_disk: Option<mac.Obj>) -> i32 = "SecCodeCopyStaticCode"
+    priv fn code_rule(code: mac.Obj, flags: u32, mut rule: Option<mac.Obj>) -> i32 = "SecCodeCopyDesignatedRequirement"
+    priv fn code_at(url: mac.Obj, flags: u32, mut code: Option<mac.Obj>) -> i32 = "SecStaticCodeCreateWithPath"
+    priv fn code_valid(code: mac.Obj, flags: u32, rule: mac.Obj) -> i32 = "SecStaticCodeCheckValidity"
+}
+
+/// `SecTranslocateCreateOriginalPathForURL`, called through the address `dlsym` found.
+priv extern service Original {
+    @indirect fn path(at: u64, url: mac.Obj, error: Option<std.ffi.Ptr<u64>>) -> Option<mac.Obj>
+}

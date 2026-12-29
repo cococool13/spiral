@@ -1,15 +1,15 @@
 # Spiral
 
-Set wallpapers and turn a resume into a typeset PDF or Word document. Spiral is for Mac today and runs on macOS 13 or later.
+Set wallpapers and turn a resume into a typeset PDF or Word document. Spiral is for Mac today and runs on macOS 14.4 or later.
 
 ## Install
 
-Published download is Spiral **v2.0.2** on macOS. [Download the DMG](https://github.com/cococool13/spiral/releases/latest), open it, and drag Spiral into Applications. The Mac build is signed and notarized.
+Published download is Spiral **v2.0.2** on macOS. [Download the DMG](https://github.com/cococool13/spiral/releases/latest), open it, and double-click Spiral to install it. The Mac build is signed and notarized.
 
 With Homebrew, the `spiral-wallpaper` cask installs both Wallpaper and Resume.
 
 ```sh
-brew install --cask cococool13/spiral/spiral-wallpaper
+brew install --cask cococool13/tap/spiral-wallpaper
 ```
 
 There is no Windows version. Each release includes `SHA256SUMS.txt` to verify downloads.
@@ -20,21 +20,22 @@ There is no Windows version. Each release includes `SHA256SUMS.txt` to verify do
 
 ## Build it yourself
 
-Install Node 22+, pnpm, and Rust. On macOS, install the Xcode command line tools. On Windows, install the Microsoft C++ Build Tools.
+Install Blood 0.0.25, Node 22+, CMake and the Xcode command line tools.
 
 ```sh
-cd apps/spiral
-pnpm install
-pnpm tauri dev
+cd apps/spiral-blood
+blood test          # every test
+node bundle.mjs     # build/Spiral.app, for Apple silicon and Intel
 ```
 
-- [Desktop app](apps/spiral/) — React, Rust, and Tauri
+- [Desktop app](apps/spiral-blood/) — Blood
+- [Spiral 2](apps/spiral/) — the React, Rust and Tauri app this replaced
 - [Website](collection/) — Next.js on Cloudflare Pages
 - [Brand](brand/) — shared fonts, colors, and marks
 - [AGENTS.md](AGENTS.md) — setup, checks, and maintainer instructions
 
 ## Cutting a release
 
-Follow [the release instructions in AGENTS.md](AGENTS.md). After publishing a Mac build, update the [Homebrew cask](https://github.com/cococool13/homebrew-spiral) with the version and checksum from that release.
+Follow [the release instructions in AGENTS.md](AGENTS.md). After publishing a Mac build, update the [Homebrew cask](https://github.com/cococool13/homebrew-tap) with the version and checksum from that release.
 
 [MIT license](LICENSE). Wallpapers from [Wallhaven](https://wallhaven.cc). Spiral is independent of Wallhaven.

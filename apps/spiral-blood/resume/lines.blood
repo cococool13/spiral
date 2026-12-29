@@ -1,0 +1,389 @@
+/// Raw text into the lines the parser reads. Everything here repairs how the text arrived: markdown,
+/// bullets stranded on their own line, headings welded to the entry beside them, and what a page
+/// prints.
+namespace resume.lines
+
+/// A bullet even alone on a line. A row of dashes is a rule.
+priv fn is_lone_mark(c: std.text.Char) -> bool { is_inline_mark(c) || c == 0x25AB || c == 0x25E6 || c == 0x2219 }
+
+/// A bullet wherever it appears: a page in columns gives "Analyst • Wrote it• Cut it" as one line. A
+/// hyphen and an interpunct are not here, because both appear inside sentences.
+priv fn is_inline_mark(c: std.text.Char) -> bool {
+    c == 0x2022 || c == 0x25B8 || c == 0x25BA || c == 0x25AA || c == 0x2023 || c == 0x25CF || c == 0xF0B7
+}
+
+/// Every character a resume marks a bullet with. `0xF0B7` is the one Word writes.
+pub fn is_mark(c: std.text.Char) -> bool {
+    if c < 128 { return c == '-' || c == '*' }
+    is_lone_mark(c) || c == 0x2013 || c == 0x2014
+}
+
+/// Word's second level is a lowercase o, so "o " in front of a capital is a mark and "of" is not.
+priv fn is_sub_bullet(line: str) -> bool {
+    line.len() > 2 && line.byte(0) == 'o' && line.byte(1) == ' ' && resume.chars.is_upper(std.text.decode_char(line, 2).c)
+}
+
+pub fn is_bullet(line: str) -> bool { resume.chars.starts(line, { c => is_mark(c) }) || is_sub_bullet(line) }
+
+pub fn unmarked(line: str) -> view str { resume.chars.trim(resume.chars.trim_start_by(line, { c => is_mark(c) })) }
+
+pub fn bullet_text(line: str) -> view str {
+    if is_sub_bullet(line) { return resume.chars.trim(line[1..]) }
+    unmarked(line)
+}
+
+/// A capital that starts an ordinary word, as in "University". "USA" has none, which keeps
+/// "SkillsUSA" whole.
+priv fn starts_a_word(s: str) -> bool {
+    if !resume.chars.starts(s, { c => resume.chars.is_upper(c) }) { return false }
+    resume.chars.starts(s[std.text.decode_char(s, 0).len..], { c => resume.chars.is_lower(c) })
+}
+
+priv fn all_caps(s: str) -> bool { !resume.chars.any(s, { c => resume.chars.is_lower(c) }) }
+
+/// Where the entry starts in "EDUCATIONUniversity of London". A name can be written this way too
+/// ("SkillsUSA"), so a heading that is not in capitals is only cut in a resume with no heading on a
+/// line of its own.
+priv fn glued_heading(line: str, stand_alone: bool) -> Option<u64> {
+    let at: u64 = 0
+    let previous: std.text.Char = 0
+    while at < line.len() && at <= 48 {
+        let d = std.text.decode_char(line, at)
+        if resume.chars.is_letter(previous) && (resume.chars.is_numeric(d.c) || (resume.chars.is_upper(d.c) && starts_a_word(line[at..]))) {
+            if (!stand_alone || all_caps(line[..at])) && resume.headings.heading_of(line[..at]) is .Some(_) { return .Some(at) }
+        }
+        previous = d.c
+        at += d.len
+    }
+    .None
+}
+
+/// Where the heading ends in "EXPERIENCE Analyst, Admiralty". A job titled "Experience Designer" is
+/// not in capitals and stays whole, and so does "EDUCATION DIRECTOR, ACME" when the headings have
+/// lines of their own.
+priv fn caps_heading(line: str, stand_alone: bool) -> Option<u64> {
+    let found: Option<u64> = .None
+    let named = false
+    let word: u64 = 0
+    let at: u64 = 0
+    while at < line.len() {
+        let d = std.text.decode_char(line, at)
+        if resume.chars.is_lower(d.c) { break }
+        if d.c == ' ' {
+            // A word of punctuation does not change which heading this is, but "&" is a word.
+            if resume.chars.has_text(line[word..at]) || line[word..at].contains("&") {
+                if resume.headings.key_of(line[..at]).too_long { break }
+                named = resume.headings.heading_of(line[..at]) is .Some(_)
+            }
+            word = at + 1
+            let rest = resume.chars.trim_start(line[at..])
+            if named && resume.chars.starts(rest, { c => resume.chars.is_upper(c) || resume.chars.is_numeric(c) }) { found = .Some(at) }
+        }
+        at += d.len
+    }
+    if found is .None { return .None }
+    // "SKILLS AND INTERESTS" is one heading and not "SKILLS" with something after it.
+    if (stand_alone && all_caps(line)) || resume.headings.heading_of(line) is .Some(_) { return .None }
+    found
+}
+
+/// Pushes the two or three lines in "programmer.EXPERIENCE", where the end of one section ran into
+/// the next heading.
+priv fn push_glued_tail(line: str, stand_alone: bool, mut out: Vec<str>) -> bool {
+    let at: u64 = 0
+    let previous: std.text.Char = 0
+    while at < line.len() {
+        let d = std.text.decode_char(line, at)
+        let after_word = resume.chars.is_lower(previous)
+        if (after_word || previous == '.' || previous == '!' || previous == '?') && resume.chars.is_upper(d.c) {
+            let tail: view str = line[at..]
+            let body = resume.chars.trim(line[..at])
+            // "MyEducation" is a name; "programmer.Education" is not.
+            if resume.headings.heading_of(tail) is .Some(_) && !(stand_alone && after_word && !all_caps(tail)) {
+                out.push(body.to_owned())
+                out.push(tail.to_owned())
+                return true
+            }
+            if caps_heading(tail, stand_alone) is .Some(cut) {
+                out.push(body.to_owned())
+                out.push(tail[..cut].clone())
+                out.push(resume.chars.trim(tail[cut..]).to_owned())
+                return true
+            }
+        }
+        previous = d.c
+        at += d.len
+    }
+    false
+}
+
+/// A heading inside a line has to touch a word on one side. With spaces around it, as in "DIRECTOR OF
+/// EDUCATION, ACME", it is just a word.
+priv fn touches_a_word(line: str, start: u64, end: u64) -> bool {
+    let rest: view str = line[end..]
+    if resume.chars.starts(rest, { c => resume.chars.is_lower(c) }) { return false }
+    if starts_a_word(rest) { return true }
+    if start == 0 { return false }
+    let d = resume.chars.before(line, start)
+    if d.c == '.' || d.c == '!' || d.c == '?' || d.c == ')' || (d.c >= '0' && d.c <= '9') { return true }
+    resume.chars.is_lower(d.c) && resume.chars.ends(line[..start - d.len], { c => resume.chars.is_letter(c) })
+}
+
+@derive(Copy)
+priv struct Cut {
+    from: u64
+    to: u64
+}
+
+/// The headings in "LondonSUMMARYAnalytical", from an extractor that dropped every line break. Only
+/// capitals are a safe place to cut.
+priv fn embedded_headings(line: str) -> Vec<Cut> {
+    let all: Vec<Cut> = []
+    let at: u64 = 0
+    while at < line.len() {
+        if !std.text.is_ascii_upper(line.byte(at)) {
+            at += 1
+            continue
+        }
+        let end = at
+        while end < line.len() && std.text.is_ascii_upper(line.byte(end)) { end += 1 }
+        // No heading starts with a shorter word.
+        if end - at >= 3 && (at == 0 || !resume.chars.is_upper(resume.chars.before(line, at).c)) {
+            for to in resume.headings.capitals_from(line, at) {
+                if touches_a_word(line, at, to) { all.push(Cut { from: at, to }) }
+            }
+        }
+        at = end
+    }
+    if all.len() < 2 { return all }
+    // The longest wins, so "SKILLS AND INTERESTS" is never "SKILLS". One that overlaps a longer one
+    // has an end inside it.
+    all.sort_by_key({ c => (line.len() - (c.to - c.from), c.from) })
+    let taken: Vec<bool> = Vec.filled(line.len(), false)
+    let kept: Vec<Cut> = []
+    for cut in all {
+        if taken[cut.from] || taken[cut.to - 1] { continue }
+        for i in cut.from..cut.to { taken[i] = true }
+        kept.push(cut)
+    }
+    kept.sort_by_key({ c => c.from })
+    kept
+}
+
+/// "1. Wrote it" is an achievement. Read as a plain line it would be an employer's name.
+pub fn number_marker(line: str) -> Option<u64> {
+    let at: u64 = if line.starts_with("(") { 1 } else { 0 }
+    let digits = at
+    while at < line.len() && at < digits + 2 && resume.chars.is_digit(line.byte(at)) { at += 1 }
+    if at == digits || at >= line.len() || (line.byte(at) != '.' && line.byte(at) != ')') { return .None }
+    let end = at + 1 + resume.chars.start_without(line[at + 1..], { c => resume.chars.is_space(c) })
+    if end == at + 1 { .None } else { .Some(end) }
+}
+
+/// Drops the "__" pairs that mark bold text. They sit on the edges of words; the ones inside
+/// "ada__l@example.com" are part of the address, and an odd one out is not a pair.
+priv fn without_bold_underscores(line: str) -> str {
+    let out = std.text.with_capacity(line.len())
+    let marks: u64 = 0
+    let first = true
+    let at: u64 = 0
+    while at <= line.len() {
+        let end = line.find_from(" ", at) ?? line.len()
+        let word: view str = line[at..end]
+        at = end + 1
+        if !first { out.push(" ") }
+        first = false
+        if !resume.chars.has_text(word) {
+            out.push(word.to_owned().replace("__", ""))
+            continue
+        }
+        let core: view str = word[..resume.chars.end_without(word, { c => c < 128 && c != '_' && is_punctuation(c) })]
+        let from: u64 = if core.starts_with("__") { 2 } else { 0 }
+        let to = if core[from..].ends_with("__") { core.len() - 2 } else { core.len() }
+        marks += (core.len() - (to - from)) / 2
+        out.push(core[from..to])
+        out.push(word[core.len()..])
+    }
+    if marks % 2 != 0 { line.clone() } else { out }
+}
+
+priv fn is_punctuation(c: std.text.Char) -> bool { c > ' ' && c < 127 && !std.text.is_alphanumeric(c) }
+
+/// A resume kept in a text editor is kept in markdown. `*` is also a bullet, so the marks go before
+/// "**Analyst**, Admiralty" is read as one.
+pub fn unmarkdown(line: str) -> str {
+    if line.contains("**") || line.contains("__") { return unmarkdown_edges(without_bold_underscores(line.replace("**", ""))) }
+    unmarkdown_edges(line)
+}
+
+priv fn unmarkdown_edges(line: str) -> str {
+    let quoted = resume.chars.trim_start(resume.chars.trim_start_by(line, { c => c == '>' }))
+    let bare = resume.chars.trim(resume.chars.trim_start_by(quoted, { c => c == '#' }))
+    // "*Jan 2021 - Present*" is one pair of marks around content, not a bullet.
+    let paired = (bare.starts_with("*") && bare.ends_with("*")) || (bare.starts_with("_") && bare.ends_with("_"))
+    let text = if bare.len() > 2 && paired && bare.byte(1) != ' ' { resume.chars.trim(bare[1..bare.len() - 1]) } else { bare }
+    if number_marker(text) is .Some(end) {
+        let out = "- "
+        out.push(text[end..])
+        return out
+    }
+    text.to_owned()
+}
+
+/// What the page printed and nobody wrote: a page number, or a rule drawn out of underscores. A bare
+/// "2019" is a date on a degree, and dropping it would delete a fact.
+priv fn is_furniture(line: str) -> bool { !resume.chars.has_text(line) || is_page_number(line) || resume.headings.is_page_heading(line) }
+
+priv fn is_dash(c: std.text.Char) -> bool { c == '-' || c == 0x2013 || c == 0x2014 }
+
+priv fn is_page_number(line: str) -> bool {
+    let from = resume.chars.start_without(line, { c => is_dash(c) })
+    if from > 0 && from == std.text.decode_char(line, 0).len {
+        let inside: view str = line[from..]
+        let to = resume.chars.end_without(inside, { c => is_dash(c) })
+        return to < inside.len() && to == inside.len() - resume.chars.before(inside, inside.len()).len && only_digits(resume.chars.trim(inside[..to]), 3)
+    }
+    let page = resume.chars.same_at(line, 0, "page")
+    let numbers: view str = if page { line[4..] } else { line[0..] }
+    if page && !resume.chars.starts(numbers, { c => resume.chars.is_space(c) }) { return false }
+    let most: u64 = if page { 3 } else { 2 }
+    let count = resume.chars.trim(numbers)
+    let digits = std.text.skip_bytes(count, 0, { b => resume.chars.is_digit(b) })
+    if digits == 0 || digits > most { return false }
+    let rest = resume.chars.trim_start(count[digits..])
+    if rest.len() == 0 { return page }
+    let of: u64 = if rest.starts_with("/") { 1 } else if resume.chars.same_at(rest, 0, "of") { 2 } else { return false }
+    only_digits(resume.chars.trim_start(rest[of..]), most)
+}
+
+priv fn only_digits(s: str, most: u64) -> bool { s.len() > 0 && s.len() <= most && std.text.skip_bytes(s, 0, { b => resume.chars.is_digit(b) }) == s.len() }
+
+/// The line with one space where it had several, and a word whose letters were spread put back
+/// together: designers write "A D A   L O V E L A C E", and an extractor hands that over as spaces.
+/// The wider gap is what tells one word from the next, so both repairs are made at once.
+priv fn tidy(line: str) -> str {
+    let out = std.text.Builder.with_capacity(line.len())
+    let part: u64 = 0
+    let part_from: u64 = 0
+    let words: u64 = 0
+    let spread = true
+    let (from, to) = resume.chars.next_word(line, 0)
+    while from < to {
+        if out.len() > 0 { out.push_str(" ") }
+        if words == 0 {
+            part = out.len()
+            part_from = from
+        }
+        out.push_str(line[from..to])
+        words += 1
+        spread = spread && std.text.decode_char(line, from).len == to - from
+        let (next, end) = resume.chars.next_word(line, to)
+        let one_space = next < end && std.text.decode_char(line, to).len == next - to
+        if !one_space {
+            if spread && words >= 3 {
+                out.truncate(part)
+                for c in line[part_from..to].chars() {
+                    if !resume.chars.is_space(c) { out.push_char(c) }
+                }
+            }
+            words = 0
+            spread = true
+        }
+        from = next
+        to = end
+    }
+    out.finish()
+}
+
+/// The lines of a text, with no blank ones.
+pub fn of(input: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let waiting: Option<std.text.Char> = .None
+    let stand_alone = for raw in input.lines_views() {
+        if resume.headings.heading_of(unmarkdown(tidy(raw))) is .Some(_) { break true }
+    } else { false }
+    for raw in input.lines_views() {
+        let from: u64 = 0
+        while from < raw.len() {
+            let to = from + std.text.decode_char(raw, from).len
+            while to < raw.len() {
+                let d = std.text.decode_char(raw, to)
+                if is_inline_mark(d.c) { break }
+                to += d.len
+            }
+            take(raw[from..to], stand_alone, mut waiting, mut out)
+            from = to
+        }
+    }
+    out
+}
+
+/// One line, or one bullet of it. A mark alone on its line waits for the sentence under it.
+priv fn take(raw: str, stand_alone: bool, mut waiting: Option<std.text.Char>, mut out: Vec<str>) {
+    if !resume.chars.has_nonspace(raw) { return }
+    let line = unmarkdown(tidy(raw))
+    if waiting is .Some(mark) {
+        let marked = std.text.from_scalar(mark)
+        marked.push(" ")
+        marked.push(line)
+        line = marked
+        waiting = .None
+    }
+    if line.len() > 0 {
+        let d = std.text.decode_char(line, 0)
+        if d.len == line.len() && is_lone_mark(d.c) {
+            waiting = .Some(d.c)
+            return
+        }
+    }
+    if is_furniture(line) { return }
+    let cuts = embedded_headings(line)
+    if cuts.len() == 0 {
+        push_pieces(move line, stand_alone, mut out)
+        return
+    }
+    let at: u64 = 0
+    for cut in cuts {
+        push_part(line[at..cut.from], stand_alone, mut out)
+        push_part(line[cut.from..cut.to], stand_alone, mut out)
+        at = cut.to
+    }
+    push_part(line[at..], stand_alone, mut out)
+}
+
+priv fn push_part(part: str, stand_alone: bool, mut out: Vec<str>) {
+    let text = resume.chars.trim(part)
+    if text.len() > 0 { push_pieces(text.to_owned(), stand_alone, mut out) }
+}
+
+priv fn push_pieces(move piece: str, stand_alone: bool, mut out: Vec<str>) {
+    let cut = glued_heading(piece, stand_alone)
+    if cut is .None { cut = caps_heading(piece, stand_alone) }
+    if cut is .Some(at) {
+        out.push(piece[..at].clone())
+        out.push(resume.chars.trim(piece[at..]).to_owned())
+        return
+    }
+    if !push_glued_tail(piece, stand_alone, mut out) { out.push(piece) }
+}
+
+/// A line with what every later stage asks about it, worked out once.
+@derive(Default)
+pub struct Line {
+    pub text: str = ""
+    pub bullet: bool = false
+    pub chars: u64 = 0
+    pub range: Option<resume.dates.Range> = .None
+}
+
+pub fn line_of(move text: str) -> Line {
+    let bullet = is_bullet(text)
+    let range = resume.dates.split(text)
+    let chars = text.char_count()
+    Line { text, bullet, chars, range }
+}
+
+pub fn Line.dated(l: Line) -> bool { l.range is .Some(_) }
+
+/// The line is a range of dates and nothing else, which closes the heading of an entry.
+pub fn Line.only_dates(l: Line) -> bool { l.range is .Some(r) && r.rest == "" }

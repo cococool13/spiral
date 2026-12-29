@@ -1,0 +1,483 @@
+/// What the screens ask of workers, of the desktop and of the graphics card.
+namespace wall
+
+pub const MOVING: str = "Your desktop showed a moving or system wallpaper. macOS lets no app put one back, so pick it again in System Settings, Wallpaper."
+
+priv const MINI_PIXELS: (u64, u64) = (104, 64)
+priv const LOG_SHOWN: u64 = 100
+priv const TOAST_NS: u64 = 10_000_000_000
+/// Thumbnails asked for at once. Fewer than the shell's workers, so a click never waits for them.
+priv const AT_ONCE: u64 = 6
+priv const INTRODUCED: str = "introduced.json"
+
+/// One job, off the main thread. Pin jobs wait up to three seconds for Spiral Live. Nothing when
+/// the answer is not worth telling.
+pub fn work(at: guard.Pin, move job: Job) -> Option<Done> needs { engine.Net, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, mac.Cf, mac.Ns, mac.PictureSys, live.Helper } {
+    let root = at.root
+    match move job {
+        .Search { turn, query, screen } => try { .Some(.Page { turn, page: engine.search(root, query, screen)? }) } catch {
+            core.UserError { code, detail } => .Some(.Failed { turn, error: core.UserError { code, detail } })
+        }
+        .Ahead { turn, query, screen } => try { .Some(.Ahead { turn, items: engine.search(root, query, screen)?.items }) } catch { core.UserError { .. } => .None }
+        .Thumb { item, width, height } => .Some(if small(root, item, width, height) is .Some(picture) { .Thumb { id: item.id, picture } } else { .NoThumb { id: item.id } })
+        .Mini { item } => small(root, item, MINI_PIXELS.0, MINI_PIXELS.1).map({ move picture => .Mini { id: item.id.clone(), picture } })
+        .Warm { item } => {
+            let _ = try { engine.thumb(root, item, true)?.len() } catch { core.UserError { .. } => 0 }
+            .Some(.Warmed)
+        }
+        .Large { item, width, height } => large(root, item, width, height).map({ move picture => .Large { id: item.id.clone(), picture } })
+        .Credit { item } => engine.credit(item).map({ move credit => .Credit { id: item.id.clone(), credit } })
+        .Stage { item } => {
+            try { engine.stage(root, item)? } catch { core.UserError { .. } => {} }
+            .None
+        }
+        .Full { item } => try { .Some(.Full { item: item.clone(), path: engine.full(root, item)? }) } catch {
+            core.UserError { code, detail } => .Some(.NotSet { item: item.clone(), error: core.UserError { code, detail } })
+        }
+        .Introduced { ids } => {
+            try { engine.save(root, INTRODUCED, ids)? } catch { std.sys.IoError { .. } => {} }
+            .None
+        }
+        .Log => .Some(read_log(root))
+        .ClearLog => {
+            engine.Net.clear_log()
+            .Some(read_log(root))
+        }
+        .Key { key } => {
+            let keyed = key.is_some()
+            try {
+                engine.Net.set_key(key)?
+                .Some(.Key { keyed })
+            } catch { core.UserError { code, detail } => .Some(.NotKey { error: core.UserError { code, detail } }) }
+        }
+        .PinState => .Some(.Pin { state: at.state(), say: "" })
+        .Resume => {
+            let state = at.state()
+            if !state.available || !state.pinned || state.running { return .Some(.Pin { state, say: "" }) }
+            try {
+                let now = at.resume()?
+                .Some(.Pin { state: now, say: "Started Spiral Live again to keep your pinned wallpaper on every Space. It shows in the menu bar." })
+            } catch { _ => .Some(.Pin { state, say: "" }) }
+        }
+        .Pin { item, picture, fit } => pin_answer(try at.pin(picture, fit), "Pinned ${core.item_page(item)} to all Spaces. Spiral Live is running and shows a pin in the menu bar.")
+        .Unpin => pin_answer(try at.unpin(), "Unpinned. Spiral Live stopped; other Spaces keep the wallpaper they show now.")
+        .Follow { picture, fit } => {
+            at.follow(picture, fit)
+            .Some(.Pin { state: at.state(), say: "" })
+        }
+    }
+}
+
+priv fn pin_answer(move answer: Result<guard.PinState, guard.PinError>, say: str) -> Option<Done> {
+    match move answer {
+        .Ok(state) => .Some(.Pin { state, say: say.clone() })
+        .Err(error) => .Some(.NotPinned { error })
+    }
+}
+
+priv fn small(root: str, item: core.Item, width: u64, height: u64) -> Option<mac.Picture> needs { engine.Net, std.sys.Fs, mac.Cf, mac.Ns, mac.PictureSys } {
+    try { .Some(mac.cover(engine.thumb(root, item, true)?, width, height)?) } catch { core.UserError { .. } | mac.NotAPicture { .. } => .None }
+}
+
+/// The full picture when a hover or an earlier set left it here, else the large thumbnail.
+priv fn large(root: str, item: core.Item, width: u64, height: u64) -> Option<mac.Picture> needs { engine.Net, std.sys.Fs, mac.Cf, mac.Ns, mac.PictureSys } {
+    let here = engine.find(engine.wallpapers(root), item.id) ?? engine.find(engine.staging(root), item.id) ?? ""
+    if !here.is_empty() {
+        try { return .Some(mac.cover(std.sys.Fs.read(here)?, width, height)?) } catch { std.sys.IoError { .. } | mac.NotAPicture { .. } => {} }
+    }
+    small(root, item, width, height)
+}
+
+/// What the drawer shows that is kept on disk.
+priv fn read_log(root: str) -> Done needs { engine.Net, std.sys.Fs, std.sys.Clock } {
+    let requests = engine.activity(root, LOG_SHOWN).map({ a => Line { at: day_text(a.at), text: request_line(a) } })
+    .Log { requests, keyed: engine.Net.keyed(), own: own_wallpaper(root) }
+}
+
+priv const LOCAL: [(str, str); 7] = [
+    ("apply pin", "Pinned the wallpaper to all Spaces")
+    ("apply unpin", "Unpinned the wallpaper")
+    ("live started", "Started Spiral Live")
+    ("live resumed", "Started Spiral Live again")
+    ("live stopped", "Spiral Live stopped")
+    ("login registered", "Added Spiral Live to your login items")
+    ("login removed", "Removed Spiral Live from your login items")
+]
+
+/// One line of the requests log, in plain words.
+pub fn request_line(a: engine.Activity) -> str {
+    let name = if a.source is .Some(id) { core.source_name(id) } else { "a source" }
+    if a.kind == "wallpaper" { return if a.credit is .Some(c) { "Set a $name picture. $c." } else { "Set a $name picture." } }
+    let outcome = if a.result == "ok" { "" } else { " Failed: ${a.code ?? "error"}." }
+    if a.kind != "network" {
+        for known in LOCAL { if known.0 == "${a.kind} ${a.action}" { return "${known.1}.$outcome" } }
+        return "Spiral, on this computer: ${a.action}.$outcome"
+    }
+    let verb = match a.action { "thumb" => "Fetched a preview from", "download" => "Downloaded a picture from", _ => "Asked" }
+    "$verb ${a.host ?? name}.$outcome"
+}
+
+priv fn day_text(at: str) -> str needs { std.sys.Clock } {
+    try {
+        let t = std.time.local(std.time.parse_rfc3339(at)?)?
+        "${std.time.month_short(t.date.month)} ${t.date.day.to_u64()}, ${clock_text(t.time, false)}"
+    } catch { std.Malformed { .. } | std.sys.IoError { .. } => "" }
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn clock_text(t: std.time.TimeOfDay, seconds: bool) -> str {
+    let hour = if t.hour % 12 == 0 { 12 } else { t.hour % 12 }
+    let tail = if seconds { ":${two(t.second.to_u64())}" } else { "" }
+    "$hour:${two(t.minute.to_u64())}$tail ${if t.hour < 12 { "AM" } else { "PM" }}"
+}
+
+priv fn to_core(s: mac.Screen) -> core.Screen {
+    core.Screen { name: s.name.clone(), index: s.index, path: s.path.clone(), scaling: s.scaling, clipping: s.clipping }
+}
+priv fn to_mac(s: core.Screen) -> mac.Screen {
+    mac.Screen { name: s.name.clone(), index: s.index, path: s.path.clone(), scaling: s.scaling, clipping: s.clipping }
+}
+priv fn desktop() -> Vec<core.Screen> needs { mac.Desktop } { mac.Desktop.capture().map({ s => to_core(s) }) }
+
+/// macOS names a stand-in file for a moving or system wallpaper and says nothing of its placement.
+/// Setting that file shows a still of it, so it is never offered as the way back.
+priv fn moving(s: core.Screen) -> bool { s.scaling.is_none() }
+
+priv fn history_of(root: str) -> core.History needs { std.sys.Fs } { engine.load<core.History>(root, "history.json") ?? core.History {} }
+priv fn keep_history(root: str, h: core.History) needs { std.sys.Fs } fails { core.UserError } {
+    engine.save(root, "history.json", h) catch { std.sys.IoError { .. } => fail core.UserError { code: "disk" } }
+}
+
+priv fn own_wallpaper(root: str) -> Own needs { std.sys.Fs } {
+    let h = history_of(root)
+    let .Some(screens) = h.original else { return .Untouched }
+    let gone = ""
+    for s in screens {
+        if moving(s) { continue }
+        let name = std.path.file_name(s.path) ?? s.path.clone()
+        if std.sys.Fs.exists(s.path) ?? false { return .Kept { name, undo: h.undo.len() } }
+        if gone.is_empty() { gone = name }
+    }
+    if gone.is_empty() { .Moving } else { .Gone { name: gone } }
+}
+
+/// True when the next undo has a picture it can put back.
+priv fn undo_works(h: core.History) -> bool { h.undo.len() > 0 && h.undo[h.undo.len() - 1].any({ s => !moving(s) }) }
+
+/// What an undo or a restore did.
+@derive(Eq, Show)
+pub struct Restored {
+    pub displays: u64
+    /// Files that are gone, so their screens stayed as they were.
+    pub missing: Vec<str> = []
+    /// Some screen had a moving wallpaper, which stayed away.
+    pub moving: bool = false
+    /// The Spiral picture now showing, or nothing.
+    pub current: str = ""
+}
+
+/// Puts back every screen that can be, and names the rest.
+priv fn put_back(root: str, screens: [core.Screen]) -> Restored needs { mac.Desktop, std.sys.Fs } fails { core.UserError } {
+    let there: Vec<mac.Screen> = []
+    let out = Restored { displays: 0 }
+    for s in screens {
+        if moving(s) { out.moving = true; continue }
+        if std.sys.Fs.exists(s.path) ?? false {
+            if there.is_empty() { out.current = ours(root, s.path) }
+            there.push(to_mac(s))
+            continue
+        }
+        let name = std.path.file_name(s.path) ?? "The picture"
+        if !out.missing.any({ m => m == name }) { out.missing.push(name) }
+    }
+    if there.is_empty() {
+        if out.missing.is_empty() { fail core.UserError { code: "moving" } }
+        fail core.UserError { code: "restore_missing", detail: out.missing[0].clone() }
+    }
+    out.displays = mac.Desktop.restore(there) catch { mac.Refused { screen } => fail core.UserError { code: "refused", detail: screen } }
+    out
+}
+
+/// Steps back one change, or all the way to the person's own wallpaper. A step whose pictures are
+/// all gone, or that macOS will not take back, is dropped, so Undo never sticks on it.
+pub fn step_back(root: str, wish: Wish) -> Restored needs { mac.Desktop, std.sys.Fs } fails { core.UserError } {
+    let h = history_of(root)
+    if wish is .Restore {
+        let .Some(original) = h.original.clone() else { fail core.UserError { code: "no_original" } }
+        let before = desktop()
+        let done = put_back(root, original)?
+        h.push_undo(move before)
+        keep_history(root, h)?
+        return done
+    }
+    let .Some(last) = h.undo.try_pop() else { fail core.UserError { code: "nothing_to_undo" } }
+    let done = put_back(root, last) catch {
+        core.UserError { code, detail } => {
+            if code == "restore_missing" || code == "moving" { keep_history(root, h)? }
+            fail core.UserError { code, detail }
+        }
+    }
+    keep_history(root, h)?
+    done
+}
+
+/// The id of a picture Spiral set, from its path, or nothing.
+priv fn ours(root: str, path: str) -> str {
+    if !path.starts_with("${engine.wallpapers(root)}/") { return "" }
+    let p = std.text.rsplit_once(std.path.file_name(path) ?? "", ".") catch { NotFound => return "" }
+    p.before
+}
+
+/// Sets `path` on every screen and remembers what was there. True when it can be undone.
+priv fn apply(root: str, item: core.Item, path: str, fit: live.Fit) -> (u64, bool) needs { mac.Desktop, engine.Net, std.sys.Fs, std.sys.Clock } fails { core.UserError } {
+    let before = desktop()
+    let way: mac.Fit = match fit { .Fill => .Fill, .Fit => .Fit, .Center => .Center }
+    let n = mac.Desktop.set(path, way) catch { mac.Refused { screen } => fail core.UserError { code: "refused", detail: screen } }
+    let back = before.any({ s => !moving(s) })
+    let h = history_of(root)
+    h.record(move before, engine.wallpapers(root))
+    let recent = engine.load<core.Recent>(root, "recent.json") ?? core.Recent {}
+    recent.add(item.clone())
+    keep_history(root, h)?
+    engine.save(root, "recent.json", recent) catch { std.sys.IoError { .. } => fail core.UserError { code: "disk" } }
+    let keep = h.pinned()
+    keep.push(path.clone())
+    engine.prune(root, keep)
+    engine.Net.note(engine.applied(item))
+    (n, back)
+}
+
+priv fn displays(n: u64) -> str { if n == 1 { "1 display" } else { "$n displays" } }
+
+/// Words for an error, the desktop's own included.
+priv fn words(code: str, detail: str, asked: str) -> str {
+    if code == "moving" { MOVING } else { core.sentence(core.UserError { code: code.clone(), detail: detail.clone() }, asked) }
+}
+
+priv fn refresh(root: str, mut s: State) needs { std.sys.Fs } {
+    s.recent = engine.load<core.Recent>(root, "recent.json") ?? core.Recent {}
+    for item in s.recent.items { if !s.minis.contains_str(item.id) { s.outbox.push(.Mini { item: item.clone() }) } }
+    if s.activity { s.outbox.push(.Log) }
+}
+
+/// Reads what the last run left and asks for the first page.
+pub fn open(root: str) -> State needs { mac.Desktop, std.sys.Fs } {
+    let s = State { screen: mac.Desktop.largest().map({ move p => core.Size { width: p.width, height: p.height } }) }
+    s.introduced = engine.load<Vec<str>>(root, INTRODUCED) ?? []
+    let screens = mac.Desktop.capture()
+    if screens.len() > 0 { s.current = ours(root, screens[0].path) }
+    refresh(root, mut s)
+    s.say("Opened Wallpaper.")
+    let saved = engine.last_page(root)
+    s.search()
+    if saved is .Some(page) {
+        s.take_page(s.turn, page)
+        s.loading = true
+        s.say("Showed the saved first page while Wallhaven answers.")
+    }
+    s.outbox.push(.Resume)
+    s
+}
+
+/// Runs once a turn on the main thread, for what `update` may not do. True when the window needs
+/// another frame for it.
+pub fn act(root: str, mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, mac.Desktop, std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    s.dice = now / 1000
+    let changed = measure(mut s, w)
+    if !(s.wish is .Nothing) {
+        let wish = s.wish
+        s.wish = .Nothing
+        if wish is .Pin { ask_pin(mut s) } else { go_back(root, wish, mut s) }
+        changed = true
+    }
+    stock(mut s, mut w)
+    stamp(mut s)
+    if !s.toast.is_empty() {
+        if s.toast_until == 0 { s.toast_until = now + TOAST_NS } else if now >= s.toast_until {
+            s.toast = ""
+            changed = true
+        }
+    }
+    if !s.announce.is_empty() { let _ = w.a11y_announce(std.mem.replace(mut s.announce, ""), true) }
+    changed
+}
+
+/// Notes the window's size. True when the rows that show may have changed.
+priv fn measure(mut s: State, w: ui.Window) -> bool needs { ui.WindowHost } {
+    let px = w.pixel_size()
+    if w.window_display() is .Some(d) && d.scale > 0.0 { s.scale = d.scale }
+    let (width, height) = (px.w.to_f32() / s.scale, px.h.to_f32() / s.scale)
+    if width < 1.0 || (width == s.width && height == s.height) { return false }
+    s.resize(width, height)
+    true
+}
+
+/// Gives this session's new lines their time.
+priv fn stamp(mut s: State) needs { std.sys.Clock } {
+    if s.log.is_empty() || !s.log[0].at.is_empty() { return }
+    let text = clock_text((std.time.local(std.sys.Clock.wall()) catch { std.sys.IoError { .. } => return }).time, true)
+    for i in 0..s.log.len() {
+        if !s.log[i].at.is_empty() { return }
+        s.log[i].at = text.clone()
+    }
+}
+
+/// Keeps the pictures around the visible rows on the graphics card and lets the others go.
+priv fn stock(mut s: State, mut w: ui.Window) needs { ui.WindowHost } {
+    let g = s.grid(s.width, s.height)
+    let offset = g.clamp(s.offset)
+    let span = g.span(offset, 0.0)
+    if s.seen == .Some(span) && !s.fresh { return }
+    s.seen = .Some(span)
+    s.fresh = false
+    if s.shown.is_empty() { return drop_far(mut s, (0, 0), mut w) }
+    let (width, height) = (pixels(g.w, s.scale), pixels(g.h, s.scale))
+    let near = g.span(offset, AHEAD)
+    // The rows on screen first, then the ones the scroll is heading to.
+    for rows in [span, (span.1, near.1), (near.0, span.0)] {
+        for at in rows.0 * g.across..std.num.min(rows.1 * g.across, s.shown.len()) {
+            if s.asked.len() >= AT_ONCE { break }
+            let item = s.items[s.shown[at]]
+            let sharp = if s.pictures.lookup_str(item.id) is .Some(shot) { shot.width * 5 >= width * 4 } else { false }
+            if sharp || s.broken.contains_str(item.id) || s.asked.contains_str(item.id) { continue }
+            s.asked.insert(item.id.clone())
+            s.outbox.push(.Thumb { item: item.clone(), width, height })
+        }
+    }
+    let far = g.span(offset, BEHIND)
+    drop_far(mut s, (far.0 * g.across, std.num.min(far.1 * g.across, s.shown.len())), mut w)
+    if s.asked.is_empty() && !s.warming && s.warm.try_pop() is .Some(item) {
+        s.warming = true
+        s.outbox.push(.Warm { item })
+    }
+}
+
+/// Releases every tile picture outside `tiles`.
+priv fn drop_far(mut s: State, tiles: (u64, u64), mut w: ui.Window) needs { ui.WindowHost } {
+    if s.pictures.len() <= tiles.1 - tiles.0 && s.pictures.len() < s.shown.len() { return }
+    let keep: Set<str> = Set.new()
+    for at in tiles.0..tiles.1 { keep.insert(s.items[s.shown[at]].id.clone()) }
+    let gone: Vec<str> = []
+    s.pictures.for_each({ id, _shot => if !keep.contains_str(id) { gone.push(id.clone()) } })
+    for id in gone { if s.pictures.remove(id) is .Some(shot) { w.release_image(shot.image) } }
+}
+
+/// Pins what the desktop shows, which only the main thread may ask macOS.
+priv fn ask_pin(mut s: State) needs { mac.Desktop } {
+    let screens = mac.Desktop.capture()
+    let item = s.recent.items.find_index({ i => i.id == s.current })
+    if item is .Some(at) && screens.len() > 0 {
+        s.outbox.push(.Pin { item: s.recent.items[at].clone(), picture: screens[0].path.clone(), fit: s.fit })
+    } else {
+        s.pinning = false
+        s.pin_error = guard.PinError.NotStill.text()
+    }
+}
+
+priv fn go_back(root: str, wish: Wish, mut s: State) needs { mac.Desktop, std.sys.Fs } {
+    let undo = wish is .Undo
+    s.toast = ""
+    s.say(if undo { "Undo: putting back the wallpaper from before the last change. Nothing is downloaded." } else { "Putting back your own wallpaper from before Spiral changed it. Nothing is downloaded." })
+    try {
+        let done = step_back(root, wish)?
+        s.current = done.current.clone()
+        s.trouble = .None
+        let text = if undo { "Put back the previous wallpaper on ${displays(done.displays)}." } else { "Your own wallpaper is back on ${displays(done.displays)}." }
+        if done.missing.len() == 1 { text.push(" ${done.missing[0]} is no longer on this computer, so that screen was left as it was.") }
+        if done.missing.len() > 1 { text.push(" ${std.text.join(done.missing, ", ")} are no longer on this computer, so those screens were left as they were.") }
+        if done.moving { text.push(" The other screen had a moving or system wallpaper. Pick it again in System Settings, Wallpaper.") }
+        s.say(text)
+        s.show(text, undo_works(history_of(root)))
+        if s.pinned() { s.outbox.push(.PinState) }
+    } catch {
+        core.UserError { code, detail } => {
+            let copy = words(code, detail, "the source")
+            s.say(copy)
+            s.show(copy, false)
+        }
+    }
+    refresh(root, mut s)
+}
+
+/// Takes one worker answer, on the main thread.
+pub fn settle(root: str, move answer: Done, mut s: State, mut w: ui.Window) needs { ui.WindowHost, engine.Net, mac.Desktop, std.sys.Fs, std.sys.Clock } {
+    match move answer {
+        .Page { turn, page } => s.took_page(turn, page)
+        .Failed { turn, error } => s.take_error(turn, error)
+        .Ahead { turn, items } => if turn == s.turn {
+            s.warm = move items
+            s.warm.reverse()
+            s.fresh = true
+        }
+        .Warmed => {
+            s.warming = false
+            s.fresh = true
+        }
+        .Thumb { id, picture } => {
+            s.asked.remove(id)
+            s.fresh = true
+            let shot = Shot { image: w.upload_image(picture.rgba, picture.width, picture.height), width: picture.width }
+            if s.pictures.remove(id) is .Some(old) { w.release_image(old.image) }
+            s.pictures.insert(id, shot)
+        }
+        .NoThumb { id } => {
+            s.asked.remove(id)
+            s.broken.insert(id)
+            s.fresh = true
+        }
+        .Mini { id, picture } => if !s.minis.contains_str(id) { s.minis.insert(id, w.upload_image(picture.rgba, picture.width, picture.height)) }
+        .Large { id, picture } => {
+            if s.look is .Some(at) && s.items[s.shown[at]].id == id {
+                let image = w.upload_image(picture.rgba, picture.width, picture.height)
+                if std.mem.replace(mut s.large, .Some((id, image))) is .Some(old) { w.release_image(old.1) }
+            }
+        }
+        .Credit { id, credit } => if s.items.find_index({ i => i.id == id }) is .Some(at) { s.items[at].credit = .Some(credit) }
+        .Full { item, path } => set_on_desktop(root, item, path, mut s)
+        .NotSet { item, error } => not_set(item, error.code, error.detail, mut s)
+        .Log { requests, keyed, own } => {
+            s.requests = requests
+            s.keyed = keyed
+            s.own = own
+        }
+        .Key { keyed } => {
+            s.keyed = keyed
+            let name = core.source_name(KEYED)
+            s.say(if keyed { "Saved your $name key on this computer." } else { "Removed your $name key." })
+        }
+        .NotKey { error } => s.key_error = core.sentence(error, core.source_name(KEYED))
+        .Pin { state, say } => {
+            s.pinning = false
+            s.pin = .Some(state)
+            if !say.is_empty() { s.say(say) }
+        }
+        .NotPinned { error } => {
+            s.pinning = false
+            s.pin_error = error.text()
+        }
+    }
+}
+
+priv fn set_on_desktop(root: str, item: core.Item, path: str, mut s: State) needs { engine.Net, mac.Desktop, std.sys.Fs, std.sys.Clock } {
+    let (n, back) = apply(root, item, path, s.fit) catch { core.UserError { code, detail } => return not_set(item, code, detail, mut s) }
+    s.setting = ""
+    s.current = item.id.clone()
+    s.applied += 1
+    let where = displays(n)
+    let credit = if item.credit is .Some(c) { " ${c.line}. ${c.licence}." } else { "" }
+    s.say("Set ${core.item_page(item)} on $where, this Space.$credit ${if back { "The previous wallpaper is kept for undo." } else { MOVING }}")
+    s.show(if back { "Set on $where." } else { "Set on $where. $MOVING" }, back)
+    if s.pinned() { s.outbox.push(.Follow { picture: path.clone(), fit: s.fit }) } else if s.look.is_some() { s.outbox.push(.PinState) }
+    refresh(root, mut s)
+}
+
+/// The tile may be scrolled away, or the picture may come from Recent, so the toast says it too.
+priv fn not_set(item: core.Item, code: str, detail: str, mut s: State) {
+    let copy = words(code, detail, core.item_source(item.id))
+    s.setting = ""
+    s.say("Did not set ${core.item_page(item)}. $copy")
+    s.trouble = .Some(Trouble { id: item.id.clone(), text: copy.clone() })
+    s.show(copy, false)
+}

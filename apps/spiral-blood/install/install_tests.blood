@@ -1,0 +1,77 @@
+namespace install
+
+test "a build is newer by its numbers, not its letters" {
+    provide { mac.Cf, mac.Ns, InstallSys } {
+        mac.with_pool() {
+            assert is_newer("3.0.10", "3.0.9") && is_newer("3.0.0", "2.1.0") && is_newer("10", "9")
+            assert !is_newer("3.0.0", "3.0.0") && !is_newer("2.0.2", "2.0.10")
+        }
+    }
+}
+
+test "only an app at the top of a read-only volume installs itself" {
+    provide { mac.Cf, mac.Ns, InstallSys, std.Unsafe } {
+        provide { Original } {
+            for app in ["/Applications/Spiral.app", "/tmp/Spiral.app", "/Volumes/Nothing Here/Spiral.app", "/Volumes/Spiral/Folder/Spiral.app", "/private/var/folders/x/AppTranslocation/y/d/Spiral.app"] {
+                assert image_app(app) == .None
+            }
+        }
+    }
+}
+
+priv fn bundle_at(folder: str, id: str, build: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let app = std.path.join(folder, "Spiral.app")
+    std.sys.Fs.make_dir_all(std.path.join(app, "Contents"))?
+    std.sys.write_text(std.path.join(app, "Contents/Info.plist"), "<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>$id</string><key>CFBundleVersion</key><string>$build</string></dict></plist>")?
+    app
+}
+
+test "another app, a newer copy and an unsigned download are all left as they are" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, InstallSys } {
+        let t = std.test.TempDir.with_prefix("install")?
+        defer std.test.TempDir.close_quiet(move t)
+        let old = bundle_at(t.join("image")?, "app.spiral.wallpaper", "2.0.2")?
+        mac.with_pool() {
+            let other = t.join("other")?
+            let theirs = bundle_at(other, "com.example.else", "1")?
+            assert (try install(old, other)).err().map({ move f => f.message.contains("A different app named") }) == .Some(true)
+            assert info(theirs) == .Some(Info { id: "com.example.else", build: "1" })
+
+            let newer = t.join("newer")?
+            let kept = bundle_at(newer, "app.spiral.wallpaper", "3.0.0")?
+            assert install(old, newer)? == kept && info(kept) == .Some(Info { id: "app.spiral.wallpaper", build: "3.0.0" })
+
+            let empty = t.join("empty")?
+            std.sys.Fs.make_dir_all(empty)?
+            assert (try install(old, empty)).err().map({ move f => f.message.contains("is damaged") }) == .Some(true)
+            assert std.sys.Fs.list(empty)?.is_empty()
+        }
+    }
+}
+
+test "the icon flies to the edge the Dock is on" {
+    let full = mac.rect(0.0, 0.0, 1000.0, 800.0)
+    let below = dock(full, mac.rect(0.0, 80.0, 1000.0, 690.0))
+    let left = dock(full, mac.rect(70.0, 0.0, 930.0, 775.0))
+    let right = dock(full, mac.rect(0.0, 0.0, 940.0, 775.0))
+    let hidden = dock(full, mac.rect(0.0, 0.0, 1000.0, 775.0))
+    assert below.x == 500.0 && below.y == 40.0 && left.x == 35.0 && left.y == 400.0
+    assert right.x == 970.0 && right.y == 400.0 && hidden.x == 500.0 && hidden.y == 24.0
+}
+
+priv fn xattr(move args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Process.run_status(std.sys.Command { args, ..std.sys.command("/usr/bin/xattr") })?.stdout
+}
+
+test "an installed copy is not asked about again" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, InstallSys } {
+        let t = std.test.TempDir.with_prefix("install")?
+        defer std.test.TempDir.close_quiet(move t)
+        let app = bundle_at(t.path(), "app.spiral.wallpaper", "3.0.0")?
+        let plist = std.path.join(app, "Contents/Info.plist")
+        for file in [app.clone(), plist.clone()] { let _ = xattr(["-w", "com.apple.quarantine", "0081;0;Safari;", file.clone()])? }
+        assert xattr([app.clone()])?.contains("quarantine") && xattr([plist.clone()])?.contains("quarantine")
+        mac.with_pool() { clear_quarantine(app) }
+        assert !xattr([app.clone()])?.contains("quarantine") && !xattr([plist.clone()])?.contains("quarantine")
+    }
+}

@@ -1,0 +1,423 @@
+/// The helper process. The menu-bar item comes before any work, nothing polls, nothing touches the
+/// network, and a job with nothing to do ends it at once.
+namespace live
+
+pub extern service AppSys {
+    @c_symbol("spiral_live_changed") priv fn changed_imp() -> std.ffi.CFn<fn(mac.Obj, mac.Selector, Option<mac.Obj>) -> ()>
+    @c_symbol("spiral_live_again") priv fn again_imp() -> std.ffi.CFn<fn(mac.Obj, mac.Selector, Option<mac.Obj>) -> ()>
+    @c_symbol("spiral_live_unpin") priv fn unpin_imp() -> std.ffi.CFn<fn(mac.Obj, mac.Selector, Option<mac.Obj>) -> ()>
+    @c_symbol("spiral_live_spiral") priv fn spiral_imp() -> std.ffi.CFn<fn(mac.Obj, mac.Selector, Option<mac.Obj>) -> ()>
+    @c_symbol("spiral_live_quit") priv fn quit_imp() -> std.ffi.CFn<fn(mac.Obj, mac.Selector, Option<mac.Obj>) -> ()>
+    @c_symbol("spiral_live_quitting") priv fn quitting_imp() -> std.ffi.CFn<fn(mac.Obj, mac.Selector, mac.Obj) -> u64>
+    @c_symbol("spiral_live_told") priv fn told_imp() -> std.ffi.CFn<fn(Option<mac.Obj>, mac.Obj, Option<mac.Obj>, Option<mac.Obj>, Option<mac.Obj>) -> ()>
+    priv fn new_class(parent: mac.Class, name: std.ffi.CStr, extra: u64) -> Option<mac.Class> = "objc_allocateClassPair"
+    priv fn add_word(cls: mac.Class, name: std.ffi.CStr, size: u64, align: u8, types: std.ffi.CStr) -> bool = "class_addIvar"
+    priv fn on_event(cls: mac.Class, sel: mac.Selector, imp: std.ffi.CFn<fn(mac.Obj, mac.Selector, Option<mac.Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn on_quitting(cls: mac.Class, sel: mac.Selector, imp: std.ffi.CFn<fn(mac.Obj, mac.Selector, mac.Obj) -> u64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn register(cls: mac.Class) = "objc_registerClassPair"
+    priv fn set_word(o: mac.Obj, name: std.ffi.CStr, v: u64) -> u64 = "object_setInstanceVariable"
+    priv fn get_word(o: mac.Obj, name: std.ffi.CStr, @ptr mut out: [u64]) -> u64 = "object_getInstanceVariable"
+    priv fn selector(name: std.ffi.CStr) -> mac.Selector = "sel_registerName"
+    @objc_class("NSObject") priv fn object_class() -> mac.Class
+    @objc_class("NSApplication") priv fn app_class() -> mac.Class
+    @objc_class("NSBundle") priv fn bundle_class() -> mac.Class
+    @objc_class("NSStatusBar") priv fn bar_class() -> mac.Class
+    @objc_class("NSMenu") priv fn menu_class() -> mac.Class
+    @objc_class("NSMenuItem") priv fn item_class() -> mac.Class
+    @objc_class("NSImage") priv fn image_class() -> mac.Class
+    @objc_class("NSNotificationCenter") priv fn center_class() -> mac.Class
+    @objc_class("NSWorkspace") priv fn workspace_class() -> mac.Class
+    @objc_class("NSWorkspaceOpenConfiguration") priv fn opening_class() -> mac.Class
+    @objc_class("NSURL") priv fn url_class() -> mac.Class
+    @objc("new") priv fn new(cls: mac.Class) -> mac.Obj
+    @objc("sharedApplication") priv fn shared_app(cls: mac.Class) -> mac.Obj
+    @objc("setActivationPolicy:") priv fn set_policy(a: mac.Obj, p: i64) -> bool
+    @objc("setDelegate:") priv fn set_delegate(a: mac.Obj, d: mac.Obj)
+    @objc("run") priv fn run(a: mac.Obj)
+    @objc("terminate:") priv fn terminate(a: mac.Obj, from: Option<mac.Obj>)
+    @objc("mainBundle") priv fn main_bundle(cls: mac.Class) -> mac.Obj
+    @objc("bundleIdentifier") priv fn bundle_id(b: mac.Obj) -> Option<mac.Obj>
+    @objc("bundlePath") priv fn bundle_path(b: mac.Obj) -> mac.Obj
+    @objc("systemStatusBar") priv fn bar(cls: mac.Class) -> mac.Obj
+    @objc("statusItemWithLength:") priv fn status_item(b: mac.Obj, length: f64) -> Option<mac.Obj>
+    @objc("button") priv fn button(i: mac.Obj) -> Option<mac.Obj>
+    @objc("setImage:") priv fn set_image(b: mac.Obj, i: Option<mac.Obj>)
+    @objc("setToolTip:") priv fn set_tip(b: mac.Obj, s: mac.Obj)
+    @objc("setTemplate:") priv fn set_template(i: mac.Obj, on: bool)
+    @objc("setMenu:") priv fn set_menu(i: mac.Obj, m: mac.Obj)
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") priv fn symbol(cls: mac.Class, name: mac.Obj, says: mac.Obj) -> Option<mac.Obj>
+    @objc("setAutoenablesItems:") priv fn set_auto(m: mac.Obj, on: bool)
+    @objc("addItem:") priv fn add_item(m: mac.Obj, i: mac.Obj)
+    @objc("numberOfItems") priv fn item_count(m: mac.Obj) -> i64
+    @objc("itemAtIndex:") priv fn item_at(m: mac.Obj, i: i64) -> mac.Obj
+    @objc("title") priv fn title(i: mac.Obj) -> mac.Obj
+    @objc("separatorItem") priv fn separator(cls: mac.Class) -> mac.Obj
+    @objc("alloc") priv fn alloc(cls: mac.Class) -> mac.Obj
+    @objc("initWithTitle:action:keyEquivalent:") priv fn init_item(i: mac.Obj, title: mac.Obj, action: Option<mac.Selector>, key: mac.Obj) -> mac.Obj
+    @objc("setTarget:") priv fn set_target(i: mac.Obj, t: mac.Obj)
+    @objc("setEnabled:") priv fn set_enabled(i: mac.Obj, on: bool)
+    @objc("defaultCenter") priv fn default_center(cls: mac.Class) -> mac.Obj
+    @objc("sharedWorkspace") priv fn workspace(cls: mac.Class) -> mac.Obj
+    @objc("notificationCenter") priv fn workspace_center(w: mac.Obj) -> mac.Obj
+    @objc("addObserver:selector:name:object:") priv fn observe(c: mac.Obj, who: mac.Obj, sel: mac.Selector, name: mac.Obj, object: Option<mac.Obj>)
+    @objc("performSelector:withObject:afterDelay:") priv fn later(o: mac.Obj, sel: mac.Selector, with: Option<mac.Obj>, seconds: f64)
+    @objc("URLForApplicationWithBundleIdentifier:") priv fn app_url(w: mac.Obj, id: mac.Obj) -> Option<mac.Obj>
+    @objc("fileURLWithPath:") priv fn file_url(cls: mac.Class, p: mac.Obj) -> mac.Obj
+    @objc("configuration") priv fn opening(cls: mac.Class) -> mac.Obj
+    @objc("openApplicationAtURL:configuration:completionHandler:") priv fn open(w: mac.Obj, u: mac.Obj, c: mac.Obj, done: Option<mac.Obj>)
+    priv fn darwin_center() -> mac.Obj = "CFNotificationCenterGetDarwinNotifyCenter"
+    priv fn listen(c: mac.Obj, who: mac.Obj, imp: std.ffi.CFn<fn(Option<mac.Obj>, mac.Obj, Option<mac.Obj>, Option<mac.Obj>, Option<mac.Obj>) -> ()>, name: mac.Obj, object: Option<mac.Obj>, how: i64) = "CFNotificationCenterAddObserver"
+}
+
+/// The desktop of the Space in front, screen by screen.
+pub service Desk {
+    fn shown() -> Vec<Option<str>>
+    fn set(screen: u64, still: Still) fails { mac.Refused }
+}
+
+pub extern service DeskSys {
+    @objc_class("NSWorkspace") priv fn workspace_class() -> mac.Class
+    @objc_class("NSScreen") priv fn screen_class() -> mac.Class
+    @objc_class("NSURL") priv fn url_class() -> mac.Class
+    @objc_class("NSNumber") priv fn number_class() -> mac.Class
+    @objc_class("NSMutableDictionary") priv fn dict_class() -> mac.Class
+    @objc("sharedWorkspace") priv fn shared(cls: mac.Class) -> mac.Obj
+    @objc("screens") priv fn screens(cls: mac.Class) -> mac.Obj
+    @objc("count") priv fn count(a: mac.Obj) -> u64
+    @objc("objectAtIndex:") priv fn at(a: mac.Obj, i: u64) -> mac.Obj
+    @objc("localizedName") priv fn name(s: mac.Obj) -> mac.Obj
+    @objc("desktopImageURLForScreen:") priv fn picture(w: mac.Obj, s: mac.Obj) -> Option<mac.Obj>
+    @objc("path") priv fn path(u: mac.Obj) -> Option<mac.Obj>
+    @objc("fileURLWithPath:") priv fn file_url(cls: mac.Class, p: mac.Obj) -> mac.Obj
+    @objc("numberWithInteger:") priv fn int(cls: mac.Class, n: i64) -> mac.Obj
+    @objc("numberWithBool:") priv fn flag(cls: mac.Class, b: bool) -> mac.Obj
+    @objc("new") priv fn new(cls: mac.Class) -> mac.Obj
+    @objc("setObject:forKey:") priv fn put(d: mac.Obj, v: mac.Obj, k: mac.Obj)
+    @objc("setDesktopImageURL:forScreen:options:error:") priv fn set_picture(w: mac.Obj, u: mac.Obj, s: mac.Obj, o: mac.Obj, mut e: Option<mac.Obj>) -> bool
+}
+
+pub layer Desk.Live: Desk needs { mac.Cf, mac.Ns, DeskSys } {
+    fn shown() -> Vec<Option<str>> {
+        mac.with_pool() {
+            let out: Vec<Option<str>> = []
+            let ws = DeskSys.shared(DeskSys.workspace_class())
+            let screens = DeskSys.screens(DeskSys.screen_class())
+            for i in 0..DeskSys.count(screens) {
+                let path: Option<str> = .None
+                if DeskSys.picture(ws, DeskSys.at(screens, i)) is .Some(u) {
+                    if DeskSys.path(u) is .Some(p) { path = .Some(mac.text(p)) }
+                }
+                out.push(move path)
+            }
+            out
+        }
+    }
+
+    fn set(screen: u64, still: Still) fails { mac.Refused } {
+        mac.with_pool() {
+            let screens = DeskSys.screens(DeskSys.screen_class())
+            if screen >= DeskSys.count(screens) { return }
+            let s = DeskSys.at(screens, screen)
+            let options = DeskSys.new(DeskSys.dict_class())
+            defer mac.Cf.release(options)
+            let scaling: i64 = if still.fit is .Center { SCALE_NONE } else { SCALE_PROPORTIONAL }
+            DeskSys.put(options, DeskSys.int(DeskSys.number_class(), scaling), mac.string("NSWorkspaceDesktopImageScalingKey"))
+            DeskSys.put(options, DeskSys.flag(DeskSys.number_class(), still.fit is .Fill), mac.string("NSWorkspaceDesktopImageAllowClippingKey"))
+            let error: Option<mac.Obj> = .None
+            let url = DeskSys.file_url(DeskSys.url_class(), mac.string(still.path))
+            if !DeskSys.set_picture(DeskSys.shared(DeskSys.workspace_class()), url, s, options, mut error) {
+                fail mac.Refused { screen: mac.text(DeskSys.name(s)) }
+            }
+        }
+    }
+}
+
+priv const SCALE_NONE: i64 = 2
+priv const SCALE_PROPORTIONAL: i64 = 3
+
+/// What the helper remembers between two events.
+@derive(Copy, Eq, Show)
+pub struct Memory {
+    pub started: bool = false
+    pub seq: u64 = 0
+    pub applied: u64 = 0
+    pub login: Login = .Off
+}
+
+/// Handles one event: a Space, screen or wake change, or a new job. Returns why to stop, if so.
+/// `bundled` is false for a bare development build, which must not add itself at login.
+pub fn on_change(root: str, mut m: Memory, bundled: bool) -> Option<str> needs { Desk, LoginItem, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let job = read_job(root)
+    let seq = match job { .Some(j) => j.seq, .None => 0 }
+    let first = !m.started
+    let changed = first || seq != m.seq
+    m.started = true
+    m.seq = seq
+    if first && bundled { m.login = LoginItem.status() }
+    match decide(job) {
+        .Stop(why) => {
+            if (why != "file_missing") && bundled { m.login = sync_login(root, false) }
+            report(root, m, .None, .None)
+            log(root, Line { kind: "live", action: "stopped", reason: .Some(why.clone()) })
+            .Some(why.clone())
+        }
+        .Pin(still) => {
+            if first { log(root, Line { kind: "live", action: "started", reason: .Some("pin_still") }) }
+            if changed && bundled {
+                let keep = match job { .Some(j) => j.keep_after_restart, .None => false }
+                m.login = sync_login(root, keep)
+            }
+            let error: Option<str> = .None
+            for i in to_set(Desk.shown(), still) {
+                try { Desk.set(i, still)?; m.applied += 1 } catch { mac.Refused { screen } => error = .Some("set_failed:$screen") }
+            }
+            report(root, m, .Some(still.path.clone()), error)
+            .None
+        }
+    }
+}
+
+/// Follows the job's login choice and logs a change once.
+priv fn sync_login(root: str, wanted: bool) -> Login needs { LoginItem, std.sys.Fs, std.sys.Clock } {
+    let before = LoginItem.status()
+    let action = if wanted { "registered" } else { "removed" }
+    try {
+        let after = set_login(wanted)?
+        if after != before { log(root, Line { kind: "login", action: if is_on(after) { "registered" } else { "removed" } }) }
+        after
+    } catch {
+        LoginRefused => {
+            log(root, Line { kind: "login", action: action.clone(), result: "error", code: .Some("login_item_failed") })
+            Login.Failed
+        }
+    }
+}
+
+priv fn report(root: str, m: Memory, pinned: Option<str>, error: Option<str>) needs { std.sys.Fs, std.sys.Process } {
+    let status = Status { ack: m.seq, applied: m.applied, error: error.clone(), login: m.login, pid: std.sys.Process.pid(), pinned: pinned.clone(), running: pinned.is_some() }
+    write_status(root, status) catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn login_word(l: Login) -> u64 { match l { .Off => 0, .Enabled => 1, .RequiresApproval => 2, .NotFound => 3, .Failed => 4 } }
+priv fn login_of(w: u64) -> Login { match w { 1 => .Enabled, 2 => .RequiresApproval, 3 => .NotFound, 4 => .Failed, _ => .Off } }
+
+/// The delegate keeps `Memory` in word-sized instance variables of its own.
+priv fn word(o: mac.Obj, name: std.ffi.CStr) -> u64 needs { AppSys } {
+    let out: [u64; 1] = [0]
+    let _ = AppSys.get_word(o, name, mut out)
+    out[0]
+}
+
+priv fn remembered(o: mac.Obj) -> Memory needs { AppSys } {
+    Memory { started: word(o, c"_started") == 1, seq: word(o, c"_seq"), applied: word(o, c"_applied"), login: login_of(word(o, c"_login")) }
+}
+
+priv fn remember(o: mac.Obj, m: Memory) needs { AppSys } {
+    let _ = AppSys.set_word(o, c"_started", 1)
+    let _ = AppSys.set_word(o, c"_seq", m.seq)
+    let _ = AppSys.set_word(o, c"_applied", m.applied)
+    let _ = AppSys.set_word(o, c"_login", login_word(m.login))
+}
+
+priv fn our_root() -> str needs { std.sys.Env } {
+    let args: Vec<str> = []
+    let i: u64 = 0
+    while std.sys.Env.arg(i) is .Some(a) { args.push(a.clone()); i += 1 }
+    root_from(args, std.sys.Env.var("SPIRAL_ROOT"), std.sys.Env.var("HOME") ?? "/")
+}
+
+priv fn is_bundled() -> bool needs { mac.Cf, mac.Ns, AppSys } {
+    mac.with_pool() {
+        match AppSys.bundle_id(AppSys.main_bundle(AppSys.bundle_class())) { .Some(id) => mac.text(id) == HELPER_ID, .None => false }
+    }
+}
+
+/// Looks at the job and the desktop again, and quits once there is nothing left to do.
+priv fn refresh(this: mac.Obj) needs { AppSys, mac.Cf, mac.Ns, Desk, LoginItem, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    if word(this, c"_ended") == 1 { return }
+    let m = remembered(this)
+    let why = on_change(our_root(), mut m, is_bundled())
+    remember(this, m)
+    if why is .Some(_) {
+        let _ = AppSys.set_word(this, c"_ended", 1)
+        AppSys.terminate(AppSys.shared_app(AppSys.app_class()), .None)
+    }
+}
+
+/// Another process's wallpaper change can take a second to reach this one, so the first look may
+/// say "already set" when it is not. One more look, once.
+priv fn refresh_twice(this: mac.Obj) needs { AppSys, mac.Cf, mac.Ns, Desk, LoginItem, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    refresh(this)
+    AppSys.later(this, AppSys.selector(c"again:"), .None, 1.2)
+}
+
+priv layer Everything = { mac.Cf, mac.Ns, AppSys, DeskSys, LoginSys, std.sys.Host, Desk.Live, LoginItem.Live }
+
+@c_fn("spiral_live_changed")
+pub fn live_changed(this: mac.Obj, _cmd: mac.Selector, _note: Option<mac.Obj>) { provide { Everything } { refresh_twice(this) } }
+
+@c_fn("spiral_live_told")
+pub fn live_told(_center: Option<mac.Obj>, this: mac.Obj, _name: Option<mac.Obj>, _object: Option<mac.Obj>, _info: Option<mac.Obj>) {
+    provide { Everything } { refresh_twice(this) }
+}
+
+@c_fn("spiral_live_again")
+pub fn live_again(this: mac.Obj, _cmd: mac.Selector, _nothing: Option<mac.Obj>) { provide { Everything } { refresh(this) } }
+
+/// Turns the pin off for good: Spiral's switch reads `job.json` and shows off.
+@c_fn("spiral_live_unpin")
+pub fn live_unpin(this: mac.Obj, _cmd: mac.Selector, _item: Option<mac.Obj>) {
+    provide { Everything } {
+        let root = our_root()
+        let seq = match read_job(root) { .Some(j) => j.seq, .None => 0 }
+        try { write_job(root, Job.off(seq + 1))?; refresh(this) } catch {
+            std.sys.IoError { .. } => AppSys.terminate(AppSys.shared_app(AppSys.app_class()), .None)
+        }
+    }
+}
+
+@c_fn("spiral_live_spiral")
+pub fn live_spiral(_this: mac.Obj, _cmd: mac.Selector, _item: Option<mac.Obj>) {
+    provide { Everything } {
+        mac.with_pool() {
+            let ws = AppSys.workspace(AppSys.workspace_class())
+            let url = match outer_app(mac.text(AppSys.bundle_path(AppSys.main_bundle(AppSys.bundle_class())))) {
+                .Some(path) => Option.Some(AppSys.file_url(AppSys.url_class(), mac.string(path)))
+                .None => AppSys.app_url(ws, mac.string(APP_ID))
+            }
+            if url is .Some(u) { AppSys.open(ws, u, AppSys.opening(AppSys.opening_class()), .None) }
+        }
+    }
+}
+
+/// Stops the helper now. The pin stays on: Spiral starts it again, or the next login does.
+@c_fn("spiral_live_quit")
+pub fn live_quit(_this: mac.Obj, _cmd: mac.Selector, _item: Option<mac.Obj>) {
+    provide { Everything } { AppSys.terminate(AppSys.shared_app(AppSys.app_class()), .None) }
+}
+
+/// The last word on the way out, whoever asked: the menu, a log-out or a shutdown.
+@c_fn("spiral_live_quitting")
+pub fn live_quitting(this: mac.Obj, _cmd: mac.Selector, _app: mac.Obj) -> u64 {
+    provide { Everything } {
+        if word(this, c"_ended") != 1 {
+            let _ = AppSys.set_word(this, c"_ended", 1)
+            report(our_root(), remembered(this), .None, .None)
+            log(our_root(), Line { kind: "live", action: "stopped", reason: .Some("quit") })
+        }
+        TERMINATE_NOW
+    }
+}
+
+priv const TERMINATE_NOW: u64 = 1
+
+/// Spiral.app around `Contents/Library/LoginItems/Spiral Live.app`.
+pub fn outer_app(helper: str) -> Option<str> {
+    let at = helper.clone()
+    for _i in 0..4 { at = std.path.parent(at) catch { std.NotFound => return .None } }
+    if at.ends_with(".app") { .Some(at) } else { .None }
+}
+
+priv fn make_delegate() -> Option<mac.Obj> needs { AppSys } {
+    let .Some(cls) = AppSys.new_class(AppSys.object_class(), c"SpiralLiveDelegate", 0) else { return .None }
+    let ok = true
+    for name in [c"_started", c"_seq", c"_applied", c"_login", c"_ended"] { ok = ok && AppSys.add_word(cls, name, 8, 3, c"Q") }
+    ok = ok && AppSys.on_event(cls, AppSys.selector(c"changed:"), AppSys.changed_imp(), c"v@:@")
+        && AppSys.on_event(cls, AppSys.selector(c"again:"), AppSys.again_imp(), c"v@:@")
+        && AppSys.on_event(cls, AppSys.selector(c"unpin:"), AppSys.unpin_imp(), c"v@:@")
+        && AppSys.on_event(cls, AppSys.selector(c"openSpiral:"), AppSys.spiral_imp(), c"v@:@")
+        && AppSys.on_event(cls, AppSys.selector(c"quit:"), AppSys.quit_imp(), c"v@:@")
+        && AppSys.on_quitting(cls, AppSys.selector(c"applicationShouldTerminate:"), AppSys.quitting_imp(), c"Q@:@")
+    if !ok { return .None }
+    AppSys.register(cls)
+    .Some(AppSys.new(cls))
+}
+
+priv fn entry(menu: mac.Obj, title: str, action: Option<mac.Selector>, key: str, target: mac.Obj) needs { AppSys, mac.Cf, mac.Ns } {
+    let item = AppSys.init_item(AppSys.alloc(AppSys.item_class()), mac.string(title), action, mac.string(key))
+    if action.is_some() { AppSys.set_target(item, target) }
+    AppSys.set_enabled(item, action.is_some())
+    AppSys.add_item(menu, item)
+    mac.Cf.release(item)
+}
+
+/// Owned by the caller.
+priv fn make_menu(target: mac.Obj) -> mac.Obj needs { AppSys, mac.Cf, mac.Ns } {
+    let menu = AppSys.new(AppSys.menu_class())
+    AppSys.set_auto(menu, false)
+    entry(menu, "Spiral", .None, "", target)
+    entry(menu, "Wallpaper pinned to all Spaces", .None, "", target)
+    AppSys.add_item(menu, AppSys.separator(AppSys.item_class()))
+    entry(menu, "Unpin", .Some(AppSys.selector(c"unpin:")), "", target)
+    entry(menu, "Open Spiral", .Some(AppSys.selector(c"openSpiral:")), "", target)
+    AppSys.add_item(menu, AppSys.separator(AppSys.item_class()))
+    entry(menu, "Quit", .Some(AppSys.selector(c"quit:")), "q", target)
+    menu
+}
+
+/// Keeps the item for the life of the process. False when the menu bar would not take it.
+priv fn show_item(target: mac.Obj) -> bool needs { AppSys, mac.Cf, mac.Ns } {
+    let .Some(item) = AppSys.status_item(AppSys.bar(AppSys.bar_class()), SQUARE) else { return false }
+    let .Some(button) = AppSys.button(item) else { return false }
+    let _ = mac.Cf.retain(item)
+    let pin = AppSys.symbol(AppSys.image_class(), mac.string("pin.fill"), mac.string("Spiral Live"))
+    if pin is .Some(p) { AppSys.set_template(p, true) }
+    AppSys.set_image(button, pin)
+    AppSys.set_tip(button, mac.string("Spiral Live keeps your wallpaper on every Space."))
+    let menu = make_menu(target)
+    AppSys.set_menu(item, menu)
+    mac.Cf.release(menu)
+    true
+}
+
+priv const SQUARE: f64 = -2.0
+priv const ACCESSORY: i64 = 1
+priv const DELIVER_NOW: i64 = 4
+
+priv fn watch(who: mac.Obj) needs { AppSys, mac.Cf, mac.Ns } {
+    let changed = AppSys.selector(c"changed:")
+    let spaces = AppSys.workspace_center(AppSys.workspace(AppSys.workspace_class()))
+    for name in ["NSWorkspaceActiveSpaceDidChangeNotification", "NSWorkspaceDidWakeNotification", "NSWorkspaceScreensDidWakeNotification"] {
+        AppSys.observe(spaces, who, changed, mac.string(name), .None)
+    }
+    AppSys.observe(AppSys.default_center(AppSys.center_class()), who, changed, mac.string("NSApplicationDidChangeScreenParametersNotification"), .None)
+    AppSys.listen(AppSys.darwin_center(), who, AppSys.told_imp(), mac.string(JOB_CHANGED), .None, DELIVER_NOW)
+}
+
+pub fn main() -> u8 {
+    provide { Everything, HelperSys } {
+        let root = our_root()
+        let bundled = is_bundled()
+        if bundled && another(std.sys.Process.pid()) {
+            // The running copy looks again; this one has nothing to add.
+            let _ = HelperSys.post(c"app.spiral.wallpaper.live.job")
+            return 0
+        }
+        let m = Memory {}
+        if !(decide(read_job(root)) is .Pin(_)) {
+            let _ = on_change(root, mut m, bundled)
+            return 0
+        }
+        run(root, bundled)
+    }
+}
+
+/// Shows the menu-bar item, then keeps the picture on every Space until told to stop.
+priv fn run(root: str, bundled: bool) -> u8 needs { AppSys, HelperSys, mac.Cf, mac.Ns, Desk, LoginItem, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    let app = AppSys.shared_app(AppSys.app_class())
+    let _ = AppSys.set_policy(app, ACCESSORY)
+    let delegate = make_delegate()
+    if delegate is .Some(d) {
+        AppSys.set_delegate(app, d)
+        if show_item(d) {
+            watch(d)
+            refresh_twice(d)
+            AppSys.run(app)
+            return 0
+        }
+    }
+    let seq = match read_job(root) { .Some(j) => j.seq, .None => 0 }
+    report(root, Memory { seq, login: if bundled { LoginItem.status() } else { .Off } }, .None, .Some("menu_bar_failed"))
+    log(root, Line { kind: "live", action: "stopped", reason: .Some("menu_bar_failed"), result: "error" })
+    3
+}

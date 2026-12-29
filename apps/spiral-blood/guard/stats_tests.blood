@@ -1,0 +1,117 @@
+namespace guard
+
+priv const BUY_LINK: str = "https://licensing.cohencool.workers.dev/buy/spiral"
+priv const RESEND_LINK: str = "https://licensing.cohencool.workers.dev/resend"
+
+/// Dice that always fall the same way.
+priv layer Loaded: std.sys.Random { fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } { Vec.filled<u8>(n, 0xab) } }
+
+/// Hands everything out and posts it to the pretend server.
+priv fn post_all(mut s: Stats) needs { mac.Http } { for body in s.take() { send_count(body) } }
+priv fn sharing(key: str) -> Stats needs { std.sys.Fs, std.sys.Random } {
+    let s = Stats.open("/s", key, false)
+    s.begin(false)
+    s
+}
+
+priv fn places_at(at: str) -> str { "\"$$current_url\":\"$at\",\"$$pathname\":\"$at\",\"$$referrer\":\"$at\",\"$$host\":\"$at\"," }
+
+test "a count carries the app, the version and where it happened, and nothing else" {
+    provide { std.sys.MemFs, Loaded, Scripted([says(200, "")]) } {
+        let s = sharing("phc_test")
+        s.note(.PickerOpened)
+        s.route = .Settings
+        s.note(.ToolChosen(.Resume))
+        post_all(mut s)
+        let id = s.kept.id.clone()
+        assert id.len() == 32
+        let tail = "\"$$process_person_profile\":false,\"$$geoip_disable\":true}}"
+        assert Asked.all() == [
+            ("https://us.i.posthog.com/i/v0/e/", "{\"api_key\":\"phc_test\",\"event\":\"picker_opened\",\"distinct_id\":\"$id\",\"properties\":{\"app\":\"spiral\",\"platform\":\"macOS\",\"version\":\"${core.VERSION}\",${places_at("picker")}$tail")
+            ("https://us.i.posthog.com/i/v0/e/", "{\"api_key\":\"phc_test\",\"event\":\"tool_chosen\",\"distinct_id\":\"$id\",\"properties\":{\"app\":\"spiral\",\"platform\":\"macOS\",\"version\":\"${core.VERSION}\",\"tool\":\"resume\",${places_at("settings")}$tail")
+        ]
+        assert Stats.open("/s", "phc_test", false).kept.id == id
+    }
+}
+
+test "nothing is sent, and no id is made, when opted out, on a test run or without a public key" {
+    for case in [("phc_test", true, false), ("phc_test", false, true), ("", false, false), ("phx_secret", false, false), ("phc_", false, false), ("phc_a b", false, false)] {
+        provide { std.sys.MemFs, Loaded, Scripted([says(200, "")]) } {
+            let s = Stats.open("/s", case.0, case.2)
+            s.note(.PickerOpened)
+            post_all(mut s)
+            s.begin(case.1)
+            s.note(.ToolChosen(.Wallpaper))
+            post_all(mut s)
+            assert Asked.all().is_empty()
+            assert s.checkout_url(BUY_LINK) == BUY_LINK
+            assert !is_file("/s/stats.json")
+            if !case.1 {
+                s.set_sharing(true)
+                s.note(.PickerOpened)
+                post_all(mut s)
+                assert Asked.all().is_empty()
+            }
+        }
+    }
+}
+
+test "what happened before the start waits for it, and turning sharing off drops what waits" {
+    provide { std.sys.MemFs, Loaded, Scripted([says(200, "")]) } {
+        let s = Stats.open("/s", "phc_test", false)
+        s.note(.PickerOpened)
+        assert s.take().is_empty()
+        s.begin(false)
+        let waited = s.take()
+        assert waited.len() == 1 && waited[0].contains("\"distinct_id\":\"${s.kept.id}\"")
+        s.note(.PickerOpened)
+        s.set_sharing(false)
+        s.note(.PickerOpened)
+        assert s.take().is_empty()
+        s.set_sharing(true)
+        assert s.take().is_empty()
+        s.note(.PickerOpened)
+        assert s.take().len() == 1
+    }
+}
+
+test "the first success is counted once ever, whichever comes first" {
+    for case in [(Event.WallpaperApplied, Event.ResumeExported, "first_wallpaper_applied"), (Event.ResumeExported, Event.WallpaperApplied, "first_resume_exported")] {
+        provide { std.sys.MemFs, Loaded } {
+            let s = sharing("phc_test")
+            s.note(case.0)
+            s.note(case.0)
+            s.note(case.1)
+            let sent = s.take()
+            assert sent.len() == 1 && sent[0].contains("\"event\":\"activated\"") && sent[0].contains("\"activation\":\"${case.2}\"")
+            let later = sharing("phc_test")
+            later.note(case.1)
+            assert later.take().is_empty()
+        }
+    }
+    provide { std.sys.MemFs, Loaded } {
+        let off = Stats.open("/s", "phc_test", false)
+        off.begin(true)
+        off.note(.WallpaperApplied)
+        let on = sharing("phc_test")
+        on.note(.WallpaperApplied)
+        assert on.take().is_empty()
+    }
+    provide { std.sys.MemFs, Loaded } {
+        lay("/s/history.json", "{}")?
+        let upgraded = sharing("phc_test")
+        upgraded.note(.WallpaperApplied)
+        assert upgraded.take().is_empty()
+    }
+}
+
+test "only a buy link carries the id, and only while sharing is on" {
+    provide { std.sys.MemFs, Loaded } {
+        let s = sharing("phc_test")
+        assert s.checkout_url(BUY_LINK) == "$BUY_LINK?ph=${s.kept.id}"
+        assert s.checkout_url("$BUY_LINK?a=1") == "$BUY_LINK?a=1&ph=${s.kept.id}"
+        for other in [RESEND_LINK, "https://evil.example/buy/spiral", "https://licensing.cohencool.workers.dev.evil.example/buy/x", "http://licensing.cohencool.workers.dev/buy/spiral"] { assert s.checkout_url(other) == other }
+        s.set_sharing(false)
+        assert s.checkout_url(BUY_LINK) == BUY_LINK
+    }
+}

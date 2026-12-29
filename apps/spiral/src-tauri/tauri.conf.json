@@ -48,7 +48,7 @@
     "createUpdaterArtifacts": true,
     "macOS": {
       "minimumSystemVersion": "11.0",
-      "signingIdentity": "Developer ID Application: COHEN BENJAMIN COOLIOGE (CU8NTJWQ43)",
+      "signingIdentity": "Developer ID Application: Cohen Benjamin Coolidge (CU8NTJWQ43)",
       "hardenedRuntime": true,
       "dmg": {
         "background": "./dmg/background.png",

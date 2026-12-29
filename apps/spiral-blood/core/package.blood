@@ -1,0 +1,5 @@
+/// What Spiral knows and decides, with no screen, network or Apple call in it.
+Package {
+    name: "core"
+    caps: []
+}

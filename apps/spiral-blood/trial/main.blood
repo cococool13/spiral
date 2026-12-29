@@ -1,0 +1,185 @@
+namespace trial
+
+/// `TRIAL=<folder>`: one visit in the real window with the real picture sources. First run, gallery,
+/// set a wallpaper, put the desktop back, build a resume, open Settings. A screenshot of each step
+/// lands in the folder. Exits 0 only when the desktop ends as it began.
+///
+/// macOS reports a moving or system wallpaper as a stand-in still with no placement, and no public
+/// call can put it back, so that desktop is left alone.
+priv struct Visit {
+    folder: str
+    exit: u8 = 0
+    stage: u64 = 0
+    since: u64 = 0
+    before: Vec<mac.Screen> = []
+}
+
+priv const PATIENCE_NS: u64 = 30_000_000_000
+priv const SETTLE_NS: u64 = 700_000_000
+
+priv const SAMPLE: str = "Ada Lovelace
+ada@example.com
+London
+
+Summary
+Engineer who writes programs for machines that do not exist yet.
+
+Experience
+Analytical Engines Ltd
+Programmer
+Jan 1842 - Dec 1843
+- Responsible for writing the first published program, 25 steps long
+- Translated 1 paper and added notes 3 times its length
+
+Education
+Home tuition
+Mathematics
+1828 - 1835
+
+Skills
+Mathematics, Translation"
+
+priv layer guard.License.Paid: guard.License {
+    fn view() -> guard.LicenseView { .Licensed { grace: false, key: "TRIAL", device: "Trial" } }
+    fn retry() -> guard.LicenseView { .Licensed { grace: false, key: "TRIAL", device: "Trial" } }
+    fn use_old(_app: guard.OldApp) -> guard.LicenseView fails { guard.Refusal } { fail .Network }
+    fn activate(_key: str) fails { guard.Refusal } { fail .Network }
+    fn request_code(_email: str) fails { guard.Refusal } { fail .Network }
+    fn activate_email(_email: str, _code: str) fails { guard.Refusal } { fail .Network }
+    fn clear() fails { guard.Refusal } { fail .Network }
+    fn require() {}
+    fn provider(_p: guard.Provider) -> guard.ProviderView { .Absent }
+    fn set_provider(_p: guard.Provider, _key: str) fails { guard.Refusal } { fail .Network }
+    fn clear_provider(_p: guard.Provider) fails { guard.Refusal } { fail .Network }
+    fn provider_key(_p: guard.Provider) -> Option<str> { .None }
+}
+
+priv layer words.Keys.Empty: words.Keys {
+    fn get(_provider: str) -> Option<std.Redacted<str>> { .None }
+    fn set(_provider: str, _key: std.Redacted<str>) fails { words.Error } { fail words.Error { message: "No keys here." } }
+    fn clear(_provider: str) {}
+}
+
+
+priv fn Visit.next(mut m: Visit, now: u64, name: str, mut r: ui.app.Runner<ui.app.Main, app.Msg>) needs { ui.WindowHost } {
+    let _ = r.with_window(ui.app.MAIN, { mut w => { let _ = w.screenshot(std.path.join(m.folder, "${m.stage}-$name.png")) } })
+    m.stage += 1
+    m.since = now
+}
+
+priv service Verdict { fn code() -> u8 }
+
+priv layer app.Visitor.Script(move folder: str): app.Visitor, Verdict needs { ui.WindowHost, mac.Desktop, std.sys.Clock, std.sys.Stdio } {
+    let visit: std.sync.Mutex<Visit> = first_look(folder)
+    fn here() -> bool { true }
+    fn step(mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>) { visit.with({ mut m => m.step(mut s, mut r) }) }
+    fn code() -> u8 { visit.with({ mut m => m.exit }) }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out("trial: $line\n")? } catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn press(mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>, move msg: app.Msg) needs { ui.WindowHost } {
+    let _ = r.send(mut s, ui.app.MAIN, move msg, { mut s, move m, mut cmds => app.update(mut s, move m, mut cmds) })
+}
+
+priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>) needs { ui.WindowHost, mac.Desktop, std.sys.Clock, std.sys.Stdio } {
+    let now = std.sys.Clock.now()
+    if m.since == 0 {
+        m.since = now
+        m.before = mac.Desktop.capture()
+    }
+    let waited = now - m.since
+    if waited < SETTLE_NS { return }
+    match m.stage {
+        0 => {
+            m.next(now, "picker", mut r)
+            press(mut s, mut r, .Prefs { m: .Continue })
+            return
+        }
+        1 => if s.wall.pictures.len() >= 12 && !s.wall.loading {
+            say("${s.wall.items.len()} found, ${s.wall.pictures.len()} pictures shown")
+            m.next(now, "gallery", mut r)
+            if m.before.any({ d => d.scaling.is_none() }) {
+                say("this desktop is not a plain picture, so it was left alone")
+                m.stage = 3
+            } else {
+                press(mut s, mut r, .Wall { m: .Set { at: 0 } })
+            }
+            return
+        }
+        2 => if s.wall.applied > 0 && s.wall.setting.is_empty() {
+            let set = mac.Desktop.capture()
+            say("desktop is ${std.path.file_name(set[0].path) ?? ""}, says “${s.wall.toast}”")
+            if set == m.before || !set[0].path.contains(s.wall.current) { m.exit = 1 }
+            m.next(now, "set", mut r)
+            press(mut s, mut r, .Wall { m: .Undo })
+            return
+        }
+        3 => {
+            let same = mac.Desktop.capture() == m.before
+            say(if same { "desktop is as it was" } else { "DESKTOP DIFFERS" })
+            if !same { m.exit = 1 }
+            m.next(now, "back", mut r)
+            press(mut s, mut r, .Prefs { m: .Open { tool: .Resume } })
+            return
+        }
+        4 => {
+            m.next(now, "resume", mut r)
+            press(mut s, mut r, .Desk { m: .PasteText })
+            press(mut s, mut r, .Desk { m: .Write { box: .Paste, stroke: .Type { text: SAMPLE } } })
+            press(mut s, mut r, .Desk { m: .ReadPaste })
+            return
+        }
+        5 => if s.desk.stage is .Editor && !s.desk.pages.is_empty() {
+            say("resume of ${s.desk.now.draft.doc.contact.name}: ${s.desk.pages.len()} page")
+            m.next(now, "editor", mut r)
+            press(mut s, mut r, .Prefs { m: .Settings })
+            return
+        }
+        _ => {
+            m.next(now, "settings", mut r)
+            r.request_quit()
+            return
+        }
+    }
+    if waited > PATIENCE_NS {
+        say("gave up at step ${m.stage}: ${s.wall.error ?? s.wall.toast} ${s.desk.read_error} ${s.desk.page_error}")
+        m.exit = 1
+        if s.wall.applied > 0 && m.stage < 4 {
+            press(mut s, mut r, .Wall { m: .Restore })
+            m.stage = 3
+            m.since = now
+        } else {
+            r.request_quit()
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, std.Unsafe
+        mac.Cf, mac.Ns, mac.HttpSys, mac.PictureSys, mac.DesktopSys, mac.DropSys, mac.BellSys
+        paper.Sys, paper.ReadSys, words.PidSys, words.FetchSys, guard.BundleSys, live.HelperSys
+    } {
+        let folder = std.sys.Env.var("TRIAL") ?? "build/trial"
+        let root = std.path.join(folder, "data")
+        let h = app.Home {
+            here: prefs.Here { places: guard.places(.Some(root.clone()), "/tmp"), home: "/tmp", art: "prefs/art", shop: guard.Shop { device: "trial" }, test_run: true }
+            fonts: "paper/fonts"
+        }
+        let .Some(bell) = mac.Bell.open() else { return 2 }
+        let code: u8 = 1
+        provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Memory(.Off, false), guard.Vault.Memory, words.Llama.Live, ui.desktop.Host.Memory, desk.Signal.Live(bell), guard.License.Paid, words.Keys.Empty } {
+            provide { engine.Net.Live(root.clone()), app.Visitor.Script(folder.clone()) } {
+                app.run(h, bell)
+                code = Verdict.code()
+            }
+        }
+        bell.close()
+        code
+    }
+}
+
+priv fn first_look(folder: str) -> std.sync.Mutex<Visit> { std.sync.Mutex.new(Visit { folder: folder.clone() }) }

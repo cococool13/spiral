@@ -1,0 +1,258 @@
+namespace prefs
+
+priv const MARK_RATIO: f32 = 0.622
+priv const PLATE_W: f32 = 400.0
+/// Below this the picker closes up.
+priv const NARROW: f32 = 980.0
+
+/// The room under the pill, or the whole window for the picker and the license. Draws nothing while
+/// a tool is open.
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    match s.screen() {
+        .Picker => picker(s, mut v)
+        .Activate => activate(s, mut v)
+        .Checking => v.col("checking", ui.Box { h: .Fill }) { mut v =>
+            let unseen = v.style(ui.Style { opacity: 0.0 })
+            v.text("status", "Checking the license.", unseen)
+            v.describe_live_polite()
+        }
+        .Settings => settings(s, mut v)
+        .Room => {}
+    }
+}
+
+priv fn mark(s: State, h: f32, mut v: ui.View<Msg>) {
+    // Its place is kept while the picture loads.
+    v.stack("mark", ui.Box.fixed(h * MARK_RATIO, h)) { mut v =>
+        if s.mark is .Some(id) {
+            v.image("art", ui.Size { w: h * MARK_RATIO, h }, id)
+            v.describe_image("Spiral")
+        }
+    }
+}
+
+priv fn title(mut v: ui.View<Msg>, text: str) {
+    let st = v.style(kit.centered(38.0, ui.FACE_REGULAR, kit.brand.room_paper()))
+    v.text("title", text, st)
+    v.describe_heading()
+}
+
+/// Small quiet text the width of its parent.
+priv fn say(mut v: ui.View<Msg>, key: str, text: str) { kit.para(mut v, key, text, 12.5, kit.brand.room_mute()) }
+
+priv fn centered_line(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
+    let st = v.style(kit.centered(12.5, ui.FACE_REGULAR, color))
+    v.text_box(key, text, .Fixed(420.0), .Hug, st)
+}
+
+/// `kit.field_spec`, with the ink of an empty field set apart: `ui` draws a field's label inside it
+/// while it is empty.
+priv fn field_look(mut v: ui.View<Msg>, empty: bool, hint: ui.Color) -> ui.FieldSpec {
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(13.5, ui.FACE_REGULAR), color: .Some(if empty { hint } else { kit.brand.room_paper() }), caret_ink: .Some(kit.brand.room_paper())
+        bg: .Some(kit.brand.room_panel_2()), border_w: 1.0, border: .Some(kit.brand.room_line()), radius: 8.0, pad: ui.Insets.xy(12.0, 0.0)
+    })
+    ui.FieldSpec { w: .Fill, h: .Fixed(36.0), style: st }
+}
+
+priv fn label(mut v: ui.View<Msg>, text: str) {
+    let st = v.style(kit.ink(12.5, ui.FACE_MEDIUM, kit.brand.room_mute()))
+    v.text("label", text, st)
+    v.decorative()
+}
+
+// The first run.
+
+priv fn picker(s: State, mut v: ui.View<Msg>) {
+    let narrow = v.width() < NARROW
+    let gap: f32 = if narrow { 24.0 } else { 72.0 }
+    let w = std.num.min(PLATE_W, (v.width() - 80.0 - gap) / 2.0)
+    v.key(.Enter, ui.Mods {}, .Continue)
+    v.col("picker", ui.Box { h: .Fill, gap: if narrow { 28.0 } else { 40.0 }, align: .Center, justify: .Center }) { mut v =>
+        v.col("head", ui.Box { w: .Hug, gap: if narrow { 16.0 } else { 24.0 }, align: .Center }) { mut v =>
+            mark(s, if narrow { 28.0 } else { 40.0 }, mut v)
+            title(mut v, "Which tools do you want?")
+        }
+        let out: f32 = if narrow { 12.0 } else { 20.0 }
+        v.row("plates", ui.Box { w: .Hug, gap: gap - out * 2.0 }) { mut v =>
+            plate(s, mut v, 0, .Wallpaper, "Wallhaven, SFW only. Click to apply.", w, out)
+            plate(s, mut v, 1, .Resume, "PDF or Word out. No fact changes.", w, out)
+        }
+        v.col("foot", ui.Box { w: .Hug, gap: 14.0, align: .Center }) { mut v =>
+            kit.primary(mut v, "continue", "Continue", !s.chosen.is_empty(), .Continue)
+            // One line high either way, so an error moves nothing.
+            if s.save_error.is_empty() {
+                centered_line(mut v, "line", "Change this later in Settings.", kit.brand.room_mute())
+            } else {
+                centered_line(mut v, "line", s.save_error, kit.brand.room_red_text())
+                v.describe_live_polite()
+            }
+        }
+    }
+}
+
+priv fn name_of(t: guard.Tool) -> str { if t is .Resume { "Resume" } else { "Wallpaper" } }
+
+/// One tool. The whole plate is the button; `out` is the room around it for its corner marks.
+priv fn plate(s: State, mut v: ui.View<Msg>, at: u64, tool: guard.Tool, line: str, w: f32, out: f32) {
+    let on = s.chosen.any({ t => t == tool })
+    let h = w * 0.625
+    v.stack(name_of(tool), ui.Box.fixed(w + out * 2.0, h + out * 2.0 + 34.0)) { mut v =>
+        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), radius: 10.0 })
+        v.button_box("hit", "${name_of(tool)}. $line", .Fill, .Fill, hit, .Choose { tool })
+        v.describe_switch(on)
+        let over = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: out, top: out } })
+        v.col("face", ui.Box { style: over, gap: 12.0 }) { mut v =>
+            v.decorative()
+            let ground = v.style(ui.Style { bg: .Some(kit.brand.room_panel()) })
+            v.stack("art", ui.Box { style: ground, w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+                if at < s.plates.len() { v.image("picture", ui.Size { w, h }, s.plates[at]) }
+            }
+            v.col("words", ui.Box { gap: 4.0 }) { mut v =>
+                v.row("name", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                    tick(mut v, on)
+                    let name = v.style(kit.ink(15.0, ui.FACE_SEMIBOLD, kit.brand.room_paper()))
+                    v.text("text", name_of(tool), name)
+                }
+                let small = v.style(kit.ink(12.0, ui.FACE_REGULAR, kit.brand.room_mute()))
+                v.text("line", line, small)
+            }
+        }
+        if on { corners(mut v, w + out * 2.0, h + out * 2.0) }
+    }
+}
+
+priv fn tick(mut v: ui.View<Msg>, on: bool) {
+    let st = v.style(ui.Style {
+        radius: 4.0, border_w: 1.5, border: .Some(if on { kit.brand.room_paper() } else { kit.brand.room_mute() })
+        bg: .Some(if on { kit.brand.room_paper() } else { ui.Color.clear() })
+    })
+    v.stack("tick", ui.Box { style: st, w: .Fixed(16.0), h: .Fixed(16.0) }) { mut v =>
+        if on { v.system_symbol("icon", "checkmark", 16.0, 10.0, ui.FACE_BOLD, .Color { color: kit.brand.room() }) }
+    }
+}
+
+/// Printer's registration marks at the corners of a chosen plate, in a space `w` by `h`.
+priv fn corners(mut v: ui.View<Msg>, w: f32, h: f32) {
+    let arm: f32 = 13.0
+    for i in 0..4 {
+        let left: f32 = if i % 2 == 0 { 0.0 } else { w - arm }
+        let top: f32 = if i < 2 { 0.0 } else { h - arm }
+        bar(mut v, i * 2, left, top + 6.0, arm, 1.0)
+        bar(mut v, i * 2 + 1, left + 6.0, top, 1.0, arm)
+    }
+}
+
+priv fn bar(mut v: ui.View<Msg>, at: u64, left: f32, top: f32, w: f32, h: f32) {
+    let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left, top } })
+    v.row_at("mark", at, ui.Box { style: place }) { mut v =>
+        v.decorative()
+        let ink = v.style(ui.Style { bg: .Some(kit.brand.room_mute()) })
+        v.rect("ink", ui.Box { style: ink, w: .Fixed(w), h: .Fixed(h) })
+    }
+}
+
+// The license.
+
+priv fn old_name(a: guard.OldApp) -> str {
+    match a { .Wallpaper => "Spiral Wallpaper", .Resume => "Spiral Resume", .Clean => "Spiral Clean", .Slim => "Spiral Slim" }
+}
+
+priv fn activate(s: State, mut v: ui.View<Msg>) {
+    v.col("activate", ui.Box { h: .Fill, gap: 16.0, align: .Center, justify: .Center }) { mut v =>
+        if s.offer() is .Some(app) {
+            title(mut v, "Activate Spiral")
+            centered_line(mut v, "found", "Spiral found your key from ${old_name(app)}.", kit.brand.room_mute())
+            centered_line(mut v, "ask", "macOS will ask to let Spiral read it.", kit.brand.room_mute())
+            kit.primary(mut v, "use", "Use this key", !s.form.busy, .UseOld)
+            kit.link(mut v, "email", "Use email instead", .EmailInstead)
+            return
+        }
+        let why = match s.license { .Some(.Retry { why }) | .Some(.Locked { why }) => why.text(), _ => "" }
+        if !why.is_empty() { centered_line(mut v, "why", why, kit.brand.room_red_text()); v.describe_live_polite() }
+        if s.license is .Some(.Retry { .. }) { kit.quiet(mut v, "again", "Try again", .Retry) }
+        mark(s, 40.0, mut v)
+        title(mut v, "Activate Spiral")
+        v.row("how", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+            kit.chip(mut v, "email", "Email", !s.form.by_key, false, .ByKey { on: false })
+            kit.chip(mut v, "key", "License key", s.form.by_key, false, .ByKey { on: true })
+        }
+        v.col("form", ui.Box { w: .Fixed(360.0), gap: 12.0 }) { mut v =>
+            if s.form.by_key { key_form(s, mut v) } else if s.form.sent_to.is_empty() { email_form(s, mut v) } else { code_form(s, mut v) }
+        }
+        if !s.open_error.is_empty() { centered_line(mut v, "open", s.open_error, kit.brand.room_red_text()); v.describe_live_polite() }
+        v.row("links", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+            kit.link(mut v, "buy", "Buy Spiral, $$15", .Buy)
+            kit.link(mut v, "lost", "Lost your key?", .Resend)
+        }
+    }
+}
+
+/// The button of a form, across its whole width.
+priv fn go(mut v: ui.View<Msg>, text: str, on: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(13.5, ui.FACE_SEMIBOLD, .Center), color: .Some(kit.brand.on_glass()), radius: 19.0
+        gradient: .Some(ui.Gradient { from: kit.brand.glass_400(), to: kit.brand.glass_600(), vertical: true })
+        pad: ui.Insets.xy(20.0, 10.5), opacity: if on { 1.0 } else { 0.5 }
+    })
+    v.button_box("go", text, .Fill, .Fixed(38.0), st, move msg)
+}
+
+priv fn key_form(s: State, mut v: ui.View<Msg>) {
+    label(mut v, "License key")
+    let spec = field_look(mut v, s.form.key.is_empty(), kit.brand.room_mute())
+    v.text_field("key", "Paste the key from your purchase email", s.form.key.shown, spec, { move change => .KeyEdit { change: move change } })
+    v.on_key(.Enter, ui.Mods {}, .SubmitKey)
+    if !s.form.error.is_empty() { kit.problem(mut v, "error", s.form.error) }
+    go(mut v, if s.form.busy { "Checking…" } else { "Activate" }, !s.form.busy && !s.form.key.is_empty(), .SubmitKey)
+}
+
+priv fn email_form(s: State, mut v: ui.View<Msg>) {
+    label(mut v, "Email")
+    // Its name already stands above it.
+    let spec = field_look(mut v, s.form.email.is_empty(), ui.Color.clear())
+    v.field("email", "Email", s.form.email, spec, { move text => .Email { text: move text } })
+    v.on_key(.Enter, ui.Mods {}, .SendCode)
+    if !s.form.error.is_empty() { kit.problem(mut v, "error", s.form.error) }
+    go(mut v, if s.form.busy { "Sending…" } else { "Send code" }, !s.form.busy && !std.text.trim(s.form.email).is_empty(), .SendCode)
+}
+
+priv fn code_form(s: State, mut v: ui.View<Msg>) {
+    say(mut v, "sent", "Enter the code sent to ${s.form.sent_to}.")
+    cells(s, mut v)
+    say(mut v, "what", "6-digit code, checked by Spiral's license server")
+    if !s.form.error.is_empty() { kit.problem(mut v, "error", s.form.error) }
+    go(mut v, if s.form.busy { "Checking…" } else { "Activate" }, !s.form.busy && s.form.code.value.len() == 6, .SubmitCode)
+    v.row("more", ui.Box { gap: 8.0, justify: .Center }) { mut v =>
+        kit.link(mut v, "again", "Send again", .SendCode)
+        kit.link(mut v, "other", "Use a different email", .OtherEmail)
+    }
+}
+
+/// One field drawn as six cells, so typing, pasting and deleting work as in any other. Its own text
+/// is clear; the cells show it.
+priv fn cells(s: State, mut v: ui.View<Msg>) {
+    let code = s.form.code.value
+    let pitch: f32 = (360.0 + 8.0) / 6.0
+    v.stack("cells", ui.Box { h: .Fixed(52.0) }) { mut v =>
+        let clear = v.style(ui.Style {
+            color: .Some(ui.Color.clear()), caret_ink: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()), font: ui.Font.sized(22.0, ui.FACE_MONO)
+        })
+        v.text_field("code", "6-digit code", s.form.code, ui.FieldSpec { w: .Fill, h: .Fixed(52.0), style: clear }, { move change => .Code { change: move change } })
+        v.on_key(.Enter, ui.Mods {}, .SubmitCode)
+        let over = v.style(ui.Style { overlay: true, blocks_input: false })
+        v.row("face", ui.Box { style: over, gap: 8.0 }) { mut v =>
+            v.decorative()
+            for i in 0..6 {
+                let next = i == code.len()
+                let bad = !s.form.error.is_empty()
+                let rim = if bad { kit.brand.room_red_text() } else if next { kit.brand.room_paper() } else { kit.brand.room_line() }
+                let st = v.style(ui.Style { bg: .Some(kit.brand.room_panel_2()), border_w: 1.0, border: .Some(rim), radius: 8.0 })
+                v.row_at("cell", i, ui.Box { style: st, w: .Fixed(pitch - 8.0), h: .Fixed(52.0), align: .Center, justify: .Center }) { mut v =>
+                    let ink = v.style(kit.ink(22.0, ui.FACE_MONO, kit.brand.room_paper()))
+                    if i < code.len() { v.text("digit", code[i..i + 1], ink) }
+                }
+            }
+        }
+    }
+}

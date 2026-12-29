@@ -1,0 +1,102 @@
+/// ESA/Webb and ESA/Hubble image archives. There is no JSON API, so this reads the
+/// `var images = [...]` list the archive pages print. Images are CC BY 4.0 and the full credit line
+/// is mandatory; it is only on the image's own page.
+namespace core.esa
+
+/// The archive's "publication JPEG" is at most this wide.
+priv const FULL_MAX: u64 = 4000
+priv const PER_PAGE: u64 = 50
+
+@derive(Copy, Eq, Show)
+pub enum Site { Webb, Hubble }
+
+pub const SITES: [Site; 2] = [.Webb, .Hubble]
+
+priv fn Site.tag(s: Site) -> str { if s is .Webb { "webb" } else { "hubble" } }
+priv fn Site.host(s: Site) -> str { if s is .Webb { "esawebb.org" } else { "esahubble.org" } }
+
+pub fn Site.search_url(s: Site, q: core.Query) -> str {
+    let url = if q.page <= 1 { "https://${s.host()}/images/" } else { "https://${s.host()}/images/page/${q.page}/" }
+    if !q.text.is_empty() { core.param(mut url, "search", q.text) }
+    url
+}
+
+/// The page that prints an item's credit line, when the item is one of theirs.
+pub fn page_url(id: str) -> Option<str> {
+    for s in SITES {
+        let start = "e-${s.tag()}_"
+        if id.starts_with(start) { return .Some("https://${s.host()}/images/${id[start.len()..]}/") }
+    }
+    .None
+}
+
+pub struct List {
+    pub items: Vec<core.Item> = []
+    /// A full page: another one probably follows.
+    pub full: bool = false
+}
+
+pub fn parse(site: Site, body: [u8], floor: core.Size) -> List fails { core.UserError } {
+    let html = std.text.from_utf8_lossy(body)
+    let start = html.find("var images = [") catch { NotFound => fail core.UserError { code: "unavailable" } }
+    let end = html.find_from("];", start) ?? html.len()
+    let out = List {}
+    let count: u64 = 0
+    let at = html.find_from("{", start) ?? end
+    while at < end {
+        count += 1
+        let next = std.num.min(html.find_from("{", at + 1) ?? end, end)
+        if item(site, html[at..next], floor) is .Some(i) { out.items.push(i) }
+        at = next
+    }
+    out.full = count >= PER_PAGE
+    out
+}
+
+priv fn item(site: Site, entry: view str, floor: core.Size) -> Option<core.Item> {
+    let name = quoted(entry, "id: '")?
+    if name.is_empty() { return .None }
+    for i in 0..name.len() { if !std.text.is_ascii_alnum(name.byte(i)) { return .None } }
+    let size = core.rendition(number(entry, "width: ")?, number(entry, "height: ")?, FULL_MAX, floor)?
+    let cdn = "https://cdn.${site.host()}/archives/images"
+    let title: Option<str> = .None
+    if quoted(entry, "title: '") is .Some(t) { title = .Some(core.plain_text(t, 120)) }
+    core.Item.checked(core.Item {
+        id: "e-${site.tag()}_$name"
+        resolution: size.text()
+        thumb_small: "$cdn/thumb700x/$name.jpg"
+        thumb_large: "$cdn/screen/$name.jpg"
+        full: "$cdn/publicationjpg/$name.jpg"
+        title
+        credit: .Some(core.Credit {
+            line: if site is .Webb { "ESA/Webb, NASA & CSA" } else { "ESA/Hubble & NASA" }
+            licence: "CC BY 4.0"
+            page: .Some("${site.host()}/images/$name")
+        })
+    })
+}
+
+/// The line printed under "Credit:" on an image page.
+pub fn credit_line(body: [u8]) -> str fails { core.UserError } {
+    let html = std.text.from_utf8_lossy(body)
+    let mark = "<div class=\"credit\">"
+    let line = try {
+        let from = html.find(mark)? + mark.len()
+        core.plain_text(html[from..html.find_from("</div>", from)?], 300)
+    } catch { NotFound => "" }
+    if line.is_empty() { fail core.UserError { code: "bad_answer" } }
+    line
+}
+
+priv fn quoted(entry: view str, key: str) -> Option<str> {
+    try {
+        let from = entry.find(key)? + key.len()
+        .Some(entry[from..entry.find_from("'", from)?].clone())
+    } catch { NotFound => .None }
+}
+
+priv fn number(entry: view str, key: str) -> Option<u64> {
+    let from = (entry.find(key) catch { NotFound => return .None }) + key.len()
+    let to = std.text.skip_bytes(entry, from, { c => std.text.is_ascii_digit(c) })
+    (try std.num.parse_u64(entry[from..to])).ok()
+}
