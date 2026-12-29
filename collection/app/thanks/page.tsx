@@ -32,8 +32,8 @@ export default function ThanksPage() {
             <h2>Download</h2>
             <div>
               <p>
-                {product.name} {product.version} for macOS 14.4 or later. Wallpaper and Resume
-                are both in it.
+                {product.name} {product.version} for macOS 14.4 or later. Wallpaper and
+                Resume are both in it.
               </p>
               <p style={{ marginTop: 20 }}>
                 <GlassPillCTA app={product} />
@@ -45,7 +45,9 @@ export default function ThanksPage() {
             <h2>Install</h2>
             <ol>
               <li>Download Spiral on your Mac.</li>
-              <li>Open the download and double-click Spiral. It installs itself and opens.</li>
+              <li>
+                Open the download and double-click Spiral. It installs itself and opens.
+              </li>
               <li>
                 On Activate, paste the license key from your purchase email. It starts
                 with LIC1.
