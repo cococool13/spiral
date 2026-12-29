@@ -4,28 +4,7 @@
 name = "setup"
 cmd = '''
 [ collection/node_modules/.modules.yaml -nt collection/pnpm-lock.yaml ] || (cd collection && pnpm install --frozen-lockfile)
-[ apps/spiral/node_modules/.modules.yaml -nt apps/spiral/pnpm-lock.yaml ] || (cd apps/spiral && pnpm install --frozen-lockfile)
 '''
-
-[[pre_stages]]
-name = "app-frontend"
-cmd = "cd apps/spiral && pnpm build && pnpm test"
-
-# Every worktree shares one build folder, so only this workspace's own crates recompile (the license
-# crate is a member). `cargo clean --workspace` is required: cargo trusts file times, so it would
-# otherwise run test binaries built from another worktree's code. The `mac-build` lock lets one run
-# of this repo use the folder at a time. The night job deletes `*-derived` folders when disk is low.
-[[stages]]
-name = "app-rust"
-cmd = '''
-export CARGO_TARGET_DIR="$HOME/.cache/ci/spiral-rust-derived" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
-cd apps/spiral/src-tauri
-cargo clean --workspace
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-'''
-scope_not = ["collection/*", "docs/*", "*.md"]
-lock = "mac-build"
 
 [[stages]]
 name = "app-blood"
@@ -47,10 +26,6 @@ node scripts/version.mjs check
 node scripts/downloads.mjs check
 node --test scripts/cutover.test.mjs
 '''
-
-[[stages]]
-name = "live"
-cmd = "cd apps/spiral && pnpm test:live"
 
 [[stages]]
 name = "taste"

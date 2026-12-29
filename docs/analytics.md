@@ -5,44 +5,21 @@ super-properties, privacy rules and keys live there. Read it before changing ana
 
 ## This repo
 
-Spiral sends anonymous usage events from the desktop window to PostHog US when every gate below is open. The site does not load PostHog.
+Spiral sends anonymous usage events to PostHog US. The site does not load PostHog.
 
-The shared "Cohen Apps" `phc_` key is set in `apps/spiral/src/shell/analytics/config.ts`. The host is `https://us.i.posthog.com`. A `phx_` key is never committed.
+- `apps/spiral-blood/guard/stats.blood` is all of it: the gates, the events and every field an event may carry. A field that is not in `Props` cannot be sent.
+- `apps/spiral-blood/prefs/state.blood` holds the shared "Cohen Apps" `phc_` key. A `phx_` key is never committed.
 
-Code:
+Nothing is sent when the person opted out (Settings, "Share anonymous usage stats", on by default), on a test run, or without a key. Turning the switch off also drops events that have not gone out yet.
 
-- `apps/spiral/src/shell/analytics/config.ts` holds the key and host.
-- `apps/spiral/src/shell/analytics/privacy.ts` holds the gates, the checkout `ph` join, and `before_send`.
-- `apps/spiral/src/shell/analytics/client.ts` loads `posthog-js` and sends events.
-- `apps/spiral/src/shell/Shell.tsx` starts analytics after general settings load, and sends `tool_chosen` after a tool is saved.
-- `apps/spiral/src/shell/Picker.tsx` and `apps/spiral/src/shell/settings/Tools.tsx` send `picker_opened`.
-- `apps/spiral/src/modules/wallpaper/Tile.tsx` sends `activated` after a wallpaper applies.
-- `apps/spiral/src/shell/license/open.ts` adds `ph` to a buy link.
-- `apps/spiral/src/shell/settings/General.tsx` is the opt-out toggle.
-- Rust stores `analytics_opt_out` with the other general settings in `spiral.json`.
+| Event | When |
+| --- | --- |
+| `picker_opened` | The tool picker is shown |
+| `tool_chosen` | A tool is turned on. `tool` is `wallpaper` or `resume` |
+| `activated` | Once per install. `activation` is `first_wallpaper_applied` or `first_resume_exported`, whichever comes first |
 
-`posthog-js` loads only when the key is non-empty, the stored opt-out is off, `navigator.doNotTrack` is not `1`, Global Privacy Control is off, and the run is not a test. Otherwise every call does nothing and the package is not imported. The desktop window is WKWebView. That web view does not expose Do Not Track or Global Privacy Control, so those two gates stay open there. The same gates close the load in a browser that exposes either signal.
+Every event carries `app`, `platform`, `version`, and the part of the app in front (`picker`, `wallpaper`, `resume`, `settings` or `activate`) in place of a URL. The id is random and tied to nothing. No event makes a person profile or looks up a place. Discarding the IP address is the PostHog project setting "Discard client IP data".
 
-Super-properties are `app` `spiral`, `platform` `macOS` or `Windows`, and `version` from the boot value. There is no build number in this app, so the version is the semver. The client never calls `identify`. The distinct id stays anonymous.
+No event carries an email, a name, a file name, a path, document text, a wallpaper title or id, a search, a hostname or a license key.
 
-Events this app sends:
-
-- `picker_opened` when the first-run picker is shown, and when the Settings tools picker is shown.
-- `tool_chosen` with `tool` `wallpaper` or `resume`, once for each tool a successful save turns on.
-- `activated` once per install. The property `activation` is `first_wallpaper_applied` or `first_resume_exported`. The first one stored wins. The flag is `spiral.activated` in localStorage.
-
-Spiral has no trial clock. It does not send `trial_started`.
-
-The app does not capture `checkout_started`. The licensing Worker captures `checkout_started` and `purchase` from `?ph=`. A click on `https://licensing.cohencool.workers.dev/buy/spiral` appends `?ph=<distinct_id>` when analytics is on. The resend URL is unchanged. When analytics is off, the buy URL is unchanged.
-
-A successful Resume export calls `noteResumeExported`. The first successful export can send `activated` with `first_resume_exported`. The event has no file name, path, or document text. If a wallpaper was applied first, that activation already won and this export does not send another.
-
-Init uses `person_profiles: 'identified_only'`, `persistence: 'localStorage'`, `respect_dnt: true`, `autocapture: false`, `capture_pageview: false`, `capture_pageleave: false`, `disable_session_recording: true`, `disable_surveys: true`, `advanced_disable_flags: true`, `capture_exceptions: false`, and `disable_external_dependency_loading: true`. Autocapture is off because a button can contain a wallpaper title or resume text. There is no `$pageview`, no `Application Opened`, and no `$exception`.
-
-`before_send` replaces `$current_url`, `$pathname`, `$referrer`, and `$host` with the route name: `picker`, `wallpaper`, `resume`, `settings`, or `activate`. It drops every property that is not on the allowlist. The allowlist is `token`, `distinct_id`, `$process_person_profile`, `$geoip_disable`, `app`, `platform`, `version`, `activation`, `tool`, and the four URL keys after they are replaced. `$set`, `$set_once`, and `$unset` are removed. Every event sets `$geoip_disable` true, so PostHog does not add a country from the IP. This posthog-js version ignores an `ip` init flag, so the client does not set one. Discarding a stored IP address remains the PostHog project setting "Discard client IP data".
-
-No event property carries an email, a name, a file name, a path, document text, a wallpaper title or id, a search query, a hostname, or a license key.
-
-Opt-out: Settings, General, "Share anonymous usage stats", on by default. The line under it is "Anonymous and privacy-safe. No personal data or content, IP discarded." Turning it off calls `opt_out_capturing()` and stops events in the same turn. At launch the app reads `analytics_opt_out` before init. An opted-out user does not load `posthog-js`. If settings fail to load, analytics stays off.
-
-The Tauri content security policy `connect-src` includes `https://us.i.posthog.com` and `https://us-assets.i.posthog.com`. `script-src` stays `'self'` because the SDK is bundled.
+There is no trial, so no `trial_started`. The licensing Worker captures `checkout_started` and `purchase`; a buy link carries the random id as `?ph=` while sharing is on. No other link does.

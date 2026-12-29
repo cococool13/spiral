@@ -29,7 +29,6 @@ node bundle.mjs     # build/Spiral.app, for Apple silicon and Intel
 ```
 
 - [Desktop app](apps/spiral-blood/) — Blood
-- [Spiral 2](apps/spiral/) — the React, Rust and Tauri app this replaced
 - [Website](collection/) — Next.js on Cloudflare Pages
 - [Brand](brand/) — shared fonts, colors, and marks
 - [AGENTS.md](AGENTS.md) — setup, checks, and maintainer instructions

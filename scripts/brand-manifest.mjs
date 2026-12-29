@@ -15,22 +15,4 @@ export const SURFACES = {
     ],
     hex: { scan: ["app", "components", "lib"] },
   },
-
-  spiral: {
-    root: "apps/spiral",
-    wipeDirs: ["src/assets/brand", "src/assets/fonts"],
-    entries: [
-      { from: "logo/mark-red.svg", to: "src/assets/brand/mark-red.svg", mode: "file" },
-      { from: "tokens.css", to: "src/styles/tokens.css", mode: "file" },
-      ...["bodoni-moda-var.woff2", "bodoni-moda-italic-var.woff2"].map((name) => ({
-        from: `fonts/${name}`,
-        to: `src/assets/fonts/${name}`,
-        mode: "file",
-      })),
-    ],
-    hex: {
-      scan: ["src", "index.html"],
-      allow: ["src/styles/tokens.css"],
-    },
-  },
 };

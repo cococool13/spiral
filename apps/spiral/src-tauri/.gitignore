@@ -1,6 +1,0 @@
-/target/
-
-/gen/schemas
-
-# Built by scripts/build-engine.mjs and scripts/build-sidecar.mjs.
-/binaries/

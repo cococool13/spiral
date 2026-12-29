@@ -10,12 +10,9 @@ happened.
 
 ## Buy
 
-Checkout link (canonical): `collection/lib/checkout.ts`. App mirrors are generated:
-
-```bash
-node scripts/sync-checkout.mjs    # rewrite app copies from canonical
-node scripts/check-checkout.mjs   # CI gate — fails if mirrors drift
-```
+The links live in `collection/lib/checkout.ts` for the site and
+`apps/spiral-blood/prefs/state.blood` for the app. `node scripts/check-checkout.mjs`
+fails when they differ.
 
 | Constant | Use |
 | --- | --- |
@@ -28,8 +25,8 @@ and links to `https://spiralcc.tech/thanks` for downloads. The key is also email
 ## Keys
 
 `LIC1.<payload>.<signature>`: a base64url JSON payload (`app`, license id, email
-hash, issue time, key id) signed with Ed25519. The apps carry only public keys
-(`crates/spiral-license/src/lib.rs`), so a launch verifies offline and a forged or
+hash, issue time, key id) signed with Ed25519. The app carries only public keys
+(`apps/spiral-blood/guard/key.blood`), so a launch verifies offline and a forged or
 edited key never unlocks.
 
 ## Activate
@@ -70,11 +67,10 @@ before it calls the server. It never logs the email or the code. A rate limit
 Keys that start with `mem_` no longer work: the Worker refuses them. One left in the
 keychain by an older build opens the **Activate** screen.
 
-## Crate
+## Code
 
-[`crates/spiral-license/`](../crates/spiral-license/) holds the logic.
-`apps/spiral/src-tauri/src/license.rs` owns the gate and the Tauri commands; gated
-commands call `license::require` before doing work.
+`apps/spiral-blood/guard/` holds it: `key.blood` verifies, `license.blood` asks the
+server, `vault.blood` stores the key in the Keychain.
 
 ## Privacy
 

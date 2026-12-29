@@ -6,7 +6,7 @@
 // Signs ad hoc unless APPLE_SIGNING_IDENTITY names a Developer ID certificate. It never notarizes or
 // uploads. The disk image is one more command, and the app installs itself from it (install/):
 //
-//   mac-dmg build/Spiral.app build/Spiral.dmg --art ../spiral/src-tauri/dmg/art.jpg
+//   mac-dmg build/Spiral.app build/Spiral.dmg --art art/art.jpg
 //
 // Blood keeps its store where BLOOD_DB says.
 
@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const build = join(root, "build");
-const old = join(root, "..", "spiral", "src-tauri");
+const art = join(root, "art");
 const app = join(build, "Spiral.app");
 const helper = join(app, "Contents/Library/LoginItems/Spiral Live.app");
 
@@ -108,7 +108,7 @@ function assemble() {
   for (const bundle of [app, helper]) {
     mkdirSync(join(bundle, "Contents/MacOS"), { recursive: true });
     mkdirSync(join(bundle, "Contents/Resources"));
-    cpSync(join(old, "icons/icon.icns"), join(bundle, "Contents/Resources/icon.icns"));
+    cpSync(join(art, "icon.icns"), join(bundle, "Contents/Resources/icon.icns"));
   }
   mkdirSync(join(build, "slices"), { recursive: true });
   run("node", ["brand.mjs"]);
@@ -145,7 +145,7 @@ function sign() {
     run("codesign", [
       "--force", "--options", "runtime", "--sign", identity,
       ...(identity === "-" ? [] : ["--timestamp"]),
-      "--entitlements", join(old, "entitlements", `${entitlements}.plist`), ...rule, path,
+      "--entitlements", join(art, `${entitlements}.plist`), ...rule, path,
     ]);
   one(join(app, "Contents/MacOS/llama-server"), "llama-server");
   one(helper, "empty");
