@@ -1,0 +1,486 @@
+namespace prefs
+
+// Pretend services. Nothing here leaves the test.
+
+/// A server that gives its answers in turn, repeats the last, and remembers what was asked.
+priv shareable service Asked { fn all() -> Vec<(str, str)> }
+priv layer Scripted(move answers: Vec<mac.Response>): mac.Http, Asked {
+    let seen: std.sync.Mutex<Vec<(str, str)>> = std.sync.Mutex.new([])
+    fn send(r: mac.Request) -> mac.Response fails { mac.HttpError } {
+        let n = seen.with({ mut s => { s.push((r.url.clone(), std.bytes.to_str(r.body) ?? "?")); s.len() } })
+        if answers.is_empty() { fail .Offline }
+        let a = answers[std.num.min(n, answers.len()) - 1]
+        mac.Response { status: a.status, location: a.location.clone(), body: a.body.clone() }
+    }
+    fn all() -> Vec<(str, str)> { seen.with({ mut s => s.clone() }) }
+}
+
+/// A Spiral Live that answers at once in its own `status.json`.
+priv layer Pretend(root: str): live.Helper needs { std.sys.Fs } {
+    let up: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
+    fn running() -> bool { up.with({ mut u => u }) }
+    fn tell() { let on = respond(root); up.with({ mut u => u = on }) }
+    fn open(_app: str, _root: str) fails { live.NotOpened } { let on = respond(root); up.with({ mut u => u = on }) }
+}
+priv fn respond(root: str) -> bool needs { std.sys.Fs } {
+    let .Some(job) = live.read_job(root) else { return false }
+    let on = job.pinned().is_some()
+    let login: live.Login = if job.keep_after_restart { .Enabled } else { .Off }
+    let _ = (try live.write_status(root, live.Status { ack: job.seq, applied: 1, error: .None, login, pid: 1, running: on })).ok()
+    on
+}
+
+priv layer Desk(picture: str): mac.Desktop {
+    fn capture() -> Vec<mac.Screen> { [mac.Screen { name: "Test", index: 0, path: picture.clone() }] }
+    fn set(_path: str, _fit: mac.Fit) -> u64 fails { mac.Refused } { 1 }
+    fn restore(_screens: [mac.Screen]) -> u64 fails { mac.Refused } { 1 }
+    fn largest() -> Option<mac.Pixels> { .None }
+}
+
+priv layer Loaded: std.sys.Random { fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } { Vec.filled<u8>(n, 0xab) } }
+
+priv fn test_key() -> str {
+    let body = "LIC1.${std.enc.base64_str(std.bytes.of_str("{\"v\":1,\"kid\":\"t1\",\"app\":\"spiral\",\"lid\":\"lic_t\",\"eh\":\"0\",\"iat\":1}"), .UrlNoPad)}"
+    "$body.${std.enc.base64_str(std.crypto.ed25519_sign_bytes([7; 32], std.bytes.of_str(body)), .UrlNoPad)}"
+}
+priv fn here_at(root: str) -> Here {
+    Here {
+        places: guard.Places { root: root.clone(), old_resume: std.path.join(root, "old"), chosen: true }, home: std.path.join(root, "home"), art: "/nowhere"
+        shop: guard.Shop { url: "https://licensing.example/activate", signers: [guard.Signer { id: "t1", key: std.enc.base64_str(std.crypto.ed25519_public([7; 32]), .Standard) }], device: "0123456789abcdef" }
+    }
+}
+priv fn says(status: i64, body: str) -> mac.Response { mac.Response { status, body: std.bytes.of_str(body) } }
+priv fn active() -> mac.Response { says(200, "{\"ok\":true,\"key\":\"${test_key()}\"}") }
+/// A key in the keychain, last checked `days` ago.
+priv fn own_key(days: u64) needs { guard.VaultProbe, std.sys.Clock } {
+    let at = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() - days * 86_400
+    guard.VaultProbe.put(guard.Kept { service: "app.spiral", account: "license", secret: test_key() })
+    guard.VaultProbe.put(guard.Kept { service: "app.spiral", account: "license-status", secret: "{\"key_hash\":\"${guard.sha256_hex(test_key())}\",\"validated_at\":$at}" })
+}
+
+priv fn good() -> guard.LicenseView { .Licensed { grace: false, key: "LIC1…abcd", device: "This computer · 01234567" } }
+priv fn send(mut s: State, move m: Msg) {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut s, move m, mut cmds)
+}
+/// A window past the first run, with an answer about the license when `v` is one.
+priv fn fresh(v: Option<guard.LicenseView>) -> State needs { std.sys.Fs } {
+    let s = open(here_at("/s"))
+    s.place = .Tool
+    s.outbox = []
+    s.wishes = []
+    if v is .Some(view) { s.take(.License { view: view.clone() }) }
+    s
+}
+priv fn change(op: ui.FieldOperation, from: u64, to: u64, text: str) -> ui.FieldChange {
+    ui.FieldChange { operation: op, selection: ui.FieldSelection { anchor: from, caret: to }, text: text.clone() }
+}
+priv fn names(jobs: [Job]) -> str {
+    let out: Vec<str> = []
+    for j in jobs { out.push(name_job(j)) }
+    std.text.join(out, " ")
+}
+priv fn name_job(j: Job) -> str {
+    match j {
+        .Art => "art", .Peek => "peek", .Check => "check", .Retry => "retry", .UseOld { .. } => "old", .Activate { .. } => "activate", .SendCode { .. } => "send"
+        .Redeem { .. } => "redeem", .Forget => "forget", .Provider { .. } => "provider", .SaveProvider { .. } => "save", .DropProvider { .. } => "drop", .Cache => "cache"
+        .ClearCache => "clear", .PinState => "pin", .PinOn { .. } => "pin-on", .PinOff => "pin-off", .PinKeep { .. } => "keep", .Copies { .. } => "copies"
+        .Rename { .. } => "rename", .Trash { .. } => "trash", .CheckUpdate { quiet } => if quiet { "look" } else { "ask" }, .Install { .. } => "install", .Count { .. } => "count", .Tidy => "tidy"
+    }
+}
+
+test "the first run comes before the license, and the license before everything else" {
+    provide { std.sys.MemFs } {
+        let s = open(here_at("/s"))
+        assert s.screen() is .Picker && names(s.outbox) == "peek art"
+        for v in [guard.LicenseView.NeedsActivation { offer: .None }, guard.LicenseView.Locked { why: .NoAccess }, guard.LicenseView.Retry { why: .Network }] {
+            s.take(.License { view: v.clone() })
+            s.place = .Picker
+            assert s.screen() is .Picker
+            for place in [Place.Tool, Place.Settings] { s.place = place; assert s.screen() is .Activate && s.route() is .Activate && !s.licensed() }
+        }
+        s.license = .None
+        s.place = .Tool
+        assert s.screen() is .Checking && s.route() is .Wallpaper
+        send(mut s, .Settings)
+        assert s.screen() is .Settings
+        send(mut s, .Settings)
+        s.take(.License { view: good() })
+        assert s.screen() is .Room && s.licensed()
+    }
+}
+
+test "the picker keeps one tool chosen, saves in order and opens Wallpaper when it is there" {
+    provide { std.sys.MemFs, Loaded, live.LoginItem.Memory(.Off, false), Desk("/p.jpg"), ui.desktop.Host.Memory } {
+        let here = here_at("/s")
+        let s = open(here)
+        assert s.chosen == [guard.Tool.Wallpaper, guard.Tool.Resume]
+        send(mut s, .Choose { tool: .Wallpaper })
+        send(mut s, .Choose { tool: .Resume })
+        send(mut s, .Continue)
+        act(here, mut s)
+        assert s.place is .Picker
+        send(mut s, .Choose { tool: .Resume })
+        send(mut s, .Choose { tool: .Wallpaper })
+        send(mut s, .Continue)
+        act(here, mut s)
+        assert s.place is .Tool && s.active is .Wallpaper && s.tools == [guard.Tool.Wallpaper, guard.Tool.Resume]
+        s.take(.License { view: good() })
+        send(mut s, .Open { tool: .Resume })
+        act(here, mut s)
+        let again = open(here)
+        assert again.place is .Tool && again.active is .Resume
+    }
+}
+
+test "a choice that cannot be saved stays on the picker and says so" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("prefs")?
+        defer std.test.TempDir.close_quiet(move t)
+        let blocked = std.path.join(t.path(), "file")
+        std.sys.Fs.write(blocked, std.bytes.of_str("x"))?
+        provide { Loaded, live.LoginItem.Memory(.Off, true), Desk("/p.jpg"), ui.desktop.Host.Memory } {
+            let here = here_at(std.path.join(blocked, "root"))
+            let s = open(here)
+            send(mut s, .Continue)
+            act(here, mut s)
+            assert s.place is .Picker && s.save_error == "Spiral could not save this choice. Try again."
+            send(mut s, .Choose { tool: .Resume })
+            assert s.save_error.is_empty()
+            s.place = .Settings
+            s.take(.License { view: good() })
+            for m in [Msg.Share, Msg.AtLogin, Msg.AutoCheck, Msg.Fit { fit: .Center }] {
+                let before = s.general
+                send(mut s, m.clone())
+                assert s.general != before
+                act(here, mut s)
+                assert s.general == before && s.general_error == "That setting did not save. Try again."
+            }
+        }
+    }
+}
+
+test "a slow or missing network never keeps out someone inside the thirty days" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("prefs")?
+        defer std.test.TempDir.close_quiet(move t)
+        let here = here_at(t.path())
+        provide { std.sys.Clock.Live, guard.Vault.Memory, Scripted([]) } {
+            own_key(20)
+            provide { guard.License.Live(here.shop.clone()) } {
+                let s = open(here)
+                s.place = .Tool
+                let seen = last_known(here)
+                assert Asked.all().is_empty()
+                s.take(.Peeked { view: seen })
+                assert s.licensed() && !s.checked && names(s.outbox) == "peek art look check"
+                s.take(.License { view: guard.License.view() })
+                assert Asked.all().len() == 1 && s.licensed() && s.checked
+                assert s.license is .Some(.Licensed { grace: true, .. })
+            }
+        }
+        // Past the thirty days only the server can say, so nothing is decided before it does.
+        provide { std.sys.Clock.Live, guard.Vault.Memory, Scripted([active()]) } {
+            own_key(31)
+            provide { guard.License.Live(here.shop.clone()) } {
+                let s = open(here)
+                s.place = .Tool
+                s.take(.Peeked { view: last_known(here) })
+                assert s.screen() is .Checking
+                s.take(.License { view: guard.License.view() })
+                assert s.screen() is .Room
+            }
+        }
+    }
+}
+
+test "a key is dots in the window and gone once it worked" {
+    provide { std.sys.MemFs } {
+        let s = fresh(.Some(.NeedsActivation { offer: .None }))
+        send(mut s, .ByKey { on: true })
+        send(mut s, .SubmitKey)
+        assert s.outbox.is_empty()
+        send(mut s, .KeyEdit { change: change(.Paste, 0, 0, " LIC1.ab\n cd ") })
+        assert s.form.key.text == "LIC1.abcd" && s.form.key.shown.value == "•••••••••"
+        send(mut s, .KeyEdit { change: change(.Backspace, 27, 27, "") })
+        send(mut s, .KeyEdit { change: change(.Type, 0, 3, "X") })
+        send(mut s, .KeyEdit { change: change(.ForwardDelete, 3, 3, "") })
+        send(mut s, .KeyEdit { change: change(.Undo, 3, 3, "") })
+        assert s.form.key.text == "XC1.abc" && s.form.key.shown.value == "•••••••"
+        send(mut s, .SubmitKey)
+        assert s.form.busy && names(s.outbox) == "activate"
+        send(mut s, .SubmitKey)
+        assert s.outbox.len() == 1
+        s.take(.Refused { line: "No." })
+        assert !s.form.busy && s.form.error == "No." && !s.form.key.is_empty()
+        s.take(.License { view: good() })
+        assert s.form.key.is_empty() && s.form.key.shown.value.is_empty() && s.form.error.is_empty()
+    }
+}
+
+test "the code takes six digits however they come, and only six can be sent" {
+    provide { std.sys.MemFs } {
+        let s = fresh(.Some(.NeedsActivation { offer: .None }))
+        send(mut s, .SendCode)
+        assert s.outbox.is_empty()
+        send(mut s, .Email { text: " me@example.com " })
+        send(mut s, .SendCode)
+        assert s.outbox.len() == 1 && s.form.busy
+        assert match s.outbox[0] { .SendCode { email } => email == "me@example.com", _ => false }
+        s.take(.CodeSent { email: "me@example.com" })
+        send(mut s, .Code { change: change(.Paste, 0, 0, "12a 3") })
+        send(mut s, .SubmitCode)
+        assert s.form.code.value == "123" && s.outbox.len() == 1
+        send(mut s, .Code { change: change(.Paste, 3, 3, "456789") })
+        send(mut s, .SubmitCode)
+        assert s.form.code.value == "123456" && names(s.outbox) == "send redeem"
+        s.take(.Refused { line: "x" })
+        send(mut s, .OtherEmail)
+        assert s.form.sent_to.is_empty() && s.form.code.value.is_empty() && s.form.email == " me@example.com "
+    }
+}
+
+test "refusals read the way each form says them, and never repeat a key" {
+    assert activation_line(.InvalidCode) == "That code didn't match. Check the latest email, or send a new code."
+    assert activation_line(.InvalidKey) == "That key isn't valid. Paste it again, or use your email instead."
+    assert activation_line(.Network) == "Spiral couldn't reach its license server. Check your network, then try again."
+    assert activation_line(.NoAccess) == guard.Refusal.NoAccess.text()
+    assert hush("bad sk-123 here", "sk-123") == "Spiral could not save that key. Paste it again."
+    assert hush("bad", "sk-123") == "bad" && hush("bad", "") == "bad"
+}
+
+test "an old app's key is offered once, and email takes over when it cannot be used" {
+    provide { std.sys.MemFs } {
+        let s = fresh(.Some(.NeedsActivation { offer: .Some(.Clean) }))
+        assert s.offer() == .Some(guard.OldApp.Clean)
+        send(mut s, .UseOld)
+        assert names(s.outbox) == "old"
+        s.take(.OldRefused { line: "Spiral could not read that key. Use email instead.", view: .NeedsActivation { offer: .Some(.Clean) } })
+        assert s.offer().is_none() && s.form.error == "Spiral could not read that key. Use email instead."
+    }
+}
+
+test "the last tool stays on, and a new one is asked for before it shows" {
+    let both = [guard.Tool.Wallpaper, guard.Tool.Resume]
+    assert next_tools([guard.Tool.Wallpaper], .Wallpaper).is_none()
+    assert next_tools([guard.Tool.Resume], .Wallpaper) == .Some(both.to_vec())
+    assert next_tools(both, .Wallpaper) == .Some([guard.Tool.Resume])
+    provide { std.sys.MemFs, Loaded, live.LoginItem.Memory(.Off, false), Desk("/p.jpg"), ui.desktop.Host.Memory } {
+        let here = here_at("/s")
+        let s = fresh(.Some(good()))
+        s.place = .Settings
+        send(mut s, .Tool { tool: .Wallpaper })
+        assert s.tools.len() == 2
+        act(here, mut s)
+        assert s.tools == [guard.Tool.Resume] && s.active is .Resume
+        send(mut s, .Tool { tool: .Resume })
+        act(here, mut s)
+        assert s.tools == [guard.Tool.Resume]
+        send(mut s, .Tool { tool: .Wallpaper })
+        act(here, mut s)
+        assert s.tools == both.to_vec() && s.active is .Resume
+    }
+}
+
+test "removing the license asks first, and a failure keeps it" {
+    provide { std.sys.MemFs } {
+        let s = fresh(.Some(good()))
+        s.place = .Settings
+        send(mut s, .ReallyRemove)
+        assert !s.busy
+        send(mut s, .Remove)
+        send(mut s, .KeepLicense)
+        assert !s.removing
+        send(mut s, .Remove)
+        send(mut s, .ReallyRemove)
+        send(mut s, .KeepLicense)
+        assert s.removing && s.busy && names(s.outbox) == "look forget"
+        s.take(.Forgot { failed: true, view: good() })
+        assert s.removing && s.remove_error == "Spiral could not remove the license from this computer. Try again."
+        s.take(.Forgot { failed: false, view: .NeedsActivation { offer: .None } })
+        assert s.screen() is .Activate
+    }
+}
+
+test "provider keys are dropped once stored and kept to try again when not" {
+    provide { std.sys.MemFs } {
+        let s = fresh(.Some(good()))
+        s.outbox = []
+        send(mut s, .Show { tab: .Tools })
+        assert names(s.outbox) == "provider provider provider"
+        s.outbox = []
+        send(mut s, .PasteEdit { at: 1, change: change(.Paste, 0, 0, "sk-1") })
+        send(mut s, .SavePaste { at: 1 })
+        send(mut s, .SavePaste { at: 1 })
+        assert names(s.outbox) == "save"
+        s.take(.ProviderFailed { at: 1, line: "No." })
+        assert s.pastes[1].error == "No." && s.pastes[1].key.text == "sk-1"
+        s.take(.Provider { at: 1, view: .Present })
+        assert s.pastes[1].key.is_empty() && s.pastes[1].error.is_empty() && s.pastes[1].view == .Some(guard.ProviderView.Present)
+        assert s.pastes[0].view.is_none()
+    }
+}
+
+test "pinning tells the helper, follows it, and says each state in words" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("prefs")?
+        defer std.test.TempDir.close_quiet(move t)
+        let picture = std.path.join(t.path(), "w.jpg")
+        std.sys.Fs.write(picture, std.bytes.of_str("jpg"))?
+        let here = here_at(std.path.join(t.path(), "root"))
+        here.app = std.path.join(t.path(), "Spiral.app")
+        here.test_run = true
+        std.sys.Fs.make_dir_all(guard.helper_app(here.app))?
+        let pin = guard.Pin { root: here.places.root.clone(), helper: guard.helper_app(here.app) }
+        provide { std.sys.Clock.Test, Pretend(here.places.root), Loaded, live.LoginItem.Memory(.Off, false), Desk(picture), ui.desktop.Host.Memory } {
+            let s = open(here)
+            s.take(.License { view: good() })
+            s.place = .Settings
+            s.outbox = []
+            s.take(.Pin { state: pin.state() })
+            let .Some(off) = s.pin.clone() else { assert false; return }
+            assert pin_line(off, .Idle) == "Off. Other Spaces keep their own wallpaper." && pin_line(off, .Pin) == "Starting Spiral Live…"
+            send(mut s, .Pin)
+            act(here, mut s)
+            assert s.pinning is .Pin && names(s.outbox) == "pin-on"
+            assert match s.outbox[0] { .PinOn { picture: p, .. } => p == picture, _ => false }
+            send(mut s, .Pin)
+            s.take(.Pin { state: pin.pin(picture, .Fill)? })
+            let .Some(on) = s.pin.clone() else { assert false; return }
+            assert s.pinning is .Idle && pin_line(on, .Idle) == "Pinned. Spiral Live is in the menu bar."
+            assert pin_line(on, .Pin) == "Unpinning…" && pin_line(on, .Keep) == "Pinned. Spiral Live is in the menu bar."
+            assert keep_line(on) == "Spiral Live opens at login. Off by default."
+            send(mut s, .Keep)
+            assert names(s.outbox) == "pin-on keep"
+            assert keep_line(pin.set_keep(true)?) == "Spiral Live opens at login and keeps this wallpaper pinned."
+            assert keep_line(guard.PinState { login: .RequiresApproval, keep_after_restart: true, ..on.clone() }).starts_with("macOS needs your OK")
+            assert keep_line(guard.PinState { login: .Failed, keep_after_restart: true, ..on.clone() }) == "macOS did not add the login item. Try again."
+            s.take(.PinFailed { line: "No.", state: on.clone() })
+            assert s.pin_error == "No." && s.pinning is .Idle
+        }
+    }
+}
+
+test "updates are looked for once when allowed, and each step has its line" {
+    provide { std.sys.MemFs } {
+        let s = fresh(.Some(good()))
+        assert names(s.outbox) == "look"
+        s.take(.License { view: good() })
+        assert s.outbox.len() == 1 && update_line(s.update, s.updating) == "Version ${core.VERSION}."
+        send(mut s, .CheckUpdate)
+        send(mut s, .CheckUpdate)
+        assert names(s.outbox) == "look ask" && update_line(s.update, s.updating) == "Version ${core.VERSION}. Asking GitHub."
+        s.take(.UpdateFailed)
+        assert update_line(s.update, s.updating) == "The update check didn't reach GitHub. Check your network, then try again."
+        s.take(.Update { found: .None })
+        assert update_line(s.update, s.updating) == "Version ${core.VERSION}. This is the latest version." && s.update_ready().is_empty()
+        let notice = "{\"version\":\"99.1.0\",\"platforms\":{\"darwin-aarch64\":{\"signature\":\"x\",\"url\":\"https://github.com/a\"}}}"
+        s.take(.Update { found: provide { Scripted([says(200, notice)]) } { guard.check_update(guard.Feed.here(), core.VERSION)? } })
+        assert s.update_ready() == "Spiral 99.1.0 is ready" && update_line(s.update, s.updating) == "Spiral 99.1.0 is ready."
+        send(mut s, .Install)
+        send(mut s, .Install)
+        assert names(s.outbox) == "look ask install" && update_line(s.update, s.updating) == "Downloading the update. Spiral restarts when it finishes."
+        s.take(.NotInstalled)
+        assert update_line(s.update, s.updating) == "Spiral 99.1.0 did not install. Try again."
+        s.take(.Installed { reopened: false })
+        assert !s.quit && update_line(s.update, s.updating) == "Spiral 99.1.0 is installed. Quit Spiral and open it again."
+        s.take(.Installed { reopened: true })
+        assert s.quit
+    }
+    provide { std.sys.MemFs } {
+        let s = fresh(.None)
+        s.general.auto_update_check = false
+        s.take(.License { view: good() })
+        assert s.outbox.is_empty()
+    }
+}
+
+/// Every count `act` hands to a worker.
+priv fn counts(mut s: State) -> str {
+    let out = ""
+    for j in s.outbox { if j is .Count { body } { out = "$out$body\n" } }
+    s.outbox = []
+    out
+}
+
+test "counts say where they happened, and none leave after opting out or on a test run" {
+    provide { std.sys.MemFs, Loaded, live.LoginItem.Memory(.Off, false), Desk("/p.jpg"), ui.desktop.Host.Memory } {
+        let here = here_at("/s")
+        let s = open(here)
+        act(here, mut s)
+        send(mut s, .Continue)
+        act(here, mut s)
+        let first = counts(mut s)
+        assert first.count("\"picker_opened\"") == 1 && first.count("\"tool_chosen\"") == 2 && first.count("\"$$pathname\":\"picker\"") == 3
+        s.take(.License { view: good() })
+        send(mut s, .Settings)
+        send(mut s, .Show { tab: .Tools })
+        act(here, mut s)
+        let second = counts(mut s)
+        assert second.count("\"picker_opened\"") == 1 && second.contains("\"$$pathname\":\"settings\"")
+        send(mut s, .Buy)
+        act(here, mut s)
+        send(mut s, .Share)
+        act(here, mut s)
+        s.note(.WallpaperApplied)
+        send(mut s, .Buy)
+        send(mut s, .Resend)
+        act(here, mut s)
+        assert counts(mut s).is_empty()
+        let urls = ui.desktop.MemoryDesktopCtrl.opened_urls()
+        assert urls.len() == 3 && urls[0].starts_with("$BUY_URL?ph=") && urls[1] == BUY_URL && urls[2] == RESEND_URL
+        ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Unsupported))
+        send(mut s, .Buy)
+        act(here, mut s)
+        assert s.open_error == "Spiral could not open that page."
+    }
+    provide { std.sys.MemFs, Loaded, live.LoginItem.Memory(.Off, false), Desk("/p.jpg"), ui.desktop.Host.Memory } {
+        let here = here_at("/s")
+        here.test_run = true
+        let s = open(here)
+        send(mut s, .Continue)
+        act(here, mut s)
+        assert counts(mut s).is_empty()
+    }
+}
+
+test "the earlier app's launch agent goes only from a real home" {
+    provide { std.sys.MemFs, Loaded, live.LoginItem.Memory(.Off, false), Desk("/p.jpg"), ui.desktop.Host.Memory } {
+        let here = here_at("/s")
+        let plist = guard.old_login_plist(here.home)
+        std.sys.Fs.make_dir_all(std.path.parent(plist) ?? "/")?
+        std.sys.Fs.write(plist, std.bytes.of_str("x"))?
+        let s = open(here)
+        act(here, mut s)
+        assert std.sys.Fs.exists(plist)?
+        here.places.chosen = false
+        let again = open(here)
+        act(here, mut again)
+        assert !std.sys.Fs.exists(plist)?
+    }
+}
+
+test "a renamed copy saves that it is done and closes, and keeping the name asks no more" {
+    provide { std.sys.MemFs, Loaded, live.LoginItem.Memory(.Off, false), Desk("/p.jpg"), ui.desktop.Host.Memory } {
+        let here = here_at("/s")
+        let s = fresh(.Some(good()))
+        s.outbox = []
+        s.take(.Copies { rename: true, other: "/Applications/Spiral.app" })
+        send(mut s, .Rename)
+        send(mut s, .Trash)
+        assert names(s.outbox) == "rename"
+        s.take(.BundleFailed { line: "Spiral could not rename the app. Try again." })
+        assert s.general_error == "Spiral could not rename the app. Try again."
+        send(mut s, .KeepName)
+        act(here, mut s)
+        assert s.settings.rename_choice() is .Declined
+        finish(mut s, .Renamed)
+        assert s.quit && guard.Settings.open(here.places).rename_choice() is .Done
+    }
+}
+
+test "cache sizes read in megabytes" {
+    assert cache_line(.None) == "The cap is 200 MB."
+    assert cache_line(.Some(0)) == "0.0 MB stored. The cap is 200 MB."
+    assert cache_line(.Some(12_900_000)) == "12.3 MB stored. The cap is 200 MB."
+}

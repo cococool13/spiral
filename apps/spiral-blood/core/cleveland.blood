@@ -1,0 +1,72 @@
+/// Cleveland Museum of Art Open Access, CC0 works with images only. The "print" JPEG (up to about
+/// 3400 pixels) is the wallpaper; the full file is a TIFF and never used.
+namespace core.cleveland
+
+priv const PER_PAGE: u64 = 48
+
+pub fn search_url(q: core.Query) -> str {
+    let url = "https://openaccess-api.clevelandart.org/api/artworks/"
+    core.param(mut url, "q", q.text_or("landscape"))
+    core.param(mut url, "cc0", "1")
+    core.param(mut url, "has_image", "1")
+    core.param(mut url, "limit", "$PER_PAGE")
+    core.param(mut url, "skip", "${(q.page - 1) * PER_PAGE}")
+    core.param(mut url, "fields", "id,accession_number,title,creation_date,creators,images,url")
+    url
+}
+
+@derive(Copy, std.Json)
+priv struct Info { total: u64 }
+
+@derive(std.Json)
+priv struct Creator { description: Option<str> }
+
+@derive(std.Json)
+priv struct Art {
+    id: u64
+    accession_number: Option<str>
+    title: Option<str>
+    creation_date: Option<str>
+    creators: Vec<Creator> = []
+    images: std.json.Value = std.json.Value.Null
+}
+
+@derive(std.Json)
+priv struct Answer { info: Info, data: Vec<Art> = [] }
+
+pub fn parse(body: [u8], q: core.Query, floor: core.Size) -> core.Page fails { core.UserError } {
+    let answer = std.json.decode_bytes<Answer>(body) catch { std.json.Bad { .. } => fail core.UserError { code: "bad_answer" } }
+    let items: Vec<core.Item> = []
+    for art in answer.data { if item(art, floor) is .Some(i) { items.push(i) } }
+    core.Page.at(q.page, core.pages(answer.info.total, PER_PAGE), move items)
+}
+
+/// Sizes arrive as text or as numbers.
+priv fn number(image: std.json.Value, key: str) -> Option<u64> {
+    let value = image.get_view(key)?
+    if value.as_str_view() is .Some(text) { return (try std.num.parse_u64(text.trim())).ok() }
+    value.as_u64()
+}
+
+priv fn item(art: Art, floor: core.Size) -> Option<core.Item> {
+    let print = art.images.get_view("print")?
+    let web = art.images.get_view("web")?
+    let size = core.rendition(number(print, "width")?, number(print, "height")?, core.ANY_WIDTH, floor)?
+    let full = print.get_view("url")?.as_str()?
+    let thumb = web.get_view("url")?.as_str()?
+    if !std.text.ascii_lower_str(full).ends_with(".jpg") { return .None }
+    let title = core.plain_text(art.title ?? "Untitled", 120)
+    let maker = "Artist unknown"
+    if art.creators.len() > 0 && art.creators[0].description is .Some(text) { maker = core.plain_text(text, 100) }
+    let page: Option<str> = .None
+    if art.accession_number is .Some(number) { page = .Some("clevelandart.org/art/$number") }
+    core.Item.checked(core.Item {
+        id: "m-${art.id}"
+        resolution: size.text()
+        thumb_small: thumb.clone()
+        thumb_large: thumb
+        full
+        credit: .Some(core.Credit { line: core.work_line(maker, title, art.creation_date), licence: "CC0 · Cleveland Museum of Art", page })
+        title: .Some(title)
+    })
+}

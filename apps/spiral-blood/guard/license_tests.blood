@@ -1,0 +1,416 @@
+namespace guard
+
+/// A pretend server: gives its answers in turn, repeats the last, and remembers what was asked.
+priv shareable service Asked { fn all() -> Vec<(str, str)> }
+priv layer Scripted(move answers: Vec<mac.Response>): mac.Http, Asked {
+    let seen: std.sync.Mutex<Vec<(str, str)>> = std.sync.Mutex.new([])
+    fn send(r: mac.Request) -> mac.Response fails { mac.HttpError } {
+        let n = seen.with({ mut s => { s.push((r.url.clone(), std.bytes.to_str(r.body) ?? "?")); s.len() } })
+        if answers.is_empty() { fail .Offline }
+        let a = answers[std.num.min(n, answers.len()) - 1]
+        mac.Response { status: a.status, location: a.location.clone(), body: a.body.clone() }
+    }
+    fn all() -> Vec<(str, str)> { seen.with({ mut s => s.clone() }) }
+}
+
+priv const URL: str = "https://licensing.example/activate"
+priv const WALL: str = "app.spiral.wallpaper"
+priv const RESUME: str = "app.spiral.resume"
+
+priv fn shop() -> Shop { Shop { url: URL, signers: [test_signer(7)], device: "0123456789abcdef" } }
+priv fn good_key() -> str { test_key(7, "t1", "spiral", "lic_t") }
+priv fn says(status: i64, body: str) -> mac.Response { mac.Response { status, body: std.bytes.of_str(body) } }
+priv fn active() -> mac.Response { says(200, "{\"ok\":true,\"status\":\"active\",\"key\":\"${good_key()}\"}") }
+priv fn down() -> mac.Response { says(500, "{\"ok\":false,\"error\":\"server_error\"}") }
+priv fn no(code: str) -> mac.Response { says(403, "{\"ok\":false,\"error\":\"$code\"}") }
+
+priv fn put(service: str, account: str, secret: str) needs { VaultProbe } {
+    VaultProbe.put(Kept { service: service.clone(), account: account.clone(), secret: secret.clone() })
+}
+priv fn put_as(service: str, account: str, secret: str, access: Access) needs { VaultProbe } {
+    VaultProbe.put(Kept { service: service.clone(), account: account.clone(), secret: secret.clone(), access })
+}
+priv fn note(key: str, at: u64) -> str { std.json.encode(Checked { key_hash: sha256_hex(key), validated_at: at }) }
+priv fn days_ago(d: u64) -> u64 needs { std.sys.Clock } { now_secs() - d * DAY }
+priv fn count(what: str, service: str) -> u64 needs { VaultProbe } {
+    let n: u64 = 0
+    for op in VaultProbe.ops() { if op.what == what && (service.is_empty() || op.service == service) { n += 1 } }
+    n
+}
+priv fn when(what: str, service: str, account: str) -> u64 needs { VaultProbe } {
+    VaultProbe.ops().find_index({ op => op.what == what && op.service == service && op.account == account }) ?? 9999
+}
+priv fn opens(v: LicenseView, in_grace: bool) -> bool { match v { .Licensed { grace, .. } => grace == in_grace, _ => false } }
+priv fn waits(v: LicenseView) -> bool { v == LicenseView.Retry { why: .Network } }
+
+test "a key checked this week opens without the network, and one checked before that starts a new week" {
+    provide { std.sys.Clock.Live, Vault.Memory, Scripted([active()]) } {
+        put(SERVICE, KEY, good_key())
+        put(SERVICE, STATUS, note(good_key(), days_ago(6)))
+        provide { License.Live(shop()) } {
+            assert License.view() == LicenseView.Licensed { grace: false, key: "LIC1…${good_key()[good_key().len() - 4..good_key().len()]}", device: "This computer · 01234567" }
+            License.require()?
+        }
+        assert Asked.all().is_empty()
+        Vault.set(SERVICE, STATUS, note(good_key(), days_ago(8)), .User)?
+        for _i in 0..2 { provide { License.Live(shop()) } { assert opens(License.view(), false) } }
+        assert Asked.all() == [(URL, "{\"app\":\"spiral\",\"device\":\"0123456789abcdef\",\"key\":\"${good_key()}\"}")]
+    }
+}
+
+test "an outage keeps Spiral open for thirty days after a good check, and never without one" {
+    for answer in [down(), says(429, "{\"ok\":false,\"error\":\"rate_limited\"}"), says(502, "<html>"), says(503, "{\"ok\":false,\"error\":\"odd\"}")] {
+        provide { std.sys.Clock.Live, Vault.Memory, Scripted([mac.Response { status: answer.status, body: answer.body.clone() }]) } {
+            put(SERVICE, KEY, good_key())
+            put(SERVICE, STATUS, note(good_key(), now_secs() - GRACE + 60))
+            provide { License.Live(shop()) } { assert opens(License.view(), true) }
+            Vault.set(SERVICE, STATUS, note(good_key(), now_secs() - GRACE - 60), .User)?
+            provide { License.Live(shop()) } { assert waits(License.view()) }
+            let _ = Vault.remove(SERVICE, STATUS)?
+            provide { License.Live(shop()) } { assert waits(License.view()) }
+        }
+    }
+    provide { std.sys.Clock.Live, Vault.Memory, Scripted([]) } {
+        put(SERVICE, KEY, good_key())
+        put(SERVICE, STATUS, note(good_key(), days_ago(8)))
+        provide { License.Live(shop()) } { assert opens(License.view(), true) }
+    }
+}
+
+test "a definite no stays through a later outage, and a restored license opens by itself" {
+    for case in [("refunded", Refusal.NoAccess), ("revoked", Refusal.NoAccess), ("disputed", Refusal.NoAccess), ("expired", Refusal.NoAccess), ("device_limit", Refusal.DeviceMismatch)] {
+        provide { std.sys.Clock.Live, Vault.Memory, Scripted([no(case.0), down(), active()]) } {
+            put(SERVICE, KEY, good_key())
+            put(SERVICE, STATUS, note(good_key(), days_ago(8)))
+            provide { License.Live(shop()) } {
+                assert License.view() == LicenseView.Locked { why: case.1.clone() }
+                assert License.view() == LicenseView.Locked { why: case.1.clone() }
+                let why = try { License.require()?; Refusal.EmptyKey } catch { r => r }
+                assert why == case.1
+                assert Asked.all().len() == 1
+                assert waits(License.retry())
+                assert opens(License.retry(), false)
+            }
+            assert VaultProbe.secret(SERVICE, KEY) == .Some(good_key())
+        }
+    }
+    provide { std.sys.Clock.Live, Vault.Memory, Scripted([no("invalid_key"), down()]) } {
+        put(SERVICE, KEY, good_key())
+        put(SERVICE, STATUS, note(good_key(), days_ago(8)))
+        provide { License.Live(shop()) } {
+            assert License.view() == no_license()
+            assert waits(License.retry())
+        }
+    }
+}
+
+test "an answer that is not about the key keeps the grace window" {
+    provide { std.sys.Clock.Live, Vault.Memory, Scripted([says(404, "{\"ok\":false,\"error\":\"not_found\"}"), down()]) } {
+        put(SERVICE, KEY, good_key())
+        put(SERVICE, STATUS, note(good_key(), days_ago(8)))
+        provide { License.Live(shop()) } {
+            assert License.view() == LicenseView.Locked { why: .Other("not_found") }
+            assert Refusal.Other("not_found").text() == "License check failed (not_found)."
+            assert opens(License.retry(), true)
+        }
+    }
+}
+
+test "a check dated in the future is due now and keeps the grace window" {
+    provide { std.sys.Clock.Live, Vault.Memory, Scripted([down(), active()]) } {
+        put(SERVICE, KEY, good_key())
+        put(SERVICE, STATUS, note(good_key(), now_secs() + 365 * DAY))
+        for grace in [true, false, false] { provide { License.Live(shop()) } { assert opens(License.view(), grace) } }
+        assert Asked.all().len() == 2
+    }
+}
+
+test "a locked license prompts only once the person asks" {
+    provide { std.sys.Clock.Live, Vault.Memory, Scripted([down()]) } {
+        put_as(SERVICE, KEY, good_key(), .Locked)
+        put_as(SERVICE, STATUS, note(good_key(), now_secs()), .Locked)
+        provide { License.Live(shop()) } {
+            assert License.view() == LicenseView.Retry { why: .NeedsInteraction }
+            assert count("ask", "") == 0
+            assert opens(License.retry(), false)
+        }
+        assert Asked.all().is_empty()
+    }
+}
+
+test "activation checks the key here first, then with the server, and replaces a locked license" {
+    provide { std.sys.Clock.Live, Vault.Memory, Scripted([active()]) } {
+        put_as(SERVICE, KEY, "LIC1.old", .Locked)
+        put_as(SERVICE, STATUS, "old", .Locked)
+        provide { License.Live(shop()) } {
+            for bad in [("mem_buyer", Refusal.InvalidKey), ("  \n", Refusal.EmptyKey), (test_key(8, "t1", "spiral", "x"), Refusal.InvalidKey)] {
+                let why = try { License.activate(bad.0)?; Refusal.Network } catch { r => r }
+                assert why == bad.1
+            }
+            assert Asked.all().is_empty()
+            License.activate(" ${good_key()[0..30]}\n${good_key()[30..good_key().len()]}")?
+            License.require()?
+        }
+        assert VaultProbe.secret(SERVICE, KEY) == .Some(good_key())
+        assert age_of(VaultProbe.secret(SERVICE, STATUS) ?? "", good_key(), now_secs()) is .Some(_)
+    }
+}
+
+test "a stored key from before signed keys asks for activation without the network" {
+    provide { std.sys.Clock.Live, Vault.Memory, Scripted([down()]) } {
+        put(WALL, KEY, "mem_buyer")
+        provide { License.Live(shop()) } {
+            assert License.view() == no_license()
+            assert License.retry() == no_license()
+            let why = try { License.require()?; Refusal.Network } catch { r => r }
+            assert why is .EmptyKey
+        }
+        assert Asked.all().is_empty()
+    }
+}
+
+test "an emailed code brings back the signed key, and only a signed one" {
+    provide { std.sys.Clock.Live, Vault.Memory, Scripted([says(200, "{\"ok\":true,\"message\":\"If that email bought this app, a code is on its way.\"}"), active()]) } {
+        provide { License.Live(Shop { url: "$URL/", ..shop() }) } {
+            License.request_code("  Buyer@Example.COM \n")?
+            License.activate_email("buyer@example.com", " 123 456\n")?
+            License.require()?
+        }
+        assert Asked.all() == [
+            ("$URL/request", "{\"app\":\"spiral\",\"email\":\"buyer@example.com\"}")
+            ("$URL/verify", "{\"app\":\"spiral\",\"code\":\"123456\",\"device_id\":\"0123456789abcdef\",\"email\":\"buyer@example.com\"}")
+        ]
+        assert VaultProbe.secret(SERVICE, KEY) == .Some(good_key())
+        assert VaultProbe.secret(WALL, KEY) is .None
+    }
+    for case in [
+        (says(400, "{\"ok\":false,\"error\":\"invalid_code\"}"), Refusal.InvalidCode)
+        (says(429, "busy"), Refusal.RateLimited)
+        (says(400, "{\"ok\":false,\"error\":\"rate_limited\"}"), Refusal.RateLimited)
+        (no("refunded"), Refusal.NoAccess)
+        (says(400, "{\"ok\":false,\"error\":\"bad_request\"}"), Refusal.Other("bad_request"))
+        (down(), Refusal.Network)
+        (says(200, "{\"ok\":true}"), Refusal.Network)
+        (says(200, "{\"ok\":true,\"key\":\"LIC1.a.b\"}"), Refusal.InvalidKey)
+    ] {
+        provide { std.sys.Clock.Live, Vault.Memory, Scripted([mac.Response { status: case.0.status, body: case.0.body.clone() }]) } {
+            provide { License.Live(shop()) } {
+                let why = try { License.activate_email("a@b.co", "123456")?; Refusal.EmptyKey } catch { r => r }
+                assert why == case.1
+            }
+            assert VaultProbe.secret(SERVICE, KEY) is .None
+        }
+    }
+}
+
+test "a bad email or code never reaches the network" {
+    let long = "${"a".repeat(250)}@x.io"
+    for bad in ["", "   ", "buyer", "@example.com", "buyer@", "buyer@example", "a@b@c.com", "a b@c.com", "a@.com", "a@com.", long] {
+        let why = try { let _ = tidy_email(bad)?; Refusal.Network } catch { r => r }
+        assert why is .InvalidEmail
+    }
+    assert tidy_email("a.b+c@mail.co.uk")? == "a.b+c@mail.co.uk"
+    for bad in ["", "12345", "1234567", "12345a", "１２３４５６", "12-456"] {
+        let why = try { let _ = tidy_code(bad)?; Refusal.Network } catch { r => r }
+        assert why is .InvalidCode
+    }
+    provide { std.sys.Clock.Live, Vault.Memory, Scripted([active()]) } {
+        provide { License.Live(shop()) } {
+            let why = try { License.request_code("nope")?; Refusal.Network } catch { r => r }
+            assert why is .InvalidEmail
+            let second = try { License.activate_email("a@b.co", "12345")?; Refusal.Network } catch { r => r }
+            assert second is .InvalidCode
+        }
+        assert Asked.all().is_empty()
+    }
+}
+
+test "the old wallpaper app's key moves over in an order a crash cannot break" {
+    provide { std.sys.Clock.Live, Vault.Memory } {
+        put(WALL, KEY, "LIC1.buyer")
+        put(WALL, STATUS, note("LIC1.buyer", 5))
+        put(SERVICE, STATUS, note("other", 5))
+        assert migrate()? is .Adopted
+        assert VaultProbe.secret(SERVICE, KEY) == .Some("LIC1.buyer")
+        assert VaultProbe.secret(SERVICE, STATUS) == .Some(note("LIC1.buyer", 5))
+        assert VaultProbe.secret(WALL, KEY) is .None && VaultProbe.secret(WALL, STATUS) is .None
+        assert VaultProbe.secret(SERVICE, CLEANUP) is .None
+        assert when("set", SERVICE, CLEANUP) < when("set", SERVICE, KEY)
+        assert when("set", SERVICE, KEY) < when("remove", WALL, KEY)
+        VaultProbe.forget_ops()
+        assert migrate()? is .Ready
+        assert count("set", "") == 0 && count("remove", "") == 0 && count("ask", "") == 0
+    }
+}
+
+test "a new key is left alone, and a status for another key is not copied" {
+    provide { std.sys.Clock.Live, Vault.Memory } {
+        put(SERVICE, KEY, "LIC1.kept")
+        put(WALL, KEY, "LIC1.old")
+        assert migrate()? is .Ready
+        assert count("set", "") == 0 && count("remove", "") == 0 && count("get", WALL) == 0
+        assert VaultProbe.secret(WALL, KEY) == .Some("LIC1.old")
+    }
+    provide { std.sys.Clock.Live, Vault.Memory } {
+        put(WALL, KEY, "LIC1.buyer")
+        put(WALL, STATUS, note("someone-else", 5))
+        assert migrate()? is .Adopted
+        assert VaultProbe.secret(SERVICE, STATUS) is .None
+    }
+}
+
+test "a key that could not be written leaves the old one, and the next run finishes" {
+    provide { std.sys.Clock.Live, Vault.Memory } {
+        put(WALL, KEY, "LIC1.buyer")
+        VaultProbe.fail_next_set(KEY)
+        let failed = try { let _ = migrate()?; false } catch { r => r is .Keychain { .. } }
+        assert failed
+        assert VaultProbe.secret(WALL, KEY) == .Some("LIC1.buyer")
+        assert VaultProbe.secret(SERVICE, KEY) is .None
+        assert count("remove", WALL) == 0
+        assert migrate()? is .Adopted
+        assert VaultProbe.secret(WALL, KEY) is .None
+    }
+}
+
+test "a finished copy cleans up after itself, a blocked cleanup waits, and other apps' keys are never touched" {
+    provide { std.sys.Clock.Live, Vault.Memory } {
+        put(SERVICE, KEY, "LIC1.kept")
+        put(SERVICE, CLEANUP, PENDING)
+        put(WALL, KEY, "LIC1.old")
+        put(WALL, STATUS, "status")
+        for app in [OldApp.Resume, OldApp.Clean, OldApp.Slim] { put(service_of(app), KEY, "foreign") }
+        assert migrate()? is .Ready
+        assert VaultProbe.secret(WALL, KEY) is .None && VaultProbe.secret(WALL, STATUS) is .None && VaultProbe.secret(SERVICE, CLEANUP) is .None
+        for app in [OldApp.Resume, OldApp.Clean, OldApp.Slim] {
+            assert VaultProbe.secret(service_of(app), KEY) == .Some("foreign")
+            assert count("get", service_of(app)) == 0
+        }
+    }
+    provide { std.sys.Clock.Live, Vault.Memory } {
+        put(WALL, KEY, "LIC1.buyer")
+        VaultProbe.hold(WALL, KEY)
+        assert migrate()? is .Adopted
+        assert VaultProbe.secret(SERVICE, CLEANUP) == .Some(PENDING)
+        VaultProbe.forget_ops()
+        assert migrate()? is .Ready
+        assert count("remove", WALL) > 0
+        assert VaultProbe.secret(WALL, KEY) == .Some("LIC1.buyer")
+    }
+    provide { std.sys.Clock.Live, Vault.Memory } {
+        put(WALL, KEY, "LIC1.buyer")
+        put(SERVICE, CLEANUP, PENDING)
+        assert migrate()? is .Adopted
+        assert VaultProbe.secret(SERVICE, KEY) == .Some("LIC1.buyer")
+        assert VaultProbe.secret(WALL, KEY) is .None
+    }
+}
+
+test "another Spiral app's license is offered without being read, first one found" {
+    for access in [Access.Open, Access.Locked] {
+        provide { std.sys.Clock.Live, Vault.Memory, Scripted([]) } {
+            put_as(RESUME, KEY, "resume-secret", access)
+            put("app.spiral.clean", KEY, "clean-secret")
+            provide { License.Live(shop()) } { assert License.view() == LicenseView.NeedsActivation { offer: .Some(.Resume) } }
+            assert count("get", RESUME) == 0 && count("ask", "") == 0 && count("remove", "") == 0
+            assert count("exists", "app.spiral.clean") == 0
+            assert VaultProbe.secret(SERVICE, KEY) is .None
+        }
+    }
+    provide { std.sys.Clock.Live, Vault.Memory } {
+        put_as(WALL, KEY, "wall", .Denied)
+        assert migrate()? == .Offer(.Wallpaper)
+    }
+    provide { std.sys.Clock.Live, Vault.Memory } {
+        put_as(RESUME, KEY, "resume", .Denied)
+        put("app.spiral.clean", KEY, "clean")
+        assert migrate()? == .Offer(.Clean)
+        assert count("get", RESUME) == 0
+    }
+}
+
+test "agreeing copies the old license with its last check, and leaves the original" {
+    provide { std.sys.Clock.Live, Vault.Memory, Scripted([]) } {
+        put(RESUME, KEY, good_key())
+        put(RESUME, STATUS, note(good_key(), now_secs()))
+        provide { License.Live(shop()) } { assert opens(License.use_old(.Resume)?, false) }
+        assert count("ask", RESUME) > 0 && count("remove", "") == 0
+        assert VaultProbe.secret(RESUME, KEY) == .Some(good_key())
+        assert VaultProbe.secret(SERVICE, KEY) == .Some(good_key())
+    }
+    provide { std.sys.Clock.Live, Vault.Memory, Scripted([]) } {
+        put(RESUME, KEY, good_key())
+        put_as(RESUME, STATUS, "status", .Denied)
+        provide { License.Live(shop()) } { assert waits(License.use_old(.Resume)?) }
+        assert VaultProbe.secret(SERVICE, KEY) == .Some(good_key())
+        assert VaultProbe.secret(SERVICE, STATUS) is .None
+    }
+    provide { std.sys.Clock.Live, Vault.Memory, Scripted([]) } {
+        put_as(RESUME, KEY, good_key(), .Denied)
+        provide { License.Live(shop()) } {
+            let why = try { let _ = License.use_old(.Resume)?; Refusal.Network } catch { r => r }
+            assert why is .Denied
+            assert License.view() == no_license()
+        }
+    }
+}
+
+test "removing a license also stops the old copy coming back, even when a delete is blocked" {
+    provide { std.sys.Clock.Live, Vault.Memory } {
+        put(SERVICE, KEY, "LIC1.here")
+        put(WALL, KEY, "wall")
+        put(RESUME, KEY, "resume")
+        clear_license()?
+        assert VaultProbe.secret(SERVICE, KEY) is .None && VaultProbe.secret(WALL, KEY) is .None
+        assert VaultProbe.secret(RESUME, KEY) == .Some("resume")
+        assert migrate()? == .Offer(.Resume)
+    }
+    provide { std.sys.Clock.Live, Vault.Memory } {
+        put(SERVICE, KEY, "LIC1.here")
+        put(WALL, KEY, "wall")
+        VaultProbe.hold(WALL, KEY)
+        clear_license()?
+        assert VaultProbe.secret(WALL, KEY) == .Some("wall")
+        assert migrate()? is .Nothing
+    }
+    provide { std.sys.Clock.Live, Vault.Memory, Scripted([]) } {
+        put(SERVICE, KEY, good_key())
+        put(SERVICE, STATUS, note(good_key(), now_secs()))
+        put(WALL, KEY, "wall")
+        provide { License.Live(shop()) } {
+            assert opens(License.view(), false)
+            VaultProbe.hold(SERVICE, STATUS)
+            let why = try { License.clear()?; Refusal.Network } catch { r => r }
+            assert why is .NeedsInteraction
+            assert License.view() == no_license()
+        }
+        assert VaultProbe.secret(SERVICE, CLEARED) == .Some(CLEARED_MARK)
+        assert VaultProbe.secret(SERVICE, KEY) is .None
+        assert when("set", SERVICE, CLEARED) < when("remove", SERVICE, KEY)
+    }
+}
+
+test "a writing key is kept, found again, taken over from the old app, and never shown" {
+    provide { std.sys.Clock.Live, Vault.Memory, Scripted([]) } {
+        put(OLD_PROVIDERS, "anthropic", "sk-ant-old")
+        put_as(OLD_PROVIDERS, "openai", "sk-openai", .Locked)
+        provide { License.Live(shop()) } {
+            assert License.provider(.Anthropic)? is .Present
+            assert VaultProbe.secret(SERVICE, "provider:anthropic") == .Some("sk-ant-old")
+            assert VaultProbe.secret(OLD_PROVIDERS, "anthropic") == .Some("sk-ant-old")
+            VaultProbe.forget_ops()
+            assert License.provider(.Anthropic)? is .Present
+            assert count("set", "") == 0 && count("get", OLD_PROVIDERS) == 0
+            assert License.provider(.OpenAi)? is .NeedsPaste
+            assert count("ask", "") == 0
+            assert License.provider(.Compatible)? is .Absent
+            License.set_provider(.OpenAi, "  sk-new \n")?
+            assert License.provider_key(.OpenAi)? == .Some("sk-new")
+            let why = try { License.set_provider(.OpenAi, "  ")?; Refusal.Network } catch { r => r }
+            assert why is .ProviderKeyEmpty
+            assert License.provider(.OpenAi)? is .Present
+            License.clear_provider(.OpenAi)?
+            assert VaultProbe.secret(SERVICE, "provider:openai") is .None
+        }
+    }
+}

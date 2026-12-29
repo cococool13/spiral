@@ -1,0 +1,31 @@
+/// The license, the settings files, updates, usage counts and the pin's parent side.
+Package {
+    name: "guard"
+    test_caps: [.Fs, .Process]
+    ffi: Ffi {
+        symbols: [
+            "CFDataCreate"
+            "CFRelease"
+            "IOObjectRelease"
+            "IORegistryEntryCreateCFProperty"
+            "IOServiceGetMatchingService"
+            "IOServiceMatching"
+            "SecKeychainAddGenericPassword"
+            "SecKeychainCopyDomainDefault"
+            "SecKeychainFindGenericPassword"
+            "SecKeychainGetUserInteractionAllowed"
+            "SecKeychainItemDelete"
+            "SecKeychainItemFreeContent"
+            "SecKeychainItemModifyAttributesAndData"
+            "SecKeychainOpen"
+            "SecKeychainSetUserInteractionAllowed"
+            "access"
+        ]
+        macos: Link { frameworks: ["CoreFoundation", "IOKit", "Security"] }
+    }
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "live", allow_ffi: true }
+        Dep { name: "mac", allow_ffi: true }
+    ]
+}

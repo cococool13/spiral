@@ -1,0 +1,165 @@
+/// Plain text in, a document out. No clock and no chance, so one paste always gives one document.
+///
+/// The parser leaves what it is unsure of in place, because the check screen is where a person settles
+/// it, and a confident wrong guess is worse than a blank.
+namespace resume
+
+/// Whether a line already carries a bullet mark. A Word bullet belongs to the paragraph and is not a
+/// character, so its importer adds one where there is none.
+pub fn looks_bulleted(line: str) -> bool { resume.lines.is_bullet(resume.chars.trim(line)) }
+
+pub fn known_heading(line: str) -> bool { resume.headings.heading_of(line) is .Some(_) }
+
+/// Whether a line carries a range of dates, and whether it holds nothing else. The PDF importer asks
+/// before it joins a line to the bullet above.
+pub fn has_dates(line: str) -> bool { resume.dates.split(line) is .Some(_) }
+pub fn has_only_dates(line: str) -> bool { resume.dates.split(line) is .Some(r) && r.rest == "" }
+
+/// A file nothing could be read out of, in words for the person.
+@derive(Eq, Show)
+pub struct Unreadable { pub message: str }
+
+/// The document in an imported file's text. A file that gives no name, no job and no school is
+/// refused, because an empty form looks like the resume was lost. `path` is only for the message.
+pub fn intake(text: str, path: str) -> Doc fails { Unreadable } {
+    let doc = parse(text)
+    if doc.contact.name == "" && doc.experience.is_empty() && doc.education.is_empty() {
+        fail Unreadable { message: "Nothing could be read out of $path. Open it, copy the text, and paste it instead." }
+    }
+    doc
+}
+
+/// Two halves of a line the page broke, as one.
+pub fn join_wrapped(first: str, second: str) -> str {
+    let whole = first.clone()
+    resume.wrap.join(mut whole, second)
+    whole
+}
+
+/// The lines of one section. `first` is the text that shared the heading's line.
+priv struct Part {
+    section: resume.headings.Section
+    first: Option<str> = .None
+    from: u64
+    to: u64
+}
+
+/// Where each section lies. Lines before the first are the header.
+priv fn parts_of(lines: [resume.lines.Line]) -> Vec<Part> {
+    let kinds: Vec<Option<resume.headings.Section>> = Vec.with_capacity(lines.len())
+    for l in lines { kinds.push(resume.headings.heading_of(l.text)) }
+    // Whether entries with dates carry on after a line, before the next heading.
+    let entries_follow: Vec<bool> = Vec.filled(lines.len(), false)
+    let i = lines.len()
+    while i > 1 {
+        i -= 1
+        entries_follow[i - 1] = kinds[i] is .None && (lines[i].dated() || entries_follow[i])
+    }
+    let parts: Vec<Part> = []
+    // Whether this resume writes "Heading: text". In one that does, the next such line is one too.
+    let labelled = false
+    for i in 0..lines.len() {
+        let line: view str = lines[i].text
+        let current: Option<resume.headings.Section> = if parts.len() > 0 { .Some(parts[parts.len() - 1].section) } else { .None }
+        let opened: Option<Part> = .None
+        if kinds[i] is .Some(section) {
+            if i > 0 && resume.wrap.is_wrapped_word(lines[i - 1], line) { continue }
+            opened = .Some(Part { section, from: i + 1, to: lines.len() })
+        } else if resume.headings.heading_with_text(line) is .Some(found) {
+            let opens = true
+            if current is .Some(section) { opens = (labelled && section != found.0) || !resume.headings.is_label_in(section, found.0, line, entries_follow[i]) }
+            if opens { opened = .Some(Part { section: found.0, first: .Some(line[found.1..].clone()), from: i + 1, to: lines.len() }) }
+        }
+        let .Some(part) = opened else { continue }
+        labelled = part.first is .Some(_)
+        if parts.len() > 0 {
+            let last = parts.len() - 1
+            parts[last].to = i
+        }
+        parts.push(part)
+    }
+    parts
+}
+
+/// Where the first job starts in a resume that names no sections: the line above the first dates or
+/// bullet, because nobody's address has either in it.
+priv fn first_entry(lines: [resume.lines.Line]) -> Option<u64> {
+    for i in 0..lines.len() {
+        if !lines[i].bullet && !lines[i].dated() { continue }
+        // Dates on the heading itself mean the entry starts there.
+        if i == 0 || (lines[i].dated() && !lines[i].only_dates()) { return .Some(i) }
+        return .Some(i - 1)
+    }
+    .None
+}
+
+/// Summary lines as sentences, with a full stop where one line ended without any.
+priv fn prose_of(body: [resume.lines.Line]) -> str {
+    let out = ""
+    let count: u64 = 0
+    for l in body {
+        let part = resume.lines.bullet_text(l.text)
+        if part.len() == 0 { continue }
+        count += 1
+        if out.len() == 0 {
+            out.push(part)
+            continue
+        }
+        out.push(if ends_in_stop(out) { " " } else { ". " })
+        out.push(resume.chars.trim_start_by(part, { c => c == '.' || resume.chars.is_space(c) }))
+    }
+    if count > 1 && !ends_in_stop(out) { out.push(".") }
+    out
+}
+
+priv fn ends_in_stop(s: str) -> bool { s.ends_with(".") || s.ends_with("!") || s.ends_with("?") }
+
+pub fn parse(text: str) -> Doc {
+    let lines: Vec<resume.lines.Line> = []
+    for line in resume.lines.of(text) { lines.push(resume.lines.line_of(line.clone())) }
+    if lines.len() == 0 { return Doc {} }
+    let parts = parts_of(lines)
+    let header_end = lines.len()
+    if parts.len() > 0 {
+        header_end = parts[0].from - 1
+    } else if first_entry(lines) is .Some(at) {
+        // Reading the whole page as a contact block would lose every job on it.
+        header_end = at
+        parts.push(Part { section: .Experience, from: at, to: lines.len() })
+    }
+    let header: Vec<resume.lines.Line> = []
+    for i in 0..header_end { header.push(lines[i].clone()) }
+    let (contact, summary) = resume.contact.read(resume.wrap.rejoin(header, .None))
+    resume.contact.fill_missing(lines, mut contact)
+    let known = resume.contact.details_of(contact)
+    let doc = Doc { contact, summary }
+    // A heading that comes twice, as it does when a section carries on over a page break, adds to what
+    // the first one held.
+    for section in [resume.headings.Section.Summary, .Experience, .Education, .Projects, .Skills, .Leadership, .Awards, .Interests] {
+        let body: Vec<resume.lines.Line> = []
+        let named = false
+        for part in mut parts {
+            if part.section != section { continue }
+            named = true
+            if part.first is .Some(first) { keep(resume.lines.line_of(first.clone()), known, mut body) }
+            for i in part.from..part.to { keep(std.mem.take(mut lines[i]), known, mut body) }
+        }
+        if !named { continue }
+        body = resume.wrap.rejoin(body, .Some(section))
+        match section {
+            .Summary => { doc.summary = prose_of(body) }
+            .Skills => { doc.skills = resume.entries.skills_of(body) }
+            .Experience => { doc.experience = resume.entries.roles_of(body, "exp") }
+            .Projects => { doc.projects = resume.entries.roles_of(body, "proj") }
+            .Leadership => { doc.leadership = resume.entries.roles_of(body, "lead") }
+            .Education => { doc.education = resume.entries.schools_of(body) }
+            .Awards => { doc.awards = resume.entries.list_of(body) }
+            .Interests => { doc.interests = resume.entries.list_of(body) }
+        }
+    }
+    doc
+}
+
+priv fn keep(move line: resume.lines.Line, known: [str], mut body: Vec<resume.lines.Line>) {
+    if !resume.headings.is_page_heading(line.text) && !resume.contact.is_known(line.text, known) { body.push(line) }
+}

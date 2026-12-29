@@ -1,0 +1,116 @@
+namespace words
+
+/// The offline model's process: llama.cpp's `llama-server`, bundled beside the app and reachable
+/// on this Mac only. One at a time; its memory is given back as soon as a build is done with it.
+pub shareable service Llama {
+    /// Ends the one before, then starts another. Returns its process id.
+    fn start(binary: str, args: Vec<str>) -> u32 fails { std.sys.IoError }
+    fn running() -> bool
+    /// Ends it and waits for it to be gone. Safe from any thread, and when nothing runs.
+    fn stop()
+}
+
+pub layer Llama.Live: Llama needs { std.sys.Process } {
+    let held: std.sync.Mutex<Option<std.sys.IoChild>> = std.sync.Mutex.new(Option<std.sys.IoChild>.None)
+    defer end_held(move held)
+
+    fn start(binary: str, args: Vec<str>) -> u32 fails { std.sys.IoError } {
+        let cmd = std.sys.command(binary)
+        for a in args { std.sys.arg(mut cmd, a) }
+        held.with({ mut h => replace(mut h, cmd)? })
+    }
+
+    fn running() -> bool {
+        held.with({ mut h =>
+            let taken = std.mem.replace(mut h, .None)
+            match move taken {
+                .Some(c) => {
+                    let alive = (try c.try_wait()).ok() is .Some(.None)
+                    end(std.mem.replace(mut h, .Some(move c)))
+                    alive
+                }
+                .None => false
+            }
+        })
+    }
+
+    fn stop() { held.with({ mut h => end(std.mem.replace(mut h, .None)) }) }
+}
+
+priv fn replace(mut held: Option<std.sys.IoChild>, cmd: std.sys.Command) -> u32 needs { std.sys.Process } fails { std.sys.IoError } {
+    end(std.mem.replace(mut held, .None))
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    let pid = child.pid()
+    end(std.mem.replace(mut held, .Some(move child)))
+    pid
+}
+priv fn end(move child: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    match move child { .Some(c) => std.sys.IoChild.abort(move c), .None => {} }
+}
+priv fn end_held(move held: std.sync.Mutex<Option<std.sys.IoChild>>) needs { std.sys.Process } { end(std.sync.Mutex.into_inner(move held)) }
+
+/// Half-second looks at the health page: three minutes, which a cold start on a slow disk needs.
+priv const READY_LOOKS: u64 = 360
+
+priv fn arguments(model: str, port: u16, key: str) -> Vec<str> {
+    [
+        "--model", model.clone(), "--port", "$port", "--api-key", key.clone(), "--host", "127.0.0.1"
+        // One batch of bullets and its reply.
+        "--ctx-size", "8192", "--n-predict", "2048"
+        // Left to think, Qwen3.5 spends the whole context before its first bullet.
+        "--reasoning", "off"
+    ]
+}
+
+/// `llama-server` in the app's own `Contents/MacOS`.
+priv fn bundled() -> str needs { std.sys.Process } fails { Error } {
+    let exe = std.sys.Process.self_path() catch { std.sys.IoError { kind, .. } => fail Error { message: "Could not find this application's own location: ${kind.message()}." } }
+    std.path.join(std.path.parent(exe) catch { std.NotFound {} => fail Error { message: "This application is not in a folder." } }, "llama-server")
+}
+
+/// A port the system says is free; a fixed one could belong to another program.
+priv fn free_port() -> u16 needs { std.sys.Net } fails { Error } {
+    try {
+        let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close(move l)?
+        std.sys.Net.local_port(l)?
+    } catch { std.sys.IoError { kind, .. } => fail Error { message: "Could not find a free port on this machine: ${kind.message()}." } }
+}
+
+/// Loads `model` and hands back the provider to ask and the key made for this run. The caller
+/// stops it.
+priv fn load(root: str, binary: str, model: str) -> (Provider, str) needs { Llama, Watch, PidSys, mac.Http, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random } fails { Error } {
+    if !there(binary) { fail Error { message: "This build has no offline engine bundled. Use your own API key, or the free rule-based pass." } }
+    if !there(model) { fail Error { message: "The offline model is not downloaded yet. Download it in Settings first." } }
+    let port = free_port()?
+    let key = std.enc.hex_str(std.sys.Random.bytes(32) catch { std.os.Errno { code } => fail Error { message: "Spiral could not start the offline engine. ${std.os.Errno.message(std.os.Errno { code })}" } })
+    let pid = Llama.start(binary, arguments(model, port, key)) catch {
+        std.sys.IoError { kind, .. } => fail Error { message: "Could not start the offline engine: ${kind.message()}." }
+    }
+    try { std.sys.Fs.write(pid_file(root), std.bytes.of_str(pid_text(pid_record(pid, binary))))? } catch { std.sys.IoError { .. } => {} }
+    for _look in 0..READY_LOOKS {
+        stop_if_cancelled()?
+        if !Llama.running() { fail Error { message: "The offline engine stopped before it was ready." } }
+        let ready = try {
+            let r = mac.Http.send(mac.Request { url: "http://127.0.0.1:$port/health", headers: [("Authorization", "Bearer $key")], stall: 10.0 })?
+            good(r.status)
+        } catch { _ => false }
+        if ready { return (.Local("http://127.0.0.1:$port/v1"), key) }
+        std.sys.Clock.sleep(std.time.millis(500))
+    }
+    fail Error { message: "The offline model is taking longer than three minutes to load, so the build was stopped. It is usually faster the second time. Build again, or use your own API key." }
+}
+
+/// Stops the model and forgets its process id.
+priv fn unload(root: str) needs { Llama, std.sys.Fs } {
+    Llama.stop()
+    drop_file(pid_file(root))
+}
+
+/// Clears up after a crash: half-done downloads, an offline model still running, and the build
+/// cache older versions kept. Call it once at launch.
+pub fn open(root: str) needs { PidSys, std.sys.Fs, std.sys.Process } {
+    clear_partials(root)
+    try { std.sys.Fs.remove_tree(std.path.join(root, "cache/build"))? } catch { std.sys.IoError { .. } => {} }
+    try { let _ = reap(pid_file(root), bundled()?) } catch { Error { .. } => {} }
+}

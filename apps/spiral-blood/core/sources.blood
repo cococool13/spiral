@@ -1,0 +1,188 @@
+namespace core
+
+pub struct Host {
+    pub name: str
+    pub subdomains: bool = false
+}
+
+/// A request budget: `requests`, refilled evenly over `seconds`.
+@derive(Copy, Eq, Show)
+pub struct Rate {
+    pub requests: u64
+    pub seconds: u64 = 60
+}
+
+/// Where pictures may come from. Nothing outside these hosts is ever asked, redirects included.
+pub struct Source {
+    pub id: str
+    /// The first letter of every item id from here.
+    pub letter: u8
+    pub name: str
+    pub hosts: Vec<Host>
+    pub rate: Rate
+    pub licence: str
+    /// Works without a key, and a person may add their own.
+    pub own_key: bool = false
+}
+
+pub const SOURCES: [Source; 9] = [
+    // Wallhaven allows 45 a minute; stay under it.
+    Source {
+        id: "wallhaven", letter: 'w', name: "Wallhaven", rate: Rate { requests: 40 }
+        hosts: [Host { name: "wallhaven.cc", subdomains: true }]
+        licence: "Uploaded by Wallhaven members; rights stay with the creators. SFW only."
+    }
+    Source {
+        id: "nasa", letter: 'n', name: "NASA", rate: Rate { requests: 30 }
+        hosts: [Host { name: "images-api.nasa.gov" }, Host { name: "images-assets.nasa.gov" }]
+        licence: "Public domain unless the credit names someone else. NASA does not endorse Spiral."
+    }
+    Source {
+        id: "esa", letter: 'e', name: "ESA/Webb and ESA/Hubble", rate: Rate { requests: 10 }
+        hosts: [Host { name: "esawebb.org" }, Host { name: "cdn.esawebb.org" }, Host { name: "esahubble.org" }, Host { name: "cdn.esahubble.org" }]
+        licence: "CC BY 4.0. The full credit line is shown with every image."
+    }
+    Source {
+        id: "commons", letter: 'c', name: "Wikimedia Commons", rate: Rate { requests: 30 }
+        hosts: [Host { name: "commons.wikimedia.org" }, Host { name: "upload.wikimedia.org" }, Host { name: "thumb.wikimedia.org" }]
+        licence: "Featured pictures under free licences. Each shows its own licence and author."
+    }
+    Source {
+        id: "aic", letter: 'a', name: "Art Institute of Chicago", rate: Rate { requests: 30 }
+        hosts: [Host { name: "api.artic.edu" }, Host { name: "www.artic.edu" }]
+        licence: "Public-domain works, released CC0 by the Art Institute of Chicago."
+    }
+    Source {
+        id: "cleveland", letter: 'm', name: "Cleveland Museum of Art", rate: Rate { requests: 30 }
+        hosts: [Host { name: "openaccess-api.clevelandart.org" }, Host { name: "openaccess-cdn.clevelandart.org" }]
+        licence: "Open Access works, released CC0 by the Cleveland Museum of Art."
+    }
+    // Two archive requests a day are enough; the day cache covers the rest.
+    Source {
+        id: "bing", letter: 'b', name: "Bing daily", rate: Rate { requests: 4, seconds: 86_400 }
+        hosts: [Host { name: "www.bing.com" }]
+        licence: "For personal use as a wallpaper. Each image shows its copyright line."
+    }
+    // The shared demo key allows ten an hour for each internet address.
+    Source {
+        id: "smithsonian", letter: 's', name: "Smithsonian Open Access", rate: Rate { requests: 10, seconds: 3600 }
+        hosts: [Host { name: "api.si.edu" }, Host { name: "ids.si.edu" }]
+        licence: "CC0 images from Smithsonian Open Access.", own_key: true
+    }
+    Source {
+        id: "rijks", letter: 'r', name: "Rijksmuseum", rate: Rate { requests: 30 }
+        hosts: [Host { name: "data.rijksmuseum.nl" }, Host { name: "id.rijksmuseum.nl" }, Host { name: "iiif.micr.io" }]
+        licence: "Public-domain paintings from the Rijksmuseum."
+    }
+]
+
+pub fn source_of(item: str) -> Option<Source> {
+    if item.is_empty() { return .None }
+    for s in SOURCES { if item.byte(0) == s.letter { return .Some(s.clone()) } }
+    .None
+}
+
+pub fn source(id: str) -> Option<Source> {
+    for s in SOURCES { if s.id == id { return .Some(s.clone()) } }
+    .None
+}
+
+pub fn Source.has_host(s: Source, host: str) -> bool {
+    for h in s.hosts { if host == h.name || (h.subdomains && host.ends_with(".${h.name}")) { return true } }
+    false
+}
+
+/// The host of a plain `https` URL on the default port, with no name or password in it.
+priv fn https_host(url: str) -> Option<str> {
+    let u = std.url.parse(url) catch { std.Malformed { .. } => return .None }
+    if u.scheme == "https" && u.port.is_none() && u.userinfo.is_empty() { .Some(u.host.clone()) } else { .None }
+}
+
+/// True for an `https` URL on this source's own hosts.
+pub fn Source.owns(s: Source, url: str) -> bool {
+    if https_host(url) is .Some(host) { s.has_host(host) } else { false }
+}
+
+/// True for an `https` URL on any shipped source's own hosts.
+pub fn host_allowed(url: str) -> bool {
+    if https_host(url) is .Some(host) { return SOURCES.any({ s => s.has_host(host) }) }
+    false
+}
+
+/// What the person picked to search. Groups ask several sources and interleave the answers.
+@derive(Copy, Eq, Show)
+pub enum SourceFilter { All, Wallhaven, Space, Museums, Commons, Bing }
+
+pub const FILTERS: [SourceFilter; 6] = [.All, .Wallhaven, .Space, .Museums, .Commons, .Bing]
+
+pub fn SourceFilter.label(f: SourceFilter) -> str {
+    match f {
+        .All => "All"
+        .Wallhaven => "Wallhaven"
+        .Space => "Space"
+        .Museums => "Museums"
+        .Commons => "Commons"
+        .Bing => "Bing daily"
+    }
+}
+
+/// Source ids behind the filter, in the order their items interleave. "All" leaves out
+/// Smithsonian (ten requests an hour) and Rijksmuseum (one request per object).
+pub fn SourceFilter.members(f: SourceFilter) -> Vec<str> {
+    match f {
+        .All => ["wallhaven", "nasa", "esa", "commons", "aic", "cleveland", "bing"]
+        .Wallhaven => ["wallhaven"]
+        .Space => ["nasa", "esa"]
+        .Museums => ["aic", "cleveland", "rijks", "smithsonian"]
+        .Commons => ["commons"]
+        .Bing => ["bing"]
+    }
+}
+
+/// Adds `key=value` to a URL, percent-encoded.
+pub fn param(mut url: str, key: str, value: str) {
+    url.push(if url.contains("?") { "&" } else { "?" })
+    std.url.encode_component(mut url, key)
+    url.push("=")
+    std.url.encode_component(mut url, value)
+}
+
+/// The smallest picture worth offering when the person has not asked for their own screen's size.
+pub const WALLPAPER_GRADE: Size = Size { width: 1920, height: 1080 }
+
+/// The pixel floor every source but Wallhaven filters on: the largest screen when "fits" is on.
+pub fn Query.floor(q: Query, screen: Option<Size>) -> Size {
+    if q.fit && screen is .Some(s) {
+        return Size { width: std.num.max(s.width, WALLPAPER_GRADE.width), height: std.num.max(s.height, WALLPAPER_GRADE.height) }
+    }
+    WALLPAPER_GRADE
+}
+
+/// No picture is this wide; a source that says so is wrong.
+pub const ANY_WIDTH: u64 = 1_000_000
+
+/// The size a picture arrives at when its source serves at most `most` pixels across, or nothing
+/// when that is not a wallpaper: landscape (at least 5:4) and at or above the floor on both edges.
+pub fn rendition(width: u64, height: u64, most: u64, floor: Size) -> Option<Size> {
+    if width == 0 || width > ANY_WIDTH || height > ANY_WIDTH { return .None }
+    let s = if width <= most { Size { width, height } } else { Size { width: most, height: height * most / width } }
+    if s.width >= floor.width && s.height >= floor.height && s.width * 4 >= s.height * 5 { .Some(s) } else { .None }
+}
+
+pub fn Size.text(s: Size) -> str { "${s.width}x${s.height}" }
+
+/// How many pages hold `total` results, from 1 to 500.
+pub fn pages(total: u64, per_page: u64) -> u64 {
+    std.num.clamp(total / per_page + (if total % per_page > 0 { 1 } else { 0 }), 1, MAX_PAGE)
+}
+
+/// One from each list in turn, until all are empty.
+pub fn interleave(move lists: Vec<Vec<Item>>) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for list in mut lists { list.reverse() }
+    loop {
+        let before = out.len()
+        for list in mut lists { if list.try_pop() is .Some(item) { out.push(item) } }
+        if out.len() == before { return out }
+    }
+}

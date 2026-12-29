@@ -1,0 +1,203 @@
+namespace guard
+
+/// How the pretend helper behaves when it is opened or told.
+@derive(Copy, Eq, Show)
+priv enum Mood { Good, Silent, NoRoom, WontOpen }
+
+priv shareable service Calls { fn calls() -> Vec<str> }
+/// A Spiral Live that answers in its own `status.json`, and never opens anything.
+priv layer Fake(root: str, mood: Mood, up: bool): live.Helper, Calls needs { std.sys.Fs } {
+    let alive: std.sync.Mutex<bool> = std.sync.Mutex.new(up)
+    let seen: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    fn running() -> bool { alive.with({ mut r => r }) }
+    fn tell() {
+        seen.with({ mut s => s.push("tell") })
+        if alive.with({ mut r => r }) { let on = respond(root, mood); alive.with({ mut r => r = on }) }
+    }
+    fn open(app: str, _root: str) fails { live.NotOpened } {
+        seen.with({ mut s => s.push("open ${std.path.file_name(app) ?? ""}") })
+        if mood is .WontOpen { fail live.NotOpened {} }
+        let on = respond(root, mood)
+        alive.with({ mut r => r = on })
+    }
+    fn calls() -> Vec<str> { seen.with({ mut s => s.clone() }) }
+}
+
+priv fn respond(root: str, mood: Mood) -> bool needs { std.sys.Fs } {
+    let .Some(job) = live.read_job(root) else { return false }
+    if mood is .Silent { return true }
+    let on = job.pinned().is_some() && !(mood is .NoRoom)
+    let error: Option<str> = if mood is .NoRoom { .Some("menu_bar_failed") } else { .None }
+    let login: live.Login = if job.keep_after_restart { .Enabled } else { .Off }
+    let _ = (try live.write_status(root, live.Status { ack: job.seq, applied: 1, error, login, pid: 1, running: on })).ok()
+    on
+}
+
+priv fn spot(t: str) -> Pin needs { std.sys.Fs } fails { std.sys.IoError } {
+    let p = Pin { root: std.path.join(t, "root"), helper: helper_app(std.path.join(t, "Spiral.app")) }
+    std.sys.Fs.make_dir_all(p.helper)?
+    p
+}
+priv fn picture(t: str, text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(t, "w.jpg")
+    lay(path, text)?
+    path
+}
+priv fn path_of(j: live.Job) -> str { if j.pinned() is .Some(s) { s.path.clone() } else { "" } }
+
+test "pinning opens the helper, waits for it, and a second pin only tells it" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let p = spot(t.path())?
+        let one = picture(t.path(), "one")?
+        provide { std.sys.Clock.Test } {
+            provide { Fake(p.root, .Good, false) } {
+                assert p.state() == PinState { available: true, pinned: false, running: false, keep_after_restart: false, login: .Off, error: .None }
+                assert p.resume()? == p.state()
+                assert (try p.set_keep(true)).is_err()
+                assert Calls.calls().is_empty()
+                assert p.pin(one, .Fit)? == PinState { available: true, pinned: true, running: true, keep_after_restart: false, login: .Off, error: .None }
+                assert p.set_keep(true)?.login is .Enabled
+                assert p.pin(one, .Fill)?.keep_after_restart
+                assert Calls.calls() == ["open Spiral Live.app", "tell", "tell"]
+                let off = p.unpin()?
+                assert !off.pinned && !off.running && !off.keep_after_restart
+                assert text_at(one) == "one"
+            }
+            provide { Fake(p.root, .Good, false) } {
+                let _ = p.pin(one, .Fill)?
+            }
+            // It quit since, so opening Wallpaper starts it again under a new number.
+            let old = live.read_job(p.root)
+            provide { Fake(p.root, .Good, false) } {
+                assert p.resume()?.running
+                assert p.resume()?.running
+                assert Calls.calls() == ["open Spiral Live.app"]
+            }
+            if live.read_job(p.root) is .Some(now) { if old is .Some(o) { assert now.seq > o.seq && path_of(now) == path_of(o) } }
+        }
+        let log = text_at(std.path.join(p.root, "activity.jsonl"))
+        assert log.contains("\"action\":\"pin\",\"actor\":\"app\"") && log.contains("\"action\":\"unpin\"") && log.contains("\"action\":\"resumed\"")
+    }
+}
+
+test "each way the helper can fail is told apart" {
+    for case in [(Mood.Silent, PinError.HelperSilent), (Mood.NoRoom, PinError.NoMenuBar), (Mood.WontOpen, PinError.HelperFailed)] {
+        provide { std.sys.Host } {
+            let t = std.test.TempDir.with_prefix("guard")?
+            defer std.test.TempDir.close_quiet(move t)
+            let p = spot(t.path())?
+            let one = picture(t.path(), "one")?
+            provide { std.sys.Clock.Test } {
+                provide { Fake(p.root, case.0, false) } {
+                    let why: Option<PinError> = try { let _ = p.pin(one, .Fill)?; .None } catch { e => .Some(e) }
+                    assert why == .Some(case.1)
+                }
+            }
+        }
+    }
+}
+
+test "a copy of Spiral without the helper cannot pin, and only stills can be pinned" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let p = spot(t.path())?
+        let one = picture(t.path(), "one")?
+        provide { std.sys.Clock.Test } {
+            provide { Fake(p.root, .Good, false) } {
+                let bare = Pin { helper: t.join("none.app")?, ..p.clone() }
+                assert !bare.state().available
+                let why = try { let _ = bare.pin(one, .Fill)?; "" } catch { e => e.text() }
+                assert why == "Spiral Live is missing from this copy of Spiral. Reinstall Spiral, then try again."
+                lay(t.join("x.mov")?, "m")?
+                for bad in [t.join("x.mov")?, t.join("gone.jpg")?, t.path()] { assert (try p.pin(bad, .Fill)).is_err() }
+                assert live.read_job(p.root) is .None
+            }
+        }
+    }
+    for path in ["/a/w-1.JPG", "/a/b.heic"] { assert is_still(path) }
+    for path in ["/a/x.mov", "/System/Library/Desktop Pictures/Sonoma.madesktop", "/a/noext"] { assert !is_still(path) }
+}
+
+test "a replaced pin keeps every old path showing a picture" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        // Where an earlier version put it.
+        let zero = std.path.join(pinned_folder(root), "w-zero.jpg")
+        lay(zero, "zero")?
+        let before: Option<live.Job> = .None
+        let paths: Vec<str> = []
+        for text in ["one", "two", "three"] {
+            let job = write_pin(root, before, picture(root, text)?, .Fill)?
+            paths.push(path_of(job))
+            before = .Some(job)
+        }
+        assert text_at(zero) == "three"
+        assert text_at(paths[0]) == "three"
+        // The next undo may need it.
+        assert text_at(paths[1]) == "two"
+        assert text_at(paths[2]) == "three"
+        assert std.sys.Fs.stat(zero)?.inode == std.sys.Fs.stat(paths[2])?.inode
+        assert pictures(pinned_folder(root)).len() == 4
+    }
+}
+
+test "a pin that undo points at keeps its picture" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let first = write_pin(root, .None, picture(root, "one")?, .Fill)?
+        lay(std.path.join(root, "history.json"), "{\"undo\":[[{\"name\":\"\",\"index\":0,\"path\":\"${path_of(first)}\"}]]}")?
+        let second = write_pin(root, .Some(first.clone()), picture(root, "two")?, .Fill)?
+        let third = write_pin(root, .Some(second), picture(root, "two")?, .Fit)?
+        assert path_of(third) != path_of(first)
+        assert text_at(path_of(first)) == "one"
+    }
+}
+
+test "a pin that cannot be saved leaves the old one whole" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let first = write_pin(root, .None, picture(root, "one")?, .Fill)?
+        // A folder in the way makes the save fail.
+        std.sys.Fs.remove(live.job_path(root))?
+        lay(std.path.join(live.job_path(root), "x"), "")?
+        assert (try write_pin(root, .Some(first.clone()), picture(root, "two")?, .Fill)).is_err()
+        assert text_at(path_of(first)) == "one"
+        assert std.sys.Fs.list(pinned_folder(root))?.len() == 1
+    }
+}
+
+test "a new wallpaper moves the pin only when one is on, and keeps the login choice" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let p = spot(t.path())?
+        let next = picture(t.path(), "new")?
+        provide { Fake(p.root, .Good, true) } {
+            p.follow(next, .Fit)
+            assert live.read_job(p.root) is .None
+            live.write_job(p.root, live.Job { keep_after_restart: true, ..live.Job.pin(.None, 5, "/old.jpg", .Fill) })?
+            p.follow(next, .Fit)
+            assert Calls.calls() == ["tell"]
+        }
+        let .Some(job) = live.read_job(p.root) else { assert false; return }
+        assert job.seq > 5 && job.keep_after_restart
+        assert job.pinned() == .Some(live.Still { fit: .Fit, path: path_of(job) })
+        assert path_of(job).starts_with("${pinned_folder(p.root)}/") && path_of(job).ends_with("/w.jpg")
+    }
+}
+
+test "the job number always moves forward" {
+    provide { std.sys.Clock.Live } {
+        assert next_seq(.Some(live.Job.off(9_000_000_000_000_000_000))) == 9_000_000_000_000_000_001
+        assert next_seq(.Some(live.Job.off(1))) > 1_700_000_000_000
+    }
+}

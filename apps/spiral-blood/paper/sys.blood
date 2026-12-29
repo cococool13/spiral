@@ -1,0 +1,48 @@
+/// Core Text and Core Graphics, only what setting and drawing a page needs.
+namespace paper
+
+pub shareable extern service Sys {
+    priv fn text(alloc: Option<mac.Obj>, utf8: [u8], encoding: u32, external: bool) -> mac.Obj = "CFStringCreateWithBytes"
+    priv fn number(alloc: Option<mac.Obj>, kind: i64, mut value: f64) -> mac.Obj = "CFNumberCreate"
+    @c_symbol("kCFTypeDictionaryKeyCallBacks") priv fn key_calls() -> std.ffi.Ptr<u8>
+    @c_symbol("kCFTypeDictionaryValueCallBacks") priv fn value_calls() -> std.ffi.Ptr<u8>
+    priv fn dictionary(alloc: Option<mac.Obj>, @ptr keys: [mac.Obj], @ptr values: [mac.Obj], count: i64, k: std.ffi.Ptr<u8>, v: std.ffi.Ptr<u8>) -> mac.Obj = "CFDictionaryCreate"
+    priv fn rich(alloc: Option<mac.Obj>, most: i64) -> mac.Obj = "CFAttributedStringCreateMutable"
+    priv fn rich_length(s: mac.Obj) -> i64 = "CFAttributedStringGetLength"
+    priv fn rich_replace(s: mac.Obj, move at: mac.Range, with: mac.Obj) = "CFAttributedStringReplaceString"
+    priv fn rich_style(s: mac.Obj, move at: mac.Range, attributes: mac.Obj, clear: bool) = "CFAttributedStringSetAttributes"
+
+    priv fn provider(data: mac.Obj) -> Option<mac.Obj> = "CGDataProviderCreateWithCFData"
+    priv fn face(provider: mac.Obj) -> Option<mac.Obj> = "CGFontCreateWithDataProvider"
+    priv fn font(face: mac.Obj, size: f64, matrix: Option<std.ffi.Ptr<u8>>, traits: Option<mac.Obj>) -> mac.Obj = "CTFontCreateWithGraphicsFont"
+    priv fn cap_height(font: mac.Obj) -> f64 = "CTFontGetCapHeight"
+    priv fn font_for(font: mac.Obj, text: mac.Obj, move at: mac.Range) -> mac.Obj = "CTFontCreateForString"
+    priv fn glyphs(font: mac.Obj, @ptr units: [u16], @ptr mut glyphs: [u16], count: i64) -> bool = "CTFontGetGlyphsForCharacters"
+
+    priv fn system_font(name: mac.Obj, size: f64, matrix: Option<std.ffi.Ptr<u8>>) -> mac.Obj = "CTFontCreateWithName"
+    priv fn advance(font: mac.Obj, across: i32, @ptr glyphs: [u16], each: Option<std.ffi.Ptr<u8>>, count: i64) -> f64 = "CTFontGetAdvancesForGlyphs"
+
+    priv fn font_name(font: mac.Obj) -> mac.Obj = "CTFontCopyPostScriptName"
+    priv fn same(a: mac.Obj, b: mac.Obj) -> bool = "CFEqual"
+
+    priv fn typesetter(s: mac.Obj) -> mac.Obj = "CTTypesetterCreateWithAttributedString"
+    priv fn suggest(t: mac.Obj, from: i64, width: f64) -> i64 = "CTTypesetterSuggestLineBreak"
+    priv fn line(t: mac.Obj, move at: mac.Range) -> mac.Obj = "CTTypesetterCreateLine"
+    priv fn line_width(l: mac.Obj, a: Option<std.ffi.Ptr<f64>>, d: Option<std.ffi.Ptr<f64>>, g: Option<std.ffi.Ptr<f64>>) -> f64 = "CTLineGetTypographicBounds"
+    priv fn line_tail(l: mac.Obj) -> f64 = "CTLineGetTrailingWhitespaceWidth"
+    priv fn line_draw(l: mac.Obj, c: mac.Obj) = "CTLineDraw"
+
+    priv fn color(r: f64, g: f64, b: f64, a: f64) -> mac.Obj = "CGColorCreateSRGB"
+    priv fn color_space(name: mac.Obj) -> mac.Obj = "CGColorSpaceCreateWithName"
+    priv fn bitmap(@ptr mut pixels: [u8], w: u64, h: u64, bits: u64, row: u64, space: mac.Obj, info: u32) -> Option<mac.Obj> = "CGBitmapContextCreate"
+    priv fn scale(c: mac.Obj, x: f64, y: f64) = "CGContextScaleCTM"
+    priv fn fill_color(c: mac.Obj, color: mac.Obj) = "CGContextSetFillColorWithColor"
+    priv fn fill(c: mac.Obj, move r: mac.Rect) = "CGContextFillRect"
+    priv fn text_at(c: mac.Obj, x: f64, y: f64) = "CGContextSetTextPosition"
+    priv fn growing(alloc: Option<mac.Obj>, most: i64) -> mac.Obj = "CFDataCreateMutable"
+    priv fn consumer(data: mac.Obj) -> mac.Obj = "CGDataConsumerCreateWithCFData"
+    priv fn pdf(to: mac.Obj, mut page: mac.Rect, info: Option<mac.Obj>) -> Option<mac.Obj> = "CGPDFContextCreate"
+    priv fn pdf_begin(c: mac.Obj, info: Option<mac.Obj>) = "CGPDFContextBeginPage"
+    priv fn pdf_end(c: mac.Obj) = "CGPDFContextEndPage"
+    priv fn pdf_close(c: mac.Obj) = "CGPDFContextClose"
+}

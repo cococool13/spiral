@@ -1,0 +1,119 @@
+namespace guard
+
+priv const VECTOR_PUBLIC: str = "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+/// Signed by the licensing server's own code; every Spiral client checks this same string.
+priv const VECTOR_KEY: str = "LIC1.eyJ2IjoxLCJraWQiOiJ2ZWMiLCJhcHAiOiJlbWJlciIsImxpZCI6ImxpY192ZWN0b3IwMDAwMDAwMDAwMDAwMDAwIiwiZWgiOiIwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzYwMDAwMDAwfQ.h7YNrLu-98RX1PMmGmK1V4LmY7kvE6iQTFDhsDZFB3W84dSBjI_KyPkm63joPL1It510ZBTHPE5YV13X3rkdCg"
+
+/// A signer that exists only in tests.
+priv fn test_signer(n: u8) -> Signer {
+    Signer { id: "t1", key: std.enc.base64_str(std.crypto.ed25519_public([n; 32]), .Standard) }
+}
+
+/// A license key signed by `test_signer(n)`.
+priv fn test_key(n: u8, id: str, app: str, lid: str) -> str {
+    let json = "{\"v\":1,\"kid\":\"$id\",\"app\":\"$app\",\"lid\":\"$lid\",\"eh\":\"0\",\"iat\":1}"
+    let body = "LIC1.${std.enc.base64_str(std.bytes.of_str(json), .UrlNoPad)}"
+    "$body.${std.enc.base64_str(std.crypto.ed25519_sign_bytes([n; 32], std.bytes.of_str(body)), .UrlNoPad)}"
+}
+
+priv fn refuses(key: str, trusted: [Signer]) -> bool {
+    try { let _ = verify_key(key, trusted)?; false } catch { r => r is .InvalidKey }
+}
+
+priv fn hex(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..text.len() / 2 { out.push(nibble(text.byte(2 * i)) * 16 + nibble(text.byte(2 * i + 1))) }
+    out
+}
+priv fn nibble(c: u8) -> u8 { if c >= 'a' { c - 'a' + 10 } else { c - '0' } }
+
+test "RFC 8032's Ed25519 vectors verify, and nothing near them does" {
+    let vectors = [
+        ("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "", "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+        ("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72", "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00")
+        ("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", "af82", "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a")
+    ]
+    for v in vectors {
+        let key = hex(v.0)
+        let message = hex(v.1)
+        let good = hex(v.2)
+        assert signed_by(key, message, good)
+        for i in 0..64 {
+            let bent = good.clone()
+            bent[i] = bent[i] ^ 1
+            assert !signed_by(key, message, bent)
+        }
+        let longer = message.clone()
+        longer.push(0)
+        assert !signed_by(key, longer, good)
+        assert !signed_by(key, message, good[0..63].to_vec())
+        assert !signed_by(key[0..31].to_vec(), message, good)
+    }
+}
+
+test "a second spelling of a good signature, and keys that sign for everyone, are refused" {
+    let key = hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")
+    let sig = hex("92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00")
+    // S + L verifies in a lax checker: the equation holds, the number is not the canonical one.
+    let order = hex("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010")
+    let carry: u32 = 0
+    for i in 0..32 {
+        let sum = sig[32 + i].to_u32() + order[i].to_u32() + carry
+        sig[32 + i] = (sum % 256).to_u8()
+        carry = sum / 256
+    }
+    assert carry == 0
+    assert !signed_by(key, [0x72], sig)
+    // The identity point, plain and as p + 1: with S = 0 and R = the identity, a lax checker accepts any message.
+    let identity = Vec.filled<u8>(32, 0)
+    identity[0] = 1
+    let blank = Vec.filled<u8>(64, 0)
+    blank[0] = 1
+    assert !signed_by(identity, [1, 2, 3], blank)
+    let wrapped = hex("eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f")
+    assert !signed_by(wrapped, [1, 2, 3], blank)
+}
+
+test "the server's own vector verifies, but an Ember key does not open Spiral" {
+    let parts = std.text.split(VECTOR_KEY, ".")
+    let public = std.enc.base64_decode_vec(std.bytes.of_str(VECTOR_PUBLIC), .Standard)?
+    let signature = std.enc.base64_decode_vec(std.bytes.of_str(parts[2]), .UrlNoPad)?
+    assert signed_by(public, std.bytes.of_str("LIC1.${parts[1]}"), signature)
+    assert refuses(VECTOR_KEY, [Signer { id: "vec", key: VECTOR_PUBLIC }])
+}
+
+test "forged, altered and malformed keys are refused, and a wrapped one is not" {
+    let trusted = [test_signer(7)]
+    let good = test_key(7, "t1", "spiral", "lic_t")
+    assert verify_key(good, trusted)?.lid == "lic_t"
+    assert refuses(test_key(8, "t1", "spiral", "lic_t"), trusted)
+    assert refuses(test_key(7, "zz", "spiral", "lic_t"), trusted)
+    assert refuses(test_key(7, "t1", "ember", "lic_t"), trusted)
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    for i in 5..good.len() {
+        if good.byte(i) == '.' { continue }
+        let at = alphabet.find(good[i..i + 1]) ?? 0
+        let other = (at + 7) % 64
+        assert refuses("${good[0..i]}${alphabet[other..other + 1]}${good[i + 1..good.len()]}", trusted)
+    }
+    for bad in ["", "LIC1", "mem_abc", "LIC2.a.b", "LIC1.a.b.c", "LIC1.!!.x", "$good=", "$good.x"] { assert refuses(bad, trusted) }
+    assert !refuses(" ${good[0..40]}\r\n\t${good[40..good.len()]}\u{a0} ", trusted)
+}
+
+test "only the production key is trusted" {
+    let all = signers()
+    assert all.len() == 1 && all[0].id == "k1"
+    assert std.enc.base64_decode_vec(std.bytes.of_str(all[0].key), .Standard)?.len() == 32
+    assert refuses(test_key(7, "k1", "spiral", "lic_t"), all)
+}
+
+test "this Mac's name is the hash the shipped app already registered" {
+    provide { std.sys.Host, MachineSys, mac.Cf, mac.Ns } {
+        assert sha256_hex("spiral") == "0f0e99f465a65c3cb8a7514fa35714553fc70d91c948679dc7a91fb3d79e6a06"
+        let told = std.sys.Process.run_status(std.sys.Command { args: ["-rd1", "-c", "IOPlatformExpertDevice"], ..std.sys.command("/usr/sbin/ioreg") })?.stdout
+        let after = std.text.split_once(told, "IOPlatformUUID\" = \"")?.after
+        let uuid = std.text.split_once(after, "\"")?.before
+        assert uuid.len() == 36
+        assert device_id() == sha256_hex(uuid)
+    }
+}

@@ -1,0 +1,114 @@
+/// The little of a zip file a Word document needs: deflated entries, read through the directory at
+/// the end, with every offset checked because the file came from anywhere.
+namespace paper
+
+@derive(Copy, Eq, Show)
+priv struct BadZip {}
+
+priv struct Entry {
+    name: str
+    deflated: bool
+    crc: u32
+    packed: u64
+    size: u64
+    at: u64
+}
+
+priv const LOCAL: u64 = 0x04034b50
+priv const CENTRAL: u64 = 0x02014b50
+priv const END: u64 = 0x06054b50
+/// 1 January 1980, the first day a zip can name. Files carry no date of their own.
+priv const NO_DATE: u32 = 0x00210000
+/// More than any resume unpacks to, and little enough to hold.
+priv const MOST_UNPACKED: u64 = 64_000_000
+
+priv fn number(b: [u8], at: u64, bytes: u64) -> u64 fails { BadZip } {
+    if at > b.len() || b.len() - at < bytes { fail BadZip {} }
+    let n: u64 = 0
+    for i in 0..bytes { n = n | b[at + i].to_u64() << (8 * i) }
+    n
+}
+
+priv fn zip_entries(b: [u8]) -> Vec<Entry> fails { BadZip } {
+    if b.len() < 22 { fail BadZip {} }
+    // The end record sits after any comment, which is at most 64 KB.
+    let end = b.len() - 22
+    let last = end.saturating_sub(65_535)
+    while number(b, end, 4)? != END {
+        if end == last { fail BadZip {} }
+        end -= 1
+    }
+    let out: Vec<Entry> = []
+    let at = number(b, end + 16, 4)?
+    for _ in 0..number(b, end + 10, 2)? {
+        if number(b, at, 4)? != CENTRAL { fail BadZip {} }
+        let long = number(b, at + 28, 2)?
+        let next = at + 46 + long
+        if next > b.len() { fail BadZip {} }
+        let method = number(b, at + 10, 2)?
+        // Encrypted, or packed some other way: not something Word writes.
+        if number(b, at + 8, 2)? & 1 == 0 && (method == 0 || method == 8) {
+            out.push(Entry {
+                name: std.text.from_utf8_lossy(b[at + 46..next])
+                deflated: method == 8
+                crc: number(b, at + 16, 4)?.to_u32()
+                packed: number(b, at + 20, 4)?
+                size: number(b, at + 24, 4)?
+                at: number(b, at + 42, 4)?
+            })
+        }
+        at = next + number(b, at + 30, 2)? + number(b, at + 32, 2)?
+    }
+    out
+}
+
+priv fn zip_read(b: [u8], e: Entry) -> Vec<u8> fails { BadZip } {
+    if number(b, e.at, 4)? != LOCAL || e.size > MOST_UNPACKED { fail BadZip {} }
+    let from = e.at + 30 + number(b, e.at + 26, 2)? + number(b, e.at + 28, 2)?
+    if from > b.len() || b.len() - from < e.packed { fail BadZip {} }
+    let packed = b[from..from + e.packed]
+    let out = if e.deflated { std.compress.deflate.inflate_raw(packed, e.size) catch { _ => fail BadZip {} } } else { packed.to_vec() }
+    if out.len() != e.size || std.hash.crc32(out) != e.crc { fail BadZip {} }
+    out
+}
+
+/// A zip of `files`, in order.
+priv fn zip_write(files: Vec<(str, str)>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let directory: Vec<u8> = []
+    for f in files {
+        let at = out.len().to_u32()
+        let body: [u8] = f.1
+        let packed = std.compress.deflate.deflate(body)
+        // What the two headers share: version, flags (UTF-8 names), method, date, sizes, name length.
+        let shared: Vec<u8> = []
+        shared.push_u16_le(20)
+        shared.push_u16_le(0x0800)
+        shared.push_u16_le(8)
+        shared.push_u32_le(NO_DATE)
+        shared.push_u32_le(std.hash.crc32(body))
+        shared.push_u32_le(packed.len().to_u32())
+        shared.push_u32_le(body.len().to_u32())
+        shared.push_u16_le(f.0.len().to_u16())
+        shared.push_u16_le(0)
+        out.push_u32_le(LOCAL.to_u32())
+        out.append_copy(shared)
+        out.push_str(f.0)
+        out.append_copy(packed)
+        directory.push_u32_le(CENTRAL.to_u32())
+        directory.push_u16_le(20)
+        directory.append_copy(shared)
+        directory.append_copy(Vec.filled<u8>(10, 0))
+        directory.push_u32_le(at)
+        directory.push_str(f.0)
+    }
+    let at = out.len().to_u32()
+    out.append_copy(directory)
+    out.push_u32_le(END.to_u32())
+    out.push_u32_le(0)
+    for _ in 0..2 { out.push_u16_le(files.len().to_u16()) }
+    out.push_u32_le(directory.len().to_u32())
+    out.push_u32_le(at)
+    out.push_u16_le(0)
+    out
+}

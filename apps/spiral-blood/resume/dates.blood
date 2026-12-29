@@ -1,0 +1,443 @@
+/// Dates as people write them, kept exactly as written.
+namespace resume.dates
+
+/// The two ends of a range, and what the line said besides them. An empty `rest` means the line was
+/// nothing but dates.
+@derive(Eq, Show)
+pub struct Range {
+    pub start: resume.DateMark = resume.DateMark {}
+    pub end: resume.DateMark = resume.DateMark {}
+    pub rest: str = ""
+}
+
+const MONTHS: [str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+
+/// Words that belong to the year after them without being a month.
+const PERIODS: [str; 12] = ["spring", "summer", "fall", "autumn", "winter", "early", "mid", "late", "q1", "q2", "q3", "q4"]
+
+const OPEN: [str; 7] = ["present", "currently", "current", "now", "ongoing", "today", "date"]
+
+/// Lowercase words that can follow a range of dates. Any other is what the numbers counted.
+const AFTER_DATES: [str; 11] = ["in", "at", "with", "as", "for", "and", "part-time", "full-time", "part", "full", "remote"]
+
+/// A date line is short, and the separator it needs is one of the first few.
+const LONGEST_LINE: u64 = 1000
+const MOST_SEPARATORS: u64 = 8
+
+/// One date found in a text. `whole` is where everything that matched starts, `from` where the date
+/// does: they differ when the word before a year is an employer and not a month.
+@derive(Copy)
+priv struct Found {
+    whole: u64
+    from: u64
+    to: u64
+    year: u64
+    month: Option<u64> = .None
+    bare: bool = false
+}
+
+pub fn month_number(word: str) -> Option<u64> {
+    if word.len() < 3 { return .None }
+    let w = std.text.lower(word)
+    for i in 0..12 {
+        if MONTHS[i].starts_with(w) { return .Some(i + 1) }
+    }
+    .None
+}
+
+priv fn digit_at(s: str, at: u64) -> bool { at < s.len() && resume.chars.is_digit(s.byte(at)) }
+
+/// Only 1900 to 2099 is a year: "1500 ms" is not.
+priv fn year_at(s: str, at: u64) -> bool {
+    if at + 4 > s.len() { return false }
+    let a = s.byte(at)
+    let b = s.byte(at + 1)
+    ((a == '1' && b == '9') || (a == '2' && b == '0')) && digit_at(s, at + 2) && digit_at(s, at + 3)
+}
+
+priv fn number(s: str, from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    for i in from..to { n = n * 10 + (s.byte(i) - '0').to_u64() }
+    n
+}
+
+priv fn is_mark(b: u8) -> bool { b == '-' || b == '/' || b == '.' }
+
+/// Whether a word could start, or has ended, at `at`.
+priv fn opens_at(s: str, at: u64) -> bool { at == 0 || !resume.chars.is_word(resume.chars.before(s, at).c) }
+priv fn closes_at(s: str, at: u64) -> bool { at >= s.len() || !resume.chars.is_word(std.text.decode_char(s, at).c) }
+
+priv fn is_ordinal(s: str, at: u64) -> bool {
+    resume.chars.same_at(s, at, "st") || resume.chars.same_at(s, at, "nd") || resume.chars.same_at(s, at, "rd") || resume.chars.same_at(s, at, "th")
+}
+
+priv fn skip_space(s: str, at: u64) -> u64 { at + resume.chars.start_without(s[at..], { c => resume.chars.is_space(c) }) }
+priv fn skip_space_back(s: str, at: u64) -> u64 { resume.chars.end_without(s[..at], { c => resume.chars.is_space(c) }) }
+
+/// "2021-01".
+priv fn iso(s: str, at: u64) -> Option<Found> {
+    if !year_at(s, at) || at + 7 > s.len() || !is_mark(s.byte(at + 4)) || !digit_at(s, at + 5) || !digit_at(s, at + 6) { return .None }
+    let month = number(s, at + 5, at + 7)
+    if month < 1 || month > 12 { return .None }
+    .Some(Found { whole: at, from: at, to: at + 7, year: number(s, at, at + 4), month: .Some(month) })
+}
+
+/// "01/2021" and "15.01.2021". A day and a month that cannot be told apart give a year alone, and
+/// two numbers that cannot be either give nothing.
+priv fn numeric(s: str, first: Option<(u64, u64)>, second: (u64, u64), year: u64) -> Option<Found> {
+    let b = number(s, second.0, second.1)
+    let found = Found { whole: second.0, from: second.0, to: year + 4, year: number(s, year, year + 4) }
+    let .Some(span) = first else {
+        if b < 1 || b > 12 { return .None }
+        return .Some(Found { month: .Some(b), ..found })
+    }
+    let a = number(s, span.0, span.1)
+    let whole = Found { whole: span.0, from: span.0, ..found }
+    if a > 12 && b > 12 { return .None }
+    if b > 12 { return .Some(Found { month: .Some(a), ..whole }) }
+    // With slashes the order depends on the country; "15.01.2021" is day first.
+    if a > 12 || s.byte(span.1) == '.' { return .Some(Found { month: .Some(b), ..whole }) }
+    .Some(whole)
+}
+
+/// A year with the word in front of it. A word that is not a month is an employer, not part of the
+/// date.
+priv fn worded(s: str, whole: u64, word: (u64, u64), year: u64) -> Found {
+    let text: view str = s[word.0..word.1]
+    let month = month_number(text)
+    let dated = month.is_some() || resume.chars.listed(PERIODS, std.text.lower(text))
+    Found { whole, from: if dated { whole } else { year }, to: year + 4, year: number(s, year, year + 4), month, bare: !dated }
+}
+
+/// The start of the month or period word that ends at `end`, letting a comma and a full stop
+/// follow it.
+priv fn word_ending(s: str, end: u64) -> Option<(u64, u64)> {
+    let to = skip_space_back(s, end)
+    if to > 0 && s.byte(to - 1) == ',' { to -= 1 }
+    if to > 0 && s.byte(to - 1) == '.' { to -= 1 }
+    if to >= 2 && s.byte(to - 1) >= '1' && s.byte(to - 1) <= '4' && std.text.ascii_lower(s.byte(to - 2)) == 'q' {
+        return if opens_at(s, to - 2) { .Some((to - 2, to)) } else { .None }
+    }
+    let from = to
+    let letters: u64 = 0
+    while from > 0 && letters < 10 {
+        let d = resume.chars.before(s, from)
+        if !resume.chars.is_letter(d.c) { break }
+        from -= d.len
+        letters += 1
+    }
+    if letters < 3 || letters > 9 || !opens_at(s, from) { return .None }
+    .Some((from, to))
+}
+
+/// The one or two digits of a day that ends at `end`, letting "st" or "th" follow it.
+priv fn day_ending(s: str, end: u64) -> (u64, u64) {
+    let to = end
+    if to >= 3 && digit_at(s, to - 3) && is_ordinal(s, to - 2) { to -= 2 }
+    let from = to
+    while from > 0 && to - from < 2 && digit_at(s, from - 1) { from -= 1 }
+    (from, to)
+}
+
+/// The date that ends the text, before any closing punctuation.
+priv fn date_ending(s: str) -> Option<Found> {
+    let end = resume.chars.end_without(s, { c => resume.chars.is_space(c) || c == ',' || c == '.' || c == ')' || c == ']' })
+    if end < 4 { return .None }
+    let text: view str = s[..end]
+    let year = end - 4
+    if !year_at(text, year) {
+        if end < 7 { return .None }
+        let found = iso(text, end - 7)
+        return if found is .Some(_) && opens_at(text, end - 7) { found } else { .None }
+    }
+    if year > 0 && is_mark(text.byte(year - 1)) {
+        let to = year - 1
+        let from = to
+        while from > 0 && to - from < 2 && digit_at(text, from - 1) { from -= 1 }
+        if from < to {
+            if from > 0 && is_mark(text.byte(from - 1)) {
+                let first_to = from - 1
+                let first = first_to
+                while first > 0 && first_to - first < 2 && digit_at(text, first - 1) { first -= 1 }
+                if first < first_to && opens_at(text, first) { return numeric(text, .Some((first, first_to)), (from, to), year) }
+            }
+            if opens_at(text, from) { return numeric(text, .None, (from, to), year) }
+        }
+    }
+    let word = word_ending(text, year)
+    let before_year = skip_space_back(text, year)
+    if before_year < year {
+        let day_to = if before_year > 0 && text.byte(before_year - 1) == ',' { before_year - 1 } else { before_year }
+        let (from, to) = day_ending(text, day_to)
+        for at in from..to {
+            if word_ending(text, at) is .Some(w) {
+                word = .Some(w)
+                break
+            }
+        }
+    }
+    let .Some(w) = word else {
+        if !opens_at(text, year) { return .None }
+        return .Some(Found { whole: year, from: year, to: end, year: number(text, year, end), bare: true })
+    }
+    let whole = w.0
+    let gap = skip_space_back(text, w.0)
+    if gap < w.0 {
+        let day_to = if gap > 0 && text.byte(gap - 1) == '.' { gap - 1 } else { gap }
+        let (from, to) = day_ending(text, day_to)
+        if from < to && opens_at(text, from) { whole = from }
+    }
+    .Some(worded(text, whole, w, year))
+}
+
+/// Skips a day such as "15th" at `at`. Anything after it must be past a space.
+priv fn past_day(s: str, at: u64, mark: u8) -> Option<u64> {
+    let i = at
+    while i < at + 2 && digit_at(s, i) { i += 1 }
+    if i == at { return .None }
+    if is_ordinal(s, i) { i += 2 }
+    if i < s.len() && s.byte(i) == mark { i += 1 }
+    let next = skip_space(s, i)
+    if next == i { .None } else { .Some(next) }
+}
+
+/// The date that starts at `at` and ends with its word.
+priv fn date_starting(s: str, at: u64) -> Option<Found> {
+    if iso(s, at) is .Some(found) && closes_at(s, found.to) { return .Some(found) }
+    let digits = at
+    while digits < at + 3 && digit_at(s, digits) { digits += 1 }
+    if digits > at && digits < at + 3 && digits < s.len() && is_mark(s.byte(digits)) {
+        let next = digits + 1
+        let to = next
+        while to < next + 3 && digit_at(s, to) { to += 1 }
+        if to > next && to < next + 3 && to < s.len() && is_mark(s.byte(to)) && year_at(s, to + 1) && closes_at(s, to + 5) {
+            return numeric(s, .Some((at, digits)), (next, to), to + 1)
+        }
+        if year_at(s, next) && closes_at(s, next + 4) { return numeric(s, .None, (at, digits), next) }
+    }
+    let i = past_day(s, at, '.') ?? at
+    let word = i
+    let letters: u64 = 0
+    while word < s.len() && letters < 10 {
+        let d = std.text.decode_char(s, word)
+        if !resume.chars.is_letter(d.c) { break }
+        word += d.len
+        letters += 1
+    }
+    let quarter = letters == 1 && std.text.ascii_lower(s.byte(i)) == 'q' && word < s.len() && s.byte(word) >= '1' && s.byte(word) <= '4'
+    if quarter { word += 1 }
+    if quarter || (letters >= 3 && letters <= 9) {
+        let next = word
+        if next < s.len() && s.byte(next) == '.' { next += 1 }
+        if next < s.len() && s.byte(next) == ',' { next += 1 }
+        next = skip_space(s, next)
+        for year in [past_day(s, next, ',') ?? next, next] {
+            if year_at(s, year) && closes_at(s, year + 4) { return .Some(worded(s, at, (i, word), year)) }
+        }
+        return .None
+    }
+    if !year_at(s, i) || !closes_at(s, i + 4) { return .None }
+    .Some(Found { whole: at, from: i, to: i + 4, year: number(s, i, i + 4), bare: true })
+}
+
+priv fn past_open_brackets(s: str) -> u64 { resume.chars.start_without(s, { c => resume.chars.is_space(c) || c == '(' || c == '[' }) }
+
+priv fn word_end(s: str, at: u64) -> u64 { at + resume.chars.start_without(s[at..], { c => resume.chars.is_word(c) }) }
+
+/// Where a word for "still running" lies at the start of the text: "present", "the present".
+priv fn open_end(s: str) -> Option<(u64, u64)> {
+    let from = past_open_brackets(s)
+    let to = word_end(s, from)
+    if resume.chars.same(s[from..to], "the") || resume.chars.same(s[from..to], "until") {
+        let next = skip_space(s, to)
+        if next == to { return .None }
+        from = next
+        to = word_end(s, from)
+    }
+    for word in OPEN {
+        if resume.chars.same(s[from..to], word) { return .Some((from, to)) }
+    }
+    .None
+}
+
+priv fn mark(s: str, found: Found) -> resume.DateMark {
+    resume.DateMark { raw: s[found.from..found.to].clone(), year: .Some(found.year), month: found.month }
+}
+
+/// The next thing that can divide two dates, from `at`. An unspaced hyphen also appears inside words
+/// and phone numbers, so this is over-eager and `split` decides which one is real.
+priv fn separator(s: str, at: u64) -> Option<(u64, u64)> {
+    let i = at
+    while i < s.len() {
+        let next = skip_space(s, i)
+        if next >= s.len() { return .None }
+        let d = std.text.decode_char(s, next)
+        if d.c == '-' || d.c == 0x2013 || d.c == 0x2014 || d.c == 0x2212 { return .Some((i, skip_space(s, next + d.len))) }
+        if next > i {
+            for word in ["to", "until", "through"] {
+                if !resume.chars.same_at(s, next, word) { continue }
+                let after = skip_space(s, next + word.len())
+                if after > next + word.len() { return .Some((i, after)) }
+            }
+        }
+        i = next + d.len
+    }
+    .None
+}
+
+/// Two years with a word such as "to" between them can be quantities: "Cut latency from 2000 to
+/// 1950 ms", "Served 1900 to 2000 customers".
+priv fn reads_as_quantities(before: str, between: str, after: str, falling: bool) -> bool {
+    if resume.chars.any(resume.chars.trim(between), { c => !resume.chars.is_letter(c) }) { return false }
+    let last = resume.chars.last_word(before)
+    let above: view str = before[..resume.chars.trim_end(before).len() - last.len()]
+    let measured = resume.chars.same(last, "from") && resume.chars.starts(resume.chars.last_word(above), { c => resume.chars.is_lower(c) })
+    let unit = resume.chars.first_word(after)
+    let counts = resume.chars.starts(unit, { c => resume.chars.is_lower(c) }) && !resume.chars.listed(AFTER_DATES, unit)
+    falling || measured || (counts && last.len() > 0)
+}
+
+/// "Today Show" after a year names a programme; "Present London" does not.
+priv fn names_something(after: str) -> bool {
+    if !after.starts_with(" ") { return false }
+    let word = resume.chars.first_word(after)
+    if !resume.chars.starts(word, { c => resume.chars.is_upper(c) }) { return false }
+    resume.chars.starts(word[std.text.decode_char(word, 0).len..], { c => resume.chars.is_lower(c) })
+}
+
+/// The range on a line and the line without it.
+///
+/// A range needs two sides and a separator. One lone year is a date on a degree line, not a range,
+/// which keeps an education line from starting a new role. Every separator is tried, not just the
+/// first: "Full-Stack Engineer, Acme 2021 - 2023" offers the hyphen in the title before the real one.
+pub fn split(line: str) -> Option<Range> {
+    if line.len() > LONGEST_LINE || !has_year(line) { return .None }
+    let at: u64 = 0
+    for _ in 0..MOST_SEPARATORS {
+        let .Some(sep) = separator(line, at) else { return .None }
+        if range_at(line, sep.0, sep.1) is .Some(range) { return .Some(range) }
+        at = sep.1
+    }
+    .None
+}
+
+priv fn has_year(line: str) -> bool {
+    for i in 0..line.len() {
+        if year_at(line, i) { return true }
+    }
+    false
+}
+
+priv fn range_at(line: str, from: u64, to: u64) -> Option<Range> {
+    let left: view str = line[..from]
+    let right: view str = line[to..]
+    let .Some(start) = date_ending(left) else { return .None }
+    let before: view str = left[..start.from]
+    // "555-2019" is the middle of a number, not a year.
+    if start.from >= 2 && is_mark(left.byte(start.from - 1)) && digit_at(left, start.from - 2) { return .None }
+    if open_end(right) is .Some(open) {
+        let word: view str = right[open.0..open.1]
+        let after: view str = right[open.1..]
+        let ambiguous = start.bare && (resume.chars.same(word, "today") || resume.chars.same(word, "now") || resume.chars.same(word, "date") || resume.chars.same(word, "current"))
+        if ambiguous && names_something(after) { return .None }
+        return .Some(Range { start: mark(left, start), end: resume.DateMark { raw: word.to_owned(), present: true }, rest: text_around(before, "", after) })
+    }
+    let opened = past_open_brackets(right)
+    let .Some(end) = date_starting(right, opened) else { return .None }
+    let after: view str = right[end.to..]
+    if start.bare && end.bare && reads_as_quantities(before, line[from..to], after, start.year > end.year) { return .None }
+    let between = resume.chars.trim_start_by(right[..end.from], { c => c == '(' || c == '[' || c == ' ' })
+    .Some(Range { start: mark(left, start), end: mark(right, end), rest: text_around(before, between, after) })
+}
+
+priv fn is_joint(c: std.text.Char) -> bool {
+    resume.chars.is_space(c) || c == ',' || c == ';' || c == ':' || c == '|' || c == 0xB7 || c == 0x2022 || c == 0x2013 || c == 0x2014
+}
+
+/// Trims the punctuation that divided the dates from the text, and nothing that belongs to the text:
+/// "Inc.", "(Remote)", "C++" and "A-" all stay whole.
+priv fn joint_end(s: str) -> u64 {
+    let end = s.len()
+    while true {
+        let next = resume.chars.end_without(s[..end], { c => is_joint(c) })
+        if next > 0 && (s.byte(next - 1) == '-' || s.byte(next - 1) == '/') && (next == 1 || resume.chars.is_space(resume.chars.before(s, next - 1).c)) { next -= 1 }
+        if next == end { break }
+        end = next
+    }
+    end
+}
+
+priv fn joint_start(s: str) -> u64 {
+    let at: u64 = 0
+    while true {
+        let next = at + resume.chars.start_without(s[at..], { c => is_joint(c) })
+        if next < s.len() && (s.byte(next) == '-' || s.byte(next) == '/') && (next + 1 == s.len() || resume.chars.is_space(std.text.decode_char(s, next + 1).c)) { next += 1 }
+        if next == at { break }
+        at = next
+    }
+    at
+}
+
+priv fn starts_with_closer(s: str) -> bool { s.starts_with(")") || s.starts_with("]") }
+
+/// The text on both sides of a range, put back together.
+priv fn text_around(before: str, between: str, after: str) -> str {
+    let kept: view str = resume.chars.trim_end(before)
+    if kept.len() >= 4 && kept.is_char_boundary(kept.len() - 4) && resume.chars.same_at(kept, kept.len() - 4, "from") {
+        let above: view str = kept[..kept.len() - 4]
+        if !resume.chars.ends(above, { c => resume.chars.is_alnum(c) }) { kept = above }
+    }
+    let says = resume.chars.has_text(between)
+    let head: view str = kept[..joint_end(kept)]
+    let tail: view str = after[joint_start(after)..]
+    let joint = kept[head.len()..].clone()
+    joint.push(after[..after.len() - tail.len()])
+    while !says && ((head.ends_with("(") && tail.starts_with(")")) || (head.ends_with("[") && tail.starts_with("]"))) {
+        let inner: view str = head[..head.len() - 1]
+        let outer = joint_end(inner)
+        joint.push(inner[outer..])
+        head = inner[..outer]
+        let rest: view str = tail[1..]
+        let from = joint_start(rest)
+        joint.push(rest[..from])
+        tail = rest[from..]
+    }
+    let out = head[joint_start(head)..].clone()
+    if says {
+        out.push(" ")
+        out.push(resume.chars.trim(between))
+        out = resume.chars.trim(out).to_owned()
+    }
+    if !resume.chars.has_text(tail) {
+        let open: i64 = 0
+        for b in std.bytes.of_str(head) {
+            if b == '(' || b == '[' { open += 1 }
+            if b == ')' || b == ']' { open -= 1 }
+        }
+        if open > 0 && starts_with_closer(tail) { out.push(tail[..1]) }
+    } else {
+        if out.len() > 0 && !out.ends_with("(") && !out.ends_with("[") && !starts_with_closer(tail) {
+            let sign = resume.chars.trim_start(joint)
+            if sign.len() == 0 {
+                out.push(" ")
+            } else {
+                let d = std.text.decode_char(sign, 0)
+                if d.c != ',' && d.c != ';' && d.c != ':' { out.push(" ") }
+                out.push(sign[..d.len])
+                out.push(" ")
+            }
+        }
+        out.push(tail)
+    }
+    if resume.chars.has_text(out) { resume.chars.trim(out).to_owned() } else { "" }
+}
+
+/// A date the person typed in a field. Only an end date can be open: "Present" is not a start.
+pub fn read(raw: str, can_be_open: bool = false) -> resume.DateMark {
+    if can_be_open && open_end(raw) is .Some(_) { return resume.DateMark { raw: raw.clone(), present: true } }
+    let found = date_ending(raw)
+    if found is .Some(f) && f.whole >= 2 && is_mark(raw.byte(f.whole - 1)) && digit_at(raw, f.whole - 2) { found = .None }
+    if found is .None { found = date_starting(raw, past_open_brackets(raw)) }
+    let .Some(f) = found else { return resume.DateMark { raw: raw.clone() } }
+    resume.DateMark { raw: raw.clone(), year: .Some(f.year), month: f.month }
+}

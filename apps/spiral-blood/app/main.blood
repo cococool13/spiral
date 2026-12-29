@@ -1,0 +1,73 @@
+namespace app
+
+/// Provider keys live in the Keychain, beside the license.
+layer words.Keys.Vault: words.Keys needs { guard.License } {
+    fn get(provider: str) -> Option<std.Redacted<str>> fails { words.Error } {
+        let .Some(p) = provider_of(provider) else { return .None }
+        try { guard.License.provider_key(p)?.map({ move k => std.Redacted.new(move k) }) } catch { why => fail words.Error { message: why.text() } }
+    }
+    fn set(provider: str, key: std.Redacted<str>) fails { words.Error } {
+        let .Some(p) = provider_of(provider) else { return }
+        let plain = "${key.expose()}"
+        guard.License.set_provider(p, plain) catch { why => fail words.Error { message: why.text() } }
+    }
+    fn clear(provider: str) fails { words.Error } {
+        let .Some(p) = provider_of(provider) else { return }
+        guard.License.clear_provider(p) catch { why => fail words.Error { message: why.text() } }
+    }
+}
+
+layer Visitor.Nobody: Visitor {
+    fn here() -> bool { false }
+    fn step(mut _s: State, mut _r: ui.app.Runner<ui.app.Main, Msg>) {}
+}
+
+/// The offline model has no key.
+priv fn provider_of(id: str) -> Option<guard.Provider> {
+    match id { "anthropic" => .Some(.Anthropic), "openai" => .Some(.OpenAi), "compatible" => .Some(.Compatible), _ => .None }
+}
+
+/// Waits a moment for a copy that is on its way out, such as the one that installed this update.
+priv fn claim(root: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std.sys.Clock } {
+    for _i in 0..20 {
+        let lock = guard.claim_instance(root) catch { std.sys.IoError { .. } => .None }
+        if move lock is .Some(held) { return .Some(move held) }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    .None
+}
+
+priv fn own_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    let .Some(name) = std.sys.Env.arg0_bytes() else { return "" }
+    std.sys.Fs.resolve(name.into_str_lossy()) catch { std.sys.IoError { .. } => "" }
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, std.Unsafe, install.Door
+        mac.Cf, mac.Ns, mac.HttpSys, mac.PictureSys, mac.DesktopSys, mac.DropSys, mac.BellSys
+        paper.Sys, paper.ReadSys, words.PidSys, words.FetchSys
+        guard.BundleSys, guard.MachineSys, guard.KeychainSys, live.HelperSys, live.LoginSys
+    } {
+        if install.run() is .Some(status) { return status }
+        let home = std.sys.Env.var("HOME") ?? "/tmp"
+        let places = guard.places(std.sys.Env.var_non_empty("SPIRAL_ROOT"), home)
+        let app = guard.app_of(own_path()) ?? ""
+        let resources = if app.is_empty() { "" } else { std.path.join(app, "Contents/Resources") }
+        let test_run = places.chosen
+        let h = Home {
+            here: prefs.Here { places, home, art: std.path.join(resources, "art"), app, shop: guard.Shop.here(), test_run }
+            fonts: std.path.join(resources, "fonts")
+        }
+        let .Some(bell) = mac.Bell.open() else { return 2 }
+        let .Some(lock) = claim(h.here.places.root) else { bell.close(); return 0 }
+        provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Live, guard.Vault.Keychain(.None), words.Llama.Live, ui.desktop.Host.Live, desk.Signal.Live(bell) } {
+            provide { guard.License.Live(h.here.shop.clone()), engine.Net.Live(h.here.places.root.clone()) } {
+                provide { words.Keys.Vault, Visitor.Nobody } { run(h, bell) }
+            }
+        }
+        bell.close()
+        std.sys.Fs.Lock.release(move lock)
+        0
+    }
+}

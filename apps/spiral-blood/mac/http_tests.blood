@@ -1,0 +1,59 @@
+namespace mac
+
+test "a live answer, a redirect left alone, a size cap and a dead host" {
+    provide { Cf, Ns, HttpSys } {
+            provide { Http.Live } {
+                let ok = Http.send(Request { url: "https://wallhaven.cc/api/v1/search?purity=100" })?
+                assert ok.status == 200 && ok.body.len() > 1000
+                let moved = Http.send(Request { url: "https://www.github.com/" })?
+                assert moved.status == 301 && moved.location == "https://github.com/"
+                assert (try Http.send(Request { url: "https://wallhaven.cc/api/v1/search", limit: 100 })).err() == .Some(.TooLarge)
+                assert (try Http.send(Request { url: "https://nothing.invalid/" })).err() == .Some(.Offline)
+            }
+    }
+}
+
+/// Listens on this Mac, accepts one request and never answers it. `f` gets the address.
+priv fn with_silence(f: str -> () from { f }) needs { std.sys.Net } fails { std.sys.IoError } {
+    let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close(move l)?
+    f("http://127.0.0.1:${std.sys.Net.local_port(l)?}/")
+}
+
+priv fn seconds(since: u64) -> f64 needs { std.sys.Clock } { (std.sys.Clock.now() - since).to_f64() / 1.0e9 }
+
+test "a silent server ends at the stall limit or the total limit, whichever is first" {
+    provide { std.sys.Host, Cf, Ns, HttpSys } {
+        provide { Http.Live } {
+            with_silence() { url =>
+                let start = std.sys.Clock.now()
+                assert (try Http.send(Request { url: url.clone(), total: 0.3 })).err() == .Some(.TimedOut)
+                assert seconds(start) >= 0.3 && seconds(start) < 2.0
+                start = std.sys.Clock.now()
+                assert (try Http.send(Request { url: url.clone(), stall: 1.0 })).err() == .Some(.TimedOut)
+                assert seconds(start) >= 0.9 && seconds(start) < 4.0
+            }?
+        }
+    }
+}
+
+test "another thread can give a request up, also before it is sent" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Cf, Ns, HttpSys } {
+        provide { Http.Live } {
+            let stop = Cancel.open()
+            defer stop.close()
+            with_silence() { url =>
+                let start = std.sys.Clock.now()
+                scope {
+                    let other = fork { std.sys.Clock.sleep(std.time.millis(200)); stop.cancel() }
+                    assert (try Http.send(Request { url: url.clone(), cancel: .Some(stop) })).err() == .Some(.Cancelled)
+                    std.tasks.Task.join_ok(move other)
+                }
+                assert seconds(start) >= 0.2 && seconds(start) < 2.0
+                start = std.sys.Clock.now()
+                assert (try Http.send(Request { url: url.clone(), cancel: .Some(stop) })).err() == .Some(.Cancelled)
+                assert seconds(start) < 0.5
+            }?
+        }
+    }
+}

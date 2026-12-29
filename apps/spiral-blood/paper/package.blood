@@ -1,0 +1,13 @@
+/// Resumes in and out of files: PDF and Word, read and written.
+Package {
+    name: "paper"
+    test_caps: [.Fs, .Env]
+    ffi: Ffi {
+        symbols: ["CF*", "CG*", "CT*", "kCF*"]
+        macos: Link { frameworks: ["CoreFoundation", "CoreGraphics", "CoreText"] }
+    }
+    deps: [
+        Dep { name: "resume" }
+        Dep { name: "mac", allow_ffi: true }
+    ]
+}

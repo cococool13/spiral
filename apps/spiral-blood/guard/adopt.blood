@@ -1,0 +1,154 @@
+/// Moves the old Resume app's data into Spiral's folder, once, without losing anything.
+namespace guard
+
+/// A model Spiral offers, so a broken old copy never replaces a whole one.
+@derive(Eq, Show)
+pub struct KnownModel { pub id: str, pub file: str, pub bytes: u64 }
+
+@derive(Copy, Eq, Show)
+pub enum FileOutcome {
+    Absent
+    Moved
+    /// Both copies were the same, so the old one went.
+    Identical
+    /// The two differ, so both stay.
+    Conflict
+    /// A finished save the old app never got to rename.
+    Recovered
+    LeftTemp
+}
+
+@derive(Copy, Eq, Show)
+pub enum ModelOutcome {
+    Absent
+    Moved
+    /// On another disk: used where they are, not copied.
+    Referenced { count: u64 }
+    Already
+}
+
+@derive(Copy, Eq, Show)
+pub struct Adopted { pub resume: FileOutcome = .Absent, pub engine: FileOutcome = .Absent, pub models: ModelOutcome = .Absent }
+
+@derive(Eq, Show, std.Json)
+priv struct ModelRef { id: str, path: str }
+@derive(Eq, Show, std.Json)
+priv struct ModelRefs { models: Vec<ModelRef> }
+
+/// Any whole JSON object.
+@derive(Copy, std.Json)
+priv struct AnyObject {}
+
+/// Safe to run at every start: what is already here is left alone, and a run cut short carries on
+/// from where it stopped. Waits while another copy of Spiral does the same.
+pub fn adopt(at: Places, known: [KnownModel]) -> Adopted needs { std.sys.Fs } fails { std.sys.IoError } {
+    if at.chosen { return Adopted {} }
+    std.sys.Fs.make_dir_all(at.root)?
+    let lock = std.sys.Fs.open(std.path.join(at.root, "spiral.lock"), .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    let to = std.path.join(at.root, "resume")
+    std.sys.Fs.make_dir_all(to)?
+    let resume = adopt_doc(at.old_resume, to, "resume.json")?
+    let engine = adopt_doc(at.old_resume, to, "engine.json")?
+    if resume is .Absent { resume = adopt_temp(at.old_resume, to)? }
+    Adopted { resume, engine, models: adopt_models(std.path.join(at.old_resume, "models"), to, known)? }
+}
+
+priv fn adopt_doc(old: str, to: str, name: str) -> FileOutcome needs { std.sys.Fs } fails { std.sys.IoError } {
+    let source = std.path.join(old, name)
+    let target = std.path.join(to, name)
+    if !is_file(source) || same_file(source, target) { return .Absent }
+    if !is_file(target) {
+        relocate(source, target)?
+        return .Moved
+    }
+    if std.sys.Fs.read(source)? != std.sys.Fs.read(target)? { return .Conflict }
+    std.sys.Fs.remove(source)?
+    .Identical
+}
+
+priv fn adopt_temp(old: str, to: str) -> FileOutcome needs { std.sys.Fs } fails { std.sys.IoError } {
+    let temp = std.path.join(old, "resume.json.tmp")
+    let target = std.path.join(to, "resume.json")
+    if is_file(target) || !is_file(temp) { return .Absent }
+    let whole = try { let _ = std.json.decode_bytes<AnyObject>(std.sys.Fs.read(temp)?)?; true } catch { std.json.Bad { .. } => false, _ => ? }
+    if !whole { return .LeftTemp }
+    relocate(temp, target)?
+    .Recovered
+}
+
+/// A move, or between disks a whole copy that lands before the old file goes.
+priv fn relocate(source: str, target: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if move_here(source, target)? { return }
+    std.sys.Fs.write(target, std.sys.Fs.read(source)?)?
+    std.sys.Fs.remove(source)?
+}
+
+/// False when the two are on different disks, where macOS cannot move.
+priv fn move_here(source: str, target: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.sys.Fs.rename(source, target)?; true } catch {
+        std.sys.IoError { kind: .Other { code: EXDEV }, .. } => false
+        e => fail e
+    }
+}
+
+priv const EXDEV: i32 = 18
+
+priv fn adopt_models(old: str, to: str, known: [KnownModel]) -> ModelOutcome needs { std.sys.Fs } fails { std.sys.IoError } {
+    let target = std.path.join(to, "models")
+    let refs = std.path.join(to, "models.ref.json")
+    if !is_dir(old) { return .Absent }
+    if is_dir(target) { return merge_models(old, target, refs, known)? }
+    if read_refs(refs) is .Some(r) { return .Referenced { count: r.models.len() } }
+    if move_here(old, target)? { return .Moved }
+    let files = files_in(old)?
+    add_refs(refs, old, files, known)?
+    .Referenced { count: files.len() }
+}
+
+priv fn merge_models(old: str, target: str, refs: str, known: [KnownModel]) -> ModelOutcome needs { std.sys.Fs } fails { std.sys.IoError } {
+    let moved = false
+    let elsewhere: Vec<str> = []
+    for name in files_in(old)? {
+        let source = std.path.join(old, name)
+        let place = std.path.join(target, name)
+        if same_file(source, place) { continue }
+        if is_file(place) {
+            let installed = size_of(place)?
+            let whole = if known.find_index({ m => m.file == name }) is .Some(i) { known[i].bytes == installed } else { false }
+            if whole || size_of(source)? == installed {
+                // Left behind, it would come back once the installed copy is removed.
+                std.sys.Fs.remove(source)?
+                continue
+            }
+        }
+        if move_here(source, place)? { moved = true } else { elsewhere.push(name.clone()) }
+    }
+    if !elsewhere.is_empty() { add_refs(refs, old, elsewhere, known)? }
+    if moved { .Moved } else if elsewhere.is_empty() { .Already } else { .Referenced { count: elsewhere.len() } }
+}
+
+priv fn size_of(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.len }
+
+/// Plain files only, by name.
+priv fn files_in(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for f in std.sys.Fs.list(dir)? { if f.kind is .File { out.push(f.name.clone()) } }
+    out
+}
+
+priv fn read_refs(path: str) -> Option<ModelRefs> needs { std.sys.Fs } {
+    try { .Some(std.json.decode_bytes<ModelRefs>(std.sys.Fs.read(path)?)?) } catch { std.sys.IoError { .. } | std.json.Bad { .. } => .None }
+}
+
+/// Points at `files` where they are, beside the references already there.
+priv fn add_refs(path: str, dir: str, files: [str], known: [KnownModel]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let refs = read_refs(path) ?? ModelRefs { models: [] }
+    for name in files {
+        let id = if known.find_index({ m => m.file == name }) is .Some(i) { known[i].id.clone() } else { name.clone() }
+        let place = std.path.join(dir, name)
+        if refs.models.find_index({ r => r.id == id }) is .Some(i) { refs.models[i].path = place } else { refs.models.push(ModelRef { id, path: place }) }
+    }
+    std.sys.Fs.write(path, std.bytes.of_str(std.json.encode_pretty(refs)))?
+}

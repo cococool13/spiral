@@ -1,0 +1,184 @@
+namespace install
+
+/// The app's icon flying from the disk image window to the Dock, or to the menu bar for a menu bar
+/// app. The window server runs it, so it stays smooth while this thread copies.
+@derive(Copy)
+priv struct Flight { window: mac.Obj, lands: mac.Obj }
+
+priv const SECONDS: f64 = 0.5
+/// `mac-dmg` opens a 640 point wide window with the icon in the middle, 247 points down.
+priv const WINDOW_WIDTH: f64 = 640.0
+priv const ICON_DOWN: f64 = 247.0
+priv const ICON: f64 = 144.0
+
+/// `.None` when there is nothing to fly from (opened from Terminal or Spotlight) or motion is reduced.
+priv fn take_off() -> Option<Flight> needs { mac.Cf, mac.Ns, InstallSys, FlightSys } {
+    let workspace = FlightSys.workspace(FlightSys.workspace_class())
+    if FlightSys.less_motion(workspace) { return .None }
+    let screens = FlightSys.screens(FlightSys.screen_class())
+    if InstallSys.count(screens) == 0 { return .None }
+    let first = FlightSys.frame(InstallSys.at(screens, 0))
+    let .Some(start) = icon_in_window(first.origin.y + first.size.height) else { return .None }
+    let .Some(i) = [i for i in 0..InstallSys.count(screens)].find_index({ i => holds(FlightSys.frame(InstallSys.at(screens, i)), start) }) else { return .None }
+    let screen = InstallSys.at(screens, i)
+    let full = FlightSys.frame(screen)
+    let menu_bar = match FlightSys.info(InstallSys.main_bundle(InstallSys.bundle_class()), mac.string("LSUIElement")) { .Some(v) => InstallSys.is_true(v), .None => false }
+    let end = if menu_bar { mac.Point { x: full.origin.x + full.size.width - 200.0, y: full.origin.y + full.size.height - 12.0 } } else { dock(full, FlightSys.visible(screen)) }
+
+    let _ = InstallSys.shared_app(InstallSys.app_class())
+    let window = FlightSys.init_window(FlightSys.alloc(FlightSys.window_class()), move full, 0, 2, false)
+    FlightSys.set_opaque(window, false)
+    FlightSys.set_background(window, FlightSys.clear(FlightSys.color_class()))
+    FlightSys.set_ignores_mouse(window, true)
+    FlightSys.set_level(window, 25)
+    let view = FlightSys.content(window)
+    FlightSys.set_layered(view, true)
+    let .Some(ground) = FlightSys.layer_of(view) else { return .None }
+
+    let icon = FlightSys.layer(FlightSys.layer_class())
+    let picture = FlightSys.icon(workspace, mac.string(bundle()))
+    FlightSys.set_picture(icon, FlightSys.for_scale(picture, FlightSys.scale(screen)))
+    FlightSys.set_bounds(icon, move mac.rect(0.0, 0.0, ICON, ICON))
+    FlightSys.add_layer(ground, icon)
+
+    let from = mac.Point { x: start.x - full.origin.x, y: start.y - full.origin.y }
+    let to = mac.Point { x: end.x - full.origin.x, y: end.y - full.origin.y }
+    let path = FlightSys.new_path()
+    defer mac.Cf.release(path)
+    FlightSys.move_to(path, .None, from.x, from.y)
+    let lift: f64 = if menu_bar { 0.0 } else { 60.0 }
+    FlightSys.curve_to(path, .None, (from.x + to.x) / 2.0, std.num.max(from.y, to.y) + lift, to.x, to.y)
+    let along = FlightSys.animate(FlightSys.keyframe_class(), mac.string("position"))
+    FlightSys.set_path(along, path)
+    let shrink = FlightSys.animate(FlightSys.basic_class(), mac.string("transform.scale"))
+    FlightSys.set_to(shrink, number((if menu_bar { 18.0 } else { 48.0 }) / ICON))
+    let fade = FlightSys.animate(FlightSys.keyframe_class(), mac.string("opacity"))
+    FlightSys.set_values(fade, list([number(1.0), number(1.0), number(0.0)]))
+    FlightSys.set_times(fade, list([number(0.0), number(0.8), number(1.0)]))
+    let flight = FlightSys.group(FlightSys.group_class())
+    FlightSys.set_animations(flight, list([along, shrink, fade]))
+    FlightSys.set_duration(flight, SECONDS)
+    FlightSys.set_timing(flight, FlightSys.timing(FlightSys.timing_class(), 0.77, 0.0, 0.175, 1.0))
+    FlightSys.set_fill(flight, mac.string("forwards"))
+    FlightSys.set_removed(flight, false)
+    FlightSys.run(icon, flight, .None)
+    FlightSys.show(window)
+    FlightSys.flush(FlightSys.transaction_class())
+    .Some(Flight { window, lands: FlightSys.after(FlightSys.date_class(), SECONDS) })
+}
+
+/// Lets the icon finish if the copy was faster.
+priv fn land(f: Flight) needs { FlightSys } { FlightSys.run_until(FlightSys.main_loop(FlightSys.loop_class()), f.lands) }
+
+priv fn call_off(f: Flight) needs { FlightSys } { FlightSys.hide(f.window, .None) }
+
+/// The icon's centre on screen, from the Finder window under the mouse. The window list counts from
+/// the top of the first screen, AppKit from its bottom, so `top` turns one into the other.
+priv fn icon_in_window(top: f64) -> Option<mac.Point> needs { mac.Cf, mac.Ns, InstallSys, FlightSys } {
+    let on_screen_only: u32 = 1 | 16
+    let .Some(windows) = FlightSys.windows(on_screen_only, 0) else { return .None }
+    defer mac.Cf.release(windows)
+    let mouse = FlightSys.mouse(FlightSys.event_class())
+    let at = mac.Point { x: mouse.x, y: top - mouse.y }
+    for i in 0..InstallSys.count(windows) {
+        let w = InstallSys.at(windows, i)
+        let .Some(owner) = InstallSys.get(w, mac.string("kCGWindowOwnerName")) else { continue }
+        if mac.text(owner) != "Finder" { continue }
+        let .Some(bounds) = InstallSys.get(w, mac.string("kCGWindowBounds")) else { continue }
+        let frame = mac.rect(0.0, 0.0, 0.0, 0.0)
+        if !FlightSys.rect_from(bounds, mut frame) || frame.size.width != WINDOW_WIDTH || !holds(frame, at) { continue }
+        return .Some(mac.Point { x: frame.origin.x + frame.size.width / 2.0, y: top - frame.origin.y - ICON_DOWN })
+    }
+    .None
+}
+
+priv fn holds(r: mac.Rect, p: mac.Point) -> bool {
+    p.x >= r.origin.x && p.x < r.origin.x + r.size.width && p.y >= r.origin.y && p.y < r.origin.y + r.size.height
+}
+
+/// The middle of the edge the Dock takes from the screen.
+priv fn dock(full: mac.Rect, free: mac.Rect) -> mac.Point {
+    let right = full.origin.x + full.size.width
+    let free_right = free.origin.x + free.size.width
+    let middle = full.origin.y + full.size.height / 2.0
+    if free.origin.x > full.origin.x { return mac.Point { x: (full.origin.x + free.origin.x) / 2.0, y: middle } }
+    if free_right < right { return mac.Point { x: (right + free_right) / 2.0, y: middle } }
+    mac.Point { x: full.origin.x + full.size.width / 2.0, y: std.num.max((full.origin.y + free.origin.y) / 2.0, full.origin.y + 24.0) }
+}
+
+priv fn number(n: f64) -> mac.Obj needs { FlightSys } { FlightSys.number(FlightSys.number_class(), n) }
+
+priv fn list(items: [mac.Obj]) -> mac.Obj needs { FlightSys } {
+    let out = FlightSys.array(FlightSys.array_class())
+    for i in 0..items.len() { FlightSys.add(out, items[i]) }
+    out
+}
+
+pub extern service FlightSys {
+    @objc_class("NSWorkspace") priv fn workspace_class() -> mac.Class
+    @objc_class("NSScreen") priv fn screen_class() -> mac.Class
+    @objc_class("NSEvent") priv fn event_class() -> mac.Class
+    @objc_class("NSWindow") priv fn window_class() -> mac.Class
+    @objc_class("NSColor") priv fn color_class() -> mac.Class
+    @objc_class("NSNumber") priv fn number_class() -> mac.Class
+    @objc_class("NSMutableArray") priv fn array_class() -> mac.Class
+    @objc_class("NSDate") priv fn date_class() -> mac.Class
+    @objc_class("NSRunLoop") priv fn loop_class() -> mac.Class
+    @objc_class("CALayer") priv fn layer_class() -> mac.Class
+    @objc_class("CAKeyframeAnimation") priv fn keyframe_class() -> mac.Class
+    @objc_class("CABasicAnimation") priv fn basic_class() -> mac.Class
+    @objc_class("CAAnimationGroup") priv fn group_class() -> mac.Class
+    @objc_class("CAMediaTimingFunction") priv fn timing_class() -> mac.Class
+    @objc_class("CATransaction") priv fn transaction_class() -> mac.Class
+    @objc("sharedWorkspace") priv fn workspace(cls: mac.Class) -> mac.Obj
+    @objc("accessibilityDisplayShouldReduceMotion") priv fn less_motion(w: mac.Obj) -> bool
+    @objc("iconForFile:") priv fn icon(w: mac.Obj, path: mac.Obj) -> mac.Obj
+    @objc("layerContentsForContentsScale:") priv fn for_scale(i: mac.Obj, scale: f64) -> mac.Obj
+    @objc("objectForInfoDictionaryKey:") priv fn info(b: mac.Obj, key: mac.Obj) -> Option<mac.Obj>
+    @objc("screens") priv fn screens(cls: mac.Class) -> mac.Obj
+    @objc("frame") priv fn frame(s: mac.Obj) -> mac.Rect
+    @objc("visibleFrame") priv fn visible(s: mac.Obj) -> mac.Rect
+    @objc("backingScaleFactor") priv fn scale(s: mac.Obj) -> f64
+    @objc("mouseLocation") priv fn mouse(cls: mac.Class) -> mac.Point
+    @objc("alloc") priv fn alloc(cls: mac.Class) -> mac.Obj
+    @objc("initWithContentRect:styleMask:backing:defer:") priv fn init_window(w: mac.Obj, move at: mac.Rect, style: u64, backing: u64, later: bool) -> mac.Obj
+    @objc("setOpaque:") priv fn set_opaque(w: mac.Obj, on: bool)
+    @objc("clearColor") priv fn clear(cls: mac.Class) -> mac.Obj
+    @objc("setBackgroundColor:") priv fn set_background(w: mac.Obj, c: mac.Obj)
+    @objc("setIgnoresMouseEvents:") priv fn set_ignores_mouse(w: mac.Obj, on: bool)
+    @objc("setLevel:") priv fn set_level(w: mac.Obj, level: i64)
+    @objc("contentView") priv fn content(w: mac.Obj) -> mac.Obj
+    @objc("setWantsLayer:") priv fn set_layered(v: mac.Obj, on: bool)
+    @objc("layer") priv fn layer_of(v: mac.Obj) -> Option<mac.Obj>
+    @objc("orderFrontRegardless") priv fn show(w: mac.Obj)
+    @objc("orderOut:") priv fn hide(w: mac.Obj, from: Option<mac.Obj>)
+    @objc("layer") priv fn layer(cls: mac.Class) -> mac.Obj
+    @objc("setContents:") priv fn set_picture(l: mac.Obj, i: mac.Obj)
+    @objc("setBounds:") priv fn set_bounds(l: mac.Obj, move r: mac.Rect)
+    @objc("addSublayer:") priv fn add_layer(l: mac.Obj, child: mac.Obj)
+    @objc("animationWithKeyPath:") priv fn animate(cls: mac.Class, key: mac.Obj) -> mac.Obj
+    @objc("animation") priv fn group(cls: mac.Class) -> mac.Obj
+    @objc("setPath:") priv fn set_path(a: mac.Obj, p: mac.Obj)
+    @objc("setToValue:") priv fn set_to(a: mac.Obj, v: mac.Obj)
+    @objc("setValues:") priv fn set_values(a: mac.Obj, v: mac.Obj)
+    @objc("setKeyTimes:") priv fn set_times(a: mac.Obj, v: mac.Obj)
+    @objc("setAnimations:") priv fn set_animations(a: mac.Obj, v: mac.Obj)
+    @objc("setDuration:") priv fn set_duration(a: mac.Obj, s: f64)
+    @objc("functionWithControlPoints::::") priv fn timing(cls: mac.Class, x1: f32, y1: f32, x2: f32, y2: f32) -> mac.Obj
+    @objc("setTimingFunction:") priv fn set_timing(a: mac.Obj, f: mac.Obj)
+    @objc("setFillMode:") priv fn set_fill(a: mac.Obj, m: mac.Obj)
+    @objc("setRemovedOnCompletion:") priv fn set_removed(a: mac.Obj, on: bool)
+    @objc("addAnimation:forKey:") priv fn run(l: mac.Obj, a: mac.Obj, key: Option<mac.Obj>)
+    @objc("flush") priv fn flush(cls: mac.Class)
+    @objc("numberWithDouble:") priv fn number(cls: mac.Class, n: f64) -> mac.Obj
+    @objc("array") priv fn array(cls: mac.Class) -> mac.Obj
+    @objc("addObject:") priv fn add(a: mac.Obj, o: mac.Obj)
+    @objc("dateWithTimeIntervalSinceNow:") priv fn after(cls: mac.Class, s: f64) -> mac.Obj
+    @objc("mainRunLoop") priv fn main_loop(cls: mac.Class) -> mac.Obj
+    @objc("runUntilDate:") priv fn run_until(l: mac.Obj, d: mac.Obj)
+    priv fn windows(options: u32, relative_to: u32) -> Option<mac.Obj> = "CGWindowListCopyWindowInfo"
+    priv fn rect_from(d: mac.Obj, mut r: mac.Rect) -> bool = "CGRectMakeWithDictionaryRepresentation"
+    priv fn new_path() -> mac.Obj = "CGPathCreateMutable"
+    priv fn move_to(p: mac.Obj, by: Option<std.ffi.Ptr<f64>>, x: f64, y: f64) = "CGPathMoveToPoint"
+    priv fn curve_to(p: mac.Obj, by: Option<std.ffi.Ptr<f64>>, cx: f64, cy: f64, x: f64, y: f64) = "CGPathAddQuadCurveToPoint"
+}

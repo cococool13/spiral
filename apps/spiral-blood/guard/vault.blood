@@ -1,0 +1,253 @@
+/// Secrets in the login keychain, under the names Spiral has always used, so nobody who paid has to
+/// activate again.
+namespace guard
+
+/// Whether macOS may put up its own prompt. Only something the person just clicked may ask.
+@derive(Copy, Eq, Show)
+pub enum Ask { Silent, User }
+
+@derive(Eq, Show)
+pub enum VaultError {
+    /// There, but macOS would have to ask first.
+    Locked
+    /// The person said no.
+    Denied
+    Unavailable { why: str }
+}
+
+/// `Locked` means it exists and only a prompt would open it.
+@derive(Copy, Eq, Show)
+pub enum Presence { Present, Absent, Locked }
+
+@derive(Copy, Eq, Show)
+pub enum Removal { Removed, Absent, Locked }
+
+/// May block on a prompt: never call it on the main thread.
+pub shareable service Vault {
+    fn get(service: str, account: str, ask: Ask) -> Option<str> fails { VaultError }
+    /// Never reads the secret and never prompts.
+    fn exists(service: str, account: str) -> Presence fails { VaultError }
+    fn set(service: str, account: str, secret: str, ask: Ask) fails { VaultError }
+    fn remove(service: str, account: str) -> Removal fails { VaultError }
+}
+
+pub shareable extern service KeychainSys {
+    priv fn user_default(domain: i32, mut out: Option<mac.Obj>) -> i32 = "SecKeychainCopyDomainDefault"
+    priv fn open(path: std.ffi.CStr, mut out: Option<mac.Obj>) -> i32 = "SecKeychainOpen"
+    priv fn find(keychain: mac.Obj, service_len: u32, @ptr service: [u8], account_len: u32, @ptr account: [u8], mut len: u32, mut data: Option<std.ffi.Ptr<u8>>, mut item: Option<mac.Obj>) -> i32 = "SecKeychainFindGenericPassword"
+    /// The same search with nowhere to put the secret, so macOS neither opens it nor asks.
+    priv fn look(keychain: mac.Obj, service_len: u32, @ptr service: [u8], account_len: u32, @ptr account: [u8], len: Option<std.ffi.Ptr<u32>>, data: Option<std.ffi.Ptr<u8>>, mut item: Option<mac.Obj>) -> i32 = "SecKeychainFindGenericPassword"
+    priv fn free(attributes: Option<mac.Obj>, data: Option<std.ffi.Ptr<u8>>) -> i32 = "SecKeychainItemFreeContent"
+    priv fn change(item: mac.Obj, attributes: Option<mac.Obj>, len: u32, @ptr data: [u8]) -> i32 = "SecKeychainItemModifyAttributesAndData"
+    priv fn add(keychain: mac.Obj, service_len: u32, @ptr service: [u8], account_len: u32, @ptr account: [u8], len: u32, @ptr data: [u8], item: Option<std.ffi.Ptr<u8>>) -> i32 = "SecKeychainAddGenericPassword"
+    priv fn delete(item: mac.Obj) -> i32 = "SecKeychainItemDelete"
+    priv fn may_ask(mut out: u8) -> i32 = "SecKeychainGetUserInteractionAllowed"
+    priv fn set_may_ask(on: u8) -> i32 = "SecKeychainSetUserInteractionAllowed"
+    priv fn copy_bytes(alloc: Option<mac.Obj>, bytes: Option<std.ffi.Ptr<u8>>, len: i64) -> mac.Obj = "CFDataCreate"
+}
+
+priv const NOT_FOUND: i32 = -25300
+priv const NEEDS_PROMPT: i32 = -25308
+priv const AUTH_FAILED: i32 = -25293
+priv const CANCELLED: i32 = -128
+
+/// The person's own login keychain; `file` opens another one instead.
+pub layer Vault.Keychain(move file: Option<str>): Vault needs { KeychainSys, mac.Cf } {
+    /// Prompts are switched on and off for the whole process, so one call at a time.
+    let turn: std.sync.Mutex<()> = std.sync.Mutex.new(())
+
+    fn get(service: str, account: str, ask: Ask) -> Option<str> fails { VaultError } {
+        turn.with({ mut _t => { let before = quiet(ask)?; defer restore(before); read(open_keychain(file)?, service, account)? } })
+    }
+    fn exists(service: str, account: str) -> Presence fails { VaultError } {
+        turn.with({ mut _t => { let before = quiet(.Silent)?; defer restore(before); present(open_keychain(file)?, service, account)? } })
+    }
+    fn set(service: str, account: str, secret: str, ask: Ask) fails { VaultError } {
+        turn.with({ mut _t => { let before = quiet(ask)?; defer restore(before); store(open_keychain(file)?, service, account, secret)? } })
+    }
+    fn remove(service: str, account: str) -> Removal fails { VaultError } {
+        turn.with({ mut _t => { let before = quiet(.Silent)?; defer restore(before); erase(open_keychain(file)?, service, account)? } })
+    }
+}
+
+/// Turns macOS's prompts off unless the person asked, and says how the switch stood before.
+priv fn quiet(ask: Ask) -> u8 needs { KeychainSys } fails { VaultError } {
+    let before: u8 = 0
+    check(KeychainSys.may_ask(mut before))?
+    if ask is .Silent { check(KeychainSys.set_may_ask(0))? }
+    before
+}
+
+priv fn restore(before: u8) needs { KeychainSys } { let _ = KeychainSys.set_may_ask(before) }
+
+priv fn check(code: i32) fails { VaultError } {
+    match code {
+        0 => {}
+        NEEDS_PROMPT => fail VaultError.Locked
+        AUTH_FAILED | CANCELLED => fail VaultError.Denied
+        _ => fail VaultError.Unavailable("keychain error $code")
+    }
+}
+
+/// Owned by the caller.
+priv fn open_keychain(file: Option<str>) -> mac.Obj needs { KeychainSys } fails { VaultError } {
+    let out: Option<mac.Obj> = .None
+    match file {
+        .Some(path) => provide { std.mem.Arena } {
+            let c = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => fail VaultError.Unavailable("bad path") }
+            check(KeychainSys.open(c, mut out))?
+        }
+        .None => check(KeychainSys.user_default(0, mut out))?
+    }
+    let .Some(keychain) = out else { fail VaultError.Unavailable("no keychain") }
+    keychain
+}
+
+/// The item's reference, without its secret. An empty name would match other apps' items.
+priv fn seek(keychain: mac.Obj, service: str, account: str) -> Option<mac.Obj> needs { KeychainSys } fails { VaultError } {
+    if service.is_empty() || account.is_empty() { fail VaultError.Unavailable("The keychain account is empty.") }
+    let item: Option<mac.Obj> = .None
+    let code = KeychainSys.look(keychain, service.len().to_u32(), std.bytes.of_str(service), account.len().to_u32(), std.bytes.of_str(account), .None, .None, mut item)
+    if code == NOT_FOUND { return .None }
+    check(code)?
+    item
+}
+
+priv fn present(keychain: mac.Obj, service: str, account: str) -> Presence needs { KeychainSys, mac.Cf } fails { VaultError } {
+    defer mac.Cf.release(keychain)
+    let found = try { seek(keychain, service, account)? } catch {
+        VaultError.Locked => return .Locked
+        VaultError.Denied => fail VaultError.Denied
+        VaultError.Unavailable { why } => fail VaultError.Unavailable(why)
+    }
+    match found { .Some(item) => { mac.Cf.release(item); Presence.Present }, .None => .Absent }
+}
+
+priv fn read(keychain: mac.Obj, service: str, account: str) -> Option<str> needs { KeychainSys, mac.Cf } fails { VaultError } {
+    defer mac.Cf.release(keychain)
+    if service.is_empty() || account.is_empty() { fail VaultError.Unavailable("The keychain account is empty.") }
+    let len: u32 = 0
+    let data: Option<std.ffi.Ptr<u8>> = .None
+    let item: Option<mac.Obj> = .None
+    let code = KeychainSys.find(keychain, service.len().to_u32(), std.bytes.of_str(service), account.len().to_u32(), std.bytes.of_str(account), mut len, mut data, mut item)
+    if code == NOT_FOUND { return .None }
+    check(code)?
+    if item is .Some(i) { mac.Cf.release(i) }
+    let copy = KeychainSys.copy_bytes(.None, data, len.to_i64())
+    let _ = KeychainSys.free(.None, data)
+    let bytes = mac.bytes(copy)
+    mac.Cf.release(copy)
+    let text = std.bytes.to_str(bytes) catch { std.Malformed { .. } => fail VaultError.Unavailable("The keychain value is not text.") }
+    bytes.zeroize()
+    .Some(text)
+}
+
+/// Changes the item in place when there is one, so its access list survives.
+priv fn store(keychain: mac.Obj, service: str, account: str, secret: str) needs { KeychainSys, mac.Cf } fails { VaultError } {
+    defer mac.Cf.release(keychain)
+    let bytes = std.bytes.of_str(secret)
+    match seek(keychain, service, account)? {
+        .Some(item) => {
+            defer mac.Cf.release(item)
+            check(KeychainSys.change(item, .None, secret.len().to_u32(), bytes))?
+        }
+        .None => check(KeychainSys.add(keychain, service.len().to_u32(), std.bytes.of_str(service), account.len().to_u32(), std.bytes.of_str(account), secret.len().to_u32(), bytes, .None))?
+    }
+}
+
+priv fn erase(keychain: mac.Obj, service: str, account: str) -> Removal needs { KeychainSys, mac.Cf } fails { VaultError } {
+    defer mac.Cf.release(keychain)
+    let .Some(item) = seek(keychain, service, account)? else { return .Absent }
+    defer mac.Cf.release(item)
+    let code = KeychainSys.delete(item)
+    if code == NEEDS_PROMPT { return .Locked }
+    if code == NOT_FOUND { return .Absent }
+    check(code)?
+    .Removed
+}
+
+/// How a pretend item answers.
+@derive(Copy, Eq, Show)
+pub enum Access { Open, Locked, Denied }
+
+@derive(Eq, Show)
+pub struct Kept { pub service: str, pub account: str, pub secret: str, pub access: Access = .Open }
+
+/// Every call made on a pretend vault, in order: `get`, `ask` (a get that may prompt), `exists`,
+/// `set` or `remove`, then the service and account.
+@derive(Eq, Show)
+pub struct Op { pub what: str, pub service: str, pub account: str }
+
+/// What a test does to a pretend vault and asks about it afterwards.
+pub shareable service VaultProbe {
+    fn put(move item: Kept)
+    fn secret(service: str, account: str) -> Option<str>
+    fn ops() -> Vec<Op>
+    fn forget_ops()
+    /// `remove` answers `Locked` for this item from now on.
+    fn hold(service: str, account: str)
+    /// The next `set` of this account fails.
+    fn fail_next_set(account: str)
+}
+
+priv struct Pretend { items: Vec<Kept> = [], ops: Vec<Op> = [], held: Vec<str> = [], failing: str = "" }
+
+priv fn at(p: Pretend, service: str, account: str) -> Option<u64> { p.items.find_index({ k => k.service == service && k.account == account }) }
+
+/// A vault that exists only here.
+pub layer Vault.Memory: Vault, VaultProbe {
+    let all: std.sync.Mutex<Pretend> = std.sync.Mutex.new(Pretend {})
+
+    fn get(service: str, account: str, ask: Ask) -> Option<str> fails { VaultError } {
+        all.with({ mut p =>
+            p.ops.push(Op { what: if ask is .User { "ask" } else { "get" }, service: service.clone(), account: account.clone() })
+            match at(p, service, account) {
+                .None => Option<str>.None
+                .Some(i) => {
+                    if p.items[i].access is .Denied { fail VaultError.Denied }
+                    if p.items[i].access is .Locked && ask is .Silent { fail VaultError.Locked }
+                    .Some(p.items[i].secret.clone())
+                }
+            }
+        })
+    }
+    fn exists(service: str, account: str) -> Presence fails { VaultError } {
+        all.with({ mut p =>
+            p.ops.push(Op { what: "exists", service: service.clone(), account: account.clone() })
+            match at(p, service, account) {
+                .None => Presence.Absent
+                .Some(i) => match p.items[i].access { .Open => Presence.Present, .Locked => Presence.Locked, .Denied => fail VaultError.Denied }
+            }
+        })
+    }
+    fn set(service: str, account: str, secret: str, ask: Ask) fails { VaultError } {
+        all.with({ mut p =>
+            p.ops.push(Op { what: "set", service: service.clone(), account: account.clone() })
+            if p.failing == account { p.failing = ""; fail VaultError.Unavailable("the key was not saved") }
+            let item = Kept { service: service.clone(), account: account.clone(), secret: secret.clone() }
+            match at(p, service, account) {
+                .Some(i) => {
+                    if p.items[i].access is .Locked && ask is .Silent { fail VaultError.Locked }
+                    p.items[i] = move item
+                }
+                .None => p.items.push(move item)
+            }
+        })
+    }
+    fn remove(service: str, account: str) -> Removal fails { VaultError } {
+        all.with({ mut p =>
+            p.ops.push(Op { what: "remove", service: service.clone(), account: account.clone() })
+            if p.held.contains("$service/$account") { Removal.Locked } else {
+                match at(p, service, account) { .Some(i) => { let _ = try p.items.swap_remove(i); Removal.Removed }, .None => Removal.Absent }
+            }
+        })
+    }
+    fn put(move item: Kept) { all.with({ mut p => p.items.push(item.clone()) }) }
+    fn secret(service: str, account: str) -> Option<str> {
+        all.with({ mut p => match at(p, service, account) { .Some(i) => Option.Some(p.items[i].secret.clone()), .None => .None } })
+    }
+    fn ops() -> Vec<Op> { all.with({ mut p => p.ops.clone() }) }
+    fn forget_ops() { all.with({ mut p => p.ops = [] }) }
+    fn hold(service: str, account: str) { all.with({ mut p => p.held.push("$service/$account") }) }
+    fn fail_next_set(account: str) { all.with({ mut p => p.failing = account.clone() }) }
+}

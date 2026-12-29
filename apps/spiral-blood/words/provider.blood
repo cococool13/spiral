@@ -1,0 +1,202 @@
+namespace words
+
+/// Room for the answer and for thinking, which Anthropic bills against the same budget.
+priv const MAX_TOKENS: u64 = 16_000
+priv const ANTHROPIC_MODEL: str = "claude-opus-5-6"
+priv const OPENAI_MODEL: str = "gpt-5"
+priv const UNREADABLE: str = "That service replied with something this app could not read. Try again."
+/// Seconds one request may take.
+priv const ANSWER_LIMIT: f64 = 120.0
+
+@derive(Eq, Show)
+pub enum Provider {
+    Anthropic
+    OpenAi
+    /// Any OpenAI-compatible endpoint: OpenRouter, Groq, or an Ollama or LM Studio on this Mac.
+    Compatible { base: str }
+    /// The bundled offline model. Its own case, so it can never borrow `Compatible`'s key.
+    Local { base: str }
+}
+
+pub fn Provider.parse(id: str, base_url: str) -> Provider fails { Error } {
+    match id {
+        "anthropic" => .Anthropic
+        "openai" => .OpenAi
+        "local" => .Local("")
+        "compatible" => .Compatible(checked_base(base_url)?)
+        _ => fail Error { message: "\"$id\" is not a provider this app knows. Choose Anthropic, OpenAI, or a custom endpoint." }
+    }
+}
+
+/// Plain `http` is for this Mac only: anywhere else it would send the key in the clear.
+priv fn checked_base(raw: str) -> str fails { Error } {
+    let typed = raw.trim()
+    let end = typed.len()
+    while end > 0 && typed.byte(end - 1) == '/' { end -= 1 }
+    let base = typed[0..end].clone()
+    if base.is_empty() { fail Error { message: "Enter the base URL of the service you want to use." } }
+    let url = std.url.parse(base) catch { std.Malformed { .. } => fail Error { message: "That base URL could not be read. Check it and try again." } }
+    if url.scheme != "http" && url.scheme != "https" {
+        fail Error { message: "That base URL needs to start with http:// or https://." }
+    }
+    // Cocoa reads a backslash before the host differently, so the check below could pass another host.
+    if url.host.is_empty() || base.contains("\\") { fail Error { message: "That base URL could not be read. Check it and try again." } }
+    if url.scheme == "http" && !loopback(url) {
+        fail Error { message: "Remote endpoints need https://. Use http:// only for a local server on this computer." }
+    }
+    base
+}
+
+priv fn loopback(u: std.url.Url) -> bool { u.host == "127.0.0.1" || u.host == "localhost" || u.host == "[::1]" }
+
+pub fn Provider.id(p: Provider) -> str {
+    match p { .Anthropic => "anthropic", .OpenAi => "openai", .Compatible(_) => "compatible", .Local(_) => "local" }
+}
+
+pub fn Provider.default_model(p: Provider) -> str { if p is .Anthropic { ANTHROPIC_MODEL } else { OPENAI_MODEL } }
+
+/// The exact host the wording and the key go to, shown before anything is sent.
+pub fn Provider.host(p: Provider) -> str {
+    match p {
+        .Anthropic => "api.anthropic.com"
+        .OpenAi => "api.openai.com"
+        .Local(_) => "127.0.0.1"
+        .Compatible(base) => {
+            let u = std.url.parse(base) catch { std.Malformed { .. } => return base.clone() }
+            let usual: u16 = if u.scheme == "https" { 443 } else { 80 }
+            match u.port { .Some(port) if port != usual => "${u.host}:$port", _ => u.host.clone() }
+        }
+    }
+}
+
+/// True for a custom endpoint on this Mac, which may be asked without a key.
+pub fn Provider.on_this_mac(p: Provider) -> bool {
+    if p is .Compatible(base) { try { loopback(std.url.parse(base)?) } catch { std.Malformed { .. } => false } } else { false }
+}
+
+pub fn Provider.needs_key(p: Provider) -> bool { !(p is .Local(_)) }
+
+/// Where this provider hands out keys, or nothing when there is nowhere to send someone.
+pub fn Provider.key_url(p: Provider) -> str {
+    match p {
+        .Anthropic => "https://console.anthropic.com/settings/keys"
+        .OpenAi => "https://platform.openai.com/api-keys"
+        _ => ""
+    }
+}
+
+priv fn endpoint(p: Provider) -> str {
+    match p {
+        .Anthropic => "https://api.anthropic.com/v1/messages"
+        .OpenAi => "https://api.openai.com/v1/chat/completions"
+        .Compatible(base) | .Local(base) => "$base/chat/completions"
+    }
+}
+
+/// The exact shape `Reply` reads back. llama.cpp turns it into a grammar.
+priv const SCHEMA: str = r#"{"type":"object","properties":{"bullets":{"type":"array","items":{"type":"object","properties":{"n":{"type":"integer"},"text":{"type":"string"}},"required":["n","text"],"additionalProperties":false}}},"required":["bullets"],"additionalProperties":false}"#
+
+/// The request's JSON. Anthropic gets no `temperature`, `top_p` or `top_k`: its current models
+/// answer those with a 400. Compatible endpoints vary, so they get only `json_object`.
+priv fn body(p: Provider, model: str, system: str, user: str) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(system.len() + user.len() + 1024)
+    b.push_str("{\"model\":")
+    std.json.push_str(mut b, model)
+    if p is .Anthropic {
+        b.push_str(",\"max_tokens\":")
+        b.push_u64(MAX_TOKENS)
+        b.push_str(",\"output_config\":{\"effort\":\"low\",\"format\":{\"type\":\"json_schema\",\"schema\":")
+        b.push_str(SCHEMA)
+        b.push_str("}},\"system\":")
+        std.json.push_str(mut b, system)
+        b.push_str(",\"messages\":[")
+    } else {
+        b.push_str(",\"max_completion_tokens\":")
+        b.push_u64(MAX_TOKENS)
+        b.push_str(",\"response_format\":")
+        if p is .Compatible(_) {
+            b.push_str("{\"type\":\"json_object\"}")
+        } else {
+            b.push_str("{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"bullets\",\"strict\":true,\"schema\":")
+            b.push_str(SCHEMA)
+            b.push_str("}}")
+        }
+        b.push_str(",\"messages\":[{\"role\":\"system\",\"content\":")
+        std.json.push_str(mut b, system)
+        b.push_str("},")
+    }
+    b.push_str("{\"role\":\"user\",\"content\":")
+    std.json.push_str(mut b, user)
+    b.push_str("}]}")
+    std.bytes.Bytes.into_vec(move b)
+}
+
+@derive(std.Json)
+priv struct Block { @std.Json(rename: "type") kind: str, text: str = "" }
+@derive(std.Json)
+priv struct AnthropicReply { content: Vec<Block> = [], stop_reason: Option<str> = .None }
+@derive(std.Json)
+priv struct Message { content: str = "" }
+@derive(std.Json)
+priv struct Choice { message: Message }
+@derive(std.Json)
+priv struct OpenAiReply { choices: Vec<Choice> = [] }
+
+/// The answer in a reply. Anthropic can put other blocks first, so the last text block wins. A
+/// refusal or a cut-off reply is an error, because its JSON may be partial.
+priv fn answer_in(p: Provider, raw: [u8]) -> str fails { Error } {
+    try {
+        if p is .Anthropic {
+            let reply = std.json.decode_bytes<AnthropicReply>(raw)?
+            match reply.stop_reason ?? "" {
+                "refusal" => fail Error { message: "Claude declined this request. Edit the text and try again." }
+                "max_tokens" | "model_context_window_exceeded" => fail Error { message: "Claude ran out of room before finishing. Try a shorter resume." }
+                _ => {}
+            }
+            let i = reply.content.len()
+            while i > 0 {
+                i -= 1
+                if reply.content[i].kind == "text" { return reply.content[i].text.clone() }
+            }
+        } else {
+            let reply = std.json.decode_bytes<OpenAiReply>(raw)?
+            if reply.choices.len() > 0 { return reply.choices[0].message.content.clone() }
+        }
+        fail Error { message: UNREADABLE }
+    } catch {
+        std.json.Bad { .. } => fail Error { message: UNREADABLE }
+        Error { message } => fail Error { message }
+    }
+}
+
+/// Built from the status alone: a service's error body can echo the key back.
+priv fn refusal(p: Provider, status: i64) -> str {
+    let host = p.host()
+    if status == 401 || status == 403 { return "$host refused that key. Check it in Settings, and that it is an API key rather than a subscription login." }
+    if status == 404 { return "$host does not have that model. Choose another one in Settings." }
+    if status == 429 { return "$host is rate-limiting your key. Wait a minute and build again." }
+    if status >= 500 && status <= 599 { return "$host is having trouble right now. Try again shortly." }
+    "$host refused the request ($status). Check the model name in Settings."
+}
+
+/// One question, one answer. An empty key sends no key header at all.
+priv fn ask(p: Provider, key: std.Redacted<str>, model: str, system: str, user: str, seconds: f64) -> str needs { mac.Http, std.sys.Clock } fails { Error } {
+    let limit = std.num.min(seconds, ANSWER_LIMIT)
+    let headers: Vec<(str, str)> = [("Content-Type", "application/json")]
+    if p is .Anthropic {
+        headers.push(("x-api-key", key.expose().to_owned()))
+        headers.push(("anthropic-version", "2023-06-01"))
+    } else if !key.expose().is_empty() {
+        headers.push(("Authorization", "Bearer ${key.expose()}"))
+    }
+    let started = std.sys.Clock.now()
+    let r = mac.Http.send(mac.Request { url: endpoint(p), method: "POST", headers, body: body(p, model, system, user), stall: limit }) catch {
+        mac.HttpError.TooLarge => fail Error { message: UNREADABLE }
+        _ => {
+            let late = (std.sys.Clock.now() - started).to_f64() >= limit * 1_000_000_000.0
+            fail Error { message: "Could not reach ${p.host()}: ${if late { "it timed out" } else { "the request failed" }}. Check your connection." }
+        }
+    }
+    if r.status < 200 || r.status > 299 { fail Error { message: refusal(p, r.status) } }
+    answer_in(p, r.body)?
+}

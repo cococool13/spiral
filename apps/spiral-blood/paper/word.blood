@@ -1,0 +1,189 @@
+/// The Word half of every template, written from the same data as the page: the same words in the
+/// same order, in a face with the same letter widths, so lines break where the PDF breaks them.
+namespace paper
+
+/// Gaps in twentieths of a point, as Word counts. Word leaves none unless told, which reads as a
+/// text dump.
+priv const SECTION_BEFORE: u64 = 220
+priv const ENTRY_BEFORE: u64 = 120
+priv const DATES_WIDTH: u64 = 2550
+priv const BULLET_INDENT: u64 = 240
+/// The tightest page margin that every printer reaches.
+priv const LEAST_MARGIN: f64 = 720.0
+
+priv const HEAD: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+priv const MAIN: str = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\""
+priv const OFFICE: str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+priv const PACKAGE: str = "http://schemas.openxmlformats.org/package/2006"
+priv const WORD: str = "application/vnd.openxmlformats-officedocument.wordprocessingml"
+
+/// A document being written, and what every run in it needs.
+priv struct Letter {
+    xml: str
+    font: str
+    look: WordLook
+    accent: str
+    /// Text width, in twentieths of a point.
+    width: u64
+}
+
+@derive(Copy)
+priv struct Shaping {
+    before: u64 = 0
+    after: u64 = 0
+    align: Align = .Left
+    indent: u64 = 0
+    /// Stays on the page of whatever follows.
+    keep: bool = false
+}
+
+priv fn push_xml(mut out: str, text: str) {
+    for c in text.chars() {
+        if c == '&' { out.push("&amp;") } else if c == '<' { out.push("&lt;") } else if c == '>' { out.push("&gt;") } else if c >= 32 && c != 0xFFFE && c != 0xFFFF { out.push_scalar(c) } else if c == '\t' || c == '\n' { out.push(" ") }
+    }
+}
+
+priv fn Letter.run(mut l: Letter, text: str, color: str, bold: bool, half_points: u64) {
+    let weight = if bold { "<w:b/><w:bCs/>" } else { "" }
+    l.xml.push("<w:r><w:rPr><w:rFonts w:ascii=\"${l.font}\" w:hAnsi=\"${l.font}\" w:cs=\"${l.font}\"/>$weight<w:color w:val=\"$color\"/><w:sz w:val=\"$half_points\"/><w:szCs w:val=\"$half_points\"/></w:rPr><w:t xml:space=\"preserve\">")
+    push_xml(mut l.xml, text)
+    l.xml.push("</w:t></w:r>")
+}
+
+priv fn Letter.open(mut l: Letter, s: Shaping) {
+    let keep = if s.keep { "<w:keepNext/>" } else { "" }
+    l.xml.push("<w:p><w:pPr>$keep<w:spacing w:before=\"${s.before}\" w:after=\"${s.after}\"/>")
+    if s.indent > 0 { l.xml.push("<w:ind w:left=\"${s.indent}\"/>") }
+    match s.align {
+        .Left => {}
+        .Center => l.xml.push("<w:jc w:val=\"center\"/>")
+        .Right => l.xml.push("<w:jc w:val=\"right\"/>")
+    }
+    l.xml.push("</w:pPr>")
+}
+
+priv fn Letter.paragraph(mut l: Letter, text: str, color: str, bold: bool, half_points: u64, s: Shaping) {
+    l.open(s)
+    l.run(text, color, bold, half_points)
+    l.xml.push("</w:p>")
+}
+
+priv fn Letter.body(mut l: Letter, text: str) { l.paragraph(text, INK, false, l.look.body_size, Shaping {}) }
+priv fn Letter.quiet(mut l: Letter, text: str, s: Shaping) { l.paragraph(text, QUIET, false, l.look.body_size, s) }
+
+priv fn Letter.labelled(mut l: Letter, label: str, text: str) {
+    l.open(Shaping {})
+    l.run(label, INK, true, l.look.body_size)
+    l.run(text, INK, false, l.look.body_size)
+    l.xml.push("</w:p>")
+}
+
+/// Opens a one-row table with no lines of its own. Word has no grid and no paragraph shading across
+/// two lines, so a row with two edges and the shaded band are both tables.
+priv fn Letter.table(mut l: Letter, widths: Vec<u64>) {
+    l.xml.push("<w:tbl><w:tblPr><w:tblW w:w=\"${l.width}\" w:type=\"dxa\"/><w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:left w:w=\"0\" w:type=\"dxa\"/><w:right w:w=\"0\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid>")
+    for w in widths { l.xml.push("<w:gridCol w:w=\"$w\"/>") }
+    l.xml.push("</w:tblGrid><w:tr>")
+}
+priv fn Letter.cell(mut l: Letter, width: u64, extra: str) { l.xml.push("<w:tc><w:tcPr><w:tcW w:w=\"$width\" w:type=\"dxa\"/>$extra</w:tcPr>") }
+priv fn Letter.close_table(mut l: Letter) { l.xml.push("</w:tc></w:tr></w:tbl>") }
+
+priv fn Letter.heading(mut l: Letter, title: str) {
+    if l.look.ruled {
+        l.table([l.width])
+        l.cell(l.width, "<w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"$QUIET\"/></w:tcBorders>")
+    }
+    let accent = l.accent.clone()
+    l.paragraph(std.text.upper(title), accent, true, l.look.body_size, Shaping { before: SECTION_BEFORE, after: 40, keep: true })
+    if l.look.ruled { l.close_table() }
+}
+
+/// One role or school. The title opens it, or for a school the institution.
+priv fn Letter.entry(mut l: Letter, s: Said, school: bool) {
+    let title = if school { s.who.clone() } else { join_said([s.what.clone(), s.who.clone()], ", ") }
+    let size = l.look.body_size
+    if l.look.dates_first {
+        if !s.when.is_empty() { l.quiet(s.when, Shaping { before: ENTRY_BEFORE, keep: true }) }
+        l.paragraph(title, INK, true, size, Shaping {})
+    } else if s.when.is_empty() { l.paragraph(title, INK, true, size, Shaping { before: ENTRY_BEFORE }) } else {
+        l.table([l.width - DATES_WIDTH, DATES_WIDTH])
+        l.cell(l.width - DATES_WIDTH, "")
+        l.paragraph(title, INK, true, size, Shaping { before: ENTRY_BEFORE })
+        l.xml.push("</w:tc>")
+        l.cell(DATES_WIDTH, "")
+        l.quiet(s.when, Shaping { before: ENTRY_BEFORE, align: .Right })
+        l.close_table()
+    }
+    if school && !s.what.is_empty() { l.body(s.what) }
+    if !s.place.is_empty() { l.quiet(s.place, Shaping {}) }
+    for n in s.notes { l.paragraph("• $n", INK, false, size, Shaping { indent: BULLET_INDENT }) }
+}
+
+/// Everything one part says. Nothing at all when the resume has none of it.
+priv fn Letter.part(mut l: Letter, doc: resume.Doc, part: Part, label: str) {
+    for s in entries(doc, part) { l.entry(s, part == .Education) }
+    let text = match part {
+        .Summary => doc.summary.clone()
+        .Awards => if label.is_empty() { "" } else { std.text.join(doc.awards, ", ") }
+        .Interests => std.text.join(doc.interests, if label.is_empty() { " · " } else { ", " })
+        _ => ""
+    }
+    if !text.is_empty() { if label.is_empty() { l.body(text) } else { l.labelled(label, text) } }
+    if part == .Awards && label.is_empty() { for a in doc.awards { l.body(a) } }
+    if part == .Skills { for s in skill_lines(doc.skills) { l.body(s) } }
+}
+
+priv fn says(doc: resume.Doc, part: Part) -> bool {
+    match part {
+        .Summary => !doc.summary.is_empty()
+        .Experience => doc.experience.len() > 0
+        .Projects => doc.projects.len() > 0
+        .Education => doc.education.len() > 0
+        .Leadership => doc.leadership.len() > 0
+        .Awards => doc.awards.len() > 0
+        .Skills => doc.skills.len() > 0
+        .Interests => doc.interests.len() > 0
+    }
+}
+
+priv fn relationships(items: str) -> str { "$HEAD<Relationships xmlns=\"$PACKAGE/relationships\">$items</Relationships>" }
+
+/// The resume as a Word file on a US Letter page with the template's own margins.
+pub fn word(doc: resume.Doc, look: Template, accent: str) -> Vec<u8> {
+    let side = (look.margin_x * 20.0).max(LEAST_MARGIN).to_u64()
+    let ends = (look.margin_y * 20.0).max(LEAST_MARGIN).to_u64()
+    let l = Letter {
+        xml: "$HEAD<w:document $MAIN><w:body>"
+        font: if look.sans { "Arial" } else { "Times New Roman" }
+        look: look.word
+        accent: accent_hex(accent)
+        width: 12_240 - side * 2
+    }
+    let align: Align = if look.word.centered { .Center } else { .Left }
+    if look.word.shaded {
+        l.table([l.width])
+        l.cell(l.width, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"$SHADING\"/>")
+    }
+    l.paragraph(doc.contact.name, INK, true, look.word.name_size, Shaping { align })
+    l.quiet(contact_line(doc.contact, " · "), Shaping { after: 60, align })
+    if look.word.shaded { l.close_table() }
+    if !doc.headline.is_empty() { l.paragraph(doc.headline, INK, true, look.word.body_size, Shaping { before: ENTRY_BEFORE, after: 40 }) }
+    for s in look.sections {
+        let any = false
+        for p in s.parts { any = any || says(doc, p) }
+        if !any { continue }
+        if !s.title.is_empty() { l.heading(s.title) }
+        for p in s.parts { l.part(doc, p, s.label(p)) }
+    }
+    // Word refuses a page that ends in a table.
+    if l.xml.ends_with("</w:tbl>") { l.xml.push("<w:p/>") }
+    l.xml.push("<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"$ends\" w:right=\"$side\" w:bottom=\"$ends\" w:left=\"$side\" w:header=\"360\" w:footer=\"360\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>")
+    zip_write([
+        ("[Content_Types].xml", "$HEAD<Types xmlns=\"$PACKAGE/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"$WORD.document.main+xml\"/><Override PartName=\"/word/settings.xml\" ContentType=\"$WORD.settings+xml\"/></Types>")
+        ("_rels/.rels", relationships("<Relationship Id=\"rId1\" Type=\"$OFFICE/officeDocument\" Target=\"word/document.xml\"/>"))
+        ("word/document.xml", move l.xml)
+        ("word/_rels/document.xml.rels", relationships("<Relationship Id=\"rId1\" Type=\"$OFFICE/settings\" Target=\"settings.xml\"/>"))
+        // Without this Word opens the file in the compatibility mode it keeps for 2007.
+        ("word/settings.xml", "$HEAD<w:settings $MAIN><w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\"/></w:compat></w:settings>")
+    ])
+}

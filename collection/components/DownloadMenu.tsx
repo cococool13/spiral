@@ -68,6 +68,7 @@ export default function DownloadMenu({ os }: { os: Exclude<OS, "windows"> }) {
                 >
                   {app.name}
                 </a>
+                <p className="px-4 pb-2 text-xs text-gray">macOS 14.4 or later</p>
                 {brew ? (
                   <p className="px-4 pb-3 font-mono text-xs leading-relaxed text-gray [overflow-wrap:anywhere]">
                     {brew}

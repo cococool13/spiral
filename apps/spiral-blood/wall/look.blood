@@ -1,0 +1,140 @@
+/// Quick look: one picture over the whole window. Return sets it, the arrows browse, P pins it.
+namespace wall
+
+priv const PIN_PROMISE: str = "Keeps a small helper running so every Space shows this wallpaper. It shows in the menu bar."
+
+priv fn look(s: State, at: u64, mut v: ui.View<Msg>) {
+    let item = s.items[s.shown[at]]
+    let cover = v.style(ui.Style { overlay: true, bg: .Some(kit.brand.room()), clip_children: true, fade_enter: true })
+    v.stack("look", ui.Box { style: cover, w: .Fill, h: .Fill }) { mut v =>
+        v.key(.Enter, PLAIN, .Set { at })
+        v.key(.Space, PLAIN, .CloseLook)
+        v.key(.Escape, PLAIN, .CloseLook)
+        v.key(.Left, PLAIN, .Browse { back: true })
+        v.key(.Right, PLAIN, .Browse { back: false })
+        v.key(.Char { ch: 'p' }, PLAIN, .Pin)
+        v.key(.Char { ch: 'P' }, ui.Mods { shift: true }, .Pin)
+        v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
+        art(s, item.id, mut v)
+        top(s, item, mut v)
+        bottom(s, item, mut v)
+        shut(mut v, 14.0, 18.0, "Close quick look", .CloseLook)
+    }
+}
+
+/// The small picture at once, and the large one over it when it is ready.
+priv fn art(s: State, id: str, mut v: ui.View<Msg>) {
+    let (w, h) = (v.width(), v.height())
+    if s.large is .Some(big) {
+        if big.0 == id {
+            v.image("large", ui.Size { w, h }, big.1)
+            return
+        }
+    }
+    let .Some(shot) = s.pictures.lookup_str(id) else { return }
+    // Laid out whole, then scaled about its middle until it covers the window.
+    let fit_w = std.num.min(w, h * 1.6)
+    let st = v.style(ui.Style { scale: std.num.max(w / fit_w, h / (fit_w / 1.6)) })
+    v.col("small", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center }) { mut v =>
+        v.image_styled("picture", ui.Size { w: fit_w, h: fit_w / 1.6 }, shot.image, st)
+    }
+}
+
+priv fn shade(dark: f32, fades_down: bool) -> ui.Style {
+    let ground = kit.brand.room()
+    let (from, to): (f32, f32) = if fades_down { (dark, 0.0) } else { (0.0, dark) }
+    ui.Style { overlay: true, blocks_input: false, gradient: .Some(ui.Gradient { from: ground.with_alpha(from), to: ground.with_alpha(to), vertical: true }) }
+}
+
+priv fn top(s: State, item: core.Item, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { pad: ui.Insets { left: 28.0, top: 44.0, right: 72.0, bottom: 40.0 }, ..shade(0.9, true) })
+    let paper = kit.brand.on_glass()
+    v.col("top", ui.Box { style: st, gap: 5.0 }) { mut v =>
+        let size = core.size_label(item.resolution)
+        let title = v.style(kit.ink(26.0, ui.FACE_SEMIBOLD, paper))
+        v.text("title", item.title ?? size, title)
+        v.describe_heading()
+        let meta = v.style(kit.ink(12.5, ui.FACE_MEDIUM, paper.with_alpha(0.85)))
+        v.row("meta", ui.Box { gap: 12.0 }) { mut v =>
+            if item.title.is_some() { v.text("size", size, meta) }
+            let page = if item.id.starts_with("w-") { core.item_page(item) } else if item.credit is .Some(c) { c.page.clone() ?? "" } else { "" }
+            if !page.is_empty() { v.text("page", page, meta) }
+            if item.id == s.current { v.text("where", if s.pinned() { "On all Spaces" } else { "On this Space" }, meta) }
+        }
+        if item.credit is .Some(c) {
+            v.row("credit", ui.Box { gap: 10.0 }) { mut v =>
+                let line = v.style(kit.ink(12.5, ui.FACE_MEDIUM, paper))
+                v.text_box("line", c.line, .Hug, .Hug, line)
+                v.text("licence", c.licence, meta)
+            }
+        }
+        if s.can_pin() {
+            let on = s.pinned()
+            v.spacer("above-pin", .Fill, .Fixed(4.0))
+            let pill = v.style(ui.Style {
+                font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center), color: .Some(paper), radius: 14.0, border_w: 1.0, pad: ui.Insets.xy(13.0, 6.0)
+                bg: .Some(if on { kit.brand.glass_500() } else { kit.brand.room().with_alpha(0.5) })
+                hover_bg: .Some(if on { kit.brand.glass_400() } else { kit.brand.room().with_alpha(0.75) })
+                border: .Some(if on { kit.brand.glass_500() } else { kit.brand.room_paper().with_alpha(0.28) }), opacity: if s.pinning { 0.7 } else { 1.0 }
+            })
+            let words = match (s.pinning, on) { (true, true) => "Unpinning…", (true, false) => "Starting Spiral Live…", (false, true) => "Unpin from all Spaces", _ => "Pin to all Spaces" }
+            v.button_box("pin", words, .Hug, .Fixed(28.0), pill, .Pin)
+            own_keys(mut v, .Pin)
+            v.text("promise", PIN_PROMISE, meta)
+        }
+    }
+}
+
+/// A focused button keeps its own Return and Space, which mean something else to the look.
+priv fn own_keys(mut v: ui.View<Msg>, msg: Msg) {
+    v.on_key(.Enter, PLAIN, msg.clone())
+    v.on_key(.Space, PLAIN, msg.clone())
+}
+
+priv fn bottom(s: State, item: core.Item, mut v: ui.View<Msg>) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("bottom", ui.Box { style: over, h: .Fill, justify: .End }) { mut v =>
+        let st = v.style(ui.Style { overlay: false, pad: ui.Insets { left: 28.0, top: 50.0, right: 28.0, bottom: 22.0 }, ..shade(0.92, false) })
+        v.row("keys", ui.Box { style: st, gap: 16.0, align: .Center }) { mut v =>
+            let failed = if s.trouble is .Some(t) && t.id == item.id { t.text.clone() } else if s.can_pin() { s.pin_error.clone() } else { "" }
+            if !failed.is_empty() {
+                let words = v.style(kit.ink(13.0, ui.FACE_REGULAR, kit.brand.room_paper()))
+                v.text_box("failed", failed, .Fill, .Hug, words)
+                v.describe_live_polite()
+                return
+            }
+            legend(mut v, "return", ["Return"], if s.setting == item.id { "Downloading…" } else { "Set" })
+            legend(mut v, "arrows", ["←", "→"], "Browse")
+            if s.can_pin() { legend(mut v, "p", ["P"], if s.pinned() { "Unpin" } else { "Pin to all Spaces" }) }
+            legend(mut v, "esc", ["Esc"], "Close")
+        }
+    }
+}
+
+priv fn legend(mut v: ui.View<Msg>, key: str, caps: [str], does: str) {
+    v.row(key, ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+        let cap = v.style(ui.Style { border_w: 1.0, border: .Some(kit.brand.room_paper().with_alpha(0.35)), radius: 4.0, pad: ui.Insets.xy(5.0, 2.0) })
+        let ink = v.style(kit.ink(11.0, ui.FACE_REGULAR, kit.brand.room_paper()))
+        for i in 0..caps.len { v.row_at("cap", i, ui.Box { style: cap, w: .Hug }) { mut v => v.text("name", caps[i], ink) } }
+        let words = v.style(kit.ink(12.0, ui.FACE_MEDIUM, kit.brand.on_glass().with_alpha(0.9)))
+        v.text("does", does, words)
+    }
+}
+
+/// The round button that closes a sheet, `top` and `right` of its corner.
+priv fn shut(mut v: ui.View<Msg>, top: f32, right: f32, label: str, move msg: Msg) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { top, right } })
+    v.row("corner", ui.Box { style: over, justify: .End }) { mut v => cross(mut v, label, 0.45, move msg) }
+}
+
+priv fn cross(mut v: ui.View<Msg>, label: str, dark: f32, move msg: Msg) {
+    v.stack("close", ui.Box.fixed(32.0, 32.0)) { mut v =>
+        let st = v.style(ui.Style {
+            font: ui.Font.sized(0.0, 0), radius: 16.0, bg: .Some(kit.brand.room().with_alpha(dark)), hover_bg: .Some(kit.brand.room_line())
+        })
+        let own = msg.clone()
+        v.button_box("hit", label, .Fill, .Fill, st, move msg)
+        own_keys(mut v, own)
+        kit.symbol(mut v, "xmark", 32.0, kit.brand.on_glass())
+    }
+}

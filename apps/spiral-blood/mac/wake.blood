@@ -1,0 +1,40 @@
+namespace mac
+
+/// A pipe a worker rings to wake the window.
+@derive(Copy)
+pub struct Bell { pub ends: std.sys.PipePair }
+
+pub shareable extern service BellSys {
+    priv fn pipe(mut fds: std.sys.PipePair) -> i32 = "pipe"
+    priv fn read(fd: i32, @ptr mut into: [u8], n: u64) -> i64 = "read"
+    priv fn write(fd: i32, @ptr bytes: [u8], n: u64) -> i64 = "write"
+    priv fn close(fd: i32) -> i32 = "close"
+    priv fn control(fd: i32, request: u64) -> i32 = "ioctl"
+}
+
+/// `FIOCLEX`: programs Spiral starts must not inherit the pipe.
+priv const CLOSE_ON_EXEC: u64 = 0x20006601
+
+pub fn Bell.open() -> Option<Bell> needs { BellSys } {
+    let ends = std.sys.PipePair { read: -1, write: -1 }
+    if BellSys.pipe(mut ends) != 0 { return .None }
+    let _ = BellSys.control(ends.read, CLOSE_ON_EXEC)
+    let _ = BellSys.control(ends.write, CLOSE_ON_EXEC)
+    .Some(Bell { ends })
+}
+
+pub fn Bell.ring(b: Bell) needs { BellSys } {
+    let one: [u8; 1] = [1]
+    let _ = BellSys.write(b.ends.write, one, 1)
+}
+
+/// Takes the rings so far. Only call it once the bell has rung; it waits for one otherwise.
+pub fn Bell.hush(b: Bell) needs { BellSys } {
+    let seen: [u8; 256] = [0; 256]
+    let _ = BellSys.read(b.ends.read, mut seen, 256)
+}
+
+pub fn Bell.close(b: Bell) needs { BellSys } {
+    let _ = BellSys.close(b.ends.read)
+    let _ = BellSys.close(b.ends.write)
+}

@@ -1,0 +1,113 @@
+namespace guard
+
+/// Runs nothing: remembers each command and says whether it worked.
+priv shareable service Ran { fn all() -> Vec<str> }
+priv layer std.sys.Process.Pretend(works: bool): std.sys.Process, Ran {
+    let seen: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        seen.with({ mut s => s.push("${cmd.program} ${std.text.join(cmd.args, " ")}") })
+        std.sys.Output { status: .Code(if works { 0 } else { 1 }), stdout: "", stderr: "", timed_out: false, elapsed_ms: 0 }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "/x" }
+    fn pid() -> u32 { 1 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {}
+    fn ignore_sigpipe() {}
+    fn exit(code: u8) {}
+    fn all() -> Vec<str> { seen.with({ mut s => s.clone() }) }
+}
+
+priv fn app_at(folder: str, name: str, id: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let app = std.path.join(folder, name)
+    lay(login_program(app), "program")?
+    lay(std.path.join(app, "Contents/Info.plist"), "<string>$id</string>")?
+    app
+}
+
+test "the new name is offered only where the rename can work" {
+    provide { std.sys.Host, BundleSys } {
+        assert rename_block(.Pending, "/opt/homebrew/Caskroom/spiral-wallpaper/2.0.0/$OLD_NAME") is .Some(.Caskroom)
+        assert rename_block(.Pending, "/private/var/folders/xx/AppTranslocation/d/$OLD_NAME") is .Some(.Translocated)
+        assert rename_block(.Pending, "/System/$OLD_NAME") is .Some(.ReadOnly)
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let app = app_at(t.path(), OLD_NAME, live.APP_ID)?
+        assert rename_offered(.Pending, app)
+        assert rename_block(.Declined, app) is .Some(.NotPending)
+        assert rename_block(.Done, app) is .Some(.NotPending)
+        assert rename_block(.Pending, t.join("Other.app")?) is .Some(.OtherName)
+        let _ = app_at(t.path(), NEW_NAME, live.APP_ID)?
+        assert rename_block(.Pending, app) is .Some(.NameTaken)
+    }
+}
+
+/// An admin may write to /Applications through a second group only.
+test "whether a folder can be written agrees with the system" {
+    provide { std.sys.Host, BundleSys } {
+        for folder in ["/Applications", "/System", "/no/such/folder"] { assert writable(folder) == ran("/bin/test", ["-w", folder.clone()]) }
+    }
+}
+
+test "renaming points the old launch agent at the new name and opens it" {
+    provide { std.sys.Host, BundleSys } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let app = app_at(t.path(), OLD_NAME, live.APP_ID)?
+        let to = t.join(NEW_NAME)?
+        let plist = t.join("login.plist")?
+        lay(plist, "<string>${login_program(app)}</string>")?
+        provide { std.sys.Process.Pretend(true) } {
+            rename_app(.Pending, app, plist)?
+            assert Ran.all() == ["/usr/bin/open -n $to"]
+        }
+        assert is_dir(to) && !is_dir(app)
+        assert text_at(plist) == "<string>${login_program(to)}</string>"
+    }
+}
+
+test "a rename that cannot finish puts the old name back" {
+    provide { std.sys.Host, BundleSys } {
+        for case in [("the program", BundleError.LoginItem), ("", BundleError.Reopen)] {
+            let t = std.test.TempDir.with_prefix("guard")?
+            defer std.test.TempDir.close_quiet(move t)
+            let app = app_at(t.path(), OLD_NAME, live.APP_ID)?
+            let plist = t.join("login.plist")?
+            let before = if case.0.is_empty() { login_program(app) } else { case.0.clone() }
+            lay(plist, before)?
+            provide { std.sys.Process.Pretend(false) } {
+                let why: Option<BundleError> = try { rename_app(.Pending, app, plist)?; .None } catch { e => .Some(e) }
+                assert why == .Some(case.1)
+            }
+            assert is_dir(app) && !is_dir(t.join(NEW_NAME)?)
+            assert text_at(plist) == before
+        }
+    }
+}
+
+test "a running program names its app" {
+    let app = "/Applications/Spiral Wallpaper.app"
+    assert app_of(login_program(app)) == .Some(app)
+    assert app_of("/usr/local/bin/spiral") is .None
+    assert app_of("spiral") is .None
+}
+
+test "another copy is found by its id, and only that copy can go to the Trash" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let apps = t.join("Applications")?
+        let elsewhere = t.join("elsewhere")?
+        let mine = app_at(apps, OLD_NAME, live.APP_ID)?
+        let foreign = app_at(apps, "Other.app", "app.other")?
+        let folders: Vec<str> = [apps.clone(), elsewhere.clone()]
+        assert other_copy(mine, folders) is .None
+        let other = app_at(elsewhere, "Spiral.app", live.APP_ID)?
+        assert other_copy(mine, folders) == .Some(other.clone())
+        provide { std.sys.Process.Pretend(true) } {
+            for bad in ["$other\\", mine.clone(), foreign.clone(), "C:\\Spiral.app", "$other\" & \""] { assert (try trash_copy(mine, folders, bad)).is_err() }
+            assert Ran.all().is_empty()
+            trash_copy(mine, folders, other)?
+            assert Ran.all() == ["/usr/bin/osascript -e tell application \"Finder\" to delete POSIX file \"$other\""]
+        }
+        provide { std.sys.Process.Pretend(false) } { assert (try trash_copy(mine, folders, other)).is_err() }
+    }
+}

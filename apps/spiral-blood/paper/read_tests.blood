@@ -1,0 +1,254 @@
+namespace paper
+
+priv fn told(bytes: [u8], extension: Option<str>) -> str needs { ReadSys, Sys, mac.Cf } {
+    read(bytes, extension) catch { Unreadable { why } => why.clone() }
+}
+
+priv fn lines_in(xml: str) -> str { std.text.join(word_lines(xml, false), "\n") }
+
+priv fn paragraphs(lines: Vec<str>) -> str { std.text.join([ "<w:p><w:r><w:t>$l</w:t></w:r></w:p>" for l in lines], "") }
+
+/// Whether each text follows the one before it.
+priv fn in_turn(text: str, parts: Vec<str>) -> bool {
+    let from: u64 = 0
+    for p in parts { from = std.text.find_from(text, p, from) catch { std.NotFound {} => return false } }
+    true
+}
+
+test "a file nobody can read is named, with what to do" {
+    provide { Sys, ReadSys, mac.Cf } {
+        let noise: Vec<u8> = [(i % 64).to_u8() for i in 0..4096]
+        let why = told(noise, .Some("pages"))
+        assert why.contains("PDF, Word") && why.contains("paste") && why.contains(".pages")
+        let old: Vec<u8> = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0]
+        assert told(old, .Some("doc")).contains("older Word file") && told(old, .Some("doc")).contains("Save As")
+        assert told("{\\rtf1\\ansi Ada}", .Some("rtf")).contains("Rich Text")
+    }
+}
+
+test "plain text is read, in the encodings it is saved in" {
+    provide { Sys, ReadSys, mac.Cf } {
+        let text = "Ada Lovelace\nada@example.com\n\nEXPERIENCE\nAnalyst, Admiralty\n"
+        assert told(text, .Some("txt")) == text && told(text, .None) == text
+        for high in 0..2 {
+            let wide: Vec<u8> = if high == 0 { [0xFF, 0xFE] } else { [0xFE, 0xFF] }
+            for u in std.utf16.utf8_to_utf16("Ada — Lovelace") {
+                let halves: (u8, u8) = ((u & 255).to_u8(), (u >> 8).to_u8())
+                wide.push(if high == 0 { halves.0 } else { halves.1 })
+                wide.push(if high == 0 { halves.1 } else { halves.0 })
+            }
+            assert told(wide, .Some("txt")) == "Ada — Lovelace"
+        }
+    }
+}
+
+test "a paragraph is a line, and its runs join without a space" {
+    assert lines_in("<w:p><w:r><w:t>Ada </w:t></w:r><w:r><w:t>Lovelace</w:t></w:r></w:p>") == "Ada Lovelace"
+    assert lines_in("<w:p/><w:p><w:r><w:t>Ada</w:t></w:r></w:p><w:p></w:p>") == "Ada"
+    assert lines_in("<w:p><w:r><w:t/></w:r><w:r><w:t xml:space=\"preserve\"/></w:r><w:r><w:t>Ada</w:t></w:r></w:p>") == "Ada"
+}
+
+test "a bullet Word draws gets a mark, once" {
+    assert lines_in("<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/></w:numPr></w:pPr><w:r><w:t>Wrote it</w:t></w:r></w:p>") == "- Wrote it"
+    assert lines_in("<w:p><w:pPr><w:numPr/></w:pPr><w:r><w:t>• Wrote it</w:t></w:r></w:p>") == "• Wrote it"
+}
+
+test "a tab is a space, a tab stop is nothing, a break is a line" {
+    assert lines_in("<w:p><w:r><w:t>EDUCATION</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>2019</w:t></w:r></w:p>") == "EDUCATION 2019"
+    assert lines_in("<w:p><w:pPr><w:tabs><w:tab w:val=\"right\" w:pos=\"9360\"/></w:tabs></w:pPr><w:r><w:t>Ada</w:t></w:r></w:p>") == "Ada"
+    assert lines_in("<w:p><w:r><w:t>Ada Lovelace</w:t><w:br/><w:t>London</w:t></w:r></w:p>") == "Ada Lovelace\nLondon"
+    assert lines_in("<w:p><w:r><w:t>Skills</w:t></w:r><w:tbl><w:tc/></w:tbl></w:p>") == "Skills"
+}
+
+test "entities are decoded once, numbered ones too" {
+    assert lines_in("<w:p><w:r><w:t>Ada &amp; Charles &lt;3</w:t></w:r></w:p>") == "Ada & Charles <3"
+    assert lines_in("<w:p><w:r><w:t>&amp;lt; O&#8217;Brien &#x26; Co &unknown; &#xFFFFFF; &</w:t></w:r></w:p>") == "&lt; O’Brien & Co &unknown; &#xFFFFFF; &"
+}
+
+priv fn cell(text: str) -> str { "<w:tc>${paragraphs([text.clone()])}</w:tc>" }
+
+test "dates beside headings stay on their rows, and columns are read one at a time" {
+    let dated = lines_in("<w:tbl><w:tr>${cell("Analyst, Admiralty")}${cell("Jan 2021 - Present")}</w:tr><w:tr>${cell("Mathematician, Royal Society")}${cell("2016 - 2019")}</w:tr></w:tbl>")
+    assert dated == "Analyst, Admiralty\nJan 2021 - Present\nMathematician, Royal Society\n2016 - 2019"
+    let columns = "<w:tbl><w:tr>${cell("EXPERIENCE")}${cell("SKILLS")}</w:tr><w:tr>${cell("Analyst, Admiralty")}${cell("Rust")}</w:tr></w:tbl>"
+    assert lines_in(columns) == "EXPERIENCE\nAnalyst, Admiralty\nSKILLS\nRust"
+    // An empty paragraph before a table does not swallow it, and a table in a cell stays in it.
+    assert lines_in("<w:p w:rsidR=\"00A1\"/>$columns") == "EXPERIENCE\nAnalyst, Admiralty\nSKILLS\nRust"
+    assert lines_in("<w:tbl><w:tr><w:tc>$columns</w:tc>${cell("Side")}</w:tr></w:tbl>") == "EXPERIENCE\nAnalyst, Admiralty\nSKILLS\nRust\nSide"
+}
+
+test "a table nested without end neither hangs nor falls over" {
+    assert lines_in(std.text.repeat("<w:tbl><w:tr><w:tc>", 50000)) == ""
+    assert lines_in("${std.text.repeat("<w:tbl><w:tr><w:tc>", 2000)}${paragraphs(["Ada"])}") == "Ada"
+}
+
+test "a zip that is not a Word file is named by what is in it" {
+    provide { Sys, ReadSys, mac.Cf } {
+        assert told(zip_write([("content.xml", "<office:document/>")]), .Some("docx")).starts_with("That is an OpenDocument file")
+        assert told(zip_write([("Index/Document.iwa", "x")]), .None).starts_with("That is a Pages document")
+        assert told(zip_write([("ppt/slides.xml", "x")]), .None).starts_with("That is a slide deck")
+        assert told(zip_write([("notes.txt", "x")]), .None).starts_with("That Word file has no document")
+        assert told("PK\x03\x04 and nothing else", .None).starts_with("That file is not a Word document")
+    }
+}
+
+test "a damaged or lying zip is refused" {
+    provide { Sys, ReadSys, mac.Cf } {
+        let good = zip_write([("word/document.xml", paragraphs(["Ada Lovelace"]))])
+        assert told(good, .None) == "Ada Lovelace"
+        for i in 0..good.len() {
+            let bad = good.clone()
+            bad[i] = bad[i] ^ 0x55
+            let _ = told(bad, .None)
+            let _ = told(good[0..i], .None)
+        }
+        // One bit of the packed text.
+        let bad = good.clone()
+        bad[50] = bad[50] ^ 1
+        assert told(bad, .None).contains("Try saving it again")
+    }
+}
+
+test "the name in a page header and the email in a footer are read, once" {
+    provide { Sys, ReadSys, mac.Cf } {
+        let doc = resume.parse(told(zip_write([
+            ("word/document.xml", paragraphs(["EXPERIENCE", "Analyst, Admiralty", "2021 - 2023"]))
+            ("word/header1.xml", paragraphs(["Ada Lovelace"]))
+            ("word/footer1.xml", paragraphs(["ada@example.com | London"]))
+        ]), .None))
+        assert doc.contact.name == "Ada Lovelace" && doc.contact.email == "ada@example.com" && doc.contact.location == "London"
+        assert doc.experience.len() == 1 && doc.experience[0].organization == "Admiralty"
+
+        let other = resume.parse(told(zip_write([
+            ("word/document.xml", paragraphs(["Ada Lovelace", "London", "SKILLS", "Rust"]))
+            ("word/header1.xml", paragraphs(["ada@example.com"]))
+        ]), .None))
+        assert other.contact.name == "Ada Lovelace" && other.contact.email == "ada@example.com"
+
+        let numbered = "<w:p><w:r><w:t>Ada Lovelace | Page </w:t></w:r><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>2</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p>"
+        assert told(zip_write([("word/document.xml", paragraphs(["Ada Lovelace", "London"])), ("word/header1.xml", move numbered)]), .None) == "Ada Lovelace\nLondon"
+    }
+}
+
+/// A PDF of one page drawing `content`, with Helvetica as F1 and whatever else `fonts` holds.
+priv fn small_pdf(content: str, fonts: str, more: str) -> str {
+    let body = "%PDF-1.4\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 612 792]/Resources<</Font<</F1 5 0 R $fonts>>/XObject<</X1 6 0 R>>>>>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R/Contents 4 0 R>>\nendobj\n4 0 obj\n<</Length ${content.len()}>>\nstream\n$content\nendstream\nendobj\n5 0 obj\n<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>\nendobj\n$more\n"
+    let offsets = "0000000000 65535 f \n"
+    for n in 1..10 {
+        let spot = body.find("\n$n 0 obj") catch { std.NotFound {} => 0 }
+        offsets.push(if spot == 0 { "0000000000 65535 f \n" } else { "${std.text.repeat("0", 10 - "${spot + 1}".len())}${spot + 1} 00000 n \n" })
+    }
+    "${body}xref\n0 10\n${offsets}trailer\n<</Root 1 0 R/Size 10>>\nstartxref\n${body.len()}\n%%EOF\n"
+}
+
+test "the letters of a PDF come from its strings, fonts and forms" {
+    provide { Sys, ReadSys, mac.Cf } {
+        assert told(small_pdf("BT /F1 12 Tf 72 700 Td (Ada \\(Countess\\) \\114ovelace) Tj 0 -20 Td <4C6F6E646F6E> Tj T* ET", "", ""), .None) == "Ada (Countess) Lovelace\nLondon"
+        // Words pushed apart instead of spaced, and a picture in between.
+        assert told(small_pdf("BT /F1 12 Tf 14 TL 72 700 Td [(Ada) -400 (Lovelace)] TJ (London) ' ET BI /W 1 /H 1 ID \x01(x) Tj\x02 EI BT /F1 12 Tf 72 600 Td (Weaving) Tj ET", "", ""), .None) == "Ada Lovelace\nLondon\nWeaving"
+        let form = "6 0 obj\n<</Type/XObject/Subtype/Form/BBox[0 0 612 792]/Matrix[1 0 0 1 0 100]/Length 45>>\nstream\nBT /F1 12 Tf 72 500 Td (From a form) Tj ET  \nendstream\nendobj"
+        assert told(small_pdf("BT /F1 12 Tf 72 550 Td (After) Tj ET q /X1 Do Q", "", form), .None) == "From a form\nAfter"
+        let itself = "6 0 obj\n<</Type/XObject/Subtype/Form/BBox[0 0 612 792]/Length 52>>\nstream\nBT /F1 12 Tf 72 500 Td (Again) Tj ET /X1 Do /X1 Do\nendstream\nendobj"
+        assert told(small_pdf("/X1 Do", "", itself), .None).contains("Again")
+    }
+}
+
+test "a font's own names and tables are believed" {
+    provide { Sys, ReadSys, mac.Cf } {
+        let named = "7 0 obj\n<</Type/Font/Subtype/Type1/BaseFont/ABCDEF+Odd/FirstChar 1/LastChar 5/Widths[500 500 500 500 500]/Encoding<</Differences[1/fi/uni2022/Aacute/f_f/emdash]>>>>\nendobj"
+        assert told(small_pdf("BT /F2 12 Tf 72 700 Td <0102030405> Tj ET", "/F2 7 0 R", named), .None) == "fi•Áff—"
+        let table = "1 begincodespacerange <0000> <FFFF> endcodespacerange 2 beginbfrange <0001> <0003> <0041> <0005> <0006> [<0078> <00660069>] endbfrange 1 beginbfchar <0009> <D83DDE42> endbfchar"
+        let wide = "7 0 obj\n<</Type/Font/Subtype/Type0/BaseFont/Wide/Encoding/Identity-H/DescendantFonts[8 0 R]/ToUnicode 9 0 R>>\nendobj\n8 0 obj\n<</Type/Font/Subtype/CIDFontType2/BaseFont/Wide/DW 600/W[1[700 700] 3 6 500]>>\nendobj\n9 0 obj\n<</Length ${table.len()}>>\nstream\n$table\nendstream\nendobj"
+        assert told(small_pdf("BT /F2 12 Tf 72 700 Td <0001000200030005000600090009> Tj ET", "/F2 7 0 R", wide), .None) == "ABCxfi🙂🙂"
+    }
+}
+
+test "a page of two columns reads the left, then the right" {
+    provide { Sys, ReadSys, mac.Cf } {
+        // Written across the page, the way many files are.
+        let content = ""
+        for r in [("EXPERIENCE", "SKILLS"), ("Analyst, Admiralty", "Rust, Analysis"), ("Wrote the first algorithm", "Python")] {
+            let y = 700 - content.count("ET") / 2 * 20
+            content.push("BT /F1 11 Tf 1 0 0 1 40 $y Tm (${r.0}) Tj ET BT /F1 11 Tf 1 0 0 1 320 $y Tm (${r.1}) Tj ET\n")
+        }
+        let text = told(small_pdf(content, "", ""), .None)
+        assert text == "EXPERIENCE\nAnalyst, Admiralty\nWrote the first algorithm\nSKILLS\nRust, Analysis\nPython"
+    }
+}
+
+test "a scan, a locked file and a broken one each say what they are" {
+    provide { Sys, ReadSys, mac.Cf } {
+        assert told(small_pdf("0 0 100 100 re f", "", ""), .None).contains("looks like a scan")
+        assert told("%PDF-1.7\n1 0 obj\n<< /Type /Catalog", .None).contains("may be damaged")
+        let locked = told("%PDF-1.7\ntrailer\n<< /Encrypt 9 0 R >>\n", .None)
+        assert locked.contains("password") && locked.contains("unprotected copy")
+    }
+}
+
+test "a PDF cut short or scratched anywhere still gets an answer" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        let good = press.pdf(resume.Doc { contact: resume.Contact { name: "Ada Lovelace" }, summary: "Wrote it" }, column(), "ink")
+        assert told(good, .None) == "Ada Lovelace\nSUMMARY\nWrote it"
+        for i in 0..150 {
+            let _ = told(good[0..good.len() * i / 150], .None)
+            let bad = good.clone()
+            for k in 0..8 {
+                let spot = (i * 7919 + k * 104729) % bad.len()
+                bad[spot] = bad[spot] ^ 0x5A
+            }
+            let _ = told(bad, .None)
+        }
+        press.close()
+    }
+}
+
+priv fn row(y: f64, x0: f64, text: str) -> Row {
+    let marked = !text.is_empty() && !std.text.is_alphanumeric([c for c in text.chars()][0])
+    Row { y, x0, x1: x0 + text.char_count().to_f64() * 5.0, words: if marked { x0 + 10.0 } else { x0 }, size: 11.0, text: text.clone() }
+}
+
+priv fn letters_at(letters: Vec<(f64, f64, str)>) -> Sheet {
+    let s = Sheet { width: 612.0, height: 792.0 }
+    for l in letters { put(mut s, l.0, l.1, 6.0, 11.0, l.2) }
+    s
+}
+
+test "a date across the page stays on its line, and a jump to the middle starts a column" {
+    let dated = letters_at([(50.0, 100.0, "A"), (56.0, 100.0, "n"), (430.0, 100.0, "2"), (436.0, 100.0, "0")])
+    assert dated.width == 612.0 && read_sheet(dated) == "An 20"
+    let apart = letters_at([(50.0, 100.0, "L"), (56.0, 100.0, "e"), (320.0, 100.0, "R"), (326.0, 100.0, "t")])
+    assert read_sheet(apart) == "Le\nRt"
+}
+
+test "a page drawn small keeps its lines apart" {
+    provide { Sys, ReadSys, mac.Cf } {
+        // Chrome draws at 0.24 scale with 50-unit type, which is 12 points.
+        assert told(small_pdf("0.24 0 0 0.24 0 0 cm BT /F1 50 Tf 208 2917 Td (Ada) Tj 0 -62 Td (London) Tj ET", "", ""), .None) == "Ada\nLondon"
+    }
+}
+
+test "one column reads down the page and two read in turn, under their header" {
+    assert in_order([row(10.0, 50.0, "Ada Lovelace"), row(30.0, 50.0, "EXPERIENCE"), row(50.0, 50.0, "Analyst, Admiralty Jan 2021"), row(70.0, 50.0, "Wrote it")], 612.0) == "Ada Lovelace\nEXPERIENCE\nAnalyst, Admiralty Jan 2021\nWrote it"
+    let two = in_order([row(10.0, 40.0, "Ada Lovelace"), row(40.0, 40.0, "EXPERIENCE"), row(40.0, 320.0, "SKILLS"), row(60.0, 40.0, "Analyst, Admiralty"), row(60.0, 320.0, "Rust, Analysis"), row(80.0, 40.0, "Wrote it"), row(80.0, 320.0, "Python")], 612.0)
+    assert in_turn(two, ["Ada Lovelace", "EXPERIENCE", "Wrote it", "SKILLS", "Rust"])
+    let header = in_order([row(10.0, 300.0, "Ada Lovelace"), row(24.0, 300.0, "ada@example.com"), row(60.0, 40.0, "EXPERIENCE"), row(60.0, 320.0, "SKILLS"), row(75.0, 40.0, "Analyst, Admiralty"), row(75.0, 320.0, "Rust")], 612.0)
+    assert header == "Ada Lovelace\nada@example.com\nEXPERIENCE\nAnalyst, Admiralty\nSKILLS\nRust"
+}
+
+test "a right column that starts higher is not a header" {
+    for first in ["SKILLS", "Rust"] {
+        let text = in_order([row(40.0, 320.0, first), row(55.0, 320.0, "Python"), row(60.0, 40.0, "EXPERIENCE"), row(70.0, 320.0, "Notation"), row(75.0, 40.0, "Analyst, Admiralty")], 612.0)
+        assert text == "EXPERIENCE\nAnalyst, Admiralty\n$first\nPython\nNotation"
+    }
+}
+
+test "a line hanging under a full bullet is the rest of it, and no other is" {
+    let whole = in_order([row(10.0, 50.0, "Analyst, Admiralty"), row(25.0, 55.0, "• Moved the reporting tables to Babbage"), row(40.0, 65.0, "Analytical Engines"), row(55.0, 55.0, "• Checked it"), row(70.0, 50.0, "Intern, Works")], 612.0)
+    assert whole == "Analyst, Admiralty\n• Moved the reporting tables to Babbage Analytical Engines\n• Checked it\nIntern, Works"
+    let others: Vec<(str, f64)> = [("• Checked it", 65.0), ("• Moved the reporting tables to Babbage", 50.0)]
+    for other in others {
+        let text = in_order([row(10.0, 50.0, "Analyst, Admiralty"), row(25.0, 55.0, other.0), row(40.0, other.1, "Intern, Works"), row(55.0, 55.0, "• Filed the reporting tables for Babbage")], 612.0)
+        assert text.contains("\nIntern, Works\n")
+    }
+}

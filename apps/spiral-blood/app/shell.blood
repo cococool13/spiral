@@ -1,0 +1,195 @@
+namespace app
+
+pub enum Msg {
+    Wall { m: wall.Msg }
+    Desk { m: desk.Msg }
+    Prefs { m: prefs.Msg }
+    Rang
+    Tick
+}
+
+pub enum Job {
+    Wall { j: wall.Job }
+    Desk { j: desk.Job }
+    Prefs { j: prefs.Job }
+    /// Starts the pin's helper again when Wallpaper opens.
+    Resume
+    /// Moves the pin to the picture now on the desktop.
+    Follow { picture: str, fit: live.Fit }
+}
+
+pub enum Done {
+    Wall { d: wall.Done }
+    Desk { d: desk.Done }
+    Prefs { d: prefs.Done }
+}
+
+pub struct State {
+    pub prefs: prefs.State
+    pub wall: wall.State
+    pub desk: desk.State
+    pub rang: bool = false
+    /// Wallpaper has been on screen, so it may ask the network.
+    pub looked: bool = false
+    applied: u64 = 0
+    exported: u64 = 0
+}
+
+pub fn State.new(move prefs: prefs.State, move wall: wall.State, move desk: desk.State) -> State {
+    let s = State { prefs, wall, desk }
+    let root = ui.key("root")
+    s.prefs.room = root.child("prefs")
+    s.wall.room = root.child("wall")
+    s.desk.home = root.child("desk")
+    s.wall.tools = root.child("over").child("pill").child("tools")
+    s
+}
+
+/// The tool in the room, or nothing while the first run, the license or Settings is open.
+pub fn State.tool(s: State) -> Option<guard.Tool> { if s.prefs.screen() is .Room { .Some(s.prefs.active) } else { .None } }
+
+/// Counts what the tools did since the last turn.
+pub fn State.count(mut s: State) {
+    if s.wall.applied > s.applied { s.prefs.note(.WallpaperApplied) }
+    if s.desk.exported > s.exported { s.prefs.note(.ResumeExported) }
+    s.applied = s.wall.applied
+    s.exported = s.desk.exported
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let ground = v.style(ui.Style { bg: .Some(kit.brand.room()) })
+    v.stack("root", ui.Box { style: ground, h: .Fill }) { mut v =>
+        let screen = s.prefs.screen()
+        match screen {
+            .Room => if s.prefs.active is .Resume {
+                v.scope("desk", { move m => .Desk { m } }) { mut v => desk.draw(s.desk, mut v) }
+            } else {
+                v.scope("wall", { move m => .Wall { m } }) { mut v => wall.draw(s.wall, mut v) }
+            }
+            .Checking => {}
+            _ => v.scope("prefs", { move m => .Prefs { m } }) { mut v => prefs.draw(s.prefs, mut v) }
+        }
+        let covered = match s.tool() { .Some(.Wallpaper) => s.wall.covers(), .Some(.Resume) => s.desk.sheet.is_some(), .None => screen is .Picker || screen is .Activate }
+        if !covered {
+            pill(s, mut v)
+            for i in 0..s.prefs.tools.len() {
+                v.key(.Char { ch: '1' + i.to_u32() }, ui.Mods { cmd: true }, .Prefs { m: .Open { tool: s.prefs.tools[i] } })
+            }
+            v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Prefs { m: .Settings })
+        }
+    }
+}
+
+priv fn pill(s: State, mut v: ui.View<Msg>) {
+    let over = v.style(ui.Style { pad: ui.Insets { top: 14.0 }, overlay: true, blocks_input: false })
+    v.col("over", ui.Box { style: over, gap: 12.0, align: .Center }) { mut v =>
+        v.row("bar", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
+            bar(s, mut v)
+            match s.tool() {
+                .Some(.Wallpaper) => v.scope("main", { move m => .Wall { m } }) { mut v => wall.dome(s.wall, mut v) }
+                .Some(.Resume) => v.scope("main", { move m => .Desk { m } }) { mut v => desk.dome(s.desk, mut v) }
+                .None => {}
+            }
+            let ready = s.prefs.update_ready()
+            if !ready.is_empty() { kit.quiet(mut v, "update", ready, .Prefs { m: .Settings }) }
+        }
+        if !s.prefs.save_error.is_empty() {
+            let plate = v.style(ui.Style { bg: .Some(kit.brand.room_panel()), radius: 8.0, pad: ui.Insets.xy(12.0, 8.0) })
+            v.row("unsaved", ui.Box { style: plate, w: .Hug }) { mut v =>
+                let red = v.style(kit.ink(13.0, ui.FACE_REGULAR, kit.brand.room_red_text()))
+                v.text("words", s.prefs.save_error, red)
+                v.describe_live_polite()
+            }
+        }
+    }
+}
+
+priv fn bar(s: State, mut v: ui.View<Msg>) {
+    let glass = v.style(ui.Style {
+        pad: ui.Insets.xy(6.0, 6.0), radius: 26.0, border_w: 1.0, border: .Some(kit.brand.glass_400())
+        gradient: .Some(ui.Gradient { from: kit.brand.glass_600(), to: kit.brand.glass_500(), vertical: true })
+        shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.45
+    })
+    let tool = s.tool()
+    v.row("pill", ui.Box { style: glass, w: .Hug, h: .Fixed(52.0), gap: 6.0, align: .Center }) { mut v =>
+        if tool is .Some(.Wallpaper) { v.scope("tools", { move m => .Wall { m } }) { mut v => wall.tools(s.wall, mut v) } }
+        kit.well(mut v, "settings", "Settings", "gearshape", s.prefs.screen() is .Settings, .Prefs { m: .Settings })
+        v.stack("tabs", ui.Box { w: .Hug, h: .Fixed(40.0) }) { mut v =>
+            for i in 0..s.prefs.tools.len() {
+                if tool == .Some(s.prefs.tools[i]) { capsule(i, mut v) }
+            }
+            v.row("row", ui.Box { w: .Hug, h: .Fixed(40.0), gap: TAB_GAP }) { mut v =>
+                for t in s.prefs.tools { tab(t, tool == .Some(t), mut v) }
+            }
+        }
+    }
+}
+
+priv const TAB: f32 = 124.0
+priv const TAB_GAP: f32 = 2.0
+
+/// Slides under the open tool.
+priv fn capsule(at: u64, mut v: ui.View<Msg>) {
+    let x = v.spring("slide", at.to_f32() * (TAB + TAB_GAP), motion.GLIDE)
+    let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: x } })
+    v.row("under", ui.Box { style: place, w: .Hug, h: .Fixed(40.0) }) { mut v =>
+        v.decorative()
+        let glass = v.style(ui.Style { bg: .Some(kit.brand.glass_capsule()), border_w: 1.0, border: .Some(kit.brand.on_glass().with_alpha(0.35)), radius: 20.0 })
+        v.rect("capsule", ui.Box { style: glass, w: .Fixed(TAB), h: .Fixed(40.0) })
+    }
+}
+
+priv fn tab(tool: guard.Tool, on: bool, mut v: ui.View<Msg>) {
+    let (key, label, icon) = match tool { .Wallpaper => ("wallpaper", "Wallpaper", "photo"), .Resume => ("resume", "Resume", "doc.text") }
+    v.stack(key, ui.Box.fixed(TAB, 40.0)) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 20.0, font: ui.Font.sized(0.0, 0) })
+        v.button_box("hit", label, .Fill, .Fill, clear, .Prefs { m: .Open { tool } })
+        v.describe_radio(on)
+        let over = v.style(ui.Style { overlay: true, blocks_input: false })
+        v.row("face", ui.Box { style: over, w: .Fixed(TAB), h: .Fixed(40.0), gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            let color = kit.brand.on_glass().with_alpha(if on { 1.0 } else { 0.8 })
+            v.system_symbol("icon", icon, 20.0, 15.0, ui.FACE_MEDIUM, .Color { color })
+            let name = v.style(kit.ink(14.0, ui.FACE_MEDIUM, color))
+            v.text("name", label, name)
+        }
+    }
+}
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Wall { m } => {
+            let own: ui.Cmds<wall.Msg> = ui.Cmds.new()
+            wall.update(mut s.wall, move m, mut own)
+            relay(move own, mut cmds, { move m => .Wall { m } })
+        }
+        .Desk { m } => {
+            let own: ui.Cmds<desk.Msg> = ui.Cmds.new()
+            desk.update(mut s.desk, move m, mut own)
+            relay(move own, mut cmds, { move m => .Desk { m } })
+        }
+        .Prefs { m } => {
+            let own: ui.Cmds<prefs.Msg> = ui.Cmds.new()
+            prefs.update(mut s.prefs, move m, mut own)
+            relay(move own, mut cmds, { move m => .Prefs { m } })
+            s.wall.fit = s.prefs.general.fit
+        }
+        .Rang => s.rang = true
+        .Tick => {}
+    }
+}
+
+/// Passes a screen's effects on as the shell's own.
+priv fn relay<C>(move own: ui.Cmds<C>, mut cmds: ui.Cmds<Msg>, wrap: (move C) -> Msg) {
+    while own.pop() is .Some(effect) {
+        cmds.push(match move effect {
+            .Send { msg } => .Send { msg: wrap(move msg) }
+            .After { delay_ns, msg } => .After { delay_ns, msg: wrap(move msg) }
+            .Focus { key } => .Focus { key }
+            .Animate { key, prop, to, token } => .Animate { key, prop, to, token }
+            .Quit => .Quit
+            .Fullscreen => .Fullscreen
+            .Authority { change } => .Authority { change }
+        })
+    }
+}

@@ -1,0 +1,57 @@
+namespace core
+
+pub const UNDO_DEPTH: u64 = 20
+pub const RECENT_LIMIT: u64 = 12
+
+/// One screen's desktop picture and how it was placed.
+@derive(Eq, Show, std.Json)
+pub struct Screen {
+    pub name: str
+    pub index: u64
+    pub path: str
+    pub scaling: Option<i64> = .None
+    pub clipping: Option<bool> = .None
+}
+
+/// `history.json`: the person's own wallpaper, and the desktop before each recent change.
+@derive(Eq, Show, std.Json)
+pub struct History {
+    pub original: Option<Vec<Screen>> = .None
+    pub undo: Vec<Vec<Screen>> = []
+}
+
+/// Called after a change with the desktop as it was. `ours` is Spiral's own folder: a desktop
+/// showing one of its files is not the person's original.
+pub fn History.record(mut h: History, move before: Vec<Screen>, ours: str) {
+    if before.is_empty() { return }
+    let spiral = before.any({ s => s.path.starts_with("$ours/") })
+    if !spiral { h.original = .Some(before.clone()) }
+    h.push_undo(move before)
+}
+
+pub fn History.push_undo(mut h: History, move before: Vec<Screen>) {
+    if before.is_empty() { return }
+    if h.undo.len() > 0 && h.undo[h.undo.len() - 1] == before { return }
+    h.undo.push(move before)
+    if h.undo.len() > UNDO_DEPTH { h.undo = h.undo[1..].to_vec() }
+}
+
+/// Every file an undo or restore may need; none of these is ever pruned.
+pub fn History.pinned(h: History) -> Vec<str> {
+    let out: Vec<str> = []
+    if h.original is .Some(screens) { for s in screens { out.push(s.path.clone()) } }
+    for screens in h.undo { for s in screens { out.push(s.path.clone()) } }
+    out
+}
+
+/// `recent.json`: the pictures set, newest first.
+@derive(Eq, Show, std.Json)
+pub struct Recent { pub items: Vec<Item> = [] }
+
+pub fn Recent.add(mut r: Recent, move item: Item) {
+    let kept: Vec<Item> = [move item]
+    for old in r.items {
+        if old.id != kept[0].id && kept.len() < RECENT_LIMIT { kept.push(old.clone()) }
+    }
+    r.items = move kept
+}

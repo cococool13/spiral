@@ -1,0 +1,61 @@
+namespace mac
+
+priv extern service FakeDrag {
+    @c_symbol("spiral_drag_fake_board") priv fn board_imp() -> std.ffi.CFn<fn(Obj, Selector) -> Obj>
+    priv fn new_class(parent: Class, name: std.ffi.CStr, extra: u64) -> Option<Class> = "objc_allocateClassPair"
+    priv fn register(c: Class) = "objc_registerClassPair"
+    priv fn on_board(c: Class, sel: Selector, imp: std.ffi.CFn<fn(Obj, Selector) -> Obj>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @objc_class("NSObject") priv fn object_class() -> Class
+    @objc_class("NSView") priv fn view_class() -> Class
+    @objc_class("NSPasteboard") priv fn board_class() -> Class
+    @objc("pasteboardWithName:") priv fn named(c: Class, name: Obj) -> Obj
+    @objc("clearContents") priv fn clear(b: Obj) -> i64
+    @objc("writeObjects:") priv fn write(b: Obj, what: Obj) -> bool
+    @objc("releaseGlobally") priv fn drop_board(b: Obj)
+    @objc("draggingEntered:") priv fn enter(v: Obj, d: Obj) -> u64
+    @objc("draggingExited:") priv fn leave(v: Obj, d: Option<Obj>)
+    @objc("performDragOperation:") priv fn drop(v: Obj, d: Obj) -> bool
+}
+
+priv const BOARD: str = "app.spiral.test.drop"
+
+@c_fn("spiral_drag_fake_board")
+pub fn fake_board(_this: Obj, _cmd: Selector) -> Obj { provide { Ns, FakeDrag } { FakeDrag.named(FakeDrag.board_class(), string(BOARD)) } }
+
+test "a file dropped on the view arrives once, and rings" {
+    provide { std.Unsafe, Cf, Ns, DropSys, FakeDrag, BellSys } {
+        with_pool() {
+            let .Some(bell) = Bell.open() else { assert false; return }
+            let view = Ns.new(FakeDrag.view_class())
+            take_files(view, bell)
+            assert take_drag(view) == Drag.None
+
+            let .Some(c) = FakeDrag.new_class(FakeDrag.object_class(), c"SpiralFakeDrag", 0) else { assert false; return }
+            assert FakeDrag.on_board(c, DropSys.selector(c"draggingPasteboard"), FakeDrag.board_imp(), c"@@:")
+            FakeDrag.register(c)
+            let drag = Ns.new(c)
+            let board = FakeDrag.named(FakeDrag.board_class(), string(BOARD))
+            let _ = FakeDrag.clear(board)
+            assert FakeDrag.write(board, DropSys.array(DropSys.array_class(), Ns.file_url_with(Ns.url_class(), string("/tmp/My résumé.pdf"))))
+
+            assert FakeDrag.enter(view, drag) == COPY
+            assert take_drag(view) == Drag.Over
+            FakeDrag.leave(view, .None)
+            assert take_drag(view) == Drag.None
+
+            assert FakeDrag.drop(view, drag)
+            // Waits here for good if nothing rang.
+            bell.hush()
+            // File URLs carry accents as separate marks. The disk takes either spelling.
+            assert take_drag(view) == Drag.Files { paths: ["/tmp/My re\u{301}sume\u{301}.pdf"] }
+            assert take_drag(view) == Drag.None
+
+            // Turned off in the middle of a drag, nothing stays lit.
+            let _ = FakeDrag.enter(view, drag)
+            refuse(view)
+            assert take_drag(view) == Drag.None
+            FakeDrag.drop_board(board)
+            bell.close()
+        }
+    }
+}

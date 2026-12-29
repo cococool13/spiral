@@ -1,0 +1,143 @@
+/// Spiral's own app on disk: the one-time offer to drop the old name, and a second copy left behind.
+namespace guard
+
+priv const OLD_NAME: str = "Spiral Wallpaper.app"
+priv const NEW_NAME: str = "Spiral.app"
+
+pub shareable extern service BundleSys { priv fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access" }
+
+@derive(Copy, Eq, Show)
+pub enum BundleError { Rename, LoginItem, Reopen, Trash }
+
+pub fn BundleError.text(e: BundleError) -> str {
+    match e {
+        .Rename => "Spiral could not rename the app. Try again."
+        .LoginItem => "Spiral could not update the login item. The name did not change."
+        .Reopen => "Spiral could not reopen the renamed app."
+        .Trash => "Spiral could not move that copy to the Trash."
+    }
+}
+
+/// Why the new name is not offered.
+@derive(Copy, Eq, Show)
+priv enum Block { NotPending, Caskroom, Translocated, OtherName, ReadOnly, NameTaken }
+
+/// The app that program `exe` belongs to.
+pub fn app_of(exe: str) -> Option<str> {
+    let at = std.path.parent(exe) ?? ""
+    while !at.is_empty() {
+        if (std.path.extension(at) ?? "") == "app" { return .Some(at) }
+        at = std.path.parent(at) ?? ""
+    }
+    .None
+}
+
+/// The program macOS starts at login. Launch agents and updates written by earlier versions name it.
+pub fn login_program(app: str) -> str { std.path.join(app, "Contents/MacOS/spiral-wallpaper") }
+
+/// Whether to offer "Spiral" as the app's name.
+pub fn rename_offered(choice: RenameChoice, app: str) -> bool needs { std.sys.Fs, BundleSys } { rename_block(choice, app) is .None }
+
+priv fn rename_block(choice: RenameChoice, app: str) -> Option<Block> needs { std.sys.Fs, BundleSys } {
+    if !(choice is .Pending) { return .Some(.NotPending) }
+    if inside(app, "Caskroom") { return .Some(.Caskroom) }
+    if inside(app, "AppTranslocation") { return .Some(.Translocated) }
+    if (std.path.file_name(app) ?? "") != OLD_NAME { return .Some(.OtherName) }
+    let folder = std.path.parent(app) ?? "/"
+    if !writable(folder) { return .Some(.ReadOnly) }
+    if std.sys.Fs.exists(std.path.join(folder, NEW_NAME)) ?? true { return .Some(.NameTaken) }
+    .None
+}
+
+priv fn inside(path: str, folder: str) -> bool { path.split("/").any({ p => std.text.lower(p) == std.text.lower(folder) }) }
+
+/// Whether this person may rename things in `folder`. macOS decides, so every group they belong to
+/// and any access list count.
+priv fn writable(folder: str) -> bool needs { BundleSys } {
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(folder) catch { std.Malformed { .. } => return false }
+        BundleSys.access(path, 2 | 1) == 0
+    }
+}
+
+/// Renames the app, points an old launch agent at it and opens it. Any step that fails puts the
+/// old name back. After it returns this copy must quit, with `RenameChoice.Done` saved.
+pub fn rename_app(choice: RenameChoice, app: str, plist: str) needs { std.sys.Fs, std.sys.Process, BundleSys } fails { BundleError } {
+    if !rename_offered(choice, app) { fail BundleError.Rename }
+    let to = std.path.join(std.path.parent(app) ?? "/", NEW_NAME)
+    rename_or(app, to, .Rename)?
+    point_login(plist, app, to) catch {
+        e => {
+            let _ = (try std.sys.Fs.rename(to, app)).ok()
+            fail e
+        }
+    }
+    open_app(to) catch {
+        e => {
+            let _ = (try point_login(plist, to, app)).ok()
+            let _ = (try std.sys.Fs.rename(to, app)).ok()
+            fail e
+        }
+    }
+}
+
+priv fn rename_or(from: str, to: str, why: BundleError) needs { std.sys.Fs } fails { BundleError } {
+    std.sys.Fs.rename(from, to) catch { std.sys.IoError { .. } => fail why }
+}
+
+priv fn point_login(plist: str, from: str, to: str) needs { std.sys.Fs } fails { BundleError } {
+    if !is_file(plist) { return }
+    let text = std.sys.Fs.read_text(plist) catch { std.sys.IoError { .. } | std.Malformed { .. } => fail BundleError.LoginItem }
+    if !text.contains(login_program(from)) {
+        if text.contains(login_program(to)) { return }
+        fail BundleError.LoginItem
+    }
+    std.sys.Fs.write(plist, std.bytes.of_str(text.replace(login_program(from), login_program(to)))) catch { std.sys.IoError { .. } => fail BundleError.LoginItem }
+}
+
+/// `-n`, because this copy still runs and `open` alone may only bring it forward.
+priv fn open_app(app: str) needs { std.sys.Process } fails { BundleError } {
+    if !ran("/usr/bin/open", ["-n", app.clone()]) { fail BundleError.Reopen }
+}
+
+priv fn ran(program: str, move args: Vec<str>) -> bool needs { std.sys.Process } {
+    let out = std.sys.Process.run_status(std.sys.Command { args, ..std.sys.command(program) }) catch { std.sys.IoError { .. } => return false }
+    out.status is .Code(0)
+}
+
+/// Where a second copy of Spiral is looked for.
+pub fn copy_folders(app: str, home: str) -> Vec<str> { [std.path.parent(app) ?? "/", "/Applications", std.path.join(home, "Applications")] }
+
+/// Another copy of Spiral in `folders`, by its bundle id and never by its name.
+pub fn other_copy(app: str, folders: [str]) -> Option<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    for folder in folders {
+        let there = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => continue }
+        for f in there {
+            let path = std.path.join(folder, f.name)
+            if (std.path.extension(f.name) ?? "") == "app" && is_spiral(path) && !same_file(path, app) { found.push(path) }
+        }
+    }
+    found.sort()
+    if found.is_empty() { .None } else { .Some(found[0].clone()) }
+}
+
+/// Moves the copy Spiral offered to the Trash through Finder, so it can be put back. Only the path
+/// that was offered is accepted.
+pub fn trash_copy(app: str, folders: [str], path: str) needs { std.sys.Fs, std.sys.Process } fails { BundleError } {
+    let .Some(offered) = trash_target(app, folders, path) else { fail BundleError.Trash }
+    if !ran("/usr/bin/osascript", ["-e", "tell application \"Finder\" to delete POSIX file \"$offered\""]) { fail BundleError.Trash }
+}
+
+priv fn trash_target(app: str, folders: [str], path: str) -> Option<str> needs { std.sys.Fs } {
+    // These would end the path inside the script.
+    for c in ["\\", "\"", "\n", "\r"] { if path.contains(c) { return .None } }
+    let .Some(offered) = other_copy(app, folders) else { return .None }
+    if offered == path { .Some(offered) } else { .None }
+}
+
+/// `Info.plist` may be text or binary; the id is plain bytes in both.
+priv fn is_spiral(app: str) -> bool needs { std.sys.Fs } {
+    let plist = std.sys.Fs.read(std.path.join(app, "Contents/Info.plist")) catch { std.sys.IoError { .. } => return false }
+    std.bytes.find(plist, 0, plist.len(), std.bytes.of_str(live.APP_ID)) < plist.len()
+}

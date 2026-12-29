@@ -1,0 +1,240 @@
+namespace guard
+
+priv const NOTICE_URL: str = "https://github.com/x/latest.json"
+priv const APP_URL: str = "https://github.com/x/Spiral.app.tar.gz"
+priv const CDN: str = "https://release-assets.githubusercontent.com/a?sig=1"
+
+priv fn as_file(lines: [str]) -> str { std.enc.base64_str(std.bytes.of_str("${std.text.join(lines.to_vec(), "\n")}\n"), .Standard) }
+
+/// A minisign key pair's public file, and a signature file made the way the release tools do.
+priv fn test_feed(n: u8) -> Feed {
+    let raw: Vec<u8> = ['E', 'd', n, 2, 3, 4, 5, 6, 7, 8]
+    raw.push_bytes(std.crypto.ed25519_public([n; 32]))
+    Feed { url: NOTICE_URL, key: as_file(["untrusted comment: minisign public key", std.enc.base64_str(raw, .Standard)]) }
+}
+priv fn minisign(n: u8, data: [u8], comment: str, hashed: bool) -> str {
+    let sig = if hashed { std.crypto.ed25519_sign_bytes([n; 32], std.crypto.blake2b_512(data)) } else { std.crypto.ed25519_sign_bytes([n; 32], data) }
+    let raw: Vec<u8> = ['E', if hashed { 'D' } else { 'd' }, n, 2, 3, 4, 5, 6, 7, 8]
+    raw.push_bytes(sig)
+    let covered = sig.to_vec()
+    covered.push_bytes(std.bytes.of_str(comment))
+    as_file(["untrusted comment: signature from tauri secret key", std.enc.base64_str(raw, .Standard), "trusted comment: $comment", std.enc.base64_str(std.crypto.ed25519_sign_bytes([n; 32], covered), .Standard)])
+}
+/// The file with one line changed.
+priv fn with_line(lines: [str], at: u64, text: str) -> str {
+    let out = lines.to_vec()
+    out[at] = text.clone()
+    as_file(out)
+}
+priv fn notice(version: str, target: str, signature: str) -> str {
+    "{\"version\":\"$version\",\"notes\":\"Better\",\"pub_date\":\"2026-01-01T00:00:00Z\",\"platforms\":{\"$target\":{\"signature\":\"$signature\",\"url\":\"$APP_URL\"}}}"
+}
+priv fn sends(to: str) -> mac.Response { mac.Response { status: 302, location: to.clone() } }
+priv fn error_of(move answers: Vec<mac.Response>, current: str) -> Option<UpdateError> {
+    provide { Scripted(move answers) } { try { let _ = check_update(test_feed(7), current)?; .None } catch { e => .Some(e) } }
+}
+
+test "BLAKE2b-512 matches RFC 7693 and another implementation" {
+    assert std.crypto.blake2b_512(std.bytes.of_str("abc")).to_vec() == hex("ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923")
+    // The rest are Python's hashlib over bytes that count up to 250, around the 128-byte block.
+    let bytes: Vec<u8> = []
+    for i in 0..1000 { bytes.push((i % 251).to_u8()) }
+    let cases: [(u64, str); 6] = [
+        (0, "786a02f742015903c6c6fd852552d272912f4740e15847618a86e217f71f5419d25e1031afee585313896444934eb04b903a685b1448b755d56f701afe9be2ce")
+        (127, "b6292669ccd38d5f01caae96ba272c76a879a45743afa0725d83b9ebb26665b731f1848c52f11972b6644f554c064fa90780dbbbf3a89d4fc31f67df3e5857ef")
+        (128, "2319e3789c47e2daa5fe807f61bec2a1a6537fa03f19ff32e87eecbfd64b7e0e8ccff439ac333b040f19b0c4ddd11a61e24ac1fe0f10a039806c5dcc0da3d115")
+        (129, "f59711d44a031d5f97a9413c065d1e614c417ede998590325f49bad2fd444d3e4418be19aec4e11449ac1a57207898bc57d76a1bcf3566292c20c683a5c4648f")
+        (256, "93463ac058b6163eb43be3f5bb32b28541498f4e3366f1effe253ad44e1e076e41c3616046027c82a7124f8f4746668ad10b12e8e25a95ac8f3151df01cd5a93")
+        (1000, "c11e1c0340bd7e5a1b275f1230c962fad215ecb1391486e74e31b960a2f2996381a5fad092da06841d5f26e38f6ecfeaf441acbcd1c2de61aef121e7927175f5")
+    ]
+    for case in cases { assert std.crypto.blake2b_512(bytes[0..case.0]).to_vec() == hex(case.1) }
+}
+
+test "the key every shipped Spiral trusts reads as minisign key 4D4DD6E05CD16DA" {
+    let .Some(lines) = unwrap_file(Feed.here().key) else { assert false; return }
+    let raw = unbase(lines[1])
+    assert lines[0] == "untrusted comment: minisign public key: 4D4DD6E05CD16DA"
+    assert raw.len() == 42 && raw[2..10].to_vec() == hex("da16cd056eddd404")
+}
+
+test "a newer version is found through GitHub's redirects, and nothing else counts as one" {
+    let good = notice("v3.0.1", "darwin-aarch64", "S")
+    provide { Scripted([sends("/x/v3.0.1/latest.json"), sends(CDN), says(200, good)]) } {
+        assert check_update(test_feed(7), "3.0.0")? == .Some(Update { version: "3.0.1", notes: "Better", url: APP_URL, signature: "S" })
+        assert Asked.all().map({ a => a.0.clone() }) == [NOTICE_URL, "https://github.com/x/v3.0.1/latest.json", CDN]
+    }
+    for case in [("3.0.1", false), ("3.0.2", false), ("3.1.0", false), ("10.0.0", false), ("3.0.0", true), ("2.9.9", true)] {
+        provide { Scripted([says(200, good)]) } { assert check_update(test_feed(7), case.0)?.is_some() == case.1 }
+    }
+    provide { Scripted([says(204, "")]) } { assert check_update(test_feed(7), "3.0.0")? is .None }
+    // Not newer, so it does not matter that it has nothing for this Mac.
+    provide { Scripted([says(200, "{\"version\":\"3.0.0\"}")]) } { assert check_update(test_feed(7), "3.0.0")? is .None }
+}
+
+test "an answer that is not a release for this Mac, or not from GitHub, is refused" {
+    assert error_of([says(200, notice("3.0.1", "windows-x86_64", "S"))], "3.0.0") is .Some(.BadNotice)
+    for text in ["<html>", "{}", notice("3.0", "darwin-aarch64", "S"), notice("3.0.1-beta", "darwin-aarch64", "S"), notice("03.0.1", "darwin-aarch64", "S")] { assert error_of([says(200, text)], "3.0.0") is .Some(.BadNotice) }
+    for place in ["https://evil.example/latest.json", "http://github.com/x", "https://github.com.evil.example/", "https://github.com@evil.example/", "https://github.com:8443/x"] {
+        assert error_of([sends(place), says(200, notice("3.0.1", "darwin-aarch64", "S"))], "3.0.0") is .Some(.BadNotice)
+    }
+    assert error_of([], "3.0.0") is .Some(.Unreachable)
+    assert error_of([says(404, "")], "3.0.0") is .Some(.Unreachable)
+    assert error_of([sends("/x")], "3.0.0") is .Some(.Unreachable)
+    assert UpdateError.Unreachable.text("") == "The update check didn't reach GitHub. Check your network, then try again."
+    assert UpdateError.NotSigned.text("3.0.1") == "Spiral 3.0.1 did not install. Try again."
+}
+
+test "only bytes the trusted key signed, for the version announced, are accepted" {
+    let data = std.bytes.of_str("the archive")
+    let key = test_feed(7).key
+    let ours = "timestamp:1700000000\tfile:app.tar.gz\tversion:3.0.1"
+    for hashed in [true, false] {
+        let good = minisign(7, data, ours, hashed)
+        assert minisigned(key, good, data, "3.0.1")
+        assert !minisigned(key, good, std.bytes.of_str("the archivf"), "3.0.1")
+        assert !minisigned(key, good, data, "3.0.2")
+        assert !minisigned(test_feed(8).key, good, data, "3.0.1")
+        assert !minisigned(Feed.here().key, good, data, "3.0.1")
+        assert minisigned(key, minisign(7, data, "timestamp:1\tfile:app-version:2.zip", hashed), data, "3.0.1")
+        assert minisigned(key, minisign(7, data, "version:v3.0.1", hashed), data, "3.0.1")
+        let lines = unwrap_file(good) ?? []
+        // The same signature under another comment, another algorithm, or cut short.
+        assert !minisigned(key, with_line(lines, 2, lines[2].replace("3.0.1", "3.0.9")), data, "3.0.9")
+        assert !minisigned(key, with_line(lines, 2, lines[2][8..lines[2].len()]), data, "3.0.1")
+        let raw = unbase(lines[1])
+        raw[1] = if hashed { 'd' } else { 'D' }
+        assert !minisigned(key, with_line(lines, 1, std.enc.base64_str(raw, .Standard)), data, "3.0.1")
+        assert !minisigned(key, as_file(lines[0..3]), data, "3.0.1")
+    }
+    // Another key's signature wearing the trusted key's id.
+    let forged = unwrap_file(minisign(9, data, ours, true)) ?? []
+    let raw = unbase(forged[1])
+    raw[2] = 7
+    assert !minisigned(key, with_line(forged, 1, std.enc.base64_str(raw, .Standard)), data, "3.0.1")
+    for junk in ["", "!!", "AAAA"] { assert !minisigned(key, junk, data, "3.0.1") && !minisigned(junk, minisign(7, data, ours, true), data, "3.0.1") }
+}
+
+/// A folder with version 1 installed, and version 2 packed the way a release is.
+priv fn bench_test(t: str, id: str, program: str) -> (str, Vec<u8>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let app = app_at(std.path.join(t, "Apps"), "Spiral.app", live.APP_ID)?
+    lay(std.path.join(app, "old-only"), "1")?
+    let next = std.path.join(t, "build/Spiral.app")
+    lay(std.path.join(next, "Contents/Info.plist"), "<string>$id</string>")?
+    lay(std.path.join(next, "Contents/MacOS/$program"), "program 2")?
+    let _ = ran("/bin/chmod", ["755", std.path.join(next, "Contents/MacOS/$program")])
+    let packed = std.path.join(t, "app.tar.gz")
+    assert ran("/usr/bin/tar", ["-czf", packed.clone(), "-C", std.path.join(t, "build"), "Spiral.app"])
+    (app, std.sys.Fs.read(packed)?)
+}
+
+test "a signed update downloads, replaces the app in one step, can be undone, and cleans up" {
+    provide { std.sys.Host, BundleSys } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let made = bench_test(t.path(), live.APP_ID, "spiral-wallpaper")?
+        let app = made.0.clone()
+        let root = t.join("root")?
+        let signature = minisign(7, made.1, "version:3.0.1", true)
+        let archive = mac.Response { status: 200, body: made.1.clone() }
+        provide { Scripted([says(200, notice("3.0.1", "darwin-aarch64-app", signature)), sends(CDN), move archive]) } {
+            let .Some(u) = check_update(test_feed(7), "3.0.0")? else { assert false; return }
+            let package = fetch_update(test_feed(7), u)?
+            let done = install_update(package, app, root)?
+            assert done.version == "3.0.1"
+            assert text_at(login_program(app)) == "program 2"
+            assert !is_file(std.path.join(app, "old-only"))
+            done.undo()?
+            assert text_at(login_program(app)) == "program"
+            assert is_file(std.path.join(app, "old-only"))
+            let again = install_update(package, app, root)?
+            assert again.version == "3.0.1" && text_at(login_program(app)) == "program 2"
+        }
+        clear_update(app, root)
+        assert std.sys.Fs.list(t.join("Apps")?)?.len() == 1
+        assert (std.sys.Fs.stat(login_program(app))?.mode & 0o111) != 0
+    }
+}
+
+test "bytes the key did not sign never become a package" {
+    provide { Scripted([says(200, "something else")]) } {
+        let u = Update { version: "3.0.1", notes: "", url: APP_URL, signature: minisign(7, std.bytes.of_str("the archive"), "version:3.0.1", true) }
+        let why: Option<UpdateError> = try { let _ = fetch_update(test_feed(7), u)?; .None } catch { e => .Some(e) }
+        assert why is .Some(.NotSigned)
+    }
+}
+
+test "an archive that is not Spiral leaves the installed app alone" {
+    provide { std.sys.Host, BundleSys } {
+        for case in [("app.other", "spiral-wallpaper", false), (live.APP_ID, "renamed", false), (live.APP_ID, "spiral-wallpaper", true)] {
+            let t = std.test.TempDir.with_prefix("guard")?
+            defer std.test.TempDir.close_quiet(move t)
+            let made = bench_test(t.path(), case.0, case.1)?
+            let root = t.join("root")?
+            let bytes = if case.2 { made.1[0..made.1.len() / 2].to_vec() } else { made.1.clone() }
+            let why: Option<UpdateError> = try { let _ = install_update(Package { version: "3.0.1", bytes }, made.0, root)?; .None } catch { e => .Some(e) }
+            assert why is .Some(.NotSpiral)
+            assert text_at(login_program(made.0)) == "program"
+            assert std.sys.Fs.list(t.join("Apps")?)?.len() == 1
+        }
+    }
+}
+
+/// A disk that cannot swap two folders, and refuses the move that would put `stuck` in place.
+priv layer std.sys.Fs.NoSwap(stuck: str): std.sys.Fs needs { std.sys.Fs } {
+    fn exchange(from: str, to: str) fails { std.sys.IoError } { fail std.sys.io(.Other { code: 45 }, from) }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if from == stuck { fail std.sys.io(.Other { code: 5 }, from) }
+        std.sys.Fs.rename(from, to)?
+    }
+    ..
+}
+
+test "a disk that cannot swap moves instead, and a move that fails puts the old app back" {
+    provide { std.sys.Host, BundleSys } {
+        for fails in [false, true] {
+            let t = std.test.TempDir.with_prefix("guard")?
+            defer std.test.TempDir.close_quiet(move t)
+            let made = bench_test(t.path(), live.APP_ID, "spiral-wallpaper")?
+            let stuck = if fails { std.path.join(beside(made.0), "new/Spiral.app") } else { "" }
+            provide { std.sys.Fs.NoSwap(stuck) } {
+                let done = (try install_update(Package { version: "3.0.1", bytes: made.1.clone() }, made.0, t.join("root")?)).ok()
+                assert done.is_some() == !fails
+                assert text_at(login_program(made.0)) == (if fails { "program" } else { "program 2" })
+                if done is .Some(d) {
+                    d.undo()?
+                    assert text_at(login_program(made.0)) == "program"
+                }
+            }
+        }
+    }
+}
+
+test "the administrator's command moves the app whatever its path holds, or puts it back" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("it's \"a\" $$HOME")?
+        defer std.test.TempDir.close_quiet(move t)
+        let app = app_at(t.path(), "Spiral.app", live.APP_ID)?
+        let fresh = t.join("fresh.app")?
+        lay(login_program(fresh), "program 2")?
+        let command = move_command(app, fresh, t.join("kept.app")?)
+        assert ran("/bin/sh", ["-c", command.clone()])
+        assert text_at(login_program(app)) == "program 2"
+        assert std.sys.Fs.list(t.path())?.len() == 1
+        // Nothing to move in: the app comes back.
+        assert !ran("/bin/sh", ["-c", command])
+        assert text_at(login_program(app)) == "program 2"
+        assert as_admin("a \"b\" \\ c") == "do shell script \"a \\\"b\\\" \\\\ c\" with administrator privileges"
+    }
+}
+
+/// Made with minisign itself, once in each format; the vectors of the library that checks updates
+/// in every shipped Spiral.
+test "signatures minisign made are accepted" {
+    let key = as_file(["untrusted comment: minisign public key E7620F1842B4E81F", "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3"])
+    let first = as_file(["untrusted comment: signature from minisign secret key", "RWQf6LRCGA9i59SLOFxz6NxvASXDJeRtuZykwQepbDEGt87ig1BNpWaVWuNrm73YiIiJbq71Wi+dP9eKL8OC351vwIasSSbXxwA=", "trusted comment: timestamp:1555779966\tfile:test", "QtKMXWyYcwdpZAlPF7tE2ENJkRd1ujvKjlj1m9RtHTBnZPa5WKU5uWRs5GoP5M/VqE81QFuMKI5k/SfNQUaOAA=="])
+    let hashed = as_file(["untrusted comment: signature from minisign secret key", "RUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=", "trusted comment: timestamp:1556193335\tfile:test", "y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+bHwhEBg=="])
+    for signature in [first, hashed] {
+        assert minisigned(key, signature, std.bytes.of_str("test"), "3.0.1")
+        assert !minisigned(key, signature, std.bytes.of_str("Test"), "3.0.1")
+    }
+}

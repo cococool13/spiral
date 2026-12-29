@@ -1,0 +1,6 @@
+/// A resume as data: the document, how text becomes one, and the gate that keeps every fact still.
+Package {
+    name: "resume"
+    caps: []
+    test_caps: [.Fs, .Env]
+}

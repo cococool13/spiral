@@ -1,0 +1,24 @@
+namespace mac
+
+test "any number of rings is taken at once" {
+    provide { BellSys } {
+        let .Some(b) = Bell.open() else { assert false; return }
+        defer b.close()
+        b.ring()
+        b.ring()
+        b.hush()
+        b.ring()
+        b.hush()
+    }
+}
+
+test "a program Spiral starts does not inherit the bell" {
+    provide { std.sys.Host, BellSys } {
+        let .Some(b) = Bell.open() else { assert false; return }
+        defer b.close()
+        for fd in [b.ends.read, b.ends.write] {
+            let out = std.sys.Process.run_status(std.sys.Command { args: ["-c", "true <&$fd"], ..std.sys.command("/bin/sh") })?
+            assert out.status is .Code(1) && out.stderr.contains("Bad file descriptor")
+        }
+    }
+}

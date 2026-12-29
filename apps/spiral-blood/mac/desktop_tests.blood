@@ -1,0 +1,22 @@
+namespace mac
+
+priv fn screen(name: str, index: u64) -> Screen { Screen { name: name.clone(), index, path: "/p/$name$index" } }
+
+test "a live screen takes its own picture back, then one of the same name, then one in the same place" {
+    let saved = [screen("Studio", 0), screen("Studio", 1), screen("LG", 2)]
+    assert match_screen(saved, "Studio", 1) == .Some(1)
+    assert match_screen(saved, "LG", 0) == .Some(2)
+    assert match_screen(saved, "New", 2) == .Some(2)
+    assert match_screen(saved, "New", 7) is .None
+}
+
+test "every screen here has a picture to put back" {
+    provide { std.Unsafe, Cf, Ns, DesktopSys } {
+        provide { Desktop.Live } {
+            let screens = Desktop.capture()
+            assert screens.len() > 0
+            assert screens[0].path.starts_with("/")
+            assert (Desktop.largest() ?? Pixels { width: 0, height: 0 }).width > 0
+        }
+    }
+}
