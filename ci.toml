@@ -8,7 +8,7 @@ cmd = '''
 
 [[stages]]
 name = "app-blood"
-cmd = "cd apps/spiral-blood && node brand.mjs && blood check </dev/null && blood test </dev/null"
+cmd = "cd apps/spiral-blood && node brand.mjs && blood check </dev/null && blood test --engine native </dev/null"
 scope_not = ["collection/*", "docs/*", "*.md"]
 
 [[stages]]
