@@ -5,12 +5,7 @@
 node_modules/
 
 # Build output
-apps/spiral/dist/
-apps/spiral/src-tauri/target/
-apps/spiral/src-tauri/gen/
-apps/spiral/live/.build/
-apps/spiral/live/build/
-apps/spiral/live/.swiftpm/
+dist/
 
 # Local agent settings
 .claude/settings.local.json
@@ -18,11 +13,6 @@ apps/spiral/live/.swiftpm/
 
 # wrangler local state
 .wrangler
-
-# Re-include Tauri icons (global 'Icon?' pattern matches icons/ case-insensitively),
-# or a fresh clone cannot bundle the app.
-!apps/spiral/src-tauri/icons/
-!apps/spiral/src-tauri/icons/**
 
 # pnpm's on-disk store, created by installs inside the repo.
 .pnpm-store/

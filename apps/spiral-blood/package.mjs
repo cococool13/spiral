@@ -34,6 +34,11 @@ if (JSON.parse(read("gh", ["release", "list", "--repo", REPO, "--limit", "50", "
   throw new Error(`${tag} already exists. Raise the version, or delete the draft if it never went out.`);
 }
 
+// Only GitHub holds the updater key, so with Actions off the update cannot be signed. Found out here, not after notarizing.
+if (read("gh", ["api", `repos/${REPO}/actions/permissions`, "--jq", ".enabled"]) !== "true") {
+  throw new Error(`GitHub Actions is off for ${REPO}, and only it can sign the update. Ask Cohen before turning it on, and turn it off after.`);
+}
+
 function notarize(file) {
   const answer = JSON.parse(read("asc", ["notarization", "submit", "--file", join(dist, file), "--wait", "--timeout", "30m"]));
   if (answer.data.attributes.status !== "Accepted") throw new Error(`Apple said ${answer.data.attributes.status} for ${file}: ${answer.data.id}`);
@@ -55,7 +60,7 @@ function checkSignature(signature) {
 mkdirSync(dist);
 run("node", ["bundle.mjs"], { cwd: here, env: { ...process.env, APPLE_SIGNING_IDENTITY: IDENTITY } });
 const app = join(here, "build/Spiral.app");
-run("mac-dmg", [app, dmg, "--art", join(here, "../spiral/src-tauri/dmg/art.jpg")]);
+run("mac-dmg", [app, dmg, "--art", join(here, "art/art.jpg")]);
 run("codesign", ["--force", "--timestamp", "--sign", IDENTITY, dmg]);
 notarize(dmg);
 for (const file of [dmg, app]) run("xcrun", ["stapler", "staple", file]);

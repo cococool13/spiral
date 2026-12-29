@@ -3,13 +3,13 @@
 Identity 04, shipped 2026-10-26. Two surfaces, one material:
 
 - **Site — Red Glass** (`collection/`, spiralcc.tech): a red glass slab under studio light.
-- **App — Nocturnal** (`apps/spiral`): a dark room lit by the wallpaper.
+- **App — Nocturnal** (`apps/spiral-blood`): a dark room lit by the wallpaper.
 
 Both share one deep-red glass ramp and one object, the **glass pill**: a recessed red pill
 with raised capsules and a round dome that does the one main action.
 
 Source of truth: `brand/tokens.css` (Identity 04 block at the end). Surfaces get it through
-`node scripts/sync-brand.mjs <collection|spiral>`. Never edit a synced copy. Hex values live
+`node scripts/sync-brand.mjs collection` and `apps/spiral-blood/brand.mjs`. Never edit a synced copy. Hex values live
 only in `brand/`; `node scripts/check-hex.mjs <surface>` and each build enforce this.
 Decisions and history: `docs/design/DIRECTION.md`. Screens:
 `docs/design/2026-10-26/after/`.
@@ -55,9 +55,6 @@ Type: `--font-system` for all UI; `--font-serif` (Bodoni Moda) for display momen
 `--font-mono` for keys, times, paths and licence keys only. Motion: `--dur-state`,
 `--dur-sheet`, `--ease-out`, plus `--ease-spring` (a `linear()` spring) in `styles/base.css`.
 Spacing: the `--space-*` steps.
-
-The older Proof Plate names (`--stock`, `--ink`, `--rule`, `--red`…) are aliases onto the
-room in `apps/spiral/src/styles/base.css`. New code reads `--room-*` directly.
 
 ## Site: Red Glass
 
@@ -107,7 +104,7 @@ read at 500 px wide. See `brand/hero/HERO.md`.
 No sidebar, no toolbar, no status bar. A drag strip sits behind the pill, and the traffic
 lights sit inside it. Closing the window quits.
 
-**The one glass pill** (`shell/PillBar.tsx`). It is the whole control system.
+**The one glass pill** (`app/shell.blood`). It is the whole control system.
 - Pill: 52 px tall (`--pill-h`), centred 14 px from the top. The glass runs from
   `--glass-700` to `--glass-500`, with an inner shade and an outer drop.
 - Icon wells: 40 px circles, recessed (`--shadow-recess`). They do Settings and the
@@ -172,12 +169,6 @@ Facts tab shows the locked diff. Export is one action.
 | ⌘O | Resume | Open a resume |
 | ⌘1–⌘9 | Resume editor | Pick a template (takes these keys from the shell) |
 | ⌘E | Resume editor | Export |
-
-**Capability-gated UI.** `apps/spiral/src/capabilities.ts` lists UI whose native half has
-not shipped yet: live wallpaper, apply per display, pause rules, colour search, extra sources
-and restore original. Every flag is `false` in a real build. A flag turns on only in the
-commit that lands its native work. The dev mock (`?caps=on`) shows these screens tagged
-"Preview" for review. The UI never claims a capability that the build does not have.
 
 ## Motion
 

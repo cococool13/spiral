@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { MIRRORS } from "./sync-checkout.mjs";
 import { rewriteCatalogue } from "./update-catalogue.mjs";
 import { SURFACES } from "./brand-manifest.mjs";
 import { APPS } from "./apps.manifest.mjs";
@@ -48,11 +47,6 @@ test("release.mjs refuses an unknown id before it touches git", () => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /usage: node scripts\/release\.mjs/);
   assert.equal(result.stdout, "");
-});
-
-test("checkout has one mirror and brand has the spiral surface", () => {
-  assert.deepEqual(MIRRORS, ["apps/spiral/src/lib/checkout.ts"]);
-  assert.deepEqual(Object.keys(SURFACES).sort(), ["collection", "spiral"]);
 });
 
 test("a future catalogue bump writes Spiral asset names", () => {

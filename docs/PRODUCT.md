@@ -5,16 +5,16 @@
 What Spiral is. Wallpaper and Resume are modules of that one app.
 
 **This file is not the authority on a screen.** Scope and decisions live in
-`docs/architecture/DESIGN.md` and `apps/spiral/CONTEXT.md`. When this file and
+`docs/architecture/DESIGN.md` and `apps/spiral-blood/CONTEXT.md`. When this file and
 those disagree, those are right and this file is stale.
 
 ## Platform
 
-Desktop, for Mac today. The code still builds for Windows, which is not released. The website under `collection/` is a separate product.
+Desktop, for Mac. The website under `collection/` is a separate product.
 
 ## Users
 
-People on macOS or Windows who want a small tool to do one job and then get out
+People on a Mac who want a small tool to do one job and then get out
 of the way. No accounts, no configuration appetite, no interest in a workflow.
 Some are privacy-conscious and chose Spiral because it makes no hidden network calls.
 
@@ -50,12 +50,12 @@ app restraint. See [`collection/README.md`](../collection/README.md).
 
 ## Operating context
 
-Spiral is a desktop window on macOS and Windows. `apps/spiral` and `collection`
-are independent pnpm projects, not a root workspace. Closing the window quits.
+Spiral is a desktop window on macOS. `apps/spiral-blood` and `collection` are
+separate projects, not a root workspace. Closing the window quits.
 There is no tray. Nothing runs in the background except Spiral Live, always shown in the menu bar: while a live wallpaper is on (approved 2026-10-26, ships in 2.1), or while Pin wallpaper to all Spaces is on (a switch, off by default).
 
 Work happens on the person's machine, on their files. Homebrew casks in
-`cococool13/homebrew-spiral` are how macOS installs stay current. Releases are
+`cococool13/homebrew-tap` are how macOS installs stay current. Releases are
 cut with `node scripts/release.mjs spiral <x.y.z>`, never a bare git tag.
 
 Resume's Check screen is the human backstop for a mis-parse. Wallpaper's
@@ -79,7 +79,7 @@ Per module:
 
 - Wallpaper reaches the source you chose when you search or apply. Wallhaven
   is the default and stays SFW; the others are listed in
-  [`CONTEXT.md`](../apps/spiral/CONTEXT.md). It validates an image before
+  [`CONTEXT.md`](../apps/spiral-blood/CONTEXT.md). It validates an image before
   writing or applying it, and caches thumbnails locally with a cap the person
   can see. On open the app checks its license, asking Spiral's licensing Worker
   about once a week, and the updater may ask GitHub once whether a newer build
