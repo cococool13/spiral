@@ -1,4 +1,4 @@
-export type WorkKind = "Website" | "Print" | "Tool" | "Report" | "App";
+export type WorkKind = "Website" | "Print" | "Tool" | "App";
 
 export interface OtherProject {
   /** Stable id. The cover is /public/work/<id>.webp, 16:10, 1440×900 source. */
@@ -21,32 +21,10 @@ export const KIND_FILTERS: Array<"All" | WorkKind> = [
   "Website",
   "Print",
   "Tool",
-  "Report",
   "App",
 ];
 
 export const otherWork: OtherProject[] = [
-  {
-    id: "entr",
-    name: "Dixon Management Group",
-    description:
-      "Interactive hotel check-in story for Bruce and Otha Dixon’s 32-year partnership. Live on Cloudflare Workers.",
-    kind: "Website",
-    coverAlt:
-      "Dark lobby screen with a gold sidebar, chandelier line art, and Dixon Management Group branding.",
-    href: "https://entr-website.cohencool.workers.dev",
-  },
-  {
-    id: "coast-guard-beach",
-    name: "Coast Guard Beach Signage",
-    description:
-      "Print package for Coast Guard Beach: 12×18 wildlife sign, spotting guide, and kids’ bingo card.",
-    kind: "Print",
-    coverAlt:
-      "The “Share the Shore” sign: the Glynn County seal above a photograph of sea turtle hatchlings.",
-    href: null,
-    where: "St. Simons Island, Georgia",
-  },
   {
     id: "retirement-plan-evaluator",
     name: "Retirement Plan Evaluator",
@@ -99,17 +77,6 @@ export const otherWork: OtherProject[] = [
       "The Money-Rule Cheat Sheet template over a bridge photograph with a six-rule table.",
     href: null,
     where: "JCC",
-  },
-  {
-    id: "glynn-strategic-plan",
-    name: "Glynn County Strategic Plan",
-    description:
-      "Fixed-page strategic plan report, deck, and companion pieces. Local deliverable, not hosted.",
-    kind: "Report",
-    coverAlt:
-      "The strategic plan cover: the Sidney Lanier Bridge at sunset under the title.",
-    href: null,
-    where: "Glynn County, Georgia",
   },
   {
     id: "propscanner",
