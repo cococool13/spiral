@@ -12,9 +12,7 @@ import { SURFACES } from "./brand-manifest.mjs";
 import { APPS } from "./apps.manifest.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const { version: currentVersion } = JSON.parse(
-  readFileSync(join(ROOT, APPS.spiral.dir, "package.json"), "utf8"),
-);
+const currentVersion = readFileSync(join(ROOT, APPS.spiral.version), "utf8").match(/"(\d+\.\d+\.\d+)"/)[1];
 const scratch = mkdtempSync(join(tmpdir(), "spiral-cutover-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -32,17 +30,17 @@ function copyOf(name, files) {
   return root;
 }
 
-test("a v2 tag is checked against the live files", () => {
+test("a tag is checked against the version file", () => {
   const tag = APPS.spiral.tag(currentVersion);
   const ok = run(["scripts/version.mjs", "tag", tag]);
   assert.equal(ok.status, 0, ok.stderr);
-  assert.equal(ok.stdout, `${tag}: spiral ${currentVersion} — all four files agree\n`);
+  assert.equal(ok.stdout, `${tag}: spiral ${currentVersion}\n`);
 
   const [major, minor, patch] = currentVersion.split(".").map(Number);
   const nextTag = APPS.spiral.tag(`${major}.${minor}.${patch + 1}`);
   const ahead = run(["scripts/version.mjs", "tag", nextTag]);
   assert.equal(ahead.status, 1);
-  assert.ok(ahead.stderr.includes(`but all four files say ${currentVersion}.`));
+  assert.ok(ahead.stderr.includes(`says ${currentVersion}.`));
 });
 
 test("release.mjs refuses an unknown id before it touches git", () => {
@@ -78,27 +76,14 @@ test("a bumped catalogue passes its check, and a second bump says it is already 
   assert.equal(check().status, 1);
 });
 
-test("without cargo, every workspace crate in Cargo.lock moves together", () => {
-  const tauri = `${APPS.spiral.dir}/src-tauri`;
-  const root = copyOf("version", [
-    `${APPS.spiral.dir}/package.json`,
-    `${tauri}/tauri.conf.json`,
-    `${tauri}/Cargo.toml`,
-    `${tauri}/Cargo.lock`,
-  ]);
-  const lockPath = join(root, tauri, "Cargo.lock");
-  const before = readFileSync(lockPath, "utf8");
-  const result = run(["scripts/version.mjs", "set", "spiral", "9.8.7"], { cwd: root, env: { PATH: "" } });
+test("setting a version changes that one line", () => {
+  const root = copyOf("version", [APPS.spiral.version]);
+  const path = join(root, APPS.spiral.version);
+  const before = readFileSync(path, "utf8");
+  const result = run(["scripts/version.mjs", "set", "spiral", "9.8.7"], { cwd: root });
   assert.equal(result.status, 0, result.stderr);
-  const moved = readFileSync(lockPath, "utf8")
-    .split("[[package]]")
-    .filter((entry) => entry.includes('version = "9.8.7"'));
-  assert.deepEqual(
-    moved.map((entry) => entry.match(/name = "([^"]+)"/)[1]),
-    ["resume-core", "resume-proto", "spiral-resume-engine", "spiral-wallpaper"],
-  );
-  assert.equal(moved.some((entry) => /^source/m.test(entry)), false);
-  assert.equal(readFileSync(lockPath, "utf8").length, before.length);
+  assert.equal(readFileSync(path, "utf8"), before.replace(currentVersion, "9.8.7"));
+  assert.equal(run(["scripts/version.mjs", "set", "spiral", "9.8"], { cwd: root }).status, 1);
 });
 
 test("the release docs step updates the README and succeeds", () => {

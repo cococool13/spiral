@@ -15,5 +15,5 @@ export function offerFor(
 /** Homebrew is a macOS path. It is never the primary action, and never shown
  *  to a visitor who cannot run it. */
 export function brewCommandFor(app: SpiralApp, os: OS): string | null {
-  return os === "mac" ? `brew install --cask cococool13/spiral/${app.brewCask}` : null;
+  return os === "mac" ? `brew install --cask cococool13/tap/${app.brewCask}` : null;
 }

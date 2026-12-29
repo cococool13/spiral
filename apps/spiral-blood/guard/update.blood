@@ -8,7 +8,7 @@ pub struct Feed { pub url: str, pub key: str }
 
 pub fn Feed.here() -> Feed {
     Feed {
-        url: "https://github.com/cococool13/spiral/releases/latest/download/latest.json"
+        url: "https://github.com/cococool13/spiral/releases/latest/download/spiral-3.json"
         key: "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRENERENkUwNUNEMTZEQQpSV1RhRnMwRmJ0M1VCTVBhZU1jQ3JoU1BLMkN2M3lweUgvblNXcjh3VVVLcTc0dHFSN0xxYXRNYQo="
     }
 }
