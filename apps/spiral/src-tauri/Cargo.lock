@@ -3467,6 +3467,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "mac-dmg"
+version = "1.1.0"
+source = "git+https://github.com/cococool13/mac-dmg.git?tag=1.1.0#cf82398b07ff36985b9186ae2cc7c37852722dd8"
+
+[[package]]
 name = "markup5ever"
 version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5699,6 +5704,7 @@ dependencies = [
 name = "spiral-wallpaper"
 version = "2.0.2"
 dependencies = [
+ "mac-dmg",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",

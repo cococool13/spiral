@@ -31,6 +31,8 @@ const MAC_TARGETS = [
   { arch: "x86_64", triple: "x86_64-apple-darwin" },
 ];
 
+const hostArch = process.arch === "x64" ? "x86_64" : process.arch;
+
 const run = (cmd, args, cwd) =>
   execFileSync(cmd, args, { cwd, stdio: "inherit" });
 
@@ -74,6 +76,9 @@ const COMMON = [
   "-DLLAMA_OPENSSL=OFF",
   "-DLLAMA_BUILD_TESTS=OFF",
   "-DLLAMA_BUILD_EXAMPLES=OFF",
+  // The app only calls the API. The web page would be an unpinned download.
+  "-DLLAMA_BUILD_UI=OFF",
+  "-DLLAMA_USE_PREBUILT_UI=OFF",
 ];
 
 if (platform === "win32") {
@@ -110,6 +115,11 @@ function buildMacSlice({ arch, triple }) {
     "-DGGML_METAL=ON",
     "-DGGML_METAL_EMBED_LIBRARY=ON",
     `-DCMAKE_OSX_ARCHITECTURES=${arch}`,
+    // Marks a cross-compile, so build tools are made for this Mac, not `arch`.
+    // Without it the Intel slice needs Rosetta.
+    ...(arch === hostArch
+      ? []
+      : ["-DCMAKE_SYSTEM_NAME=Darwin", `-DCMAKE_SYSTEM_PROCESSOR=${arch}`]),
     "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0",
   ], work);
   run("cmake", ["--build", build, "--target", "llama-server", "-j", "8"], work);

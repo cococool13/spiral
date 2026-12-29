@@ -1,0 +1,353 @@
+/// The contact block, and finding its details wherever they were put.
+namespace resume.contact
+
+@derive(Copy)
+pub struct Span {
+    pub from: u64
+    pub to: u64
+}
+
+priv fn in_address(c: std.text.Char) -> bool { c == '.' || c == '-' || resume.chars.is_word(c) }
+
+/// The first email address from byte `at` on.
+pub fn email(s: str, at: u64) -> Option<Span> {
+    let floor = at
+    let sign = s.find_from("@", at) ?? s.len()
+    while sign < s.len() {
+        let from = floor + resume.chars.end_without(s[floor..sign], { c => c == '+' || in_address(c) })
+        let host = sign + 1
+        let dot = host + resume.chars.start_without(s[host..], { c => c == '-' || resume.chars.is_word(c) })
+        if from < sign && dot > host && dot < s.len() && s.byte(dot) == '.' {
+            let to = dot + 1 + resume.chars.start_without(s[dot + 1..], { c => in_address(c) })
+            if to > dot + 1 { return .Some(Span { from, to }) }
+        }
+        floor = host
+        sign = s.find_from("@", host) ?? s.len()
+    }
+    .None
+}
+
+/// The first phone number. The digits are counted, because every national format carries 9 to 15:
+/// that is what tells "+44 20 7946 0958" from "12 Acacia Avenue".
+pub fn phone(s: str) -> Option<Span> {
+    let at: u64 = 0
+    while at < s.len() {
+        if !resume.chars.is_digit(s.byte(at)) {
+            at += 1
+            continue
+        }
+        let to = at
+        let digits: u64 = 0
+        let count: u64 = 0
+        let last: u64 = 0
+        let i = at
+        while i < s.len() {
+            let d = std.text.decode_char(s, i)
+            let digit = d.c >= '0' && d.c <= '9'
+            if !digit && d.c != '(' && d.c != ')' && d.c != '.' && d.c != '-' && !resume.chars.is_space(d.c) { break }
+            i += d.len
+            count += 1
+            if digit {
+                digits += 1
+                to = i
+                last = count
+            }
+        }
+        if last >= 8 && digits >= 9 && digits <= 15 {
+            let from = at
+            if from > 0 && s.byte(from - 1) == '(' { from -= 1 }
+            if from > 0 && s.byte(from - 1) == '+' { from -= 1 }
+            if !are_dates(s[from..to]) { return .Some(Span { from, to }) }
+        }
+        at = to
+    }
+    .None
+}
+
+/// "2019 2020 2021" has as many digits as a phone number.
+priv fn are_dates(s: str) -> bool {
+    if resume.dates.split(s) is .Some(r) && r.rest == "" { return true }
+    let i: u64 = 0
+    while i < s.len() {
+        let from = i
+        while i < s.len() && resume.chars.is_digit(s.byte(i)) { i += 1 }
+        if i > from && (i - from != 4 || !(s.matches_at(from, "19") || s.matches_at(from, "20"))) { return false }
+        if i == from { i += 1 }
+    }
+    true
+}
+
+/// A scheme, a `www.` or a path. Without one, "Booking.com" is as likely to be an employer.
+priv fn is_plain_link(link: str) -> bool { link.contains("/") || link.starts_with("www.") }
+
+/// Where the domain that starts at `at` ends, and where to look for the next one.
+priv fn domain(s: str, at: u64) -> (Option<u64>, u64) {
+    let end: Option<u64> = .None
+    let label = at
+    while true {
+        let to = label + resume.chars.start_without(s[label..], { c => c == '-' || resume.chars.is_word(c) })
+        if to == label { return (end, label) }
+        if label > at {
+            let ending = std.text.skip_bytes(s, label, { b => b >= 'a' && b <= 'z' })
+            if ending >= label + 2 { end = .Some(ending) }
+        }
+        if to >= s.len() || s.byte(to) != '.' { return (end, to) }
+        label = to + 1
+    }
+    (end, label)
+}
+
+/// The links in a line. The domain of an email address is not one, and neither is "Node.js".
+pub fn links(s: str) -> Vec<Span> {
+    let out: Vec<Span> = []
+    if !s.contains(".") { return out }
+    let mail = email(s, 0)
+    let floor: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if d.c != '-' && !resume.chars.is_word(d.c) {
+            at += d.len
+            continue
+        }
+        let (found, next) = domain(s, at)
+        let .Some(to) = found else {
+            at = next
+            continue
+        }
+        let from = at
+        for scheme in ["https://", "http://"] {
+            if at >= floor + scheme.len() && s.matches_at(at - scheme.len(), scheme) {
+                from = at - scheme.len()
+                break
+            }
+        }
+        if to < s.len() && s.byte(to) == '/' {
+            to += resume.chars.start_without(s[to..], { c => resume.chars.is_word(c) || (c < 128 && in_path(c)) })
+        }
+        while mail is .Some(m) && m.to <= from { mail = email(s, m.to) }
+        let link: view str = s[from..to]
+        let inside_mail = mail is .Some(m) && from < m.to && m.from < to
+        if !inside_mail && (is_plain_link(link) || !is_file(link)) { out.push(Span { from, to }) }
+        floor = to
+        at = to
+    }
+    out
+}
+
+priv fn in_path(c: std.text.Char) -> bool {
+    c == '.' || c == '/' || c == '#' || c == '?' || c == '=' || c == '&' || c == '%' || c == '~' || c == '+' || c == ':' || c == '@' || c == '-'
+}
+
+priv fn is_file(link: str) -> bool {
+    for ending in [".js", ".ts", ".jsx", ".tsx", ".json", ".css"] {
+        if link.ends_with(ending) { return true }
+    }
+    false
+}
+
+priv fn without(s: str, from: u64, to: u64) -> str {
+    let out = std.text.with_capacity(s.len())
+    out.push(s[..from])
+    out.push(s[to..])
+    out
+}
+
+/// Whether a line has letters that no address or link can account for, which is nearly every line.
+priv fn is_wording(s: str) -> bool {
+    let letters = false
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '@' { return false }
+        if b == '.' && i + 2 < s.len() && std.text.is_ascii_lower(s.byte(i + 1)) && std.text.is_ascii_lower(s.byte(i + 2)) { return false }
+        letters = letters || std.text.is_ascii_alpha(b)
+    }
+    letters
+}
+
+/// A line of nothing but email addresses, phone numbers and links.
+pub fn is_only_details(line: str) -> bool {
+    if is_wording(line) { return false }
+    let left = line.clone()
+    let found = links(line)
+    let i = found.len()
+    while i > 0 {
+        i -= 1
+        left = without(left, found[i].from, found[i].to)
+    }
+    let at: u64 = 0
+    while email(left, at) is .Some(m) {
+        left = without(left, m.from, m.to)
+        at = m.from
+    }
+    if phone(left) is .Some(p) { left = without(left, p.from, p.to) }
+    !resume.chars.has_text(left)
+}
+
+/// A detail written under an entry, such as a project's address. It says something about the entry
+/// and never names one. A bare "Booking.com" does.
+pub fn is_detail_line(line: str) -> bool {
+    if !is_only_details(line) { return false }
+    if email(line, 0) is .Some(_) || phone(line) is .Some(_) { return true }
+    for link in links(line) {
+        if is_plain_link(line[link.from..link.to]) { return true }
+    }
+    false
+}
+
+/// Everything a contact block holds, longest first, to tell whether a line repeats it.
+pub fn details_of(contact: resume.Contact) -> Vec<str> {
+    let known = contact.links.clone()
+    known.push(contact.email.clone())
+    known.push(contact.phone.clone())
+    known.retain({ d => d.len() > 0 })
+    known.sort_by_key({ d => 1000000000 - d.len() })
+    known
+}
+
+/// Whether everything on the line is already in the contact block, or it says nothing, so that
+/// leaving it out of a section loses nothing.
+pub fn is_known(line: str, known: [str]) -> bool {
+    if !is_only_details(line) { return false }
+    if resume.chars.listed(known, line) { return true }
+    let left = line.clone()
+    for detail in known {
+        if detail.len() <= left.len() && left.contains(detail) { left = left.replace(detail, " ") }
+    }
+    !resume.chars.has_text(left)
+}
+
+/// Contact lines arrive wrapped in the separators that divided them.
+priv fn is_separator(c: std.text.Char) -> bool {
+    c == 0xB7 || c == '|' || c == ',' || c == '-' || c == 0x2013 || c == 0x2014 || c == 0x2022 || resume.chars.is_space(c)
+}
+
+priv fn without_separators(s: str) -> view str { resume.chars.trim_by(s, { c => is_separator(c) }) }
+
+/// A line under the name that is a sentence and not a city: the summary nobody labelled.
+pub fn is_prose(line: str) -> bool {
+    let s = resume.chars.trim(line)
+    if s.ends_with(".") || s.ends_with("!") || s.ends_with("?") { return true }
+    !s.contains(",") && resume.chars.word_count(s) >= 6
+}
+
+/// Takes the email, phone and links off a header line and returns the rest. A second email or phone
+/// stays in the rest, because the block holds only one.
+priv fn lift_details(line: str, mut contact: resume.Contact) -> str {
+    let left = line.clone()
+    let found = links(line)
+    let bare: Vec<str> = []
+    let i = found.len()
+    while i > 0 {
+        i -= 1
+        let link: view str = line[found[i].from..found[i].to]
+        if is_plain_link(link) { left = without(left, found[i].from, found[i].to) } else { bare.push(link.to_owned()) }
+    }
+    if email(line, 0) is .Some(m) {
+        let address: view str = line[m.from..m.to]
+        if contact.email == "" { contact.email = address.to_owned() }
+        let at = left.find(address) ?? left.len()
+        if contact.email == address && at < left.len() { left = without(left, at, at + address.len()) }
+    }
+    if phone(left) is .Some(p) {
+        let number = left[p.from..p.to].clone()
+        if contact.phone == "" { contact.phone = number.clone() }
+        let at = left.find(number) ?? p.from
+        if contact.phone == number { left = without(left, at, at + number.len()) }
+    }
+    // A domain inside a sentence is part of the sentence, and one after "at" is an employer.
+    let taken: Vec<str> = []
+    if !is_prose(without_separators(left)) {
+        for link in bare {
+            let at = left.rfind(link) ?? left.len()
+            if at < left.len() {
+                if resume.chars.trim_end(left[..at]).ends_with(" at") { continue }
+                left = without(left, at, at + link.len())
+            }
+            taken.push(link.clone())
+        }
+    }
+    for f in found {
+        let link: view str = line[f.from..f.to]
+        if (is_plain_link(link) || resume.chars.listed(taken, link)) && !resume.chars.listed(contact.links, link) { contact.links.push(link.to_owned()) }
+    }
+    left
+}
+
+/// What sat above the first heading: the contact details, and any prose too long to be one, which is
+/// nearly always a summary nobody labelled.
+pub fn read(header: [resume.lines.Line]) -> (resume.Contact, str) {
+    let contact = resume.Contact {}
+    let prose = ""
+    for i in 0..header.len() {
+        let line = header[i].text.clone()
+        // "RESUME" over the top of the page is a label, not a person.
+        if i == 0 && resume.headings.is_document_title(line) { continue }
+        let left = lift_details(line, mut contact)
+        let rest = without_separators(left)
+        if !resume.chars.has_text(rest) { continue }
+        if contact.name == "" {
+            // Many templates put everything on line one: what is left before the first separator is
+            // the name, and what follows is still text the person typed.
+            let cut = rest.len()
+            for separator in ["·", "|", "•", " - ", " — "] {
+                let at = rest.find(separator) ?? cut
+                if at < cut { cut = at }
+            }
+            contact.name = resume.chars.trim(rest[..cut]).to_owned()
+            contact.location = parts(rest[cut..])
+            continue
+        }
+        if is_prose(rest) || rest.char_count() > 80 {
+            if prose.len() > 0 { prose.push(" ") }
+            prose.push(rest)
+        } else {
+            if contact.location.len() > 0 { contact.location.push(" · ") }
+            contact.location.push(rest)
+        }
+    }
+    (contact, prose)
+}
+
+priv fn parts(s: str) -> str {
+    let out = ""
+    for (from, to) in resume.chars.split_by(s, { c => c == '|' || c == 0xB7 || c == 0x2022 }) {
+        let part = without_separators(s[from..to])
+        if part.len() == 0 { continue }
+        if out.len() > 0 { out.push(" · ") }
+        out.push(part)
+    }
+    out
+}
+
+/// An email address or a phone number is worth finding wherever it was put: several templates set the
+/// contact block in the footer. A link below the header may be a project's or an employer's, so it is
+/// only taken from a contact block, or when it is a LinkedIn profile.
+pub fn fill_missing(lines: [resume.lines.Line], mut contact: resume.Contact) {
+    let seen: Set<str> = Set.new()
+    for link in contact.links { let _ = seen.insert(link.clone()) }
+    let waiting: Vec<str> = []
+    let is_block = false
+    for l in lines {
+        let line: view str = l.text
+        let mail = email(line, 0)
+        let number = phone(line)
+        if contact.email == "" && mail is .Some(m) { contact.email = line[m.from..m.to].clone() }
+        if contact.phone == "" && number is .Some(p) { contact.phone = line[p.from..p.to].clone() }
+        if !is_only_details(line) {
+            keep_links(waiting, is_block, mut seen, mut contact)
+            waiting.clear()
+            is_block = false
+            continue
+        }
+        is_block = is_block || mail is .Some(_) || number is .Some(_)
+        for link in links(line) { waiting.push(line[link.from..link.to].clone()) }
+    }
+    keep_links(waiting, is_block, mut seen, mut contact)
+}
+
+priv fn keep_links(found: Vec<str>, is_block: bool, mut seen: Set<str>, mut contact: resume.Contact) {
+    for link in found {
+        if (is_block || link.contains("linkedin.com/in/")) && seen.insert(link.clone()) { contact.links.push(link.clone()) }
+    }
+}

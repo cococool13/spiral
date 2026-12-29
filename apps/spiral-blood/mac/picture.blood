@@ -1,0 +1,66 @@
+namespace mac
+
+/// Straight sRGB RGBA8 pixels, top row first.
+pub struct Picture {
+    pub width: u64
+    pub height: u64
+    pub rgba: Vec<u8>
+}
+
+/// The bytes are not a picture macOS can read.
+@derive(Copy, Eq, Show)
+pub struct NotAPicture {}
+
+pub shareable extern service PictureSys {
+    priv fn source(d: Obj, options: Option<Obj>) -> Option<Obj> = "CGImageSourceCreateWithData"
+    priv fn thumbnail(s: Obj, i: u64, options: Obj) -> Option<Obj> = "CGImageSourceCreateThumbnailAtIndex"
+    priv fn image_width(i: Obj) -> u64 = "CGImageGetWidth"
+    priv fn image_height(i: Obj) -> u64 = "CGImageGetHeight"
+    priv fn color_space(name: Obj) -> Obj = "CGColorSpaceCreateWithName"
+    priv fn bitmap(@ptr mut pixels: [u8], w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Option<Obj> = "CGBitmapContextCreate"
+    priv fn quality(c: Obj, q: i32) = "CGContextSetInterpolationQuality"
+    priv fn draw(c: Obj, move r: Rect, i: Obj) = "CGContextDrawImage"
+}
+
+/// `kCGImageAlphaNoneSkipLast`: every pixel opaque, the fourth byte unused.
+priv const OPAQUE_RGBX: u32 = 5
+priv const HIGH: i32 = 3
+
+/// Each Core Graphics key is a string holding its own name, so workers can use the names directly.
+/// Decodes `file` to exactly `width` by `height`, scaled to cover and centred, over black.
+pub fn cover(file: [u8], width: u64, height: u64) -> Picture needs { Cf, Ns, PictureSys } fails { NotAPicture } {
+    with_pool() {
+        let data = Cf.data(.None, file)
+        defer Cf.release(data)
+        let .Some(source) = PictureSys.source(data, .None) else { fail NotAPicture {} }
+        defer Cf.release(source)
+        // The longest side needed to cover the frame, up to a 4:1 panorama.
+        let side = std.num.max(width, height)
+        let options = Ns.new(Ns.dict_class())
+        defer Cf.release(options)
+        Ns.dict_set(options, Ns.number_bool(Ns.number_class(), true), string("kCGImageSourceCreateThumbnailFromImageAlways"))
+        Ns.dict_set(options, Ns.number_bool(Ns.number_class(), true), string("kCGImageSourceCreateThumbnailWithTransform"))
+        Ns.dict_set(options, Ns.number_int(Ns.number_class(), (side * 2).to_i64()), string("kCGImageSourceThumbnailMaxPixelSize"))
+        let .Some(image) = PictureSys.thumbnail(source, 0, options) else { fail NotAPicture {} }
+        defer Cf.release(image)
+        let space = PictureSys.color_space(string("kCGColorSpaceSRGB"))
+        defer Cf.release(space)
+
+        let rgba = Vec.filled<u8>(width * height * 4, 0)
+        let .Some(c) = PictureSys.bitmap(mut rgba, width, height, 8, width * 4, space, OPAQUE_RGBX) else { fail NotAPicture {} }
+        defer Cf.release(c)
+        let iw = PictureSys.image_width(image).to_f64()
+        let ih = PictureSys.image_height(image).to_f64()
+        let w = width.to_f64()
+        let h = height.to_f64()
+        let k = if w / iw > h / ih { w / iw } else { h / ih }
+        PictureSys.quality(c, HIGH)
+        PictureSys.draw(c, move rect((w - iw * k) / 2.0, (h - ih * k) / 2.0, iw * k, ih * k), image)
+        let i: u64 = 3
+        while i < rgba.len() {
+            rgba[i] = 255
+            i += 4
+        }
+        Picture { width, height, rgba: move rgba }
+    }
+}

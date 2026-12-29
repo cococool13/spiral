@@ -1,0 +1,86 @@
+/// The document every screen edits and every file renders. Ids are stable, so a rewritten bullet
+/// finds its source. Facts (organization, title, dates, institution) are never re-emitted by a model.
+namespace resume
+
+@derive(Eq, Show, std.Json)
+pub struct Contact {
+    pub name: str = ""
+    pub email: str = ""
+    pub phone: str = ""
+    pub location: str = ""
+    pub links: Vec<str> = []
+}
+
+/// A date as written, plus what could be read out of it. `raw` is what the person sees and edits.
+@derive(Eq, Show, std.Json)
+pub struct DateMark {
+    pub raw: str = ""
+    pub year: Option<u64> = .None
+    pub month: Option<u64> = .None
+    pub present: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Bullet {
+    pub id: str = ""
+    pub text: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Role {
+    pub id: str = ""
+    pub title: str = ""
+    pub organization: str = ""
+    pub location: str = ""
+    pub start: DateMark = DateMark {}
+    pub end: DateMark = DateMark {}
+    pub bullets: Vec<Bullet> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct School {
+    pub id: str = ""
+    pub institution: str = ""
+    pub credential: str = ""
+    pub location: str = ""
+    pub start: DateMark = DateMark {}
+    pub end: DateMark = DateMark {}
+    pub notes: Vec<Bullet> = []
+}
+
+/// One flat list has an empty label.
+@derive(Eq, Show, std.Json)
+pub struct SkillGroup {
+    pub label: str = ""
+    pub items: Vec<str> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Doc {
+    pub contact: Contact = Contact {}
+    /// Never parsed: a headline is a claim, and Spiral does not invent claims.
+    pub headline: str = ""
+    pub summary: str = ""
+    pub experience: Vec<Role> = []
+    pub education: Vec<School> = []
+    pub projects: Vec<Role> = []
+    pub leadership: Vec<Role> = []
+    pub awards: Vec<str> = []
+    pub interests: Vec<str> = []
+    pub skills: Vec<SkillGroup> = []
+}
+
+/// What `resume/resume.json` holds.
+@derive(Eq, Show, std.Json)
+pub struct Stored {
+    pub doc: Doc = Doc {}
+    @std.Json(rename: "savedAt") pub saved_at: str = ""
+    pub template: str = ""
+    pub format: str = ""
+    pub accent: str = ""
+    pub tighten: bool = false
+}
+
+/// The one place ids are made. `section` is `exp`, `proj`, `lead` or `edu`.
+pub fn entry_id(section: str, entry: u64) -> str { "$section-$entry" }
+pub fn bullet_id(section: str, entry: u64, index: u64) -> str { "$section-$entry-b-$index" }

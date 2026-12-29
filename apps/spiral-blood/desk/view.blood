@@ -1,0 +1,261 @@
+/// The room: the empty state, or the editor.
+namespace desk
+
+priv const STRIP: f32 = 129.0
+priv const BAR: f32 = 44.0
+/// What the fields column loses to its padding and its rule.
+priv const FIELD_PAD: f32 = 43.0
+priv const FLAG: f32 = 32.0
+
+priv fn fields_width(room: f32) -> f32 { if room > 1100.0 { 376.0 } else { 320.0 } }
+
+fn State.flags_height(s: State) -> f32 {
+    let n = std.num.max(s.flag_rows.len(), 1).to_f32()
+    if s.findings.is_empty() { BAR } else { n * FLAG + (n - 1.0) * 6.0 + 16.0 }
+}
+
+/// A whole page fits the pane, as a proof would. More pages scroll.
+pub fn State.page_size(s: State) -> ui.Size {
+    let notices: f32 = 0.0
+    for h in s.notice_h { notices += h }
+    let h = (s.room.h - kit.TOP - notices - s.flags_height() - 1.0 - STRIP - BAR - 1.0 - 56.0).max(200.0)
+    let most = (s.room.w - fields_width(s.room.w) - 48.0).max(100.0)
+    let w = h * 612.0 / 792.0
+    if w > most { ui.Size { w: most, h: most * 792.0 / 612.0 } } else { ui.Size { w, h } }
+}
+
+priv struct Notice { key: str, text: str, wrong: bool, action: str = "", msg: Msg = .Dismiss }
+
+fn State.notices(s: State) -> Vec<Notice> {
+    let out: Vec<Notice> = []
+    if !s.save_error.is_empty() { out.push(Notice { key: "save", text: s.save_error.clone(), wrong: true }) }
+    if !s.load_error.is_empty() {
+        out.push(if s.stage is .Editor { Notice { key: "load", text: "${s.load_error} What you do here is not being saved.", wrong: true, action: "Replace the saved resume", msg: .ReplaceUnread } }
+            else { Notice { key: "load", text: s.load_error.clone(), wrong: true } })
+    }
+    if s.stage is .Editor {
+        if !s.read_error.is_empty() { out.push(Notice { key: "read", text: s.read_error.clone(), wrong: true }) }
+        if s.before is .Some(_) { out.push(Notice { key: "swap", text: "This is open in place of your last resume.", wrong: false, action: "Undo", msg: .UndoSwap }) }
+    }
+    out
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    v.stack("desk", ui.Box { h: .Fill }) { mut v =>
+        v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .OpenFile)
+        if s.sheet is .Some(_) { v.key(.Escape, ui.Mods {}, .CloseSetup) } else if s.phase is .Confirm { .. } | .Done { .. } | .Failed { .. } { v.key(.Escape, ui.Mods {}, .Dismiss) }
+        // Return keeps the old files, so it never replaces one by accident.
+        if s.phase is .Confirm { .. } { v.key(.Enter, ui.Mods {}, .Dismiss) }
+        if s.stage is .Editor {
+            v.key(.Char { ch: 'e' }, ui.Mods { cmd: true }, .Export)
+            for i in 0..9 { v.key(.Char { ch: '1' + i.to_u32() }, ui.Mods { cmd: true }, .Style { at: i }) }
+        }
+        v.col("page", ui.Box { h: .Fill }) { mut v =>
+            v.spacer("under-pill", .Fill, .Fixed(kit.TOP))
+            let notices = s.notices()
+            for i in 0..notices.len() { notice(notices[i], if i < s.notice_h.len() { .Fixed(s.notice_h[i]) } else { .Hug }, mut v) }
+            match s.stage {
+                .Empty => empty(s, mut v)
+                .Paste => paste(s, mut v)
+                .Editor => editor(s, mut v)
+            }
+        }
+        if s.sheet is .Some(sheet) { setup(s, sheet, mut v) }
+    }
+}
+
+/// Resume adds nothing to the pill. Its tools live in the editor.
+pub fn tools(_s: State, mut _v: ui.View<Msg>) {}
+
+pub fn dome(s: State, mut v: ui.View<Msg>) { kit.dome(mut v, "Open a resume", "plus", !s.reading, .OpenFile) }
+
+priv fn notice(n: Notice, h: ui.Sizing, mut v: ui.View<Msg>) {
+    v.row(n.key, ui.Box { h, gap: 8.0, align: .Center, pad: ui.Insets.xy(kit.EDGE, 0.0) }) { mut v =>
+        let st = v.style(kit.ink(13.0, ui.FACE_REGULAR, if n.wrong { kit.brand.room_red_text() } else { kit.brand.room_mute() }))
+        if n.action.is_empty() { v.text_box("text", n.text, .Fill, .Hug, st) } else { v.text("text", n.text, st) }
+        v.describe_live_polite()
+        if !n.action.is_empty() { kit.link(mut v, "act", n.action, n.msg.clone()) }
+    }
+}
+
+priv fn empty(s: State, mut v: ui.View<Msg>) {
+    v.col("empty", ui.Box { h: .Fill, pad: ui.Insets { left: kit.EDGE, right: kit.EDGE, bottom: kit.EDGE } }) { mut v =>
+        let edge = v.style(ui.Style {
+            radius: 18.0, border_w: 1.5, border: .Some(if s.over { kit.brand.room_paper() } else { kit.brand.room_line() })
+            bg: .Some(if s.over { kit.brand.room_panel() } else { kit.brand.room() })
+        })
+        v.col("zone", ui.Box { style: edge, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { bottom: 32.0 } }) { mut v => ways_in(s, mut v) }
+    }
+}
+
+priv fn ways_in(s: State, mut v: ui.View<Msg>) {
+    let title = v.style(kit.centered(40.0, ui.FACE_SEMIBOLD, kit.brand.room_paper()))
+    v.text("title", if s.over { "Drop it here" } else { "Drop a resume" }, title)
+    v.describe_heading()
+    v.spacer("a", .Fill, .Fixed(14.0))
+    let note = v.style(kit.centered(13.0, ui.FACE_REGULAR, kit.brand.room_mute()))
+    v.text("note", "PDF, Word or text. It is read on this Mac and nothing is uploaded.", note)
+    v.spacer("b", .Fill, .Fixed(22.0))
+    v.row("ways", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        kit.primary(mut v, "open", "Open a file", !s.reading, .OpenFile)
+        kit.quiet(mut v, "paste", "Paste text", .PasteText)
+    }
+    v.spacer("c", .Fill, .Fixed(24.0))
+    v.row("quiet", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        let words = v.style(mute(12.5))
+        v.text("none", "No resume yet?", words)
+        kit.link(mut v, "scratch", "Start from scratch", .Scratch)
+        if !s.saved.is_empty() {
+            v.text("saved", "Saved from ${s.saved}.", words)
+            kit.link(mut v, "last", "Open it", .OpenSaved)
+        }
+    }
+    // The line keeps its place, so nothing moves when there is something to say.
+    v.col("state", ui.Box { w: .Fixed(520.0), h: .Fixed(54.0), pad: ui.Insets { top: 16.0 } }) { mut v =>
+        if s.reading { v.text_box("busy", "Reading the file on this Mac.", .Fill, .Hug, note); v.describe_live_polite() }
+        else if !s.read_error.is_empty() {
+            let wrong = v.style(kit.centered(13.0, ui.FACE_REGULAR, kit.brand.room_red_text()))
+            v.text_box("error", s.read_error, .Fill, .Hug, wrong)
+            v.describe_live_polite()
+        }
+    }
+}
+
+priv fn paste(s: State, mut v: ui.View<Msg>) {
+    v.col("paste", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center, pad: ui.Insets { bottom: 56.0 } }) { mut v =>
+        let w = s.paste.width
+        let ready = resume.chars.has_nonspace(s.paste.text) && !s.reading
+        v.row("head", ui.Box { w: .Fixed(w) }) { mut v =>
+            let name = v.style(kit.ink(13.0, ui.FACE_MEDIUM, kit.brand.room_mute()))
+            v.text("name", "Paste your resume", name)
+            v.describe_heading()
+        }
+        area_box(s.paste, mut v, "text", "Paste your resume", .Paste)
+        v.row("state", ui.Box { w: .Fixed(w), h: .Fixed(34.0) }) { mut v =>
+            if s.reading { kit.para(mut v, "busy", "Reading the pasted text on this Mac.", 13.0, kit.brand.room_mute()) }
+            else if !s.read_error.is_empty() { kit.problem(mut v, "error", s.read_error) }
+            else if !ready { kit.para(mut v, "ask", "Paste the resume text to continue.", 13.0, kit.brand.room_mute()) }
+        }
+        v.row("acts", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            kit.primary(mut v, "read", "Read the pasted text", ready, .ReadPaste)
+            kit.quiet(mut v, "back", "Back", .PasteBack)
+        }
+    }
+}
+
+priv fn editor(s: State, mut v: ui.View<Msg>) {
+    v.col("editor", ui.Box { h: .Fill }) { mut v =>
+        flags(s, mut v)
+        kit.rule(mut v, "flags-rule")
+        v.row("panes", ui.Box { h: .Fill }) { mut v =>
+            let w = fields_width(v.width())
+            v.scroll("fields", ui.Box { w: .Fixed(w - 1.0), h: .Fill, gap: 12.0, pad: ui.Insets { left: 24.0, top: 14.0, right: 18.0, bottom: 24.0 } }) { mut v => details(s, v.width() > 1100.0, mut v) }
+            let line = v.style(ui.Style { bg: .Some(kit.brand.room_line()) })
+            v.rect("split", ui.Box { style: line, w: .Fixed(1.0), h: .Fill })
+            v.stack("proof", ui.Box { h: .Fill }) { mut v =>
+                v.col("pane", ui.Box { h: .Fill }) { mut v => pane(s, mut v) }
+                if !(s.phase is .Idle) { export_sheet(s, mut v) }
+            }
+        }
+        kit.rule(mut v, "strip-rule")
+        strip(s, mut v)
+    }
+}
+
+priv fn flags(s: State, mut v: ui.View<Msg>) {
+    let h = s.flags_height()
+    if s.findings.is_empty() {
+        v.row("flags", ui.Box { h: .Fixed(h), align: .Center, pad: ui.Insets.xy(kit.EDGE, 0.0) }) { mut v =>
+            let st = v.style(mute(12.5))
+            v.text("none", "No parse flags. Ready to export.", st)
+        }
+        return
+    }
+    v.col("flags", ui.Box { h: .Fixed(h), gap: 6.0, pad: ui.Insets.xy(kit.EDGE, 8.0) }) { mut v =>
+        for r in 0..s.flag_rows.len() {
+            let to = std.num.min(if r + 1 < s.flag_rows.len() { s.flag_rows[r + 1] } else { s.findings.len() }, s.findings.len())
+            v.row_at("row", r, ui.Box { h: .Fixed(FLAG), gap: 10.0, align: .Center }) { mut v =>
+                for i in s.flag_rows[r]..to { flag(s.findings[i], i, mut v) }
+            }
+        }
+    }
+}
+
+/// Every other flag reads as `resume` words it.
+priv fn flag_text(f: resume.Finding) -> str { if f is .MissingContact(.Phone) { "No phone number was found." } else { f.text() } }
+
+priv fn flag(f: resume.Finding, at: u64, mut v: ui.View<Msg>) {
+    let rim = v.style(ui.Style { border_w: 1.0, border: .Some(kit.brand.glass_400().with_alpha(0.6)), radius: 16.0, pad: ui.Insets { left: 11.0, right: if f.fix() is .Some(_) { 4.0 } else { 11.0 } } })
+    v.row_at("flag", at, ui.Box { style: rim, w: .Hug, h: .Fixed(FLAG), gap: 8.0, align: .Center }) { mut v =>
+        let st = v.style(kit.ink(12.5, ui.FACE_REGULAR, kit.brand.room_red_text()))
+        v.text("text", flag_text(f), st)
+        if f.fix() is .Some(name) {
+            let go = v.style(ui.Style {
+                font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), color: .Some(kit.brand.on_glass()), bg: .Some(kit.brand.glass_500())
+                hover_bg: .Some(kit.brand.glass_400()), radius: 12.0, pad: ui.Insets.xy(10.0, 4.5)
+            })
+            v.button_box("fix", name, .Hug, .Fixed(24.0), go, .Fix { at })
+        }
+    }
+}
+
+priv fn strip(s: State, mut v: ui.View<Msg>) {
+    v.row("strip", ui.Box { h: .Fixed(STRIP - 1.0), gap: 14.0, align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+        let across = v.width() - 40.0 - 14.0 - SWATCHES
+        let each = (across / 12.0 - 10.0).min(76.0).floor()
+        v.row("styles", ui.Box { gap: 2.0, align: .Center }) { mut v =>
+            for i in 0..paper.TEMPLATE_IDS.len() { card(s, i, each, mut v) }
+        }
+        v.col("accents", ui.Box { w: .Fixed(SWATCHES), gap: 8.0 }) { mut v =>
+            for r in 0..2 {
+                v.row_at("row", r, ui.Box { gap: 6.0 }) { mut v => for i in r * 5..r * 5 + 5 { swatch(s, i, mut v) } }
+            }
+        }
+    }
+}
+
+/// Five colours a row.
+priv const SWATCHES: f32 = 154.0
+
+priv fn capital(word: str) -> str { "${std.text.upper(word[..1])}${word[1..]}" }
+
+priv fn card(s: State, at: u64, w: f32, mut v: ui.View<Msg>) {
+    let id = paper.TEMPLATE_IDS[at]
+    let on = s.look() == id
+    let h = (w * 98.0 / 76.0).round()
+    let ring = v.style(ui.Style { border_w: 2.0, border: .Some(if on { kit.brand.glass_400() } else { ui.Color.clear() }), radius: 7.0, pad: ui.Insets.all(4.0) })
+    v.stack_at("style", at, ui.Box { style: ring, w: .Fixed(w + 8.0), h: .Fixed(h + 8.0) }) { mut v =>
+        v.col("paper", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+            v.decorative()
+            let sheet = v.style(ui.Style { bg: .Some(kit.brand.room_panel_2()), radius: 3.0, clip_children: true })
+            v.stack("page", ui.Box { style: sheet, h: .Fixed(h - 18.0) }) { mut v =>
+                if at < s.thumbs.len() && !s.thumbs[at].is_none() { v.image("image", ui.Size { w, h: w * 792.0 / 612.0 }, s.thumbs[at]) }
+            }
+            v.row("foot", ui.Box { h: .Fixed(18.0), justify: .Center, align: .Center, gap: 3.0 }) { mut v =>
+                let name = v.style(kit.ink(9.5, ui.FACE_REGULAR, kit.brand.on_glass()))
+                v.text("name", capital(id), name)
+                if at < 9 && w >= 74.0 {
+                    let key = v.style(kit.ink(9.5, ui.FACE_REGULAR, kit.brand.on_glass().with_alpha(0.7)))
+                    v.text("key", "⌘${at + 1}", key)
+                }
+            }
+        }
+        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), radius: 4.0, overlay: true })
+        v.button_box("hit", "${capital(id)} template", .Fixed(w), .Fixed(h), hit, .Style { at })
+        v.describe_radio(on)
+    }
+}
+
+priv fn swatch(s: State, at: u64, mut v: ui.View<Msg>) {
+    let (id, hex) = paper.ACCENTS[at]
+    let on = s.now.draft.accent == id
+    let ring = v.style(ui.Style { border_w: 2.0, border: .Some(if on { kit.brand.on_glass() } else { ui.Color.clear() }), radius: 13.0, pad: ui.Insets.all(3.0) })
+    v.row_at("accent", at, ui.Box { style: ring, w: .Fixed(26.0), h: .Fixed(26.0) }) { mut v =>
+        let ink = v.style(ui.Style {
+            font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.from_rgb((try std.num.parse_u64_radix(hex, 16)).ok().unwrap_or(0).to_u32(), 1.0)), radius: 10.0
+            border_w: 1.0, border: .Some(kit.brand.room_paper().with_alpha(0.3))
+        })
+        v.button_box("hit", "${capital(id)} accent", .Fixed(20.0), .Fixed(20.0), ink, .Accent { at })
+        v.describe_radio(on)
+    }
+}

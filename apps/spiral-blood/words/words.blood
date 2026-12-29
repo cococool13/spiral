@@ -1,0 +1,47 @@
+/// The wording pass, the model behind it and the settings that pick one. `root` is always
+/// Spiral's `resume` folder. Everything here blocks, so call it from a worker thread.
+///
+/// To cancel: make `Watch.cancelled` answer true, then call `Llama.stop`, which ends the offline
+/// model under a request that is still waiting on it.
+namespace words
+
+/// A sentence for the person. It never holds a key or a service's own error text.
+@derive(Eq, Show)
+pub struct Error { pub message: str }
+
+pub const CANCELLED: str = "Cancelled."
+
+/// What the fact gate says about one rewrite.
+@derive(Eq, Show)
+pub enum Verdict {
+    /// The words to keep.
+    Accepted { text: str }
+    /// The model returned the source.
+    Unchanged
+    /// Ends the sentence "the rewrite ...".
+    Rejected { why: str }
+}
+
+/// `resume`'s rules, handed in by the app. A rewrite they refuse is dropped, never repaired.
+pub shareable service Gate {
+    fn check(before: str, after: str) -> Verdict
+    /// The closed list of empty openers `resume` strips, longest first. The prompt names the same ones.
+    fn openers() -> Vec<str>
+}
+
+/// API keys by provider id: `anthropic`, `openai` or `compatible`. The app keeps them in the Keychain.
+pub shareable service Keys {
+    fn get(provider: str) -> Option<std.Redacted<str>> fails { Error }
+    fn set(provider: str, key: std.Redacted<str>) fails { Error }
+    fn clear(provider: str) fails { Error }
+}
+
+/// How a running job hears "cancel" and says how far it is.
+pub shareable service Watch {
+    fn cancelled() -> bool
+    fn progress(percent: u64)
+}
+
+priv fn stop_if_cancelled() needs { Watch } fails { Error } {
+    if Watch.cancelled() { fail Error { message: CANCELLED } }
+}

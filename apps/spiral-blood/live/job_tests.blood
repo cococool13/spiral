@@ -1,0 +1,112 @@
+namespace live
+
+priv const PIN_FIXTURE: str = "{\"keepAfterRestart\":false,\"mode\":\"pinStill\",\"seq\":1761487200000,\"still\":{\"fit\":\"fill\",\"path\":\"/Users/example/Library/Application Support/app.spiral.wallpaper/live/pinned/w-abc123.jpg\"},\"v\":1}"
+priv const OFF_FIXTURE: str = "{\"keepAfterRestart\":false,\"mode\":\"off\",\"seq\":1761487200001,\"still\":null,\"v\":1}"
+priv const STATUS_FIXTURE: str = "{\"applied\":2,\"ackSeq\":1761487200000,\"error\":null,\"loginItem\":\"off\",\"pid\":4242,\"pinned\":\"/Users/example/Library/Application Support/app.spiral.wallpaper/live/pinned/w-abc123.jpg\",\"running\":true,\"v\":1}"
+
+priv fn still(path: str) -> Still { Still { fit: .Fill, path: path.clone() } }
+
+test "the shipped helper's job and status files read and write back byte for byte" {
+    let pin = std.json.decode<Job>(PIN_FIXTURE)?
+    assert pin.seq == 1761487200000
+    assert pin.pinned() is .Some(_)
+    assert !pin.keep_after_restart
+    assert std.json.encode(pin) == PIN_FIXTURE
+    let off = std.json.decode<Job>(OFF_FIXTURE)?
+    assert off.pinned() is .None
+    assert std.json.encode(Job.off(1761487200001)) == OFF_FIXTURE
+    let status = std.json.decode<Status>(STATUS_FIXTURE)?
+    assert status.running && status.ack == 1761487200000 && status.login is .Off
+    let word = std.json.encode(Status { login: .RequiresApproval, ..status })
+    assert word.contains("\"loginItem\":\"requiresApproval\"")
+}
+
+test "an unknown mode, version or a relative path is not guessed at" {
+    let job = Job.pin(.None, 1, "/a.jpg", .Fill)
+    assert job.pinned() is .Some(_)
+    job.mode = "live"
+    assert job.pinned() is .None
+    job.mode = "pinStill"
+    job.v = 2
+    assert job.pinned() is .None
+    assert Job.pin(.None, 1, "relative.jpg", .Fill).pinned() is .None
+    let bad = try { let _ = std.json.decode<Job>("{\"v\":1,\"seq\":1,\"mode\":\"pinStill\",\"still\":{\"path\":\"/a\",\"fit\":\"stretch\"},\"keepAfterRestart\":false}")?; false } catch { std.json.Bad { .. } => true }
+    assert bad
+}
+
+test "no job, no pin or no file stops the helper, and says which" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("live")?
+        defer std.test.TempDir.close_quiet(move t)
+        let file = t.join("p.jpg")?
+        assert decide(.None) == .Stop("no_job")
+        assert decide(.Some(Job.off(2))) == .Stop("unpinned")
+        assert decide(.Some(Job.pin(.None, 1, file, .Fit))) == .Stop("file_missing")
+        std.sys.Fs.write(file, [1])?
+        assert decide(.Some(Job.pin(.None, 1, file, .Fit))) == .Pin(Still { fit: .Fit, path: file.clone() })
+        assert read_job(t.path()) is .None
+    }
+}
+
+test "only screens that do not show the still are set" {
+    provide { std.sys.Host } {
+        let shown: Vec<Option<str>> = [.Some("/w/pin.jpg"), .Some("/w/other.jpg"), .None, .Some("/w/./pin.jpg")]
+        assert to_set(shown, still("/w/pin.jpg")) == [1, 2]
+        let t = std.test.TempDir.with_prefix("live")?
+        defer std.test.TempDir.close_quiet(move t)
+        std.sys.Fs.write(t.join("a.jpg")?, [1])?
+        std.sys.Fs.symlink(t.join("a.jpg")?, t.join("b.jpg")?)?
+        let linked: Vec<Option<str>> = [.Some(t.join("b.jpg")?)]
+        assert to_set(linked, still(t.join("a.jpg")?)).is_empty()
+    }
+}
+
+test "the login choice carries from one pin to the next and ends with it" {
+    let first = Job.pin(.None, 1, "/a.jpg", .Fill)
+    first.keep_after_restart = true
+    assert Job.pin(.Some(first), 2, "/b.jpg", .Center).keep_after_restart
+    assert !Job.off(3).keep_after_restart
+}
+
+test "the root comes from the argument, then the variable, then Application Support" {
+    assert root_from(["Spiral Live", "--root", "/tmp/r"], .Some("/e"), "/Users/x") == "/tmp/r"
+    assert root_from([], .Some("/e"), "/Users/x") == "/e"
+    let fallback = root_from(["--root", "relative"], .None, "/Users/x")
+    assert fallback == "/Users/x/Library/Application Support/app.spiral.wallpaper"
+    assert job_path(fallback) == "/Users/x/Library/Application Support/app.spiral.wallpaper/live/job.json"
+}
+
+test "activity lines are one short line each, and the log rotates at a megabyte" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("live")?
+        defer std.test.TempDir.close_quiet(move t)
+        let path = t.join("activity.jsonl")?
+        let line = Line { kind: "live", action: "started", reason: .Some("pin_still") }
+        log(t.path(), line)
+        log(t.path(), line)
+        let text = std.sys.Fs.read_text(path)?
+        assert text.count("\n") == 2
+        assert text.starts_with("{\"action\":\"started\",\"actor\":\"live\",\"at\":\"20")
+        assert text.contains("Z\",\"kind\":\"live\",\"reason\":\"pin_still\",\"result\":\"ok\",\"v\":1}\n")
+        std.sys.Fs.write(path, Vec.filled<u8>(1_048_576, 'x'))?
+        log(t.path(), line)
+        assert std.sys.Fs.stat("$path.1")?.len == 1_048_576
+        assert std.sys.Fs.read_text(path)?.count("\n") == 1
+        log(t.path(), Line { kind: "live", action: "a".repeat(5000) })
+        assert std.sys.Fs.read_text(path)?.count("\n") == 1
+    }
+}
+
+test "the login item changes only when it differs, and a refusal is told" {
+    provide { LoginItem.Memory(.Off, false) } {
+        assert set_login(true)? is .Enabled
+        assert set_login(true)? is .Enabled
+        assert set_login(false)? is .Off
+    }
+    provide { LoginItem.Memory(.RequiresApproval, false) } { assert set_login(false)? is .Off }
+    provide { LoginItem.Memory(.Off, true) } {
+        assert set_login(false)? is .Off
+        let refused = try { let _ = set_login(true)?; false } catch { LoginRefused => true }
+        assert refused
+    }
+}

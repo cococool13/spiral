@@ -1,0 +1,92 @@
+namespace engine
+
+priv const LOG_LIMIT: u64 = 1_048_576
+priv const LINE_LIMIT: u64 = 4000
+
+/// One line of `activity.jsonl`. It never leaves this Mac.
+@derive(Eq, Show, std.Json)
+pub struct Activity {
+    pub v: u64 = 1
+    pub at: str
+    pub actor: str = "app"
+    pub kind: str
+    pub action: str
+    @std.Json(omit_empty: true) pub source: Option<str> = .None
+    @std.Json(omit_empty: true) pub host: Option<str> = .None
+    @std.Json(omit_empty: true) pub item: Option<str> = .None
+    @std.Json(omit_empty: true) pub bytes: Option<u64> = .None
+    pub result: str = "ok"
+    pub code: Option<str> = .None
+    /// The credit line of the picture an `apply` entry set.
+    @std.Json(omit_empty: true) pub credit: Option<str> = .None
+}
+
+/// A wallpaper was set: names the picture and who made it.
+pub fn applied(item: core.Item) -> Activity needs { std.sys.Clock } {
+    let source = if core.source_of(item.id) is .Some(s) { s.id } else { "unknown" }
+    let credit: Option<str> = .None
+    if item.credit is .Some(c) { credit = .Some(c.text()) }
+    Activity { at: now_text(), actor: "user", kind: "wallpaper", action: "apply", source: .Some(source), item: .Some(item.id.clone()), credit }
+}
+
+/// Something Spiral did on this Mac with no request behind it, such as `live` `started`.
+pub fn local(kind: str, action: str) -> Activity needs { std.sys.Clock } {
+    Activity { at: now_text(), kind: kind.clone(), action: action.clone() }
+}
+
+/// Newest first, at most `limit`, from the live file only.
+pub fn activity(root: str, limit: u64) -> Vec<Activity> needs { std.sys.Fs } {
+    let out: Vec<Activity> = []
+    let bytes = std.sys.Fs.read(std.path.join(root, "activity.jsonl")) catch { std.sys.IoError { .. } => return out }
+    let end = bytes.len()
+    while end > 0 && out.len() < limit {
+        let from = end
+        while from > 0 && bytes[from - 1] != '\n' { from -= 1 }
+        if from < end {
+            try { out.push(std.json.decode_bytes<Activity>(bytes.view_of()[from..end])?) } catch { std.json.Bad { .. } => {} }
+        }
+        end = if from > 0 { from - 1 } else { 0 }
+    }
+    out
+}
+
+pub fn now_text() -> str needs { std.sys.Clock } {
+    std.time.format_rfc3339(std.time.Timestamp { ns: std.sys.Clock.wall().ns / 1_000_000_000 * 1_000_000_000 })
+}
+
+/// The log keeps the names the Tauri app wrote, so one file reads the same throughout.
+priv fn logged(code: str) -> str {
+    match code {
+        "download" | "missing" | "disk" => "download_failed"
+        "bad_answer" | "bad_request" => "bad_response"
+        "unavailable" => "source_unavailable"
+        _ => code.clone()
+    }
+}
+
+priv fn request(action: str, source: str, host: str, item: Option<str>, result: Result<u64, str>) -> Activity needs { std.sys.Clock } {
+    let entry = Activity { at: now_text(), kind: "network", action: action.clone(), source: .Some(source.clone()), host: .Some(host.clone()), item: item.clone() }
+    match result {
+        .Ok(n) => entry.bytes = .Some(n)
+        .Err(code) => {
+            entry.result = "error"
+            entry.code = .Some(logged(code))
+        }
+    }
+    entry
+}
+
+/// Adds a line, first moving a full log aside. Call it with the log's lock held.
+priv fn append(root: str, entry: Activity) needs { std.sys.Fs } {
+    let path = std.path.join(root, "activity.jsonl")
+    let line = std.json.encode(entry)
+    if line.len() > LINE_LIMIT { return }
+    line.push("\n")
+    try {
+        std.sys.Fs.make_dir_all(root)?
+        if (std.sys.Fs.exists(path) ?? false) && std.sys.Fs.stat(path)?.len >= LOG_LIMIT { std.sys.Fs.rename(path, "$path.1")? }
+        let f = std.sys.Fs.open(path, .Append)?
+        defer std.sys.Fs.close_quiet(move f)
+        std.sys.Fs.write_all(f, std.bytes.of_str(line))?
+    } catch { std.sys.IoError { .. } => {} }
+}

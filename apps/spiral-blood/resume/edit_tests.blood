@@ -1,0 +1,33 @@
+namespace resume.edit_tests
+
+priv fn roles(n: u64, lines: u64) -> Vec<resume.Role> {
+    [resume.Role { id: resume.entry_id("exp", i), title: "Engineer", organization: "Admiralty", bullets: [resume.Bullet { id: resume.bullet_id("exp", i, j), text: "Wrote tables" } for j in 0..lines] } for i in 0..n]
+}
+
+priv fn school() -> resume.School { resume.School { id: "edu-0", institution: "Cambridge" } }
+
+test "a blank resume opens as a form" {
+    let doc = resume.scratch()
+    assert doc.experience == [resume.Role { id: "exp-0", bullets: [resume.Bullet { id: "exp-0-b-0" }] }]
+    assert doc.contact == resume.Contact {}
+}
+
+test "a new id is never one that is in use" {
+    assert resume.next_entry_id("exp", []) == "exp-0"
+    assert resume.next_entry_id("exp", ["exp-1"]) == "exp-2"
+    assert resume.next_entry_id("exp", ["exp-3", "exp-1", "edu-9", "exp-", "exp-x"]) == "exp-4"
+    assert resume.next_bullet_id("exp-1", ["exp-1-b-0", "exp-1-b-4", "exp-10-b-7"]) == "exp-1-b-5"
+    assert resume.next_bullet_id("exp-1", ["exp-1-b-99999999999999999999999"]) == "exp-1-b-0"
+}
+
+test "the style offered suits what is on the page" {
+    assert resume.recommend(resume.Doc {}) == "bullet"
+    assert resume.recommend(resume.Doc { education: [school()] }) == "chronicle"
+    assert resume.recommend(resume.Doc { experience: roles(3, 3) }) == "timeline"
+    assert resume.recommend(resume.Doc { experience: roles(2, 3) }) == "column"
+    assert resume.recommend(resume.Doc { experience: roles(4, 3), headline: "Engineer" }) == "lead"
+    assert resume.recommend(resume.Doc { experience: roles(1, 1), projects: roles(1, 0), skills: [resume.SkillGroup { items: ["a", "b", "c", "d", "e", "f", "g", "h"] }] }) == "index"
+    assert resume.recommend(resume.Doc { experience: roles(1, 1), skills: [resume.SkillGroup { label: "A" }, resume.SkillGroup { label: "B" }] }) == "blend"
+    assert resume.recommend(resume.Doc { experience: roles(1, 1), education: [school()], summary: "x".repeat(41) }) == "brief"
+    assert resume.recommend(resume.Doc { experience: roles(1, 1), education: [school()], summary: "x".repeat(40) }) == "bullet"
+}

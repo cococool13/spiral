@@ -1,0 +1,6 @@
+; A measured app talks to no one and sees no real keychain.
+(version 1)
+(allow default)
+(deny network*)
+(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))
+(deny file-read* (regex #"/Library/Keychains/"))

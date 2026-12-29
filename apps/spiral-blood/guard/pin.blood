@@ -1,0 +1,227 @@
+/// Pin to every Space, Spiral's side. macOS sets the desktop of the Space in front only, so Spiral
+/// Live, a menu-bar helper inside the app, sets it again on each Space the person visits. Spiral
+/// writes what to keep in `live/job.json` and waits for the helper's answer in `live/status.json`.
+/// Every function that waits blocks for up to three seconds: call them off the main thread.
+namespace guard
+
+priv const STILLS: [str; 8] = ["jpg", "jpeg", "png", "heic", "heif", "tif", "tiff", "webp"]
+priv const ANSWER_TIME: u64 = 3_000_000_000
+
+@derive(Copy, Eq, Show)
+pub enum PinError { NotStill, NotSaved, NotPinned, HelperMissing, HelperFailed, HelperSilent, NoMenuBar }
+
+pub fn PinError.text(e: PinError) -> str {
+    match e {
+        .NotStill => "Pin works with a still picture. Set a wallpaper first, then pin it."
+        .NotSaved => "Spiral could not save the pin. Try again."
+        .NotPinned => "Pin a wallpaper first."
+        .HelperMissing => "Spiral Live is missing from this copy of Spiral. Reinstall Spiral, then try again."
+        .HelperFailed => "Spiral could not start Spiral Live. Restart Spiral, then try again."
+        .HelperSilent => "Spiral Live did not answer in 3 seconds. Look for its pin in the menu bar, or restart Spiral."
+        .NoMenuBar => "Spiral Live could not add its menu-bar item, so it stopped. Make room in the menu bar, then try again."
+    }
+}
+
+/// Everything the switch shows.
+@derive(Eq, Show)
+pub struct PinState {
+    /// False when this copy of Spiral has no helper.
+    pub available: bool
+    pub pinned: bool
+    /// The helper runs now: its menu-bar item is showing.
+    pub running: bool
+    pub keep_after_restart: bool
+    pub login: live.Login
+    /// What the helper last could not do, as a code.
+    pub error: Option<str>
+}
+
+/// The helper inside `app`.
+pub fn helper_app(app: str) -> str { std.path.join(app, "Contents/Library/LoginItems/Spiral Live.app") }
+
+@derive(Eq, Show)
+pub struct Pin { pub root: str, pub helper: str }
+
+pub fn Pin.state(p: Pin) -> PinState needs { std.sys.Fs, live.Helper } {
+    let out = PinState { available: is_dir(p.helper), pinned: false, running: live.Helper.running(), keep_after_restart: false, login: .Off, error: .None }
+    if live.read_job(p.root) is .Some(job) {
+        out.pinned = job.pinned().is_some()
+        out.keep_after_restart = job.keep_after_restart
+    }
+    if live.read_status(p.root) is .Some(status) {
+        out.login = status.login
+        out.error = status.error.clone()
+    }
+    out
+}
+
+/// Pins `picture`, the one on the Space in front, and makes sure the helper runs.
+pub fn Pin.pin(p: Pin, picture: str, fit: live.Fit) -> PinState needs { std.sys.Fs, std.sys.Clock, live.Helper } fails { PinError } {
+    p.need_helper()?
+    let job = write_pin(p.root, live.read_job(p.root), picture, fit)?
+    p.start_or_tell()?
+    write_line(p.root, "apply", "pin")
+    p.answer(job.seq)?
+}
+
+/// The helper removes its login item and quits. The picture stays on disk: it is still the desktop
+/// on every Space.
+pub fn Pin.unpin(p: Pin) -> PinState needs { std.sys.Fs, std.sys.Clock, live.Helper } fails { PinError } {
+    let seq = next_seq(live.read_job(p.root))
+    write_job(p.root, live.Job.off(seq))?
+    let was_running = live.Helper.running()
+    live.Helper.tell()
+    write_line(p.root, "apply", "unpin")
+    if was_running { let _ = wait(p.root, seq, false) }
+    p.state()
+}
+
+/// "Keep pinned after restart". The helper adds or removes its own login item.
+pub fn Pin.set_keep(p: Pin, keep: bool) -> PinState needs { std.sys.Fs, std.sys.Clock, live.Helper } fails { PinError } {
+    p.need_helper()?
+    let .Some(job) = pinned_job(p.root) else { fail PinError.NotPinned }
+    let seq = next_seq(.Some(job.clone()))
+    write_job(p.root, live.Job { keep_after_restart: keep, seq, ..job.clone() })?
+    p.start_or_tell()?
+    p.answer(seq)?
+}
+
+/// Starts the helper again when a pin is on and it is not running: after Quit in its menu, or a
+/// restart without the login item.
+pub fn Pin.resume(p: Pin) -> PinState needs { std.sys.Fs, std.sys.Clock, live.Helper } fails { PinError } {
+    p.need_helper()?
+    let .Some(job) = pinned_job(p.root) else { return p.state() }
+    if live.Helper.running() { return p.answer(job.seq)? }
+    // A new number, so what the last run wrote is not taken for an answer.
+    let seq = next_seq(.Some(job.clone()))
+    write_job(p.root, live.Job { seq, ..job.clone() })?
+    p.open()?
+    write_line(p.root, "live", "resumed")
+    p.answer(seq)?
+}
+
+/// After a new wallpaper is set while a pin is on, that one is pinned, so the helper does not put
+/// the old picture back on the next Space.
+pub fn Pin.follow(p: Pin, picture: str, fit: live.Fit) needs { std.sys.Fs, std.sys.Clock, live.Helper } {
+    let before = pinned_job(p.root)
+    if before is .None { return }
+    if (try write_pin(p.root, before, picture, fit)).is_ok() { live.Helper.tell() }
+}
+
+/// The job, when it pins something.
+priv fn pinned_job(root: str) -> Option<live.Job> needs { std.sys.Fs } {
+    let .Some(job) = live.read_job(root) else { return .None }
+    if job.pinned() is .Some(_) { .Some(job) } else { .None }
+}
+
+priv fn Pin.need_helper(p: Pin) needs { std.sys.Fs } fails { PinError } { if !is_dir(p.helper) { fail PinError.HelperMissing } }
+
+priv fn Pin.start_or_tell(p: Pin) needs { live.Helper } fails { PinError } {
+    if live.Helper.running() { live.Helper.tell() } else { p.open()? }
+}
+
+priv fn Pin.open(p: Pin) needs { live.Helper } fails { PinError } {
+    live.Helper.open(p.helper, p.root) catch { live.NotOpened => fail PinError.HelperFailed }
+}
+
+priv fn Pin.answer(p: Pin, seq: u64) -> PinState needs { std.sys.Fs, std.sys.Clock, live.Helper } fails { PinError } {
+    let .Some(status) = wait(p.root, seq, true) else { fail PinError.HelperSilent }
+    if no_menu_bar(status) { fail PinError.NoMenuBar }
+    p.state()
+}
+
+/// The helper had no room for its menu-bar item, so it quit instead of running unseen.
+priv fn no_menu_bar(s: live.Status) -> bool { s.error == .Some("menu_bar_failed") }
+
+/// Waits for the helper to say it read job `seq` and is as expected, or that it could not start.
+priv fn wait(root: str, seq: u64, running: bool) -> Option<live.Status> needs { std.sys.Fs, std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    loop {
+        if live.read_status(root) is .Some(s) {
+            if s.ack >= seq && (s.running == running || no_menu_bar(s)) { return .Some(s.clone()) }
+        }
+        if std.sys.Clock.now() - start > ANSWER_TIME { return .None }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+}
+
+/// Always moves forward, even when the clock went back.
+priv fn next_seq(before: Option<live.Job>) -> u64 needs { std.sys.Clock } {
+    let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    if before is .Some(j) { std.num.max(now, j.seq + 1) } else { now }
+}
+
+priv fn write_line(root: str, kind: str, action: str) needs { std.sys.Fs, std.sys.Clock } {
+    live.log(root, live.Line { kind: kind.clone(), action: action.clone(), actor: "app" })
+}
+
+priv fn write_job(root: str, job: live.Job) needs { std.sys.Fs } fails { PinError } {
+    live.write_job(root, job) catch { std.sys.IoError { .. } => fail PinError.NotSaved }
+}
+
+priv fn is_still(path: str) -> bool {
+    let ext = std.text.lower(std.path.extension(path) ?? "")
+    STILLS.any({ s => s == ext })
+}
+
+/// Copies `picture` to a place of its own, so clearing Spiral's caches never takes it from the
+/// helper, and makes it the pin. Each pin has a new path: the helper compares paths, so a new fit
+/// for the same picture reaches every Space too.
+priv fn write_pin(root: str, before: Option<live.Job>, picture: str, fit: live.Fit) -> live.Job needs { std.sys.Fs, std.sys.Clock } fails { PinError } {
+    if !is_file(picture) || !is_still(picture) { fail PinError.NotStill }
+    let seq = next_seq(before)
+    let folder = std.path.join(pinned_folder(root), "$seq")
+    errdefer drop_tree(folder)
+    let copy = std.path.join(folder, std.path.file_name(picture) ?? "picture")
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        let _ = std.sys.Fs.copy_file(std.sys.Fs.resolve(picture)?, copy)?
+    } catch { std.sys.IoError { .. } => fail PinError.NotSaved }
+    let job = live.Job.pin(before, seq, copy, fit)
+    write_job(root, job)?
+    let keep = undo_files(root)
+    if before is .Some(b) { if b.pinned() is .Some(still) { keep.push(still.path.clone()) } }
+    keep.push(copy.clone())
+    recycle(root, copy, keep)
+    job
+}
+
+priv fn pinned_folder(root: str) -> str { std.path.join(root, "live/pinned") }
+
+/// Every picture an undo may put back.
+priv fn undo_files(root: str) -> Vec<str> needs { std.sys.Fs } {
+    try { std.json.decode_bytes<core.History>(std.sys.Fs.read(std.path.join(root, "history.json"))?)?.pinned() } catch { std.sys.IoError { .. } | std.json.Bad { .. } => [] }
+}
+
+/// Frees the space of earlier pins without removing their paths. A Space not visited since may
+/// still show one, and macOS cannot say which, so each old path becomes a hard link to the new
+/// picture. Those in `keep` stay as they are.
+priv fn recycle(root: str, current: str, keep: [str]) needs { std.sys.Fs } {
+    let kept: Set<str> = Set.new()
+    for k in keep { if (try std.sys.Fs.resolve(k)).ok() is .Some(real) { kept.insert(real.clone()) } }
+    // Earlier versions kept the picture directly in the folder.
+    for path in pictures(pinned_folder(root)) {
+        let real = std.sys.Fs.resolve(path) ?? ""
+        if real.is_empty() || kept.contains(real) { continue }
+        let part = "$path.part"
+        let _ = (try link(current, part, path)).ok()
+        let _ = (try std.sys.Fs.remove(part)).ok()
+    }
+}
+
+priv fn link(current: str, part: str, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.link_os(std.path.OsPath.from_str(current), std.path.OsPath.from_str(part))?
+    std.sys.Fs.rename(part, path)?
+}
+
+/// The files in `folder` and in the folders one level down.
+priv fn pictures(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for f in std.sys.Fs.list(folder) ?? [] {
+        let path = std.path.join(folder, f.name)
+        if f.kind is .Dir {
+            for inner in std.sys.Fs.list(path) ?? [] { if inner.kind is .File { out.push(std.path.join(path, inner.name)) } }
+        } else if f.kind is .File { out.push(path) }
+    }
+    out
+}

@@ -1,0 +1,83 @@
+namespace live
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum Login {
+    Off
+    Enabled
+    /// Asked for, but the person has to allow it in System Settings.
+    RequiresApproval
+    NotFound
+    /// The last change was refused.
+    Failed
+}
+
+/// macOS refused to add or remove the login item.
+@derive(Copy, Eq, Show)
+pub struct LoginRefused {}
+
+/// Whether the running app opens at login. Each app speaks only for itself.
+pub service LoginItem {
+    fn status() -> Login
+    fn add() fails { LoginRefused }
+    fn remove() fails { LoginRefused }
+}
+
+pub extern service LoginSys {
+    @objc_class("SMAppService") priv fn class() -> mac.Class
+    @objc("mainAppService") priv fn main_app(cls: mac.Class) -> mac.Obj
+    @objc("status") priv fn status(s: mac.Obj) -> i64
+    @objc("registerAndReturnError:") priv fn register(s: mac.Obj, mut e: Option<mac.Obj>) -> bool
+    @objc("unregisterAndReturnError:") priv fn unregister(s: mac.Obj, mut e: Option<mac.Obj>) -> bool
+}
+
+/// `SMAppService.mainApp`: the entry shows under Login Items with the app's own name and icon.
+pub layer LoginItem.Live: LoginItem needs { LoginSys, mac.Cf } {
+    fn status() -> Login {
+        mac.with_pool() {
+            match LoginSys.status(LoginSys.main_app(LoginSys.class())) {
+                1 => Login.Enabled
+                2 => Login.RequiresApproval
+                3 => Login.NotFound
+                _ => Login.Off
+            }
+        }
+    }
+    fn add() fails { LoginRefused } {
+        mac.with_pool() {
+            let error: Option<mac.Obj> = .None
+            if !LoginSys.register(LoginSys.main_app(LoginSys.class()), mut error) { fail LoginRefused {} }
+        }
+    }
+    fn remove() fails { LoginRefused } {
+        mac.with_pool() {
+            let error: Option<mac.Obj> = .None
+            if !LoginSys.unregister(LoginSys.main_app(LoginSys.class()), mut error) { fail LoginRefused {} }
+        }
+    }
+}
+
+/// A login item that exists only here. With `refuses`, every change is turned down.
+pub layer LoginItem.Memory(start: Login, refuses: bool): LoginItem {
+    let now: std.sync.Mutex<Login> = std.sync.Mutex.new(start)
+    fn status() -> Login { now.with({ mut n => n }) }
+    fn add() fails { LoginRefused } {
+        if refuses { fail LoginRefused {} }
+        now.with({ mut n => n = .Enabled })
+    }
+    fn remove() fails { LoginRefused } {
+        if refuses { fail LoginRefused {} }
+        now.with({ mut n => n = .Off })
+    }
+}
+
+/// Makes the login item match `wanted`, touching it only when it differs, and says how it stands.
+pub fn set_login(wanted: bool) -> Login needs { LoginItem } fails { LoginRefused } {
+    let on = is_on(LoginItem.status())
+    if wanted && !(LoginItem.status() is .Enabled) { LoginItem.add()? }
+    if !wanted && on { LoginItem.remove()? }
+    LoginItem.status()
+}
+
+/// True once the entry exists, even while macOS still waits for the person's approval.
+pub fn is_on(l: Login) -> bool { l is .Enabled || l is .RequiresApproval }

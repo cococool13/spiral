@@ -1,0 +1,52 @@
+namespace resume.lines_tests
+
+priv fn one(input: str) -> str { std.text.join(resume.lines.of(input), "\n") }
+
+test "letters spread across a line are read back as words" {
+    assert one("A D A   L O V E L A C E") == "ADA LOVELACE"
+    assert one("E D U C A T I O N") == "EDUCATION"
+}
+
+test "ordinary lines are not squeezed together" {
+    assert one("J. R. R. Tolkien") == "J. R. R. Tolkien"
+    assert one("R  C  Python") == "R C Python"
+    assert one("ANALYST | Admiralty 2021 — 2023") == "ANALYST | Admiralty 2021 — 2023"
+}
+
+test "ragged spaces collapse without joining lines" {
+    assert one("  Ada   Lovelace \n\n\n  Analyst  ") == "Ada Lovelace\nAnalyst"
+}
+
+test "every bullet mark is recognised and taken off" {
+    for mark in ["-", "•", "▸", "►", "*", "–", "—", "▪", "▫", "◦", "●", "‣", "∙", "\u{f0b7}"] {
+        let line = "$mark Wrote the parser"
+        assert resume.lines.is_bullet(line)
+        assert resume.lines.bullet_text(line) == "Wrote the parser"
+    }
+}
+
+test "a lone mark joins the line under it" {
+    assert one("•\nWrote the parser") == "• Wrote the parser"
+}
+
+test "what the page printed is dropped and a bare year is not" {
+    for line in ["Page 2 of 3", "page 2", "2 / 3", "1 of 2", "- 4 -", "— 12 —", "_______"] { assert one(line) == "" }
+    for line in ["2019", "Page Turner", "Page", "2019 of 2020", "12"] { assert one(line) == line }
+}
+
+test "a heading glued to the sentence before it still splits" {
+    assert one("Analytical engine programmer.EXPERIENCE") == "Analytical engine programmer.\nEXPERIENCE"
+    assert one("Experience Designer, Acme") == "Experience Designer, Acme"
+}
+
+test "headings in capitals are cut out of a run-on line" {
+    assert one("LondonSUMMARYAnalytical engine programmer.EXPERIENCEAnalyst, Admiralty") == "London\nSUMMARY\nAnalytical engine programmer.\nEXPERIENCE\nAnalyst, Admiralty"
+}
+
+test "every heading name finds itself" {
+    for h in resume.headings.HEADINGS {
+        assert resume.headings.heading_of(h.0) == .Some(h.1)
+        assert resume.headings.heading_of(std.text.upper(h.0).replace(" AND ", " & ")) == .Some(h.1)
+        assert resume.headings.heading_of(h.0.replace(" ", "")) == .Some(h.1)
+    }
+}

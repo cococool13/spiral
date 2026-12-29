@@ -1,0 +1,227 @@
+namespace engine
+
+priv const STAGED: u64 = 2
+
+/// One page of the gallery. A group asks its sources at once and interleaves the answers; a source
+/// that fails is named in `unavailable` and does not hide the others.
+pub fn search(root: str, asked: core.Query, screen: Option<core.Size>) -> core.Page needs { Net, std.sys.Fs, std.tasks.Tasks } fails { core.UserError } {
+    let q = asked.checked()?
+    let page = find_page(q, screen)?
+    if q.is_home() && q.page == 1 {
+        try { save(root, "last_page.json", page)? } catch { std.sys.IoError { .. } => {} }
+    }
+    page
+}
+
+priv fn find_page(q: core.Query, screen: Option<core.Size>) -> core.Page needs { Net, std.tasks.Tasks } fails { core.UserError } {
+    let members = q.source.members()
+    if members.len() == 1 { return source_page(members[0], q, screen)? }
+    let answers = std.tasks.for_n_bounded(members.len(), members.len(), { i => try source_page(members[i], q, screen) })
+    let lists: Vec<Vec<core.Item>> = []
+    let unavailable: Vec<str> = []
+    let last = q.page
+    let first: Option<core.UserError> = .None
+    let i: u64 = 0
+    for answer in move answers {
+        match move answer {
+            .Ok(page) => {
+                last = std.num.max(last, page.last_page)
+                lists.push(page.items)
+            }
+            .Err(e) => {
+                unavailable.push(members[i].clone())
+                if first.is_none() { first = .Some(e) }
+            }
+        }
+        i += 1
+    }
+    if lists.is_empty() { fail first ?? core.UserError { code: "unavailable" } }
+    let page = core.Page.at(q.page, last, core.interleave(move lists))
+    page.unavailable = unavailable
+    page
+}
+
+/// The first page of the last home gallery, to show while Wallhaven answers.
+pub fn last_page(root: str) -> Option<core.Page> needs { std.sys.Fs } {
+    let page = load<core.Page>(root, "last_page.json")?
+    if page.v == 1 && page.items.all({ i => core.id_ok(i.id) }) { .Some(page) } else { .None }
+}
+
+/// Fetches a page and its thumbnails before they are asked for. Only Wallhaven pages ahead; the
+/// other sources' budgets are too small. Stops between pictures once `wanted` says no.
+pub fn prefetch(root: str, q: core.Query, screen: Option<core.Size>, large: bool, wanted: () -> bool) needs { Net, std.sys.Fs, std.tasks.Tasks } {
+    if !(q.source is .Wallhaven) || !wanted() { return }
+    let page = search(root, q, screen) catch { core.UserError { .. } => return }
+    for item in page.items {
+        if !wanted() { return }
+        let _ = try { thumb(root, item, large)?.len() } catch { core.UserError { .. } => 0 }
+    }
+}
+
+/// The credit to show with a picture. ESA prints the full line only on the picture's own page.
+pub fn credit(item: core.Item) -> Option<core.Credit> needs { Net } {
+    let .Some(url) = core.esa.page_url(item.id) else { return item.credit.clone() }
+    let call = Call { action: "credit", ..Call.to("esa", url) }
+    let line = ask(call, { b => try core.esa.credit_line(b) }) catch { core.UserError { .. } => return item.credit.clone() }
+    let known = item.credit.clone() ?? core.Credit { line: "", licence: "CC BY 4.0" }
+    .Some(core.Credit { line, licence: known.licence, page: known.page })
+}
+
+/// A thumbnail's bytes, kept on disk after the first time.
+pub fn thumb(root: str, item: core.Item, large: bool) -> Vec<u8> needs { Net, std.sys.Fs } fails { core.UserError } {
+    if !core.id_ok(item.id) { fail core.UserError { code: "unknown" } }
+    let stem = "${item.id}.${if large { "lg" } else { "sm" }}"
+    for ext in EXTENSIONS {
+        let name = "$stem.$ext"
+        let bytes = std.sys.Fs.read(std.path.join(thumbs(root), name)) catch { std.sys.IoError { .. } => continue }
+        Net.touch(name, bytes.len())
+        return bytes
+    }
+    let bytes = Net.asset(if large { item.thumb_large } else { item.thumb_small }, "thumb", item.id)?
+    let name = "$stem.${core.image_ext(bytes) ?? "jpg"}"
+    let _ = write(thumbs(root), name, bytes)?
+    Net.touch(name, bytes.len())
+    bytes
+}
+
+/// The full picture on disk: already set once, staged by a hover, or downloaded now. Returns its path.
+pub fn full(root: str, item: core.Item) -> str needs { Net, std.sys.Fs } fails { core.UserError } {
+    if !core.id_ok(item.id) { fail core.UserError { code: "unknown" } }
+    if find(wallpapers(root), item.id) is .Some(path) { return path }
+    if find(staging(root), item.id) is .Some(staged) {
+        if promote(staged, wallpapers(root)) is .Some(path) { return path }
+    }
+    download(wallpapers(root), item)?
+}
+
+/// Downloads a picture the person is pointing at, so setting it is instant. Keeps the newest two.
+pub fn stage(root: str, item: core.Item) needs { Net, std.sys.Fs } fails { core.UserError } {
+    if !core.id_ok(item.id) { fail core.UserError { code: "unknown" } }
+    if find(wallpapers(root), item.id).is_some() || find(staging(root), item.id).is_some() { return }
+    let _ = download(staging(root), item)?
+    keep_newest(staging(root), STAGED)
+}
+
+priv fn download(dir: str, item: core.Item) -> str needs { Net, std.sys.Fs } fails { core.UserError } {
+    let bytes = Net.asset(item.full, "download", item.id)?
+    write(dir, "${item.id}.${core.image_ext(bytes) ?? "jpg"}", bytes)?
+}
+
+/// Reads a failure to answer the way the person should hear it: Wallhaven by name, any other source
+/// as one that did not answer.
+priv fn source_page(id: str, q: core.Query, screen: Option<core.Size>) -> core.Page needs { Net, std.tasks.Tasks } fails { core.UserError } {
+    ask_source(id, q, screen) catch {
+        core.UserError { code, detail } => {
+            let odd = code == "download" || code == "missing" || code == "bad_answer"
+            fail core.UserError { code: if !odd { code } else if id == "wallhaven" { "bad_answer" } else { "unavailable" }, detail }
+        }
+    }
+}
+
+priv fn ask_source(id: str, q: core.Query, screen: Option<core.Size>) -> core.Page needs { Net, std.tasks.Tasks } fails { core.UserError } {
+    let floor = q.floor(screen)
+    match id {
+        "wallhaven" => ask(Call.to(id, core.wallhaven.search_url(q, screen)), { b => try core.wallhaven.parse(b) })?
+        "nasa" => {
+            if q.page > core.nasa.LAST_PAGE { return core.Page.at(q.page, core.nasa.LAST_PAGE, []) }
+            ask(Call.to(id, core.nasa.search_url(q)), { b => try core.nasa.parse(b, q, floor) })?
+        }
+        "commons" => {
+            if q.page > core.commons.LAST_PAGE { return core.Page.at(q.page, core.commons.LAST_PAGE, []) }
+            ask(Call.to(id, core.commons.search_url(q, floor)), { b => try core.commons.parse(b, q, floor) })?
+        }
+        "aic" => {
+            if q.page > core.aic.LAST_PAGE { return core.Page.at(q.page, core.aic.LAST_PAGE, []) }
+            ask(Call.to(id, core.aic.search_url(q)), { b => try core.aic.parse(b, q, floor) })?
+        }
+        "cleveland" => ask(Call.to(id, core.cleveland.search_url(q)), { b => try core.cleveland.parse(b, q, floor) })?
+        "smithsonian" => ask(Call.to(id, core.smithsonian.search_url(q)), { b => try core.smithsonian.parse(b, q, floor) })?
+        "bing" => ask_bing(q, floor)?
+        "esa" => ask_esa(q, floor)?
+        "rijks" => ask_rijks(q, floor)?
+        _ => fail core.UserError { code: "bad_request" }
+    }
+}
+
+priv fn ask_bing(q: core.Query, floor: core.Size) -> core.Page needs { Net } fails { core.UserError } {
+    if q.page > 1 { return core.Page.at(q.page, 1, []) }
+    let images: Vec<core.bing.Image> = []
+    for offset in core.bing.OFFSETS {
+        let found = ask(Call.to("bing", core.bing.archive_url(offset)), { b => try core.bing.read(b) }) catch {
+            core.UserError { code, detail } => {
+                if offset > 0 { break }
+                fail core.UserError { code, detail }
+            }
+        }
+        images.append_move(move found)
+    }
+    core.bing.page(images, q, floor)
+}
+
+/// Both archives at once. They answer 404 after their last page, which is an end, not a failure.
+priv fn ask_esa(q: core.Query, floor: core.Size) -> core.Page needs { Net, std.tasks.Tasks } fails { core.UserError } {
+    let sites = core.esa.SITES
+    let answers = std.tasks.for_n_bounded(sites.len(), sites.len(), { i => try ask(Call.to("esa", sites[i].search_url(q)), { b => try core.esa.parse(sites[i], b, floor) }) })
+    let lists: Vec<Vec<core.Item>> = []
+    let more = false
+    let error: Option<core.UserError> = .None
+    for answer in move answers {
+        match move answer {
+            .Ok(list) => {
+                more = more || list.full
+                lists.push(list.items)
+            }
+            .Err(e) => if q.page == 1 || e.code != "missing" { error = .Some(e) }
+        }
+    }
+    if lists.is_empty() && error is .Some(e) { fail e.clone() }
+    core.Page.at(q.page, if more { q.page + 1 } else { q.page }, core.interleave(move lists))
+}
+
+/// One search, then each object at once, then each image's size at once.
+priv fn ask_rijks(q: core.Query, floor: core.Size) -> core.Page needs { Net, std.tasks.Tasks } fails { core.UserError } {
+    let first = (q.page - 1) * core.rijks.PER_PAGE
+    let found = rijks_page(q.text, first / core.rijks.API_PAGE)?
+    let from = std.num.min(first % core.rijks.API_PAGE, found.ids.len())
+    let ids = found.ids[from..std.num.min(from + core.rijks.PER_PAGE, found.ids.len())].to_vec()
+    let objects = arrived(std.tasks.for_n_bounded(ids.len(), core.rijks.PER_PAGE, { i => try ask(rijks_object(ids[i]), { b => try core.rijks.candidate(b) }) }))?
+    let open: Vec<core.rijks.Candidate> = []
+    for object in move objects { if move object is .Some(c) { open.push(c) } }
+    let items: Vec<core.Item> = []
+    for item in move arrived(std.tasks.for_n_bounded(open.len(), core.rijks.PER_PAGE, { i => try rijks_item(open[i], floor) }))? {
+        if move item is .Some(it) { items.push(it) }
+    }
+    core.Page.at(q.page, core.pages(found.total, core.rijks.PER_PAGE), move items)
+}
+
+priv fn rijks_item(c: core.rijks.Candidate, floor: core.Size) -> Option<core.Item> needs { Net } fails { core.UserError } {
+    let actual = ask(rijks_object("${c.iiif}/info.json"), { b => try core.rijks.size(b) })?
+    core.rijks.item(c, actual, floor)
+}
+
+priv fn rijks_object(url: str) -> Call { Call { rate: core.rijks.OBJECT_RATE, ..Call.to("rijks", url) } }
+
+/// Search pages chain by token, so page `want` is reached by walking the ones before it, which the
+/// day cache already holds. Past the end, no ids.
+priv fn rijks_page(text: str, want: u64) -> core.rijks.Found needs { Net } fails { core.UserError } {
+    let found = ask(Call.to("rijks", core.rijks.search_url(text, "")), { b => try core.rijks.parse_search(b) })?
+    for _i in 0..want {
+        if found.next.is_empty() { return core.rijks.Found { total: found.total } }
+        found = ask(Call.to("rijks", core.rijks.search_url(text, found.next)), { b => try core.rijks.parse_search(b) })?
+    }
+    found
+}
+
+/// The answers that arrived, in order, or the first failure when none did.
+priv fn arrived<T>(move answers: Vec<Result<T, core.UserError>>) -> Vec<T> fails { core.UserError } {
+    let out: Vec<T> = []
+    let first: Option<core.UserError> = .None
+    for answer in move answers {
+        match move answer {
+            .Ok(v) => out.push(v)
+            .Err(e) => if first.is_none() { first = .Some(e) }
+        }
+    }
+    if out.is_empty() && first is .Some(e) { fail e.clone() }
+    out
+}

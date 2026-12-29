@@ -1,0 +1,220 @@
+/// Every fact in a resume, one to a line: beside the original on the facts screen, and as plain text
+/// for the clipboard. Both come from the document, so neither can say what the page does not.
+namespace resume
+
+@derive(Copy, Eq, Show)
+pub enum FactState { Unchanged, Edited, Added, Removed }
+
+/// One fact in the original and now. `key` stays with a fact when entries move.
+@derive(Eq, Show)
+pub struct FactRow {
+    pub key: str
+    pub label: str
+    pub original: str
+    pub current: str
+    pub state: FactState
+}
+
+struct Fact { key: str, label: str, value: str }
+
+/// The original beside the current document, in the original's order with what was added at the end.
+/// Spiral never edits a fact, so every difference here was typed by the person.
+pub fn compare_facts(original: Doc, current: Doc) -> Vec<FactRow> {
+    let before = facts(original, original)
+    let after = facts(current, original)
+    let now: Map<str, u64> = Map.new()
+    for i in 0..after.len() { now.insert(after[i].key.clone(), i) }
+    let was: Set<str> = Set.new()
+    let rows: Vec<FactRow> = []
+    for f in before {
+        was.insert(f.key.clone())
+        let next = now.get_view(f.key)
+        let value = if next is .Some(i) { after[i].value.clone() } else { "" }
+        let state: FactState = if next is .None { .Removed } else if value == f.value { .Unchanged } else { .Edited }
+        rows.push(FactRow { key: f.key.clone(), label: f.label.clone(), original: f.value.clone(), current: value, state })
+    }
+    for f in after {
+        if !was.contains(f.key) { rows.push(FactRow { key: f.key.clone(), label: f.label.clone(), original: "", current: f.value.clone(), state: .Added }) }
+    }
+    rows
+}
+
+/// The facts of `doc` that say anything. Lines without an id are keyed by where they stood in
+/// `original`.
+priv fn facts(doc: Doc, original: Doc) -> Vec<Fact> {
+    let out: Vec<Fact> = []
+    add(mut out, "name", "Name", doc.contact.name)
+    add(mut out, "email", "Email", doc.contact.email)
+    add(mut out, "phone", "Phone", doc.contact.phone)
+    add(mut out, "location", "Location", doc.contact.location)
+    add_lines(mut out, "link", "Link", doc.contact.links, original.contact.links)
+    add(mut out, "headline", "Headline", doc.headline)
+    add(mut out, "summary", "Summary", doc.summary)
+    add_roles(mut out, "Role", doc.experience)
+    add_roles(mut out, "Project", doc.projects)
+    for i in 0..doc.education.len() {
+        let s: view School = doc.education[i]
+        let word = "School ${i + 1}"
+        add(mut out, "${s.id}.school", word, s.institution)
+        add(mut out, "${s.id}.credential", "$word credential", s.credential)
+        add(mut out, "${s.id}.place", "$word place", s.location)
+        add(mut out, "${s.id}.dates", "$word dates", dates_with(s.start, s.end, " – "))
+        add_bullets(mut out, s.id, "$word note", s.notes)
+    }
+    add_roles(mut out, "Activity", doc.leadership)
+    for i in 0..doc.skills.len() {
+        let g: view SkillGroup = doc.skills[i]
+        add(mut out, "skills.$i.label", "Skill group ${i + 1}", g.label)
+        add(mut out, "skills.$i", if g.label == "" { "Skills" } else { g.label.clone() }, joined(g.items, ", "))
+    }
+    add_lines(mut out, "award", "Award", doc.awards, original.awards)
+    add_lines(mut out, "interest", "Interest", doc.interests, original.interests)
+    out
+}
+
+priv fn add(mut out: Vec<Fact>, key: str, label: str, value: str) {
+    if resume.chars.has_nonspace(value) { out.push(Fact { key: key.clone(), label: label.clone(), value: value.clone() }) }
+}
+
+priv fn add_roles(mut out: Vec<Fact>, word: str, roles: [Role]) {
+    for i in 0..roles.len() {
+        let r: view Role = roles[i]
+        let label = "$word ${i + 1}"
+        add(mut out, "${r.id}.title", label, r.title)
+        add(mut out, "${r.id}.org", "$label at", r.organization)
+        add(mut out, "${r.id}.place", "$label place", r.location)
+        add(mut out, "${r.id}.dates", "$label dates", dates_with(r.start, r.end, " – "))
+        add_bullets(mut out, r.id, "$label line", r.bullets)
+    }
+}
+
+priv fn add_bullets(mut out: Vec<Fact>, entry: str, label: str, bullets: [Bullet]) {
+    for i in 0..bullets.len() { add(mut out, "$entry.${bullets[i].id}", "$label ${i + 1}", bullets[i].text) }
+}
+
+priv fn add_lines(mut out: Vec<Fact>, name: str, word: str, now: [str], before: [str]) {
+    let from = origins(before, now)
+    for i in 0..now.len() {
+        let key = if from[i] is .Some(at) { "$name.$at" } else { "$name.new.$i" }
+        add(mut out, key, "$word ${i + 1}", now[i])
+    }
+}
+
+/// For each line, the line it was in `before`. Equal lines are matched first, and a line left after a
+/// matched one is an edit of what stood there.
+priv fn origins(before: [str], now: [str]) -> Vec<Option<u64>> {
+    let places: Map<str, Vec<u64>> = Map.new()
+    for n in 0..before.len() {
+        let i = before.len() - 1 - n
+        let same = places.remove(before[i]) ?? []
+        same.push(i)
+        places.insert(before[i].clone(), same)
+    }
+    let used: Vec<bool> = [false for _ in 0..before.len()]
+    let from: Vec<Option<u64>> = []
+    for line in now {
+        let same = places.remove(line) ?? []
+        let at = same.pop() catch { std.NotFound { .. } => { from.push(.None); continue } }
+        used[at] = true
+        if same.len() > 0 { places.insert(line.clone(), same) }
+        from.push(.Some(at))
+    }
+    for i in 0..now.len() {
+        if from[i] is .Some(_) { continue }
+        let next: u64 = 0
+        if i > 0 {
+            let .Some(above) = from[i - 1] else { continue }
+            next = above + 1
+        }
+        if next >= before.len() || used[next] { continue }
+        from[i] = .Some(next)
+        used[next] = true
+    }
+    from
+}
+
+/// The parts that are not empty, in order.
+priv fn joined(parts: [str], sep: str) -> str {
+    let out = ""
+    let first = true
+    for p in parts {
+        if p == "" { continue }
+        if !first { out.push(sep) }
+        out.push(p)
+        first = false
+    }
+    out
+}
+
+priv fn dates_with(start: DateMark, end: DateMark, sep: str) -> str { joined([start.raw.clone(), end.raw.clone()], sep) }
+
+/// The resume in reading order, close to what an applicant tracking system pulls out of a one-column
+/// PDF.
+pub fn plain_text(doc: Doc) -> str {
+    let out: Vec<str> = []
+    let c: view Contact = doc.contact
+    if resume.chars.has_nonspace(c.name) { out.push(std.text.upper(resume.chars.trim(c.name)).replace("ß", "SS")) }
+    if resume.chars.has_nonspace(doc.headline) { out.push(resume.chars.trim(doc.headline).to_owned()) }
+    let reach: Vec<str> = []
+    for part in [c.email.clone(), c.phone.clone(), c.location.clone()] { reach.push(resume.chars.trim(part).to_owned()) }
+    for link in c.links { reach.push(resume.chars.trim(link).to_owned()) }
+    let contact = joined(reach, " | ")
+    if contact != "" { out.push(contact) }
+    if resume.chars.has_nonspace(doc.summary) {
+        out.push("")
+        out.push(resume.chars.trim(doc.summary).to_owned())
+    }
+    say_roles(mut out, "EXPERIENCE", doc.experience)
+    say_roles(mut out, "PROJECTS", doc.projects)
+    let titled = false
+    for s in doc.education {
+        if !s.is_named() { continue }
+        say_title(mut out, mut titled, "EDUCATION")
+        say_entry(mut out, joined([s.credential.clone(), s.institution.clone()], ", "), s.location, dates_with(s.start, s.end, " - "), s.notes)
+    }
+    say_roles(mut out, "LEADERSHIP AND ACTIVITIES", doc.leadership)
+    titled = false
+    for g in doc.skills {
+        let items = joined(g.items, ", ")
+        if items == "" { continue }
+        say_title(mut out, mut titled, "SKILLS")
+        out.push(if g.label == "" { items } else { "${g.label}: $items" })
+    }
+    titled = false
+    for a in doc.awards {
+        if a == "" { continue }
+        say_title(mut out, mut titled, "AWARDS")
+        out.push("- $a")
+    }
+    let interests = joined(doc.interests, ", ")
+    if interests != "" {
+        out.push("")
+        out.push("INTERESTS")
+        out.push(interests)
+    }
+    resume.chars.trim(std.text.join(out, "\n")).to_owned()
+}
+
+/// The heading of a section, once, when its first line is about to be written.
+priv fn say_title(mut out: Vec<str>, mut titled: bool, title: str) {
+    if titled { return }
+    out.push("")
+    out.push(title.clone())
+    titled = true
+}
+
+priv fn say_roles(mut out: Vec<str>, title: str, roles: [Role]) {
+    let titled = false
+    for r in roles {
+        if !r.is_named() { continue }
+        say_title(mut out, mut titled, title)
+        say_entry(mut out, joined([r.title.clone(), r.organization.clone()], ", "), r.location, dates_with(r.start, r.end, " - "), r.bullets)
+    }
+}
+
+priv fn say_entry(mut out: Vec<str>, head: str, place: str, dates: str, bullets: [Bullet]) {
+    out.push(joined([head.clone(), place.clone(), dates.clone()], "  "))
+    for b in bullets {
+        if resume.chars.has_nonspace(b.text) { out.push("- ${resume.chars.trim(b.text)}") }
+    }
+}

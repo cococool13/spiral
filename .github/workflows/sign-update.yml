@@ -1,0 +1,34 @@
+# Signs one Mac update with the updater key, which exists only as a secret here. Started by hand from
+# apps/spiral-blood/package.mjs, which checks the signature again before anything is published.
+name: sign-update
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Draft release holding Spiral.app.tar.gz
+        required: true
+      sha256:
+        description: Checksum of that file
+        required: true
+permissions:
+  contents: write
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      SHA256: ${{ inputs.sha256 }}
+    steps:
+      - run: |
+          gh release download "$TAG" --pattern Spiral.app.tar.gz
+          echo "$SHA256  Spiral.app.tar.gz" | sha256sum --check --strict
+          npm install --global --ignore-scripts @tauri-apps/cli@2.13.1
+      - run: tauri signer sign Spiral.app.tar.gz > /dev/null
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+      - run: gh release upload "$TAG" Spiral.app.tar.gz.sig

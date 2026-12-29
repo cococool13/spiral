@@ -1,0 +1,10 @@
+/// The network, the cache and the files behind the gallery. Everything here may run off the main
+/// thread; setting the desktop does not live here.
+Package {
+    name: "engine"
+    test_caps: [.Fs, .Env, .Clock, .Scheduler]
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "mac", allow_ffi: true }
+    ]
+}

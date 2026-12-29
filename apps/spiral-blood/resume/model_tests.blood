@@ -1,0 +1,6 @@
+namespace resume.model_tests
+
+test "a document survives a round trip through JSON" {
+    let d = resume.Doc { headline: "Analyst", experience: [resume.Role { id: resume.entry_id("exp", 0), title: "Lead" }] }
+    assert std.json.decode<resume.Doc>(std.json.encode(d))? == d
+}

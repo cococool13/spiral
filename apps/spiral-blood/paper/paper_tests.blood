@@ -1,0 +1,376 @@
+namespace paper
+
+/// The person on every sample page.
+const SAMPLE: str = "Ada Lovelace\nada@example.com · (555) 123-4567 · London\n\nSUMMARY\nAnalytical engine programmer with a bias for provable results.\n\nEXPERIENCE\nAnalyst, Admiralty\nPortsmouth\nJan 2021 - Present\n- Wrote the first algorithm\n- Cut report turnaround from 9 days to 2\n\nIntern, Difference Works\nJun 2020 - Dec 2020\n- Checked 400 tables of logarithms\n\nPROJECTS\nDifference Engine\n- Drafted the notes\n\nEDUCATION\nUniversity of London\nBSc Mathematics\nCambridge\n2016 - 2019\n- GPA 3.9\n- Coursework: analysis, number theory\n\nLEADERSHIP & ACTIVITIES\nPresident, Mathematical Society\n2018 - 2019\n- Ran a weekly seminar for 60 members\n\nAWARDS\nDe Morgan Medal\nDean's List\n\nSKILLS\nTechnical: Rust, Analysis, Notation\nLanguage: French, Latin\n\nINTERESTS\nWeaving, Music\n"
+
+/// One fact from every section. A section missing from here is one a template may silently drop.
+const FACTS: [str; 29] = [
+    "Ada Lovelace", "ada@example.com", "(555) 123-4567", "London", "bias for provable results", "Analyst", "Admiralty", "Portsmouth",
+    "Jan 2021", "Present", "Wrote the first algorithm", "from 9 days to 2", "Difference Works", "Jun 2020 — Dec 2020", "Difference Engine",
+    "Drafted the notes", "University of London", "BSc Mathematics", "Cambridge", "2016 — 2019", "GPA 3.9", "Coursework: analysis, number theory",
+    "President", "Mathematical Society", "Ran a weekly seminar", "De Morgan Medal", "Technical: Rust, Analysis, Notation", "Language: French, Latin", "Weaving",
+]
+
+const LONG_BULLET: str = "Moved the reporting tables of the whole Admiralty from paper ledgers to Babbage Analytical Engines and trained Royal Navy Officers and Harbour Clerks to read them without help"
+
+priv fn look(id: str) -> Template {
+    template(id) ?? column()
+}
+
+/// Letters only, in lower case. Line breaks and capitals are choices of the page, not of the facts.
+priv fn squashed(s: str) -> str {
+    let out = ""
+    for c in s.chars() { if !std.text.is_whitespace(c) { out.push_scalar(std.text.lower_char(c)) } }
+    out
+}
+
+priv fn word_xml(file: Vec<u8>) -> str fails { BadZip } {
+    for e in zip_entries(file)? { if e.name == "word/document.xml" { return std.text.from_utf8_lossy(zip_read(file, e)?) } }
+    fail BadZip {}
+}
+
+test "twelve templates, every id its own, and an unknown one refused" {
+    let seen: Set<str> = Set.new()
+    for id in TEMPLATE_IDS {
+        assert look(id).id == id
+        assert seen.insert(id.clone())
+    }
+    assert seen.len() == 12 && look("column").name == "Column"
+    assert template("nonesuch") is .None
+}
+
+test "every template prints every part, and only its own headings say so" {
+    for id in TEMPLATE_IDS {
+        let t = look(id)
+        for part in [Part.Summary, .Experience, .Projects, .Education, .Leadership, .Awards, .Skills, .Interests] {
+            let times: u64 = 0
+            for s in t.sections { for p in s.parts { if p == part { times += 1 } } }
+            std.test.assert_msg(times == 1, "$id prints $part $times times")
+        }
+    }
+}
+
+test "every accent is six hex digits under its own name, and anything else is ink" {
+    let seen: Set<str> = Set.new()
+    for a in ACCENTS {
+        assert accent_hex(a.0) == a.1 && a.1.len() == 6 && seen.insert(a.0.clone())
+        for c in a.1.chars() { assert hex_digit(c.to_u8()) is .Some(_) }
+    }
+    for hostile in ["", "hotpink", "111111", "#fff\") ; #panic(\"", "../../etc"] { assert accent_hex(hostile) == INK }
+}
+
+priv fn mark(raw: str, present: bool) -> resume.DateMark { resume.DateMark { raw: raw.clone(), present } }
+priv fn stem(name: str) -> str { export_stem(resume.Doc { contact: resume.Contact { name: name.clone() } }) }
+
+test "dates read the way the person wrote them" {
+    assert date_range(mark("Jan 2021", false), mark("", true)) == "Jan 2021 — Present"
+    assert date_range(mark("2016", false), mark("2019", false)) == "2016 — 2019"
+    assert date_range(mark("", false), mark("", false)) == ""
+    assert date_range(mark("2019", false), mark("", false)) == "2019"
+}
+
+test "every fact is in both files of every template" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        let doc = resume.parse(SAMPLE)
+        doc.headline = "Programmer of analytical engines"
+        for id in TEMPLATE_IDS {
+            let from_pdf = squashed(read(press.pdf(doc, look(id), "ink"), .None)?)
+            let from_word = squashed(read(word(doc, look(id), "ink"), .None)?)
+            for fact in FACTS {
+                std.test.assert_msg(from_pdf.contains(squashed(fact)), "$id PDF is missing $fact")
+                std.test.assert_msg(from_word.contains(squashed(fact)), "$id Word file is missing $fact")
+            }
+            for text in [from_pdf, from_word] { assert text.contains("programmerofanalyticalengines") }
+        }
+        press.close()
+    }
+}
+
+test "the Word file keeps the template's order of headings" {
+    let doc = resume.parse(SAMPLE)
+    for id in TEMPLATE_IDS {
+        let xml = word_xml(word(doc, look(id), "ink"))?
+        let from: u64 = 0
+        for s in look(id).sections {
+            if s.title.is_empty() { continue }
+            let title = std.text.upper(s.title).replace("&", "&amp;")
+            from = std.text.find_from(xml, title, from) catch { std.NotFound {} => {
+                std.test.fail_msg("$id: $title is missing or out of order")
+                xml.len()
+            } }
+            from += title.len()
+        }
+    }
+}
+
+test "the labels on the page are in the Word file" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        let doc = resume.parse(SAMPLE)
+        for want in [("brief", "Professional Summary: Analytical"), ("brief", "Honors: De Morgan Medal, Dean's List"), ("brief", "Interests: Weaving, Music"), ("bullet", "Interests: Weaving, Music"), ("chronicle", "Interests: Weaving, Music")] {
+            assert squashed(read(press.pdf(doc, look(want.0), "ink"), .None)?).contains(squashed(want.1))
+            assert squashed(read(word(doc, look(want.0), "ink"), .None)?).contains(squashed(want.1))
+        }
+        press.close()
+    }
+}
+
+test "no run leaves its colour or its face to Word" {
+    let xml = word_xml(word(resume.parse(SAMPLE), look("column"), "navy"))?
+    let runs = std.text.split(xml, "<w:rPr>")
+    assert runs.len() > 20
+    for r in runs.view_of()[1..] {
+        let about = std.text.split(r, "</w:rPr>")[0].clone()
+        assert about.contains("<w:color w:val=") && about.contains("Times New Roman")
+    }
+    for r in runs { if r.contains("Wrote the first algorithm") { assert r.contains("w:val=\"$INK\"") } }
+    assert xml.contains("w:val=\"${accent_hex("navy")}\"")
+    assert word_xml(word(resume.parse(SAMPLE), look("card"), "ink"))?.contains("w:fill=\"$SHADING\"")
+}
+
+test "dates sit across from the heading in Word" {
+    let xml = word_xml(word(resume.parse(SAMPLE), look("column"), "ink"))?
+    assert xml.contains("<w:jc w:val=\"right\"/>") && xml.count("</w:tc>") >= 4
+}
+
+test "a filled resume is one page in every template and says it in black on white" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        let doc = resume.parse(SAMPLE)
+        for id in TEMPLATE_IDS {
+            let pages = press.preview(doc, look(id), "ink", 306)
+            assert pages.len() == 1 && pages[0].width == 306 && pages[0].height == 396
+            assert pages[0].rgba.len() == 306 * 396 * 4
+            let dark: u64 = 0
+            for i in 0..306 * 396 { if pages[0].rgba[i * 4] < 100 { dark += 1 } }
+            std.test.assert_msg(dark > 300, "$id drew $dark dark pixels")
+        }
+        press.close()
+    }
+}
+
+test "an empty document opens in every template" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        for id in TEMPLATE_IDS {
+            assert press.preview(resume.Doc {}, look(id), "ink", 100).len() == 1
+            assert starts(press.pdf(resume.Doc {}, look(id), "ink"), "%PDF-")
+            assert starts(word(resume.Doc {}, look(id), "ink"), "PK")
+        }
+        press.close()
+    }
+}
+
+test "an accent changes every template, and one nobody could pick changes nothing" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        let doc = resume.parse(SAMPLE)
+        for id in TEMPLATE_IDS {
+            let ink = press.preview(doc, look(id), "ink", 612)
+            std.test.assert_msg(ink[0].rgba != press.preview(doc, look(id), "copper", 612)[0].rgba, "$id ignores the accent")
+            assert ink[0].rgba == press.preview(doc, look(id), "hotpink", 612)[0].rgba
+        }
+        press.close()
+    }
+}
+
+test "a blank school note makes no room for itself" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        let doc = resume.parse(SAMPLE)
+        let noted = doc.clone()
+        noted.education[0].notes.push(resume.Bullet { id: "edu-0-b-9" })
+        for id in TEMPLATE_IDS { assert press.preview(doc, look(id), "ink", 306)[0].rgba == press.preview(noted, look(id), "ink", 306)[0].rgba }
+        press.close()
+    }
+}
+
+test "a heading never starts or ends on a separator" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        let doc = resume.Doc {}
+        doc.projects.push(resume.Role { title: "Difference Engine", location: "London" })
+        doc.projects.push(resume.Role { organization: "Admiralty" })
+        doc.education.push(resume.School { credential: "BSc Mathematics", location: "Cambridge" })
+        for id in TEMPLATE_IDS {
+            let text = read(press.pdf(doc, look(id), "ink"), .None)?
+            assert text.contains("Cambridge")
+            for l in std.text.lines(text) {
+                for mark in [",", "—", "•", "|"] { std.test.assert_msg(!std.text.trim(l).starts_with(mark), "$id prints $l") }
+                assert !std.text.trim(l).ends_with(",")
+            }
+        }
+        press.close()
+    }
+}
+
+test "every template reads back as the resume it printed" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        let doc = resume.parse(SAMPLE)
+        for id in TEMPLATE_IDS {
+            for file in [press.pdf(doc, look(id), "ink"), word(doc, look(id), "ink")] {
+                let text = read(file, .None)?
+                let back = resume.parse(text)
+                std.test.assert_msg(std.text.lower(back.contact.name) == "ada lovelace", "$id read ${back.contact.name}")
+                assert back.contact.email == "ada@example.com"
+                std.test.assert_msg(back.experience.len() == 2, "$id read ${back.experience.len()} roles from\n$text")
+                assert back.education.len() == 1
+            }
+        }
+        press.close()
+    }
+}
+
+test "a bullet the page wrapped comes back as one from every template" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        let doc = resume.parse("Ada Lovelace\nada@example.com\n\nEXPERIENCE\nAnalyst, Admiralty\nJan 2021 - Present\n- $LONG_BULLET\n- Checked it\nIntern, Works\nJan 2019 - Dec 2020\n- $LONG_BULLET\n")
+        assert doc.experience.len() == 2
+        for id in TEMPLATE_IDS {
+            let text = read(press.pdf(doc, look(id), "ink"), .None)?
+            let back = resume.parse(text)
+            std.test.assert_msg(back.experience.len() == 2, "$id read as:\n$text")
+            std.test.assert_msg(back.experience[0].bullets.len() == 2 && back.experience[0].bullets[0].text == LONG_BULLET && back.experience[0].bullets[1].text == "Checked it", "$id read as:\n$text")
+            std.test.assert_msg(back.experience[1].bullets.len() == 1 && back.experience[1].bullets[0].text == LONG_BULLET, "$id read as:\n$text")
+        }
+        press.close()
+    }
+}
+
+test "a heading, and the first line of a job, never end a page" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        for id in TEMPLATE_IDS {
+            // Push the break past every line of the last job in turn.
+            for extra in 0..14 {
+                let doc = resume.parse(SAMPLE)
+                let first = doc.experience[0].clone()
+                doc.experience.clear()
+                for n in 0..8 {
+                    let r = first.clone()
+                    r.organization = "Division$n"
+                    r.bullets = [resume.Bullet { text: "First$n" }, resume.Bullet { text: "Second$n" }, resume.Bullet { text: "Third$n" }]
+                    doc.experience.push(move r)
+                }
+                for k in 0..extra { doc.experience[0].bullets.push(resume.Bullet { text: "Extra$k" }) }
+                let set = pages(mut press, doc, look(id), "ink")
+                for i in 0..set.pages.len() {
+                    if i + 1 == set.pages.len() { continue }
+                    let text = page_text(set.pages[i])?
+                    for n in 0..8 { std.test.assert_msg(!text.contains("Division$n") || text.contains("First$n"), "$id, $extra: job $n is cut from its first bullet") }
+                }
+            }
+        }
+        press.close()
+    }
+}
+
+priv fn page_text(marks: Vec<Mark>) -> str needs { ReadSys, Sys, mac.Cf } fails { Unreadable } {
+    let data = Sys.growing(.None, 0)
+    defer mac.Cf.release(data)
+    let to = Sys.consumer(data)
+    defer mac.Cf.release(to)
+    let page = mac.rect(0.0, 0.0, PAGE_WIDTH, PAGE_HEIGHT)
+    let .Some(c) = Sys.pdf(to, mut page, .None) else { return "" }
+    Sys.pdf_begin(c, .None)
+    draw(c, marks)
+    Sys.pdf_end(c)
+    Sys.pdf_close(c)
+    mac.Cf.release(c)
+    read(mac.bytes(data), .None)?
+}
+
+test "whatever came in comes out as both files" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        let cases: Vec<str> = [
+            "Ada Lovelace\n\nEXPERIENCE\nAnalyst, Admiralty\n2021 - 2023\n- ${std.text.repeat("word ", 4000)}"
+            "«·—»\n\nEXPERIENCE\n- ok\n"
+            "אדה לאבלייס\nada@example.com\n\nEXPERIENCE\nמנתחת, Admiralty\n2021 - 2023\n- כתבה\n"
+            "🙂 Ada 🙂\n\nSKILLS\n🙂, 🙃, 😀\n"
+            std.text.repeat("Ada\n\nEXPERIENCE\n", 300)
+            "${std.text.repeat("x", 50000)}\n"
+            "Ada \"The Enchantress\" O'Byron \\ Lovelace <&>\u{7}\n"
+        ]
+        for text in cases {
+            let doc = resume.parse(text)
+            for id in TEMPLATE_IDS {
+                assert starts(press.pdf(doc, look(id), "ink"), "%PDF-")
+                assert press.preview(doc, look(id), "ink", 80).len() > 0
+                assert starts(word(doc, look(id), "ink"), "PK")
+            }
+        }
+        press.close()
+    }
+}
+
+test "the same document draws the same pixels twice" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        let doc = resume.parse(SAMPLE)
+        let first = press.preview(doc, look("rule"), "teal", 612)
+        for id in TEMPLATE_IDS { let _ = press.preview(doc, look(id), "ink", 80) }
+        assert first[0].rgba == press.preview(doc, look("rule"), "teal", 612)[0].rgba
+        press.close()
+    }
+}
+
+test "paragraphs nobody uses any more are let go, and the page is still right after" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        let doc = resume.parse(SAMPLE)
+        let first = press.preview(doc, look("column"), "ink", 306)
+        for i in 0..KEPT_PARAGRAPHS + 500 {
+            doc.summary = "Draft $i"
+            let _ = pages(mut press, doc, look("column"), "ink")
+        }
+        assert press.paragraphs.len() <= KEPT_PARAGRAPHS + 100
+        assert first[0].rgba == press.preview(resume.parse(SAMPLE), look("column"), "ink", 306)[0].rgba
+        press.close()
+    }
+}
+
+test "twelve style cards in order, each showing the resume" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        let cards = press.thumbnails(resume.parse(SAMPLE), "ink", 160)
+        let blank = press.thumbnails(resume.Doc {}, "ink", 160)
+        assert cards.len() == 12
+        for i in 0..12 {
+            assert cards[i].id == TEMPLATE_IDS[i] && !cards[i].name.is_empty()
+            std.test.assert_msg(cards[i].picture.rgba != blank[i].picture.rgba, "${cards[i].id} drew an empty page")
+        }
+        press.close()
+    }
+}
+
+test "only characters no font can draw are reported" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        assert press.notes(resume.parse(SAMPLE)).is_empty()
+        for name in ["Ада Лавлейс", "Åsa Ekström", "Ελένη", "أدا", "李爱达"] { std.test.assert_msg(press.notes(resume.Doc { contact: resume.Contact { name: name.clone() } }).is_empty(), "$name") }
+        let doc = resume.parse(SAMPLE)
+        doc.education[0].end.raw = "2019\u{E123}"
+        let notes = press.notes(doc)
+        assert notes.len() == 1 && notes[0].contains("\u{E123}") && notes[0].contains("blank")
+        press.close()
+    }
+}
+
+test "a name outside the bundled faces is on the page" {
+    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
+        let press = Press.open("paper/fonts")?
+        let text = read(press.pdf(resume.Doc { contact: resume.Contact { name: "李爱达" } }, look("sheet"), "ink"), .None)?
+        std.test.assert_msg(text.contains("李爱达"), text)
+        press.close()
+    }
+}
+
+test "the export stem is the name and cannot leave the folder" {
+    assert stem("  Ada   Lovelace ") == "Ada Lovelace Resume"
+    assert stem("Seán O'Brien-Ní") == "Seán O'Brien-Ní Resume"
+    assert stem("../../etc/passwd .. \u{7}") == "etcpasswd Resume"
+    assert stem(" -- ") == "Resume"
+}

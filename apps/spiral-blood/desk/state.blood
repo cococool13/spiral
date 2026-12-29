@@ -1,0 +1,681 @@
+/// The resume on screen and everything around it. `update` changes state and nothing else; what needs
+/// a service is a wish for `act` or a `Job` for `work`.
+namespace desk
+
+@derive(Copy, Eq)
+pub enum Which { Summary, Paste, Key }
+
+@derive(Copy, Eq)
+pub enum Section { Experience, Projects, Leadership }
+pub fn Section.id(s: Section) -> str { match s { .Experience => "exp", .Projects => "proj", .Leadership => "lead" } }
+
+@derive(Copy, Eq)
+pub enum Part { Title, Who, Place, Start, End }
+fn Part.key(p: Part) -> str { match p { .Title => "title", .Who => "who", .Place => "place", .Start => "start", .End => "end" } }
+
+/// One thing in the document that can be typed into.
+@derive(Copy, Eq)
+pub enum Spot {
+    Name
+    Email
+    Phone
+    Location
+    Link { at: u64 }
+    Headline
+    Role { section: Section, at: u64, part: Part }
+    Bullet { section: Section, at: u64, line: u64 }
+    School { at: u64, part: Part }
+    Note { at: u64, line: u64 }
+    Category { at: u64 }
+    Skill { at: u64, line: u64 }
+    Award { at: u64 }
+    Interest { at: u64 }
+}
+
+/// What an Add button adds.
+@derive(Copy, Eq)
+pub enum New {
+    Link
+    Role { section: Section }
+    Bullet { section: Section, at: u64 }
+    School
+    Note { at: u64 }
+    Group
+    Skill { at: u64 }
+    Award
+    Interest
+}
+
+@derive(Copy, Eq)
+pub enum Tab { Page, Facts, Plain }
+
+@derive(Copy, Eq)
+pub enum Stage { Empty, Paste, Editor }
+
+/// The setup sheet: the first question, one of its two answers, or the settings after it.
+@derive(Copy, Eq)
+pub enum Sheet { Pick, Download, Key, Change }
+
+pub enum Phase {
+    Idle
+    Working { line: str }
+    Confirm { files: Vec<str>, dir: str }
+    Done { saved: Vec<str>, engine: str, notes: Vec<str> }
+    Failed { message: str }
+}
+
+@derive(Eq)
+pub struct Draft {
+    pub doc: resume.Doc = resume.Doc {}
+    pub template: str = ""
+    pub format: str = ""
+    pub accent: str = "ink"
+    pub tighten: bool = false
+}
+
+/// A resume and what it is compared with.
+pub struct Opened {
+    pub draft: Draft = Draft {}
+    pub baseline: resume.Doc = resume.Doc {}
+    /// The text it was read from, for the parse check.
+    pub source: str = ""
+    pub scratch: bool = false
+}
+
+/// Who asked about the wording engine, so the answer goes back to the same place.
+@derive(Copy, Eq)
+pub enum From { Quiet, Tighten, Card, First, Change }
+
+pub enum Ask {
+    Read
+    Rules
+    Model { provider: str, model: str, base: str }
+    Key { provider: str, key: std.Redacted<str>, model: str, base: str }
+    Forget { provider: str }
+}
+
+pub enum Models { List, Download { id: str }, Use { id: str }, Remove { id: str } }
+
+/// Work for a worker thread.
+pub enum Job {
+    /// Clears what a crash left in the resume folder. Once, at launch.
+    Start
+    Read { path: str }
+    Parse { text: str }
+    Save { draft: Draft }
+    Engine { ask: Ask, from: From, said: str }
+    Models { what: Models }
+    Export { draft: Draft, dir: str, replace: bool }
+}
+
+/// A worker's answer.
+pub enum Done {
+    Read { doc: resume.Doc, source: str }
+    Unread { why: str }
+    Saved
+    NotSaved { why: str }
+    Engine { engine: words.Engine, from: From, said: str }
+    NoEngine { why: str, from: From }
+    Models { rows: Vec<words.ModelRow>, fetched: bool }
+    NoModels { why: str }
+    Exported { saved: Vec<str>, engine: str, notes: Vec<str> }
+    Taken { files: Vec<str>, dir: str }
+    NotExported { why: str }
+}
+
+pub enum Msg {
+    OpenFile
+    PasteText
+    PasteBack
+    ReadPaste
+    Scratch
+    OpenSaved
+    ReplaceUnread
+    UndoSwap
+    Write { box: Which, stroke: Stroke }
+    Edit { spot: Spot, text: str }
+    Add { new: New }
+    Remove { spot: Spot }
+    UseIt { section: Section, at: u64, line: u64 }
+    Tighten
+    /// Typing stopped `step` pauses ago, if `edit` is still the latest.
+    Pause { edit: u64, step: u64 }
+    Fix { at: u64 }
+    Look { tab: Tab }
+    Copy
+    Style { at: u64 }
+    Accent { at: u64 }
+    Export
+    Replace
+    Dismiss
+    Setup { sheet: Sheet }
+    CloseSetup
+    NotNow
+    RulesOnly
+    ChatGpt { on: bool }
+    SaveKey
+    ForgetKey
+    KeyPage
+    Service { id: str }
+    Model { text: str }
+    Base { text: str }
+    SaveService
+    Models { what: Models }
+}
+
+/// What only the main thread may do, one at a time.
+pub enum Wish { Nothing, Open, Folder, Reveal { path: str }, Url { url: str }, Copy }
+
+pub struct State {
+    /// Where the shell draws the room, so a field can take focus.
+    pub home: ui.Id = ui.Id.none()
+    /// Exports finished since launch. The first one ever is the only thing Resume counts.
+    pub exported: u64 = 0
+
+    pub stage: Stage = .Empty
+    pub now: Opened = Opened {}
+    /// What was open before this, for Undo.
+    pub before: Option<Opened> = .None
+    /// "Saved from ...", empty when nothing was saved.
+    pub saved: str = ""
+    pub reading: bool = false
+    pub read_error: str = ""
+    /// A file is held over the window.
+    pub over: bool = false
+    pub load_error: str = ""
+    pub save_error: str = ""
+    pub tab: Tab = .Page
+    pub phase: Phase = .Idle
+    pub percent: u64 = 0
+
+    pub findings: Vec<resume.Finding> = []
+    pub reviews: Map<str, resume.Review> = Map.new()
+    pub rows: Vec<resume.FactRow> = []
+    pub kept: u64 = 0
+    pub plain: Vec<str> = []
+    pub copied: bool = false
+
+    pub engine: Option<words.Engine> = .None
+    pub sheet: Option<Sheet> = .None
+    /// What the settings show while the person changes them.
+    pub form: Option<words.Engine> = .None
+    pub chatgpt: bool = false
+    pub models: Option<Vec<words.ModelRow>> = .None
+    pub fetching: str = ""
+    pub fetched: u64 = 0
+    pub busy: bool = false
+    pub said: str = ""
+    pub setup_error: str = ""
+    pub card_error: str = ""
+
+    pub summary: Area = Area { height: 116.0 }
+    pub paste: Area = Area { width: 640.0, height: 316.0 }
+    pub key: Area = Area { secret: true, height: 36.0 }
+
+    /// The typeset pages, their size on screen, and the styles along the bottom.
+    pub pages: Vec<ui.ImageId> = []
+    pub page_error: str = ""
+    pub thumbs: Vec<ui.ImageId> = []
+    room: ui.Size = ui.Size { w: 1280.0, h: 820.0 }
+    scale: f32 = 2.0
+    drawn_at: u64 = 0
+    press: Option<paper.Press> = .None
+    fonts: str = ""
+    page_stale: bool = false
+    thumbs_left: u64 = 0
+    flag_rows: Vec<u64> = []
+    flags_stale: bool = true
+    notice_h: Vec<f32> = []
+
+    edits: u64 = 0
+    /// Something was typed that is worth keeping.
+    edited: bool = false
+    can_save: bool = false
+    saving: bool = false
+    asked: Option<Draft> = .None
+    to_save: Option<Draft> = .None
+
+    pub wish: Wish = .Nothing
+    /// A panel opens the turn after it was asked for, so the sheet says why first.
+    wait: bool = false
+    pub outbox: Vec<Job> = []
+}
+
+priv fn full(s: str) -> bool { resume.chars.has_nonspace(s) }
+
+priv fn said(r: resume.Role) -> bool { full(r.title) || full(r.organization) || full(r.location) || full(r.start.raw) || full(r.end.raw) || r.bullets.any({ b => full(b.text) }) }
+
+/// Whether anything was filled in. Stops at the first word.
+pub fn has_facts(d: resume.Doc) -> bool {
+    full(d.contact.name) || full(d.contact.email) || full(d.contact.phone) || full(d.contact.location) || d.contact.links.any({ l => full(l) })
+        || full(d.headline) || full(d.summary) || d.experience.any({ r => said(r) }) || d.projects.any({ r => said(r) }) || d.leadership.any({ r => said(r) })
+        || d.education.any({ s => full(s.institution) || full(s.credential) || full(s.location) || full(s.start.raw) || full(s.end.raw) || s.notes.any({ n => full(n.text) }) })
+        || d.skills.any({ g => full(g.label) || g.items.any({ i => full(i) }) }) || d.awards.any({ a => full(a) }) || d.interests.any({ a => full(a) })
+}
+
+pub fn roles(d: resume.Doc, s: Section) -> [resume.Role] from { d } {
+    match s { .Experience => d.experience.view_of(), .Projects => d.projects.view_of(), .Leadership => d.leadership.view_of() }
+}
+
+/// Changes one section's roles in place.
+priv fn with_roles(mut d: resume.Doc, s: Section, f: (mut Vec<resume.Role>) -> ()) {
+    match s {
+        .Experience => f(mut d.experience)
+        .Projects => f(mut d.projects)
+        .Leadership => f(mut d.leadership)
+    }
+}
+
+/// Puts the person's text into the document. The only way a fact on screen changes.
+pub fn put(mut d: resume.Doc, spot: Spot, move text: str) {
+    match spot {
+        .Name => d.contact.name = move text
+        .Email => d.contact.email = move text
+        .Phone => d.contact.phone = move text
+        .Location => d.contact.location = move text
+        .Link { at } => d.contact.links[at] = move text
+        .Headline => d.headline = move text
+        .Role { section, at, part } => with_roles(mut d, section) { mut all =>
+            match part {
+                .Title => all[at].title = text.clone()
+                .Who => all[at].organization = text.clone()
+                .Place => all[at].location = text.clone()
+                .Start => all[at].start = resume.dates.read(text)
+                .End => all[at].end = resume.dates.read(text, true)
+            }
+        }
+        .Bullet { section, at, line } => with_roles(mut d, section) { mut all => all[at].bullets[line].text = text.clone() }
+        .School { at, part } => match part {
+            .Title => d.education[at].institution = move text
+            .Who => d.education[at].credential = move text
+            .Place => d.education[at].location = move text
+            .Start => d.education[at].start = resume.dates.read(text)
+            .End => d.education[at].end = resume.dates.read(text, true)
+        }
+        .Note { at, line } => d.education[at].notes[line].text = move text
+        .Category { at } => d.skills[at].label = move text
+        .Skill { at, line } => d.skills[at].items[line] = move text
+        .Award { at } => d.awards[at] = move text
+        .Interest { at } => d.interests[at] = move text
+    }
+}
+
+priv fn add(mut d: resume.Doc, new: New) {
+    match new {
+        .Link => d.contact.links.push("")
+        .Role { section } => with_roles(mut d, section) { mut all =>
+            let id = resume.next_entry_id(section.id(), [r.id.clone() for r in all])
+            // One empty line, so typing a role does not start with an extra click. Nothing empty prints.
+            all.push(resume.Role { id: id.clone(), bullets: [resume.Bullet { id: resume.next_bullet_id(id, []) }] })
+        }
+        .Bullet { section, at } => with_roles(mut d, section) { mut all =>
+            all[at].bullets.push(resume.Bullet { id: resume.next_bullet_id(all[at].id, [b.id.clone() for b in all[at].bullets]) })
+        }
+        .School => d.education.push(resume.School { id: resume.next_entry_id("edu", [s.id.clone() for s in d.education]) })
+        .Note { at } => d.education[at].notes.push(resume.Bullet { id: resume.next_bullet_id(d.education[at].id, [n.id.clone() for n in d.education[at].notes]) })
+        .Group => d.skills.push(resume.SkillGroup {})
+        .Skill { at } => d.skills[at].items.push("")
+        .Award => d.awards.push("")
+        .Interest => d.interests.push("")
+    }
+}
+
+priv fn remove(mut d: resume.Doc, spot: Spot) {
+    match spot {
+        .Link { at } => { let _ = try d.contact.links.remove(at) }
+        .Role { section, at, .. } => with_roles(mut d, section) { mut all => { let _ = try all.remove(at) } }
+        .School { at, .. } => { let _ = try d.education.remove(at) }
+        .Skill { at, line } => { let _ = try d.skills[at].items.remove(line) }
+        .Award { at } => { let _ = try d.awards.remove(at) }
+        .Interest { at } => { let _ = try d.interests.remove(at) }
+        _ => {}
+    }
+}
+
+pub fn State.look(s: State) -> str { if s.now.draft.template.is_empty() { "column" } else { s.now.draft.template.clone() } }
+
+/// The document changed: the page follows at once, the rest when typing stops.
+fn State.touched(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    // A blank document is not worth saving over the last resume.
+    if !s.now.scratch || has_facts(s.now.draft.doc) { s.edited = true }
+    s.edits += 1
+    s.page_stale = true
+    s.copied = false
+    s.compare()
+    cmds.after(std.time.millis(400), .Pause { edit: s.edits, step: 0 })
+}
+
+/// Brings the facts or the plain text up to date, when they are what is showing.
+fn State.compare(mut s: State) {
+    match s.tab {
+        .Page => {}
+        .Facts => {
+            s.rows = resume.compare_facts(s.now.baseline, s.now.draft.doc)
+            s.kept = s.rows.filter({ r => r.state is .Unchanged }).len()
+        }
+        .Plain => s.plain = resume.plain_text(s.now.draft.doc).lines()
+    }
+}
+
+fn State.review(mut s: State) {
+    s.reviews = Map.new()
+    if !s.now.draft.tighten { return }
+    for r in resume.review(s.now.draft.doc) { s.reviews.insert(r.bullet.clone(), r.clone()) }
+}
+
+fn State.check(mut s: State) {
+    s.findings = resume.check(s.now.draft.doc, s.now.source)
+    s.flags_stale = true
+}
+
+/// Asks for `d` to be saved, unless that is what was last asked for or nothing may be written yet.
+fn State.keep(mut s: State, d: Draft) {
+    if !s.can_save { return }
+    if s.asked is .Some(last) && last == d { return }
+    s.asked = .Some(d.clone())
+    s.to_save = .Some(d.clone())
+    s.pump()
+}
+
+/// Sends the next save. One at a time, so an older one never lands last.
+fn State.pump(mut s: State) {
+    if s.saving { return }
+    if std.mem.replace(mut s.to_save, .None) is .Some(d) {
+        s.saving = true
+        s.outbox.push(.Save { draft: d.clone() })
+    }
+}
+
+/// The editor opens on what is in `now`.
+fn State.enter(mut s: State) {
+    s.stage = .Editor
+    s.read_error = ""
+    s.edits += 1
+    s.summary.set(s.now.draft.doc.summary)
+    s.page_stale = true
+    s.thumbs_left = paper.TEMPLATE_IDS.len()
+    s.compare()
+    s.review()
+    s.check()
+    if s.engine is .None { s.outbox.push(.Engine { ask: .Read, from: .Quiet, said: "" }) }
+}
+
+/// Shows `next` and keeps what was on screen, so the change can be undone.
+fn State.swap(mut s: State, move next: Opened) {
+    let written = has_facts(next.draft.doc)
+    if written { s.keep(next.draft) } else if s.edited { s.keep(s.now.draft) }
+    s.edited = written
+    let old = std.mem.replace(mut s.now, move next)
+    s.before = if has_facts(old.draft.doc) { .Some(move old) } else { .None }
+    s.enter()
+}
+
+fn State.start(mut s: State, move doc: resume.Doc, move source: str, scratch: bool) {
+    let current = s.now.draft.template.clone()
+    s.swap(Opened {
+        draft: Draft { template: if current.is_empty() { resume.recommend(doc) } else { current }, doc: doc.clone(), ..s.now.draft.clone() }
+        baseline: move doc, source: move source, scratch
+    })
+}
+
+/// The id of a field in the editor.
+pub fn State.field(s: State, spot: Spot) -> ui.Id {
+    let fields = s.home.child("desk").child("page").child("editor").child("panes").child("fields")
+    let d = s.now.draft.doc
+    match spot {
+        .Name => fields.child("name").child("field")
+        .Email => fields.child("email").child("field")
+        .Phone => fields.child("reach").child("phone").child("field")
+        .Location => fields.child("reach").child("location").child("field")
+        .Role { section, at, part: p } => {
+            let entry = fields.child(roles(d, section)[at].id)
+            let held = match p { .Place => entry, .Title | .Who => entry.child("names"), .Start | .End => entry.child("dates") }
+            held.child(p.key()).child("field")
+        }
+        .School { at, part: p } => {
+            let entry = fields.child(d.education[at].id)
+            let held = match p { .Place => entry, .Title | .Who => entry.child("names"), .Start | .End => entry.child("dates") }
+            held.child(p.key()).child("field")
+        }
+        _ => fields
+    }
+}
+
+/// Where a finding sends the person. It never types for them: that would be Spiral writing a fact.
+fn State.spot_of(s: State, f: resume.Finding) -> Option<Spot> {
+    let raw = match f {
+        .UnknownHeading(_) => return .None
+        .MissingContact(field) => return .Some(match field { .Name => .Name, .Email => .Email, .Phone => .Phone, .Location => .Location })
+        .UnreadDate(raw) => raw.trim()
+    }
+    let d = s.now.draft.doc
+    for section in [Section.Experience, .Projects, .Leadership] {
+        let all = roles(d, section)
+        for at in 0..all.len() {
+            if all[at].start.raw.trim() == raw { return .Some(.Role { section, at, part: .Start }) }
+            if all[at].end.raw.trim() == raw { return .Some(.Role { section, at, part: .End }) }
+        }
+    }
+    for at in 0..d.education.len() {
+        if d.education[at].start.raw.trim() == raw { return .Some(.School { at, part: .Start }) }
+        if d.education[at].end.raw.trim() == raw { return .Some(.School { at, part: .End }) }
+    }
+    .None
+}
+
+fn State.ask(mut s: State, move ask: Ask, from: From, said: str) {
+    s.busy = true
+    s.said = ""
+    s.setup_error = ""
+    s.outbox.push(.Engine { ask: move ask, from, said: said.clone() })
+}
+
+fn State.open_sheet(mut s: State, sheet: Sheet) {
+    if s.busy { return }
+    s.sheet = .Some(sheet)
+    s.said = ""
+    s.setup_error = ""
+    s.key.set("")
+    if sheet is .Change {
+        s.form = s.engine.clone()
+        if s.form is .None { s.ask(.Read, .Change, "") }
+        if s.form is .Some(f) && f.provider == "local" { s.list_models() }
+    }
+    if sheet is .Download { s.list_models() }
+}
+
+fn State.list_models(mut s: State) { if s.fetching.is_empty() { s.outbox.push(.Models { what: .List }) } }
+
+fn State.close_sheet(mut s: State) {
+    s.sheet = .None
+    s.form = .None
+    s.key.set("")
+    s.outbox.push(.Engine { ask: .Read, from: .Quiet, said: "" })
+}
+
+/// Whether a file may be opened now.
+pub fn State.ready(s: State) -> bool { !s.reading && s.sheet is .None && s.phase is .Idle }
+
+/// Takes what is held over the window or dropped on it. Returns whether the screen changed.
+pub fn State.dragged(mut s: State, what: mac.Drag) -> bool {
+    let was = s.over
+    s.over = what is .Over
+    if what is .Files { paths } {
+        if paths.len() > 1 { s.read_error = "Drop one resume at a time. Spiral did not read any of these files." } else { s.read(paths[0]) }
+        return true
+    }
+    s.over != was
+}
+
+fn State.read(mut s: State, path: str) {
+    s.reading = true
+    s.read_error = ""
+    s.outbox.push(.Read { path: path.clone() })
+}
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .OpenFile => if !s.reading && s.sheet is .None { s.wish = .Open }
+        .PasteText => {
+            s.stage = .Paste
+            s.read_error = ""
+            cmds.focus(s.home.child("desk").child("page").child("paste").child("text"))
+        }
+        .PasteBack => s.stage = .Empty
+        .ReadPaste => if !s.reading && resume.chars.has_nonspace(s.paste.text) {
+            s.reading = true
+            s.read_error = ""
+            s.outbox.push(.Parse { text: s.paste.text.clone() })
+        }
+        .Scratch => if !s.reading {
+            s.start(resume.scratch(), "", true)
+            cmds.focus(s.field(.Name))
+        }
+        .OpenSaved => s.enter()
+        .ReplaceUnread => {
+            s.can_save = true
+            s.load_error = ""
+            if s.edited { s.keep(s.now.draft) }
+        }
+        .UndoSwap => if std.mem.replace(mut s.before, .None) is .Some(old) { s.swap(old.clone()) }
+        .Write { box, stroke } => {
+            let changed = match box { .Summary => s.summary.take(move stroke), .Paste => s.paste.take(move stroke), .Key => s.key.take(move stroke) }
+            if changed && box is .Summary { s.wrote(mut cmds) }
+        }
+        .Edit { spot, text } => {
+            put(mut s.now.draft.doc, spot, move text)
+            s.touched(mut cmds)
+        }
+        .Add { new } => {
+            add(mut s.now.draft.doc, new)
+            s.touched(mut cmds)
+        }
+        .Remove { spot } => {
+            remove(mut s.now.draft.doc, spot)
+            s.touched(mut cmds)
+        }
+        .UseIt { section, at, line } => {
+            let id = roles(s.now.draft.doc, section)[at].bullets[line].id.clone()
+            if s.reviews.lookup(id) is .Some(r) {
+                put(mut s.now.draft.doc, .Bullet { section, at, line }, r.text.clone())
+                s.touched(mut cmds)
+            }
+        }
+        .Tighten => {
+            s.now.draft.tighten = !s.now.draft.tighten
+            s.touched(mut cmds)
+            s.review()
+            // Tightening needs a choice of engine first. Ask only if none was made.
+            if s.now.draft.tighten {
+                if s.engine is .Some(e) { if e.needs_setup { s.open_sheet(.Pick) } } else { s.outbox.push(.Engine { ask: .Read, from: .Tighten, said: "" }) }
+            }
+        }
+        .Pause { edit, step } => if edit == s.edits && s.stage is .Editor {
+            match step {
+                0 => {
+                    if s.edited { s.keep(s.now.draft) }
+                    s.review()
+                }
+                1 => s.check()
+                _ => s.thumbs_left = paper.TEMPLATE_IDS.len()
+            }
+            if step < 2 { cmds.after(std.time.millis(if step == 0 { 200 } else { 300 }), .Pause { edit, step: step + 1 }) }
+        }
+        .Fix { at } => if at < s.findings.len() {
+            if s.spot_of(s.findings[at]) is .Some(spot) { cmds.focus(s.field(spot)) }
+        }
+        .Look { tab } => {
+            s.tab = tab
+            s.copied = false
+            s.compare()
+        }
+        .Copy => s.wish = .Copy
+        .Style { at } => if s.stage is .Editor && at < paper.TEMPLATE_IDS.len() {
+            s.now.draft.template = paper.TEMPLATE_IDS[at].clone()
+            s.touched(mut cmds)
+        }
+        .Accent { at } => if at < paper.ACCENTS.len() {
+            s.now.draft.accent = paper.ACCENTS[at].0.clone()
+            s.touched(mut cmds)
+            s.thumbs_left = paper.TEMPLATE_IDS.len()
+        }
+        .Export => if !(s.phase is .Working { .. }) && s.stage is .Editor && s.sheet is .None {
+            s.phase = .Working { line: CHOOSE }
+            s.percent = 0
+            s.wish = .Folder
+            s.wait = true
+        }
+        .Replace => if s.phase is .Confirm { dir, .. } { s.export(dir.clone(), true) }
+        .Dismiss => if !(s.phase is .Working { .. }) { s.phase = .Idle }
+        .Setup { sheet } => s.open_sheet(sheet)
+        .CloseSetup => s.close_sheet()
+        .NotNow => {
+            s.card_error = ""
+            s.outbox.push(.Engine { ask: .Rules, from: .Card, said: "" })
+        }
+        .RulesOnly => if !s.busy { s.ask(.Rules, .First, "") }
+        .ChatGpt { on } => s.chatgpt = on
+        .SaveKey => s.save_key()
+        .ForgetKey => if !s.busy && s.form is .Some(f) { s.ask(.Forget { provider: f.provider.clone() }, .Change, "Key removed from your keychain.") }
+        .KeyPage => {
+            let url = if s.sheet is .Some(.Change) { if s.form is .Some(f) { f.key_url.clone() } else { "" } }
+                else if s.chatgpt { "https://platform.openai.com/api-keys" } else { "https://console.anthropic.com/settings/keys" }
+            if !url.is_empty() { s.wish = .Url { url } }
+        }
+        .Service { id } => s.choose(id)
+        .Model { text } => if s.form is .Some(f) { s.form = .Some(words.Engine { model: move text, ..f.clone() }) }
+        .Base { text } => if s.form is .Some(f) { s.form = .Some(words.Engine { base_url: move text, host: "", ..f.clone() }) }
+        .SaveService => if !s.busy && s.form is .Some(f) { s.ask(.Model { provider: f.provider.clone(), model: f.model.clone(), base: f.base_url.clone() }, .Change, "Saved.") }
+        .Models { what } => if s.fetching.is_empty() {
+            s.setup_error = ""
+            s.said = ""
+            match what {
+                .Download { id } => {
+                    s.fetching = id.clone()
+                    s.fetched = 0
+                }
+                _ => {}
+            }
+            s.outbox.push(.Models { what: what.clone() })
+        }
+    }
+}
+
+pub const CHOOSE: str = "Choose a folder for the PDF and the Word file"
+pub const TYPESETTING: str = "Typesetting the PDF and the Word file on this Mac"
+
+fn State.export(mut s: State, move dir: str, replace: bool) {
+    s.phase = .Working { line: TYPESETTING }
+    s.percent = 0
+    s.outbox.push(.Export { draft: Draft { template: s.look(), ..s.now.draft.clone() }, dir: move dir, replace })
+}
+
+fn State.wrote(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.now.draft.doc.summary = s.summary.text.clone()
+    s.touched(mut cmds)
+}
+
+fn State.save_key(mut s: State) {
+    let key = s.key.text.trim()
+    if key.is_empty() || s.busy { return }
+    if s.sheet is .Some(.Change) {
+        if s.form is .Some(f) { s.ask(.Key { provider: f.provider.clone(), key: std.Redacted.new(key), model: f.model.clone(), base: f.base_url.clone() }, .Change, "Key saved to your keychain.") }
+    } else {
+        s.ask(.Key { provider: if s.chatgpt { "openai" } else { "anthropic" }, key: std.Redacted.new(key), model: "", base: "" }, .First, "")
+    }
+}
+
+fn State.choose(mut s: State, id: str) {
+    let .Some(f) = s.form.clone() else { return }
+    if s.busy { return }
+    if id == "rules" {
+        s.ask(.Rules, .Change, "Saved.")
+    } else if id == "compatible" && f.base_url.is_empty() {
+        // Another service cannot be saved before its address is typed.
+        s.said = ""
+        s.setup_error = ""
+        s.form = .Some(words.Engine { provider: id.clone(), model: "", host: "", key_url: "", has_key: false, rules_only: false, ..f })
+    } else {
+        s.ask(.Model { provider: id.clone(), model: "", base: f.base_url.clone() }, .Change, "Saved.")
+    }
+}

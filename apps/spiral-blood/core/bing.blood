@@ -1,0 +1,52 @@
+/// Bing's daily image. Fetched from Bing by each person's own app, never mirrored. Images are for
+/// personal use and the copyright line is always shown.
+namespace core.bing
+
+/// The archive reaches back 15 days: eight images from today, eight from a week ago.
+pub const OFFSETS: [u64; 2] = [0, 7]
+
+pub fn archive_url(offset: u64) -> str {
+    let url = "https://www.bing.com/HPImageArchive.aspx"
+    core.param(mut url, "format", "js")
+    core.param(mut url, "idx", "$offset")
+    core.param(mut url, "n", "8")
+    core.param(mut url, "mkt", "en-US")
+    url
+}
+
+@derive(std.Json)
+pub struct Image { urlbase: str, title: str = "", copyright: str = "" }
+
+@derive(std.Json)
+priv struct Answer { images: Vec<Image> }
+
+pub fn read(body: [u8]) -> Vec<Image> fails { core.UserError } {
+    let answer = std.json.decode_bytes<Answer>(body) catch { std.json.Bad { .. } => fail core.UserError { code: "bad_answer" } }
+    answer.images
+}
+
+/// The archive has no search of its own, so the words filter titles and copyright lines here.
+pub fn page(images: [Image], q: core.Query, floor: core.Size) -> core.Page {
+    let items: Vec<core.Item> = []
+    // Bing's UHD file is always this size.
+    let .Some(size) = core.rendition(3840, 2160, core.ANY_WIDTH, floor) else { return core.Page.at(1, 1, []) }
+    let wanted = std.text.lower(q.text)
+    let seen: Set<str> = Set.new()
+    for image in images {
+        let name = std.text.strip_prefix(image.urlbase, "/th?id=OHR.") catch { NotFound => continue }
+        if !seen.insert(name.clone()) { continue }
+        if !wanted.is_empty() && !std.text.lower("${image.title} ${image.copyright}").contains(wanted) { continue }
+        let base = "https://www.bing.com${image.urlbase}"
+        let found = core.Item.checked(core.Item {
+            id: "b-$name"
+            resolution: size.text()
+            thumb_small: "${base}_640x360.jpg"
+            thumb_large: "${base}_1920x1080.jpg"
+            full: "${base}_UHD.jpg"
+            title: .Some(core.plain_text(image.title, 120))
+            credit: .Some(core.Credit { line: core.plain_text(image.copyright, 200), licence: "Personal use only · Bing" })
+        })
+        if found is .Some(i) { items.push(i) }
+    }
+    core.Page.at(1, 1, move items)
+}

@@ -98,7 +98,7 @@ say(bump ? `  ${current}  ->  ${version}` : `  ${current} already in the files �
 // ---------------------------------------------------------------------------
 
 if (bump) {
-  say("\nWriting the four version files…");
+  say("\nWriting the version…");
   run("node", ["scripts/version.mjs", "set", app, version]);
 
   // Belt and braces: `set` just wrote them, and this proves it, so a tag is
@@ -140,7 +140,7 @@ Nothing has been pushed. Publishing is a separate, deliberate act:
 
   git push origin main ${tag}
 
-GitHub Actions is off, so pushing the tag does not build or publish anything. Build, sign, notarize and publish by hand.
+Pushing the tag builds nothing. Release it with ship, which runs apps/spiral-blood/package.mjs.
 `);
   process.exit(0);
 }
@@ -150,8 +150,7 @@ run("git", ["push", "origin", "main", tag]);
 say("Pushed.");
 
 say(`
-Nothing builds on push (GitHub Actions is off). Build, sign, notarize and
-publish ${tag} by hand, then check it with:
+Nothing builds on push. Release it with ship, then check it with:
 
   gh release view ${tag}
 `);
