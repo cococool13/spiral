@@ -1,0 +1,142 @@
+namespace kit
+
+/// Room left at the top of the window for the pill.
+pub const TOP: f32 = 80.0
+pub const EDGE: f32 = 24.0
+
+pub fn ink(size: f32, face: u8, color: ui.Color) -> ui.Style {
+    ui.Style { font: ui.Font.sized(size, face), color: .Some(color) }
+}
+
+pub fn centered(size: f32, face: u8, color: ui.Color) -> ui.Style {
+    ui.Style { font: ui.Font.aligned(size, face, .Center), color: .Some(color) }
+}
+
+/// Wrapping text the width of its parent.
+pub fn para<M>(mut v: ui.View<M>, key: str, text: str, size: f32, color: ui.Color) {
+    let st = v.style(ink(size, ui.FACE_REGULAR, color))
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+pub fn heading<M>(mut v: ui.View<M>, key: str, text: str, size: f32) {
+    let st = v.style(ink(size, ui.FACE_SEMIBOLD, brand.room_paper()))
+    v.text(key, text, st)
+    v.describe_heading()
+}
+
+/// A line that says something went wrong.
+pub fn problem<M>(mut v: ui.View<M>, key: str, text: str) {
+    para(mut v, key, text, 13.0, brand.room_red_text())
+    v.describe_live_polite()
+}
+
+/// The one filled button of a view.
+pub fn primary<M>(mut v: ui.View<M>, key: str, label: str, on: bool, move msg: M) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(13.5, ui.FACE_SEMIBOLD, .Center), color: .Some(brand.on_glass()), radius: 19.0
+        gradient: .Some(ui.Gradient { from: brand.glass_400(), to: brand.glass_600(), vertical: true })
+        pad: ui.Insets.xy(20.0, 10.5), opacity: if on { 1.0 } else { 0.5 }
+    })
+    v.button_box(key, label, .Hug, .Fixed(38.0), st, move msg)
+}
+
+/// Every other button.
+pub fn quiet<M>(mut v: ui.View<M>, key: str, label: str, move msg: M) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), color: .Some(brand.room_paper()), bg: .Some(brand.room_panel_2())
+        border_w: 1.0, border: .Some(brand.room_line()), radius: 17.0, pad: ui.Insets.xy(18.0, 8.5)
+    })
+    v.button_box(key, label, .Hug, .Fixed(34.0), st, move msg)
+}
+
+/// A button that reads as text.
+pub fn link<M>(mut v: ui.View<M>, key: str, label: str, move msg: M) {
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(12.5, ui.FACE_MEDIUM), color: .Some(brand.room_paper()), bg: .Some(ui.Color.clear())
+        hover_bg: .Some(brand.room_panel_2()), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0)
+    })
+    v.button_styled(key, label, st, move msg)
+}
+
+/// One choice in a row of them. `red` is for a filter that is on or off by itself.
+pub fn chip<M>(mut v: ui.View<M>, key: str, label: str, on: bool, red: bool, move msg: M) {
+    let (bg, fg, rim) = if on && red { (brand.glass_500(), brand.on_glass(), brand.glass_400()) }
+        else if on { (brand.room_paper(), brand.room(), brand.room_paper()) }
+        else { (brand.room(), brand.room_mute(), brand.room_line()) }
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center), color: .Some(fg), bg: .Some(bg), border_w: 1.0, border: .Some(rim)
+        radius: 14.0, pad: ui.Insets.xy(13.0, 6.0), hover_color: .Some(if on { fg } else { brand.room_paper() })
+    })
+    v.button_box(key, label, .Hug, .Fixed(28.0), st, move msg)
+    v.describe_radio(on)
+}
+
+/// A symbol drawn over a button that carries the label itself.
+pub fn symbol<M>(mut v: ui.View<M>, name: str, side: f32, color: ui.Color) {
+    let st = v.style(ui.Style { pad: ui.Insets.all((side - 20.0) / 2.0), overlay: true, blocks_input: false })
+    v.col("mark", ui.Box { style: st, w: .Fixed(side), h: .Fixed(side) }) { mut v =>
+        v.decorative()
+        v.system_symbol("icon", name, 20.0, 15.0, ui.FACE_MEDIUM, .Color { color })
+    }
+}
+
+/// A round button sunk into the pill.
+pub fn well<M>(mut v: ui.View<M>, key: str, label: str, name: str, on: bool, move msg: M) {
+    v.stack(key, ui.Box.fixed(40.0, 40.0)) { mut v =>
+        let st = v.style(ui.Style {
+            bg: .Some(if on { brand.glass_900() } else { brand.glass_700() }), hover_bg: .Some(brand.glass_capsule())
+            radius: 20.0, font: ui.Font.sized(0.0, 0)
+        })
+        v.button_box("hit", label, .Fill, .Fill, st, move msg)
+        symbol(mut v, name, 40.0, brand.on_glass())
+    }
+}
+
+/// The round main action beside the pill.
+pub fn dome<M>(mut v: ui.View<M>, label: str, name: str, on: bool, move msg: M) {
+    v.stack("dome", ui.Box.fixed(50.0, 50.0)) { mut v =>
+        let ball = v.style(ui.Style {
+            font: ui.Font.sized(0.0, 0), radius: 25.0, border_w: 1.0, border: .Some(brand.glass_400())
+            gradient: .Some(ui.Gradient { from: brand.glass_400(), to: brand.glass_600(), vertical: true })
+            shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.4, opacity: if on { 1.0 } else { 0.5 }
+        })
+        v.button_box("hit", label, .Fill, .Fill, ball, move msg)
+        symbol(mut v, name, 50.0, brand.on_glass())
+    }
+}
+
+/// How a text field looks in the dark room. Pass to `v.field` or `v.text_field`.
+pub fn field_spec<M>(mut v: ui.View<M>, w: ui.Sizing) -> ui.FieldSpec {
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(13.5, ui.FACE_REGULAR), color: .Some(brand.room_paper()), caret_ink: .Some(brand.room_paper())
+        bg: .Some(brand.room_panel_2()), border_w: 1.0, border: .Some(brand.room_line()), radius: 8.0, pad: ui.Insets.xy(12.0, 0.0)
+    })
+    ui.FieldSpec { w, h: .Fixed(36.0), style: st }
+}
+
+/// A row with its words on the left and a switch on the right. The whole row is the switch.
+pub fn switch<M>(mut v: ui.View<M>, key: str, label: str, on: bool, move msg: M) {
+    v.row(key, ui.Box { gap: 16.0, align: .Center, min_h: 36.0 }) { mut v =>
+        let words = v.style(ink(13.5, ui.FACE_REGULAR, brand.room_paper()))
+        v.text_box("label", label, .Fill, .Hug, words)
+        v.stack("switch", ui.Box.fixed(38.0, 22.0)) { mut v =>
+            let track = v.style(ui.Style {
+                bg: .Some(if on { brand.glass_500() } else { brand.room_line() }), radius: 11.0, font: ui.Font.sized(0.0, 0)
+            })
+            v.button_box("hit", label, .Fill, .Fill, track, move msg)
+            v.describe_switch(on)
+            let at = v.spring("thumb", if on { 18.0 } else { 2.0 }, motion.SNAP)
+            let over = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: at, top: 2.0 } })
+            v.row("over", ui.Box { style: over, w: .Fixed(38.0), h: .Fixed(22.0) }) { mut v =>
+                v.decorative()
+                let thumb = v.style(ui.Style { bg: .Some(brand.on_glass()), radius: 9.0 })
+                v.rect("thumb", ui.Box { style: thumb, w: .Fixed(18.0), h: .Fixed(18.0) })
+            }
+        }
+    }
+}
+
+pub fn rule<M>(mut v: ui.View<M>, key: str) {
+    let line = v.style(ui.Style { bg: .Some(brand.room_line()) })
+    v.rect(key, ui.Box { style: line, h: .Fixed(1.0) })
+}

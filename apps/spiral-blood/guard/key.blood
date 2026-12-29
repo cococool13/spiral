@@ -1,0 +1,61 @@
+/// License keys: `LIC1.<payload>.<signature>`, checked with no network. The payload is JSON and both
+/// parts are base64url without padding.
+namespace guard
+
+priv const LICENSE_APP: str = "spiral"
+
+/// A public key that may sign licenses, by the name keys call it.
+@derive(Eq, Show)
+pub struct Signer { pub id: str, pub key: str }
+
+pub fn signers() -> Vec<Signer> { [Signer { id: "k1", key: "kuCXGSc9gcqvCGvRT7ggcpVi1LaEB5o5pg2Z1xyV528=" }] }
+
+@derive(Eq, Show, std.Json)
+pub struct Payload {
+    pub v: u64
+    pub kid: str
+    pub app: str
+    /// The license, as the server names it.
+    pub lid: str
+    /// A hash of the buyer's email.
+    pub eh: str
+    pub iat: u64
+}
+
+/// Keys arrive pasted from an email: every space and line break goes.
+pub fn tidy_key(raw: str) -> str {
+    let out = ""
+    for c in raw.chars() { if !std.text.is_whitespace(c) { out.push_char(c) } }
+    out
+}
+
+/// The payload of a key one of `trusted` signed for Spiral.
+pub fn verify_key(raw: str, trusted: [Signer]) -> Payload fails { Refusal } {
+    let key = tidy_key(raw)
+    let parts = std.text.split(key, ".")
+    if parts.len() != 3 || parts[0] != "LIC1" { fail Refusal.InvalidKey }
+    let signature = canonical(parts[2])?
+    let text = canonical(parts[1])?
+    let payload = std.json.decode_bytes<Payload>(text) catch { std.json.Bad { .. } => fail Refusal.InvalidKey }
+    if payload.v != 1 || payload.app != LICENSE_APP { fail Refusal.InvalidKey }
+    let .Some(at) = trusted.find_index({ s => s.id == payload.kid }) else { fail Refusal.InvalidKey }
+    let public = std.enc.base64_decode_vec(std.bytes.of_str(trusted[at].key), .Standard) catch { std.Malformed { .. } => fail Refusal.InvalidKey }
+    if !signed_by(public, std.bytes.of_str("LIC1.${parts[1]}"), signature) { fail Refusal.InvalidKey }
+    payload
+}
+
+/// Only the one canonical spelling, so a key has one text form.
+priv fn canonical(text: str) -> Vec<u8> fails { Refusal } {
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(text), .UrlNoPad) catch { std.Malformed { .. } => fail Refusal.InvalidKey }
+    if std.enc.base64_str(bytes, .UrlNoPad) != text { fail Refusal.InvalidKey }
+    bytes
+}
+
+/// One Ed25519 check. Apple offers this only to Swift, and it needs no secret, so it is the one
+/// place Blood's own implementation decides; `key_tests.blood` holds it to RFC 8032.
+pub fn signed_by(public: [u8], message: [u8], signature: [u8]) -> bool {
+    if public.len() != 32 || signature.len() != 64 { return false }
+    let key: [u8; 32] = [0; 32]
+    for i in 0..32 { key[i] = public[i] }
+    std.crypto.ed25519_verify_bytes(key, message, signature) is .Valid
+}

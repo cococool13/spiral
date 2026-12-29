@@ -1,0 +1,451 @@
+/// Who may use Spiral: a signed key in the keychain, looked at offline on every launch and with the
+/// server once a week.
+namespace guard
+
+pub const LICENSE_URL: str = "https://licensing.cohencool.workers.dev/activate"
+
+priv const DAY: u64 = 86_400
+/// A key checked this recently opens without the network.
+priv const RECHECK: u64 = 7 * DAY
+/// After a good check, an outage this long still opens the app.
+priv const GRACE: u64 = 30 * DAY
+
+priv const SERVICE: str = "app.spiral"
+priv const KEY: str = "license"
+priv const STATUS: str = "license-status"
+/// Set while the old app's copy of an adopted key still has to be deleted.
+priv const CLEANUP: str = "wallpaper-cleanup"
+/// Set when the person removes the license, so an old copy is not adopted again.
+priv const CLEARED: str = "license-cleared"
+priv const PENDING: str = "pending"
+priv const CLEARED_MARK: str = "cleared"
+priv const OLD_PROVIDERS: str = "app.spiral.resume"
+
+@derive(Eq, Show)
+pub enum Refusal {
+    EmptyKey
+    Keychain { why: str }
+    /// No answer worth believing: offline, or the server is having trouble.
+    Network
+    InvalidKey
+    NoAccess
+    DeviceMismatch
+    InvalidEmail
+    InvalidCode
+    RateLimited
+    NeedsInteraction
+    Denied
+    ProviderKeyEmpty
+    Other { code: str }
+}
+
+/// The sentence to show.
+pub fn Refusal.text(r: Refusal) -> str {
+    match r {
+        .EmptyKey => "Paste the license key from your purchase email."
+        .Keychain { why } => "Could not reach this machine's keychain: $why."
+        .Network => "Could not reach the license server. Check the network and try again."
+        .InvalidKey => "That license key is not valid. Copy it again from your purchase email."
+        .NoAccess => "That key is no longer active (refunded or revoked). Reply to your receipt email for help."
+        .DeviceMismatch => "This key is active on too many computers. Reply to your receipt email to move it."
+        .InvalidEmail => "Enter the email you paid with."
+        .InvalidCode => "That code is wrong or has expired."
+        .RateLimited => "Too many tries. Wait a few minutes and try again."
+        .NeedsInteraction => "macOS will ask to let Spiral read it."
+        .Denied => "Spiral could not read that key. Use email instead."
+        .ProviderKeyEmpty => "That key is empty. Paste it again."
+        .Other { code } => "License check failed ($code)."
+    }
+}
+
+/// The four apps Spiral replaced. Their licenses open Spiral too.
+@derive(Copy, Eq, Show)
+pub enum OldApp { Wallpaper, Resume, Clean, Slim }
+
+priv fn service_of(a: OldApp) -> str {
+    match a { .Wallpaper => "app.spiral.wallpaper", .Resume => "app.spiral.resume", .Clean => "app.spiral.clean", .Slim => "app.spiral.slim" }
+}
+
+@derive(Eq, Show)
+pub enum LicenseView {
+    /// `grace`: the weekly check is due but the server cannot be reached.
+    Licensed { grace: bool, key: str, device: str }
+    /// `offer`: an old app's license to use, once the person agrees to a prompt.
+    NeedsActivation { offer: Option<OldApp> }
+    /// Nothing is decided; asking again may help.
+    Retry { why: Refusal }
+    Locked { why: Refusal }
+}
+
+/// Keys the person pasted for writing help.
+@derive(Copy, Eq, Show)
+pub enum Provider { Anthropic, OpenAi, Compatible }
+
+@derive(Copy, Eq, Show)
+pub enum ProviderView { Present, NeedsPaste, Absent }
+
+priv fn old_account(p: Provider) -> str { match p { .Anthropic => "anthropic", .OpenAi => "openai", .Compatible => "compatible" } }
+priv fn account_of(p: Provider) -> str { "provider:${old_account(p)}" }
+
+/// Which server to ask, whose signatures count, and what this Mac is called.
+@derive(Eq, Show)
+pub struct Shop {
+    pub url: str = LICENSE_URL
+    pub signers: Vec<Signer> = signers()
+    pub device: str
+}
+
+pub fn Shop.here() -> Shop needs { std.sys.Env, MachineSys, mac.Cf, mac.Ns } {
+    Shop { url: std.sys.Env.var_non_empty("SPIRAL_LICENSE_URL") ?? LICENSE_URL, device: device_id() }
+}
+
+/// Every call may wait on the network or a prompt: never use it on the main thread. One call runs
+/// at a time, and a settled answer is kept until something changes it.
+pub shareable service License {
+    fn view() -> LicenseView
+    /// The person asked, so macOS may prompt for a key it would not hand over silently.
+    fn retry() -> LicenseView
+    fn use_old(app: OldApp) -> LicenseView fails { Refusal }
+    fn activate(key: str) fails { Refusal }
+    /// Emails a code. The server answers the same whether or not the address bought a license.
+    fn request_code(email: str) fails { Refusal }
+    fn activate_email(email: str, code: str) fails { Refusal }
+    fn clear() fails { Refusal }
+    /// Passes only when licensed; every paid action starts here.
+    fn require() fails { Refusal }
+    fn provider(p: Provider) -> ProviderView fails { Refusal }
+    fn set_provider(p: Provider, key: str) fails { Refusal }
+    fn clear_provider(p: Provider) fails { Refusal }
+    fn provider_key(p: Provider) -> Option<str> fails { Refusal }
+}
+
+pub layer License.Live(move shop: Shop): License needs { Vault, mac.Http, std.sys.Clock } {
+    let settled: std.sync.Mutex<Option<LicenseView>> = std.sync.Mutex.new(Option<LicenseView>.None)
+
+    fn view() -> LicenseView { settled.with({ mut s => look(shop, mut s) }) }
+    fn retry() -> LicenseView { settled.with({ mut s => settle(mut s, evaluate(shop, .User)) }) }
+
+    fn use_old(app: OldApp) -> LicenseView fails { Refusal } {
+        settled.with({ mut s =>
+            let seen = try { move_from(app)?; ensure_view(shop, .User) } catch {
+                Refusal.Denied | Refusal.NeedsInteraction => { s = .Some(no_license()); fail Refusal.Denied }
+                refusal => view_of(refusal)
+            }
+            settle(mut s, seen)
+        })
+    }
+    fn activate(key: str) fails { Refusal } {
+        settled.with({ mut s => { let stored = activate_key(shop, key)?; s = .Some(licensed(shop, stored, false)) } })
+    }
+    fn request_code(email: str) fails { Refusal } {
+        let _ = email_step(endpoint(shop, "request"), std.json.encode(CodeRequest { email: tidy_email(email)? }))?
+    }
+    fn activate_email(email: str, code: str) fails { Refusal } {
+        settled.with({ mut s => { let stored = redeem_code(shop, email, code)?; s = .Some(licensed(shop, stored, false)) } })
+    }
+    fn clear() fails { Refusal } {
+        settled.with({ mut s => { s = .None; clear_license()?; s = .Some(no_license()) } })
+    }
+    fn require() fails { Refusal } {
+        settled.with({ mut s =>
+            match look(shop, mut s) {
+                .Licensed { .. } => {}
+                .Locked { why } | .Retry { why } => fail why.clone()
+                .NeedsActivation { .. } => fail Refusal.EmptyKey
+            }
+        })
+    }
+    fn provider(p: Provider) -> ProviderView fails { Refusal } { find_provider(p)? }
+    fn set_provider(p: Provider, key: str) fails { Refusal } {
+        let tidy = std.text.trim(key)
+        if tidy.is_empty() { fail Refusal.ProviderKeyEmpty }
+        save(account_of(p), tidy, .User)?
+    }
+    fn clear_provider(p: Provider) fails { Refusal } { forget(account_of(p))? }
+    fn provider_key(p: Provider) -> Option<str> fails { Refusal } { fetch(SERVICE, account_of(p), .Silent)? }
+}
+
+priv fn no_license() -> LicenseView { LicenseView.NeedsActivation { offer: .None } }
+
+/// The settled answer, or a fresh check.
+priv fn look(shop: Shop, mut s: Option<LicenseView>) -> LicenseView needs { Vault, mac.Http, std.sys.Clock } {
+    if s is .Some(v) { return v.clone() }
+    settle(mut s, evaluate(shop, .Silent))
+}
+
+/// Keeps an answer, except one that asking again could change.
+priv fn settle(mut s: Option<LicenseView>, move v: LicenseView) -> LicenseView {
+    s = if v is .Retry { .. } { Option<LicenseView>.None } else { .Some(v.clone()) }
+    v
+}
+
+priv fn view_of(r: Refusal) -> LicenseView {
+    match r {
+        .InvalidKey | .EmptyKey => no_license()
+        .Network | .Keychain { .. } | .NeedsInteraction | .Denied => LicenseView.Retry { why: r.clone() }
+        _ => LicenseView.Locked { why: r.clone() }
+    }
+}
+
+priv fn licensed(shop: Shop, key: str, grace: bool) -> LicenseView {
+    LicenseView.Licensed { grace, key: mask(key), device: "This computer · ${shop.device[0..8]}" }
+}
+
+/// Never the whole key on screen. A verified key is plain ASCII.
+priv fn mask(key: str) -> str {
+    let n = key.len()
+    if n < 12 { "Key on file" } else { "${key[0..4]}…${key[n - 4..n]}" }
+}
+
+priv fn evaluate(shop: Shop, ask: Ask) -> LicenseView needs { Vault, mac.Http, std.sys.Clock } {
+    let probe = try { migrate()? } catch { refusal => return view_of(refusal) }
+    match probe {
+        .Ready | .Adopted => ensure_view(shop, ask)
+        .Offer(app) => LicenseView.NeedsActivation { offer: .Some(app) }
+        .Nothing => no_license()
+    }
+}
+
+priv fn ensure_view(shop: Shop, ask: Ask) -> LicenseView needs { Vault, mac.Http, std.sys.Clock } {
+    try { let e = ensure(shop, ask)?; licensed(shop, e.key, e.grace) } catch { refusal => view_of(refusal) }
+}
+
+priv struct Ensured { key: str, grace: bool }
+
+/// Opens on a key checked this week, asks the server when the check is due, and opens anyway for a
+/// while when the server cannot be reached.
+priv fn ensure(shop: Shop, ask: Ask) -> Ensured needs { Vault, mac.Http, std.sys.Clock } fails { Refusal } {
+    let .Some(key) = fetch(SERVICE, KEY, ask)? else { fail Refusal.EmptyKey }
+    let status = try { fetch(SERVICE, STATUS, ask)? } catch { Refusal.NeedsInteraction | Refusal.Denied => Option<str>.None, _ => ? }
+    let age = match status { .Some(s) => age_of(s, key, now_secs()), .None => Option<u64>.None }
+    let _ = verify_key(key, shop.signers)?
+    if age is .Some(a) { if a < RECHECK { return Ensured { key, grace: false } } }
+    let signed = try { ask_server(shop, key)? } catch {
+        Refusal.Network => {
+            if age is .Some(a) { if a <= GRACE { return Ensured { key, grace: true } } }
+            fail Refusal.Network
+        }
+        refusal => {
+            // Without a last good check, a later outage gets no grace.
+            if refusal is .InvalidKey || refusal is .NoAccess || refusal is .DeviceMismatch { let _ = (try Vault.remove(SERVICE, STATUS)).ok() }
+            fail refusal
+        }
+    }
+    let _ = verify_key(signed, shop.signers)?
+    let _ = (try save_status(key, .Silent)).ok()
+    Ensured { key, grace: false }
+}
+
+priv fn activate_key(shop: Shop, raw: str) -> str needs { Vault, mac.Http, std.sys.Clock } fails { Refusal } {
+    let key = tidy_key(raw)
+    if key.is_empty() { fail Refusal.EmptyKey }
+    let _ = verify_key(key, shop.signers)?
+    keep_signed(shop, ask_server(shop, key)?)?
+}
+
+priv fn redeem_code(shop: Shop, email: str, code: str) -> str needs { Vault, mac.Http, std.sys.Clock } fails { Refusal } {
+    let ask = CodeVerify { email: tidy_email(email)?, code: tidy_code(code)?, device_id: shop.device.clone() }
+    let .Some(signed) = email_step(endpoint(shop, "verify"), std.json.encode(ask))? else { fail Refusal.Network }
+    keep_signed(shop, signed)?
+}
+
+/// The server hands back the signed key it holds; only a key that verifies here is stored.
+priv fn keep_signed(shop: Shop, signed: str) -> str needs { Vault, std.sys.Clock } fails { Refusal } {
+    let _ = verify_key(signed, shop.signers)?
+    save(KEY, signed, .User)?
+    save_status(signed, .User)?
+    signed.clone()
+}
+
+/// Marks the license as removed first, so a half-finished removal is never undone by an old copy.
+priv fn clear_license() needs { Vault } fails { Refusal } {
+    save(CLEARED, CLEARED_MARK, .User)?
+    for account in [KEY, STATUS, CLEANUP] { forget(account)? }
+    for account in [KEY, STATUS] { let _ = drop_item(service_of(.Wallpaper), account)? }
+}
+
+@derive(Copy, Eq, Show)
+priv enum Probe { Ready, Adopted, Offer(OldApp), Nothing }
+
+/// Finds the license this Mac already has. The old Spiral Wallpaper's is taken over silently; any
+/// other app's is only noticed, never read, until the person agrees.
+priv fn migrate() -> Probe needs { Vault } fails { Refusal } {
+    if !(present_in(SERVICE, KEY)? is .Absent) { finish_cleanup()?; return .Ready }
+    if !(present_in(SERVICE, CLEARED)? is .Absent) { return offer_foreign()? }
+    let found = try { fetch(service_of(.Wallpaper), KEY, .Silent)? } catch {
+        Refusal.NeedsInteraction | Refusal.Denied => return .Offer(.Wallpaper)
+        _ => ?
+    }
+    let .Some(key) = found else { return offer_foreign()? }
+    take_over(key)?
+    .Adopted
+}
+
+priv fn offer_foreign() -> Probe needs { Vault } fails { Refusal } {
+    for app in [OldApp.Resume, OldApp.Clean, OldApp.Slim] {
+        let there = try { !(present_in(service_of(app), KEY)? is .Absent) } catch { Refusal.Denied => false, _ => ? }
+        if there { return .Offer(app) }
+    }
+    .Nothing
+}
+
+/// The receipt goes down before the key, so a crash between the two leaves nothing undone.
+priv fn take_over(key: str) needs { Vault } fails { Refusal } {
+    copy_status(service_of(.Wallpaper), key, .Silent)?
+    save(CLEANUP, PENDING, .Silent)?
+    try { save(KEY, key, .Silent)? } catch { refusal => { let _ = (try Vault.remove(SERVICE, CLEANUP)).ok(); fail refusal } }
+    finish_cleanup()?
+}
+
+/// Deletes the old app's copy once the new one can be read back.
+priv fn finish_cleanup() needs { Vault } fails { Refusal } {
+    let receipt = try { fetch(SERVICE, CLEANUP, .Silent)? } catch { Refusal.NeedsInteraction => return, _ => ? }
+    if receipt != .Some(PENDING) { return }
+    let key = try { fetch(SERVICE, KEY, .Silent)? } catch { Refusal.NeedsInteraction => return, _ => ? }
+    if key.is_none() { return }
+    let blocked = false
+    for account in [KEY, STATUS] { if drop_item(service_of(.Wallpaper), account)? is .Locked { blocked = true } }
+    if !blocked { let _ = drop_item(SERVICE, CLEANUP)? }
+}
+
+/// Copies another app's license after the person agreed. The original stays where it is.
+priv fn move_from(app: OldApp) needs { Vault } fails { Refusal } {
+    let .Some(key) = fetch(service_of(app), KEY, .User)? else { fail Refusal.EmptyKey }
+    copy_status(service_of(app), key, .User)?
+    save(KEY, key, .User)?
+}
+
+/// Brings the last good check along, but only one made for this very key.
+priv fn copy_status(service: str, key: str, ask: Ask) needs { Vault } fails { Refusal } {
+    let status = try { fetch(service, STATUS, ask)? } catch { Refusal.NeedsInteraction | Refusal.Denied => Option<str>.None, _ => ? }
+    if status is .Some(s) { if age_of(s, key, 0).is_some() { save(STATUS, s, ask)? } }
+}
+
+priv fn find_provider(p: Provider) -> ProviderView needs { Vault } fails { Refusal } {
+    if !(present_in(SERVICE, account_of(p))? is .Absent) { return .Present }
+    let old = try { fetch(OLD_PROVIDERS, old_account(p), .Silent)? } catch { Refusal.NeedsInteraction | Refusal.Denied => return .NeedsPaste, _ => ? }
+    let .Some(key) = old else { return .Absent }
+    save(account_of(p), key, .Silent)?
+    .Present
+}
+
+@derive(Eq, Show, std.Json)
+priv struct Checked { key_hash: str, validated_at: u64 }
+
+priv fn now_secs() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
+
+priv fn save_status(key: str, ask: Ask) needs { Vault, std.sys.Clock } fails { Refusal } {
+    save(STATUS, std.json.encode(Checked { key_hash: sha256_hex(key), validated_at: now_secs() }), ask)?
+}
+
+/// Seconds since this key's last good check, or none when the note is for another key. A date in the
+/// future means the clock moved back: due again now, with the grace still open.
+priv fn age_of(status: str, key: str, now: u64) -> Option<u64> {
+    let c = std.json.decode<Checked>(status) catch { std.json.Bad { .. } => return .None }
+    if c.key_hash != sha256_hex(key) { return .None }
+    .Some(if now >= c.validated_at { now - c.validated_at } else { RECHECK })
+}
+
+priv fn refused(e: VaultError) -> Refusal {
+    match e { .Locked => Refusal.NeedsInteraction, .Denied => Refusal.Denied, .Unavailable { why } => Refusal.Keychain(why.clone()) }
+}
+
+priv fn fetch(service: str, account: str, ask: Ask) -> Option<str> needs { Vault } fails { Refusal } {
+    try { Vault.get(service, account, ask)? } catch { e => fail refused(e) }
+}
+priv fn present_in(service: str, account: str) -> Presence needs { Vault } fails { Refusal } {
+    try { Vault.exists(service, account)? } catch { e => fail refused(e) }
+}
+priv fn drop_item(service: str, account: str) -> Removal needs { Vault } fails { Refusal } {
+    try { Vault.remove(service, account)? } catch { e => fail refused(e) }
+}
+priv fn forget(account: str) needs { Vault } fails { Refusal } {
+    if drop_item(SERVICE, account)? is .Locked { fail Refusal.NeedsInteraction }
+}
+
+/// Writes, then reads back: a key counts as saved only once it can be opened again.
+priv fn save(account: str, secret: str, ask: Ask) needs { Vault } fails { Refusal } {
+    try { Vault.set(SERVICE, account, secret, ask)? } catch { e => fail refused(e) }
+    let back = fetch(SERVICE, account, ask)?
+    if back != .Some(secret.clone()) { fail Refusal.Keychain("the saved value does not match") }
+}
+
+@derive(std.Json)
+priv struct Activate { app: str = LICENSE_APP, device: str, key: str }
+@derive(std.Json)
+priv struct CodeRequest { app: str = LICENSE_APP, email: str }
+@derive(std.Json)
+priv struct CodeVerify { app: str = LICENSE_APP, code: str, device_id: str, email: str }
+@derive(std.Json)
+priv struct Answer { ok: bool, key: Option<str> = .None, error: Option<str> = .None }
+
+/// `…/activate` becomes `…/activate/request` and `…/activate/verify`.
+priv fn endpoint(shop: Shop, step: str) -> str {
+    let end = shop.url.len()
+    while end > 0 && shop.url.byte(end - 1) == '/' { end -= 1 }
+    "${shop.url[0..end]}/$step"
+}
+
+/// The signed key the server holds for this one.
+priv fn ask_server(shop: Shop, key: str) -> str needs { mac.Http } fails { Refusal } {
+    let r = post(shop.url, std.json.encode(Activate { device: shop.device.clone(), key: key.clone() }))?
+    let answer = read_answer(r)?
+    verdict(answer, r.status)?
+    let .Some(signed) = answer.key else { fail Refusal.Network }
+    signed.clone()
+}
+
+/// Either step of unlocking by email. Too many tries is a message to wait here, not an outage, and is
+/// checked before the body because it may not be JSON.
+priv fn email_step(url: str, body: str) -> Option<str> needs { mac.Http } fails { Refusal } {
+    let r = post(url, body)?
+    if r.status == 429 { fail Refusal.RateLimited }
+    let answer = read_answer(r)?
+    if answer.error == .Some("invalid_code") { fail Refusal.InvalidCode }
+    if answer.error == .Some("rate_limited") { fail Refusal.RateLimited }
+    verdict(answer, r.status)?
+    answer.key.clone()
+}
+
+priv fn post(url: str, body: str) -> mac.Response needs { mac.Http } fails { Refusal } {
+    let r = mac.Request {
+        url: url.clone(), method: "POST", body: std.bytes.of_str(body), limit: 65_536, stall: 15.0
+        headers: [("Content-Type", "application/json"), ("User-Agent", "SpiralLicense/${core.VERSION}")]
+    }
+    mac.Http.send(r) catch { _ => fail Refusal.Network }
+}
+
+priv fn read_answer(r: mac.Response) -> Answer fails { Refusal } {
+    std.json.decode_bytes<Answer>(r.body) catch { std.json.Bad { .. } => fail Refusal.Network }
+}
+
+/// A definite "no" closes the app; anything that sounds like trouble at the server does not.
+priv fn verdict(a: Answer, status: i64) fails { Refusal } {
+    if a.ok && status >= 200 && status < 300 { return }
+    let code = match a.error { .Some(e) => e.clone(), .None => "unknown" }
+    match code {
+        "invalid_key" | "wrong_app" => fail Refusal.InvalidKey
+        "refunded" | "revoked" | "disputed" | "expired" => fail Refusal.NoAccess
+        "device_limit" => fail Refusal.DeviceMismatch
+        "rate_limited" | "server_error" => fail Refusal.Network
+        _ => if status >= 500 || status == 429 { fail Refusal.Network } else { fail Refusal.Other(code) }
+    }
+}
+
+/// Trimmed and lowercased; only the shape is checked here, the server decides the rest.
+priv fn tidy_email(raw: str) -> str fails { Refusal } {
+    let email = std.text.lower(std.text.trim(raw))
+    if email.len() > 254 || tidy_key(email) != email || email.count("@") != 1 { fail Refusal.InvalidEmail }
+    let halves = std.text.split(email, "@")
+    let domain = halves[1].clone()
+    if halves[0].is_empty() || !domain.contains(".") || domain.starts_with(".") || domain.ends_with(".") { fail Refusal.InvalidEmail }
+    email
+}
+
+/// Six digits, however they were spaced when typed or pasted.
+priv fn tidy_code(raw: str) -> str fails { Refusal } {
+    let code = tidy_key(raw)
+    if code.len() != 6 { fail Refusal.InvalidCode }
+    for i in 0..6 { if code.byte(i) < '0' || code.byte(i) > '9' { fail Refusal.InvalidCode } }
+    code
+}

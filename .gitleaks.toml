@@ -57,6 +57,25 @@ regexes = [
 ]
 paths = [
   '''(^|/)apps/spiral/src-tauri/src/wallpaper/sources/fixtures/[a-z0-9_]+\.json$''',
+  '''(^|/)apps/spiral-blood/engine/fixtures/[a-z0-9_]+\.json$''',
+]
+
+# The Blood app's signature checks. These are the public halves of the license and
+# updater keys, both already shipped in every Spiral, and minisign's published
+# test key and signatures. Exact values, only in these files.
+[[allowlists]]
+description = "Public verification keys and minisign test vectors"
+condition = "AND"
+regexTarget = "secret"
+regexes = [
+  '''^kuCXGSc9gcqvCGvRT7ggcpVi1LaEB5o5pg2Z1xyV528=$''',
+  '''^dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRENERENkUwNUNEMTZEQQpSV1RhRnMwRmJ0M1VCTVBhZU1jQ3JoU1BLMkN2M3lweUgvblNXcjh3VVVLcTc0dHFSN0xxYXRNYQo=$''',
+  '''^RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3$''',
+  '''^RWQf6LRCGA9i59SLOFxz6NxvASXDJeRtuZykwQepbDEGt87ig1BNpWaVWuNrm73YiIiJbq71Wi\+dP9eKL8OC351vwIasSSbXxwA=$''',
+  '''^RUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=$''',
+]
+paths = [
+  '''(^|/)apps/spiral-blood/guard/(key|update|update_tests)\.blood$''',
 ]
 
 # Generated trees, excluded by path because nothing in them is authored or

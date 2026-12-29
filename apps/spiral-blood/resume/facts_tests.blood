@@ -1,0 +1,94 @@
+namespace resume.facts_tests
+
+priv fn maya() -> resume.Doc {
+    resume.Doc {
+        contact: resume.Contact { name: "Maya Okafor", email: "maya@example.com" }
+        headline: "Operations lead"
+        experience: [resume.Role {
+            id: "exp-1", title: "Operations lead", organization: "Halden Health", location: "Oakland"
+            start: resume.DateMark { raw: "2022", year: .Some(2022) }, end: resume.DateMark { raw: "Present", present: true }
+            bullets: [resume.Bullet { id: "b1", text: "Cut clinic wait time from 40 minutes to 18." }]
+        }]
+    }
+}
+
+priv fn state_of(rows: [resume.FactRow], said: str) -> Option<resume.FactState> {
+    for r in rows { if r.original == said || r.current == said { return .Some(r.state) } }
+    .None
+}
+
+priv fn word(s: resume.FactState) -> str {
+    match s { .Unchanged => "same", .Edited => "edited", .Added => "added", .Removed => "removed" }
+}
+
+/// "A removed", one for each award.
+priv fn awards(before: Vec<str>, now: Vec<str>) -> Vec<str> {
+    let rows = resume.compare_facts(resume.Doc { awards: before.clone() }, resume.Doc { awards: now.clone() })
+    [if r.original == "" { "${r.current} ${word(r.state)}" } else { "${r.original} ${word(r.state)}" } for r in rows]
+}
+
+test "every fact is unchanged when nothing was typed" {
+    let rows = resume.compare_facts(maya(), maya())
+    let said: Vec<str> = ["${r.key} | ${r.label} | ${r.current}" for r in rows]
+    assert said == [
+        "name | Name | Maya Okafor"
+        "email | Email | maya@example.com"
+        "headline | Headline | Operations lead"
+        "exp-1.title | Role 1 | Operations lead"
+        "exp-1.org | Role 1 at | Halden Health"
+        "exp-1.place | Role 1 place | Oakland"
+        "exp-1.dates | Role 1 dates | 2022 – Present"
+        "exp-1.b1 | Role 1 line 1 | Cut clinic wait time from 40 minutes to 18."
+    ]
+    for r in rows { assert r.state is .Unchanged && r.original == r.current }
+}
+
+test "an edit, an addition and a removal each show against the original" {
+    let next = maya()
+    next.experience[0].organization = "Halden Health Group"
+    next.experience[0].bullets = [resume.Bullet { id: "b2", text: "Hired four coordinators." }]
+    let rows = resume.compare_facts(maya(), next)
+    assert state_of(rows, "Halden Health Group") == .Some(.Edited)
+    assert state_of(rows, "Hired four coordinators.") == .Some(.Added)
+    assert state_of(rows, "Cut clinic wait time from 40 minutes to 18.") == .Some(.Removed)
+}
+
+test "a list marks only the line that changed" {
+    assert awards(["A", "B", "C"], ["B", "C"]) == ["A removed", "B same", "C same"]
+    assert awards(["A", "B"], ["A", "X", "Y"]) == ["A same", "B edited", "Y added"]
+    assert awards(["A", "A", "B"], ["A", "B"]) == ["A same", "A removed", "B same"]
+    assert awards([], ["X"]) == ["X added"]
+    assert awards(["A"], ["X"]) == ["A edited"]
+}
+
+test "an entry that moved is still the same entry" {
+    let two = maya()
+    two.experience.push(resume.Role { id: "exp-2", title: "Clerk" })
+    let moved = two.clone()
+    moved.experience.reverse()
+    for r in resume.compare_facts(two, moved) { assert r.state is .Unchanged }
+}
+
+test "a renamed skill group is an edit and its skills are not" {
+    let before = resume.Doc { skills: [resume.SkillGroup { label: "Technical", items: ["SQL"] }] }
+    let now = resume.Doc { skills: [resume.SkillGroup { label: "Leadership", items: ["SQL"] }] }
+    let rows = resume.compare_facts(before, now)
+    assert rows[0].original == "Technical" && rows[0].current == "Leadership" && rows[0].state is .Edited
+    assert rows[1].original == "SQL" && rows[1].label == "Technical" && rows[1].state is .Unchanged
+}
+
+test "plain text keeps every fact in reading order" {
+    assert resume.plain_text(maya()) == "MAYA OKAFOR\nOperations lead\nmaya@example.com\n\nEXPERIENCE\nOperations lead, Halden Health  Oakland  2022 - Present\n- Cut clinic wait time from 40 minutes to 18."
+    assert resume.plain_text(resume.Doc {}) == ""
+    assert resume.plain_text(resume.Doc { contact: resume.Contact { name: "Zoë Weiß" } }) == "ZOË WEISS"
+    assert resume.plain_text(resume.scratch()) == ""
+    let doc = resume.Doc {
+        contact: resume.Contact { email: " a@b.co ", links: ["x.dev", " "] }
+        summary: " Short. "
+        education: [resume.School { credential: "BSc", institution: "Leeds", notes: [resume.Bullet { text: "First" }] }, resume.School { location: "Nowhere" }]
+        leadership: [resume.Role { title: "Chair" }]
+        skills: [resume.SkillGroup { label: "Tools", items: ["Rust", "", "SQL"] }, resume.SkillGroup { label: "None" }, resume.SkillGroup { items: ["Go"] }]
+        awards: ["", "Medal"], interests: ["Chess", "", "Go"]
+    }
+    assert resume.plain_text(doc) == "a@b.co | x.dev\n\nShort.\n\nEDUCATION\nBSc, Leeds\n- First\n\nLEADERSHIP AND ACTIVITIES\nChair\n\nSKILLS\nTools: Rust, SQL\nGo\n\nAWARDS\n- Medal\n\nINTERESTS\nChess, Go"
+}

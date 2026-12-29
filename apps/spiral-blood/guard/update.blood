@@ -1,0 +1,250 @@
+/// Updates from GitHub, signed with the key every shipped Spiral already trusts. Only bytes that
+/// key signed can be installed, and the app on disk is always either the old one or the new one.
+namespace guard
+
+/// Where updates are announced and who may sign them.
+@derive(Eq, Show)
+pub struct Feed { pub url: str, pub key: str }
+
+pub fn Feed.here() -> Feed {
+    Feed {
+        url: "https://github.com/cococool13/spiral/releases/latest/download/latest.json"
+        key: "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRENERENkUwNUNEMTZEQQpSV1RhRnMwRmJ0M1VCTVBhZU1jQ3JoU1BLMkN2M3lweUgvblNXcjh3VVVLcTc0dHFSN0xxYXRNYQo="
+    }
+}
+
+/// GitHub, and where it keeps the files of a release.
+priv const UPDATE_HOSTS: [str; 3] = ["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]
+priv const TARGETS: [str; 2] = ["darwin-aarch64-app", "darwin-aarch64"]
+priv const NOTICE_LIMIT: u64 = 1_048_576
+priv const APP_LIMIT: u64 = 536_870_912
+
+/// A newer version, as GitHub announced it. Nothing in it is trusted before `fetch_update`.
+@derive(Eq, Show)
+pub struct Update { pub version: str, pub notes: str, priv url: str, priv signature: str }
+
+/// An app archive the trusted key signed. Only `fetch_update` makes one.
+pub struct Package { priv version: str, priv bytes: Vec<u8> }
+
+@derive(Copy, Eq, Show)
+pub enum UpdateError {
+    /// GitHub could not be asked.
+    Unreachable
+    /// It answered with something that is not a release for this Mac.
+    BadNotice
+    /// The archive is not one the trusted key signed for this version.
+    NotSigned
+    /// The archive does not hold Spiral.
+    NotSpiral
+    /// The app could not be replaced. The one that was there still is.
+    NotInstalled
+}
+
+/// `version` is the one that did not install, or empty when the check itself failed.
+pub fn UpdateError.text(e: UpdateError, version: str) -> str {
+    if version.is_empty() { "The update check didn't reach GitHub. Check your network, then try again." } else { "Spiral $version did not install. Try again." }
+}
+
+@derive(std.Json)
+priv struct Notice { version: str, notes: Option<str> = .None, platforms: Map<str, Build> = Map.new() }
+@derive(Eq, Show, std.Json)
+priv struct Build { url: str, signature: str }
+
+/// The newer version on GitHub, or nothing when `current` is the latest.
+pub fn check_update(feed: Feed, current: str) -> Option<Update> needs { mac.Http } fails { UpdateError } {
+    let answer = download(feed.url, "application/json", NOTICE_LIMIT)?
+    if answer.status == 204 { return .None }
+    let n = std.json.decode_bytes<Notice>(answer.body) catch { std.json.Bad { .. } => fail UpdateError.BadNotice }
+    let .Some(there) = numbers(n.version) else { fail UpdateError.BadNotice }
+    let .Some(here) = numbers(current) else { fail UpdateError.BadNotice }
+    if !newer(there, here) { return .None }
+    for target in TARGETS {
+        if (try n.platforms.get_str(target)).ok() is .Some(b) {
+            return .Some(Update { version: std.text.join(there.map({ p => "$p" }), "."), notes: n.notes ?? "", url: b.url.clone(), signature: b.signature.clone() })
+        }
+    }
+    fail UpdateError.BadNotice
+}
+
+/// Downloads an update and checks who signed it.
+pub fn fetch_update(feed: Feed, u: Update) -> Package needs { mac.Http } fails { UpdateError } {
+    let answer = download(u.url, "application/octet-stream", APP_LIMIT)?
+    if !minisigned(feed.key, u.signature, answer.body, u.version) { fail UpdateError.NotSigned }
+    match move answer { mac.Response { body, .. } => Package { version: u.version.clone(), bytes: move body } }
+}
+
+/// GitHub answers with redirects; each stop must be one of its own hosts.
+priv fn download(url: str, accept: str, limit: u64) -> mac.Response needs { mac.Http } fails { UpdateError } {
+    let at = url.clone()
+    for _hop in 0..6 {
+        let parsed = std.url.parse(at) catch { std.Malformed { .. } => fail UpdateError.BadNotice }
+        if parsed.scheme != "https" || !UPDATE_HOSTS.any({ h => h == parsed.host }) || parsed.port.is_some() || !parsed.userinfo.is_empty() { fail UpdateError.BadNotice }
+        let r = mac.Request { url: at.clone(), headers: [("Accept", accept.clone()), ("User-Agent", "Spiral/${core.VERSION}")], limit }
+        let answer = mac.Http.send(r) catch { _ => fail UpdateError.Unreachable }
+        if answer.status >= 200 && answer.status < 300 { return answer }
+        if answer.status < 300 || answer.status >= 400 || answer.location.is_empty() { fail UpdateError.Unreachable }
+        let next = std.url.resolve(at, answer.location) catch { std.Malformed { .. } => fail UpdateError.BadNotice }
+        at = next.text.clone()
+    }
+    fail UpdateError.Unreachable
+}
+
+priv const NOT_A_NUMBER: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+/// `1.2.3`, with or without a `v`. Spiral never publishes any other kind.
+priv fn numbers(version: str) -> Option<Vec<u64>> {
+    let text = if version.starts_with("v") { version[1..version.len()].clone() } else { version.clone() }
+    let out: Vec<u64> = []
+    for part in text.split(".") {
+        let n = std.text.parse_u64(part) ?? NOT_A_NUMBER
+        if "$n" != part || n == NOT_A_NUMBER { return .None }
+        out.push(n)
+    }
+    if out.len() == 3 { .Some(out) } else { .None }
+}
+
+priv fn newer(a: [u64], b: [u64]) -> bool {
+    for i in 0..3 { if a[i] != b[i] { return a[i] > b[i] } }
+    false
+}
+
+/// Whether `signature` is `key`'s minisign signature of `data` for `version`. Both are the minisign
+/// text files in base64, as the release tools write them.
+priv fn minisigned(key: str, signature: str, data: [u8], version: str) -> bool {
+    let .Some(public) = unwrap_file(key) else { return false }
+    let .Some(signed) = unwrap_file(signature) else { return false }
+    if public.len() < 2 || signed.len() < 4 { return false }
+    let k = unbase(public[1])
+    let s = unbase(signed[1])
+    let whole = unbase(signed[3])
+    if k.len() != 42 || s.len() != 74 || k[0] != 'E' || k[1] != 'd' || s[0] != 'E' { return false }
+    for i in 2..10 { if k[i] != s[i] { return false } }
+    let good = match s[1] {
+        'D' => signed_by(k[10..42], std.crypto.blake2b_512(data), s[10..74])
+        // The first minisign signed the file itself; the shipped app accepts that too.
+        'd' => signed_by(k[10..42], data, s[10..74])
+        _ => false
+    }
+    if !good || !signed[2].starts_with(COMMENT) { return false }
+    let comment = signed[2][COMMENT.len()..signed[2].len()]
+    let covered = s[10..74].to_vec()
+    covered.push_bytes(std.bytes.of_str(comment))
+    signed_by(k[10..42], covered, whole) && right_version(comment, version)
+}
+
+priv const COMMENT: str = "trusted comment: "
+
+/// The announcement is not signed, so an old release could be passed off as a new one. A signature
+/// that names its version stops that; those from before versions were recorded name none.
+priv fn right_version(comment: str, version: str) -> bool {
+    for field in comment.split("\t") {
+        if field.starts_with("version:") {
+            let named = field["version:".len()..field.len()]
+            return named == version || (numbers(named) is .Some(_) && numbers(named) == numbers(version))
+        }
+    }
+    true
+}
+
+/// The lines of a text file kept as base64.
+priv fn unwrap_file(text: str) -> Option<Vec<str>> {
+    let raw = std.bytes.to_str(unbase(text)) catch { std.Malformed { .. } => return .None }
+    let out: Vec<str> = []
+    for line in raw.split("\n") {
+        let end = if line.ends_with("\r") { line.len() - 1 } else { line.len() }
+        out.push(line[0..end].clone())
+    }
+    .Some(out)
+}
+
+priv fn unbase(text: str) -> Vec<u8> { std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) catch { std.Malformed { .. } => [] } }
+
+/// A finished install. The version before stays in `folder` until `clear_update`.
+@derive(Eq, Show)
+pub struct Installed { pub version: str, priv app: str, priv previous: Option<str> }
+
+/// Puts the new Spiral where `app` is, in one step. macOS asks for an administrator when this
+/// person may not change that folder; such an install cannot be undone. Relaunch afterwards.
+pub fn install_update(p: Package, app: str, root: str) -> Installed needs { std.sys.Fs, std.sys.Process, BundleSys } fails { UpdateError } {
+    let direct = writable(std.path.parent(app) ?? "/")
+    let bench = if direct { beside(app) } else { std.path.join(root, "update") }
+    drop_tree(bench)
+    errdefer drop_tree(bench)
+    let fresh = unpack(p, bench) catch {
+        std.sys.IoError { .. } => fail UpdateError.NotInstalled
+        e => fail e
+    }
+    let previous = place(app, fresh, std.path.join(bench, "previous.app"), direct)?
+    // Finder and Launch Services notice a new version by the folder's date.
+    let _ = ran("/usr/bin/touch", [app.clone()])
+    Installed { version: p.version.clone(), app: app.clone(), previous }
+}
+
+/// Puts the version before back, as it was.
+pub fn Installed.undo(i: Installed) needs { std.sys.Fs } fails { UpdateError } {
+    let .Some(previous) = i.previous.clone() else { fail UpdateError.NotInstalled }
+    std.sys.Fs.exchange(previous, i.app) catch { std.sys.IoError { .. } => swap_by_moving(i.app, previous, "$previous.undone")? }
+}
+
+/// Deletes the version before and anything an interrupted update left. For every start.
+pub fn clear_update(app: str, root: str) needs { std.sys.Fs } {
+    drop_tree(beside(app))
+    drop_tree(std.path.join(root, "update"))
+}
+
+/// On the app's own disk, where a swap is one step.
+priv fn beside(app: str) -> str { std.path.join(std.path.parent(app) ?? "/", ".${std.path.file_name(app) ?? "Spiral"}.update") }
+
+priv fn drop_tree(path: str) needs { std.sys.Fs } { let _ = (try std.sys.Fs.remove_tree(path)).ok() }
+
+/// The one app in the archive, checked to be a Spiral that can start.
+priv fn unpack(p: Package, bench: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, UpdateError } {
+    let into = std.path.join(bench, "new")
+    let archive = std.path.join(bench, "app.tar.gz")
+    std.sys.Fs.make_dir_all(into)?
+    std.sys.Fs.write(archive, p.bytes)?
+    if !ran("/usr/bin/tar", ["-xzf", archive.clone(), "-C", into.clone()]) { fail UpdateError.NotSpiral }
+    std.sys.Fs.remove(archive)?
+    for f in std.sys.Fs.list(into)? {
+        let app = std.path.join(into, f.name)
+        if f.kind is .Dir && f.name.ends_with(".app") && is_spiral(app) && is_file(login_program(app)) && std.sys.Fs.stat(login_program(app))?.mode & 0o111 != 0 { return app }
+    }
+    fail UpdateError.NotSpiral
+}
+
+/// Where the app before went, or nothing once an administrator's install deleted it.
+priv fn place(app: str, fresh: str, kept: str, direct: bool) -> Option<str> needs { std.sys.Fs, std.sys.Process } fails { UpdateError } {
+    if direct {
+        let refused = try { std.sys.Fs.exchange(fresh, app)?; return .Some(fresh.clone()) } catch { std.sys.IoError { kind, .. } => kind is .Denied || kind is .NotPermitted }
+        if !refused {
+            swap_by_moving(app, fresh, kept)?
+            return .Some(kept.clone())
+        }
+    }
+    if !ran("/usr/bin/osascript", ["-e", as_admin(move_command(app, fresh, kept))]) { fail UpdateError.NotInstalled }
+    .None
+}
+
+/// For disks that cannot swap. If the second move fails the first is undone.
+priv fn swap_by_moving(app: str, fresh: str, kept: str) needs { std.sys.Fs } fails { UpdateError } {
+    std.sys.Fs.rename(app, kept) catch { std.sys.IoError { .. } => fail UpdateError.NotInstalled }
+    std.sys.Fs.rename(fresh, app) catch {
+        std.sys.IoError { .. } => {
+            let _ = (try std.sys.Fs.rename(kept, app)).ok()
+            fail UpdateError.NotInstalled
+        }
+    }
+}
+
+/// The same two moves for a shell. The app before goes only once the new one is in place.
+priv fn move_command(app: str, fresh: str, kept: str) -> str {
+    let a = quoted(app)
+    let f = quoted(fresh)
+    let k = quoted(kept)
+    "/bin/mv -f $a $k && { /bin/mv -f $f $a || { /bin/mv -f $k $a; exit 1; }; } && /bin/rm -rf $k"
+}
+
+/// One word for `sh`, whatever it holds.
+priv fn quoted(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+priv fn as_admin(command: str) -> str { "do shell script \"${command.replace("\\", "\\\\").replace("\"", "\\\"")}\" with administrator privileges" }

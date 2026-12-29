@@ -1,0 +1,353 @@
+/// Which section a line names, in the languages and spellings resumes use.
+namespace resume.headings
+
+@derive(Copy, Eq, Show)
+pub enum Section { Summary, Experience, Education, Projects, Skills, Leadership, Awards, Interests }
+
+/// The names people type, lowercase, without accents and with `&` spelled out: English, Spanish,
+/// French, German, Portuguese and Italian. In the order of their letters with the spaces left out,
+/// because `section_named` halves the list to find one.
+const HEADINGS: [(str, Section); 127] = [
+    ("about", .Summary)
+    ("about me", .Summary)
+    ("academic background", .Education)
+    ("academic projects", .Projects)
+    ("accomplishments", .Awards)
+    ("achievements", .Awards)
+    ("activities", .Leadership)
+    ("activities and extracurriculars", .Leadership)
+    ("aptitudes", .Skills)
+    ("areas of expertise", .Skills)
+    ("ausbildung", .Education)
+    ("auszeichnungen", .Awards)
+    ("awards", .Awards)
+    ("awards and accomplishments", .Awards)
+    ("awards and honors", .Awards)
+    ("benevolat", .Leadership)
+    ("beruflicher werdegang", .Experience)
+    ("berufserfahrung", .Experience)
+    ("bildung", .Education)
+    ("campus involvement", .Leadership)
+    ("career objective", .Summary)
+    ("career summary", .Summary)
+    ("centres d interet", .Interests)
+    ("centres d interets", .Interests)
+    ("certificates", .Awards)
+    ("certifications", .Awards)
+    ("community involvement", .Leadership)
+    ("competences", .Skills)
+    ("competencias", .Skills)
+    ("competencies", .Skills)
+    ("competenze", .Skills)
+    ("core competencies", .Skills)
+    ("core skills", .Skills)
+    ("diplomes", .Education)
+    ("distinctions", .Awards)
+    ("educacion", .Education)
+    ("education", .Education)
+    ("education and training", .Education)
+    ("ehrenamt", .Leadership)
+    ("employment", .Experience)
+    ("employment history", .Experience)
+    ("esperienza", .Experience)
+    ("esperienza professionale", .Experience)
+    ("experience", .Experience)
+    ("experience professionnelle", .Experience)
+    ("experiences professionnelles", .Experience)
+    ("experiencia", .Experience)
+    ("experiencia laboral", .Experience)
+    ("experiencia profesional", .Experience)
+    ("experiencia profissional", .Experience)
+    ("extracurriculars", .Leadership)
+    ("faehigkeiten", .Skills)
+    ("fahigkeiten", .Skills)
+    ("formacao", .Education)
+    ("formacion academica", .Education)
+    ("formation", .Education)
+    ("formations", .Education)
+    ("formazione", .Education)
+    ("habilidades", .Skills)
+    ("hobbies", .Interests)
+    ("hobbies and interests", .Interests)
+    ("honors", .Awards)
+    ("honors and awards", .Awards)
+    ("honours", .Awards)
+    ("idiomas", .Skills)
+    ("industry experience", .Experience)
+    ("intereses", .Interests)
+    ("interessen", .Interests)
+    ("interests", .Interests)
+    ("internships", .Experience)
+    ("istruzione", .Education)
+    ("kenntnisse", .Skills)
+    ("key projects", .Projects)
+    ("kurzprofil", .Summary)
+    ("languages", .Skills)
+    ("language skills", .Skills)
+    ("languages spoken", .Skills)
+    ("langues", .Skills)
+    ("leadership", .Leadership)
+    ("leadership activities", .Leadership)
+    ("leadership and activities", .Leadership)
+    ("leadership experience", .Leadership)
+    ("licences", .Awards)
+    ("licenses", .Awards)
+    ("lingue", .Skills)
+    ("logros", .Awards)
+    ("loisirs", .Interests)
+    ("objective", .Summary)
+    ("objetivo", .Summary)
+    ("parcours professionnel", .Experience)
+    ("perfil profesional", .Summary)
+    ("personal interests", .Interests)
+    ("personal projects", .Projects)
+    ("praktika", .Experience)
+    ("premios", .Awards)
+    ("professional certifications", .Awards)
+    ("professional experience", .Experience)
+    ("professional profile", .Summary)
+    ("professional summary", .Summary)
+    ("profil", .Summary)
+    ("profile", .Summary)
+    ("projects", .Projects)
+    ("projekte", .Projects)
+    ("projets", .Projects)
+    ("proyectos", .Projects)
+    ("relevant experience", .Experience)
+    ("research experience", .Experience)
+    ("resumen", .Summary)
+    ("selected projects", .Projects)
+    ("skills", .Skills)
+    ("skills and accomplishments", .Skills)
+    ("skills and interests", .Skills)
+    ("skills and proficiencies", .Skills)
+    ("sprachen", .Skills)
+    ("studium", .Education)
+    ("summary", .Summary)
+    ("summary of qualifications", .Summary)
+    ("technical proficiencies", .Skills)
+    ("technical skills", .Skills)
+    ("tools and technologies", .Skills)
+    ("top skills", .Skills)
+    ("voluntariado", .Leadership)
+    ("volunteer experience", .Leadership)
+    ("volunteering", .Leadership)
+    ("volunteer work", .Leadership)
+    ("work experience", .Experience)
+    ("work history", .Experience)
+]
+
+/// No name is longer. What counts is the heading alone: ruled off with underscores it can be a
+/// sixty character line.
+const LONGEST: u64 = 32
+
+/// One spelling for the many ways a heading arrives: any case, any accents, wrapped in punctuation,
+/// `&` or "and", either apostrophe.
+pub struct Key {
+    pub text: str = ""
+    /// Nothing was spelled with an accent.
+    pub plain: bool = true
+    pub too_long: bool = false
+}
+
+/// The plain letter for one with an accent. Zero for an accent stored on its own.
+priv fn without_accent(c: std.text.Char) -> std.text.Char {
+    if c < 0xDF { return c }
+    if c >= 0x300 && c <= 0x36F { return 0 }
+    if c >= 0xE0 && c <= 0xE5 { return 'a' }
+    if c == 0xE7 { return 'c' }
+    if c >= 0xE8 && c <= 0xEB { return 'e' }
+    if c >= 0xEC && c <= 0xEF { return 'i' }
+    if c == 0xF1 { return 'n' }
+    if (c >= 0xF2 && c <= 0xF6) || c == 0xF8 { return 'o' }
+    if c >= 0xF9 && c <= 0xFC { return 'u' }
+    c
+}
+
+/// Reads no further than a name can reach, so a long line costs no more than a short one.
+pub fn key_of(line: str) -> Key {
+    let key = Key { text: std.text.with_capacity(LONGEST + 8) }
+    let count: u64 = 0
+    // Punctuation and spaces wait until a letter follows them: only then are they inside the name.
+    let held = ""
+    let held_count: u64 = 0
+    let between = false
+    for raw in line.chars() {
+        if raw < 128 && !between && held_count == 0 && resume.chars.is_alnum(raw) {
+            key.text.push_char(std.text.lower_char(raw))
+            count += 1
+            if count > LONGEST { break }
+            continue
+        }
+        let c = std.text.lower_char(raw)
+        if c == '&' || c == 0x27 || c == 0x2019 || (c < 128 && !std.text.is_alphanumeric(c) && resume.chars.is_space(c)) || (c >= 128 && resume.chars.is_space(c)) {
+            between = true
+            if held_count > 0 {
+                held.clear()
+                held_count = 0
+            }
+            if c == '&' {
+                if key.text.len() > 0 {
+                    key.text.push(" ")
+                    count += 1
+                }
+                key.text.push("and")
+                count += 3
+            }
+        } else if resume.chars.is_alnum(c) {
+            if between && key.text.len() > 0 {
+                key.text.push(" ")
+                count += 1
+            }
+            if !between && held_count > 0 && key.text.len() > 0 {
+                key.text.push(held)
+                count += held_count
+            }
+            if held_count > 0 {
+                held.clear()
+                held_count = 0
+            }
+            between = false
+            let folded = without_accent(c)
+            if c == 0xDF { key.text.push("ss") } else if c == 0xE6 { key.text.push("ae") } else { key.text.push_char(folded) }
+            if c >= 128 { key.plain = false }
+            count += 1
+        } else if !between && key.text.len() > 0 {
+            if c >= 0x300 && c <= 0x36F { key.plain = false } else { held.push_char(c) }
+            held_count += 1
+        }
+        if count > LONGEST || held_count > LONGEST { break }
+    }
+    key.too_long = count > LONGEST || held_count > LONGEST
+    key
+}
+
+/// Compares a key with a name, spaces left out of both.
+priv fn order(key: str, name: str) -> Ordering {
+    let i: u64 = 0
+    let j: u64 = 0
+    while true {
+        while i < key.len() && key.byte(i) == ' ' { i += 1 }
+        while j < name.len() && name.byte(j) == ' ' { j += 1 }
+        if i == key.len() || j == name.len() { break }
+        if key.byte(i) != name.byte(j) { return if key.byte(i) < name.byte(j) { .Less } else { .Greater } }
+        i += 1
+        j += 1
+    }
+    if i < key.len() { .Greater } else if j < name.len() { .Less } else { .Equal }
+}
+
+priv fn section_named(key: Key) -> Option<Section> {
+    if key.too_long || key.text.len() == 0 { return .None }
+    let lo: u64 = 0
+    let hi: u64 = HEADINGS.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let name: view str = HEADINGS[mid].0
+        let side = order(key.text, name)
+        if side == .Equal {
+            // Letters spread with no gap between words arrive as one word, "WORKEXPERIENCE".
+            let one_word = key.plain && !key.text.contains(" ")
+            return if one_word || key.text == name { .Some(HEADINGS[mid].1) } else { .None }
+        }
+        if side == .Greater { lo = mid + 1 } else { hi = mid }
+    }
+    .None
+}
+
+/// The section a line names. A bulleted "Experience" is something the person wrote, and calling it a
+/// heading would cut the entry it belongs to in half.
+pub fn heading_of(line: str) -> Option<Section> {
+    if resume.lines.is_bullet(line) { return .None }
+    section_named(key_of(line))
+}
+
+/// The section and where its text starts in "Professional Summary: Ten years in analysis.", which is
+/// how Word's own templates write a heading.
+pub fn heading_with_text(line: str) -> Option<(Section, u64)> {
+    if resume.lines.is_bullet(line) { return .None }
+    let colon = line.find(":") ?? line.len()
+    if colon == line.len() { return .None }
+    let from = colon + 1 + resume.chars.start_without(line[colon + 1..], { c => resume.chars.is_space(c) })
+    if from == line.len() { return .None }
+    let .Some(section) = section_named(key_of(line[..colon])) else { return .None }
+    .Some((section, from))
+}
+
+/// Whether the first letter of a line, in any accent, can be one of `letters`. Most lines stop here
+/// and never need a key.
+priv fn opens_on(line: str, letters: str) -> bool {
+    for c in line.chars() {
+        if c >= 128 { return true }
+        if resume.chars.is_alnum(c) { return resume.chars.any(letters, { l => l == std.text.lower_char(c) }) }
+    }
+    false
+}
+
+/// Headings that name the page and not a section of work. Left in, they become jobs.
+pub fn is_page_heading(line: str) -> bool {
+    if !opens_on(line, "cpra") { return false }
+    let key = key_of(line)
+    key.plain && !key.too_long && resume.chars.listed(["contact", "contact information", "personal details", "personal information", "references", "references available upon request", "available upon request"], key.text)
+}
+
+/// What a page calls itself, not what the person is called.
+pub fn is_document_title(line: str) -> bool {
+    if !opens_on(line, "rc") { return false }
+    let key = key_of(line)
+    !key.too_long && resume.chars.listed(["resume", "curriculum vitae", "cv"], key.text)
+}
+
+/// Whether "Activities: Chess Club" says something about the entry above it and opens no section.
+/// Clubs, honours and projects are what people list under a school or a job; any other label is one
+/// when entries carry on below it.
+pub fn is_label_in(current: Section, section: Section, line: str, entries_follow: bool) -> bool {
+    match current {
+        .Experience | .Education | .Projects | .Leadership => {}
+        // "Languages: French" among the skills is a group with a name.
+        _ => return current == .Skills && section == .Skills
+    }
+    match section {
+        .Leadership | .Projects => true
+        .Awards => entries_follow || !is_licence(line)
+        .Skills | .Interests => entries_follow
+        .Summary | .Experience | .Education => false
+    }
+}
+
+priv fn is_licence(line: str) -> bool {
+    if (line.find_fold_from("certific", 0) ?? line.len()) < line.len() { return true }
+    resume.chars.same_at(line, resume.chars.start_without(line, { c => !resume.chars.is_alnum(c) && c != '&' }), "licen")
+}
+
+/// Where a heading in capitals ends if one starts at `at`: "AND" also reads "&".
+priv fn capitals_at(line: str, at: u64, name: str) -> Option<u64> {
+    let i = at
+    let j: u64 = 0
+    while j < name.len() {
+        if i >= line.len() { return .None }
+        let want = std.text.ascii_upper(name.byte(j))
+        if line.byte(i) == want {
+            i += 1
+            j += 1
+        } else if want == 'A' && line.byte(i) == '&' && j > 0 && name.matches_at(j - 1, " and ") {
+            i += 1
+            j += 3
+        } else {
+            return .None
+        }
+    }
+    .Some(i)
+}
+
+/// Every heading in capitals that `line` spells at `at`, as the places they end.
+pub fn capitals_from(line: str, at: u64) -> Vec<u64> {
+    let ends: Vec<u64> = []
+    let first = std.text.ascii_lower(line.byte(at))
+    for h in HEADINGS {
+        let name: view str = h.0
+        if name.byte(0) != first { continue }
+        if capitals_at(line, at, name) is .Some(end) { ends.push(end) }
+    }
+    ends
+}

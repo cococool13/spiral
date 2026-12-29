@@ -1,0 +1,120 @@
+/// Where the resume lives between launches: one JSON file in one folder on this Mac. A file that will
+/// not read is reported and left where it is, because it may be the person's only copy.
+namespace resume
+
+const FILE: str = "resume.json"
+
+/// What the old app left when it stopped between writing a save and putting it in place.
+const UNFINISHED: str = "resume.json.tmp"
+
+priv fn unreadable(why: str) -> Unreadable { Unreadable { message: "Could not read the saved resume: $why. The file was left in place." } }
+
+/// A saved file from any release. What is missing or of the wrong kind takes its default and costs
+/// nothing around it. `path` is only for the message.
+pub fn read_stored(bytes: [u8], path: str) -> Stored fails { Unreadable } {
+    let root = std.json.Value.parse_bytes(bytes) catch { std.json.Bad { .. } => fail unreadable("$path is not valid JSON") }
+    if !root.is_object() { fail unreadable("the file is not a document") }
+    Stored {
+        doc: if root.get_view("doc") is .Some(d) { doc_in(d) } else { Doc {} }
+        saved_at: text_in(root, "savedAt")
+        template: text_in(root, "template")
+        format: text_in(root, "format")
+        accent: text_in(root, "accent")
+        tighten: flag_in(root, "tighten")
+    }
+}
+
+/// The saved resume, or nothing when there is none yet.
+pub fn load(dir: str) -> Option<Stored> needs { std.sys.Fs } fails { Unreadable } {
+    let path = std.path.join(dir, FILE)
+    if bytes_at(path)? is .Some(bytes) { return .Some(read_stored(bytes, path)?) }
+    let left = std.path.join(dir, UNFINISHED)
+    let .Some(bytes) = bytes_at(left)? else { return .None }
+    let stored = read_stored(bytes, left)?
+    std.sys.Fs.rename(left, path) catch { std.sys.IoError { kind, .. } => fail unreadable(kind.message()) }
+    .Some(stored)
+}
+
+/// Keeps the resume. A crash part way leaves the one before it whole.
+pub fn save(dir: str, stored: Stored) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write(std.path.join(dir, FILE), std.bytes.of_str(std.json.encode_pretty(stored)))?
+}
+
+priv fn bytes_at(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Unreadable } {
+    try { .Some(std.sys.Fs.read(path)?) } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .None
+        std.sys.IoError { kind, .. } => fail unreadable(kind.message())
+    }
+}
+
+priv fn text_in(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(t) && t.as_str_view() is .Some(s) { s.to_owned() } else { "" }
+}
+
+priv fn flag_in(v: std.json.Value, key: str) -> bool {
+    if v.get_view(key) is .Some(b) { b.as_bool() ?? false } else { false }
+}
+
+priv fn number_in(v: std.json.Value, key: str, low: u64, high: u64) -> Option<u64> {
+    let n = v.get_view(key)?.as_u64()?
+    if n < low || n > high { .None } else { .Some(n) }
+}
+
+/// Every item of a list, read by `f`.
+priv fn each_in<T>(v: std.json.Value, key: str, f: std.json.Value -> T) -> Vec<T> {
+    let out: Vec<T> = []
+    let .Some(items) = v.get_view(key) else { return out }
+    if !items.is_array() { return out }
+    for i in 0..items.len() {
+        if items.at_view(i) is .Some(item) { out.push(f(item)) }
+    }
+    out
+}
+
+priv fn texts_in(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in each_in(v, key, { item => item.as_str() }) {
+        if s is .Some(text) { out.push(text.clone()) }
+    }
+    out
+}
+
+priv fn date_in(v: std.json.Value, key: str) -> DateMark {
+    let .Some(d) = v.get_view(key) else { return DateMark {} }
+    DateMark { raw: text_in(d, "raw"), year: number_in(d, "year", 0, 65535), month: number_in(d, "month", 1, 12), present: flag_in(d, "present") }
+}
+
+priv fn bullets_in(v: std.json.Value, key: str) -> Vec<Bullet> {
+    each_in(v, key, { b => Bullet { id: text_in(b, "id"), text: text_in(b, "text") } })
+}
+
+priv fn roles_in(v: std.json.Value, key: str) -> Vec<Role> {
+    each_in(v, key, { r => Role {
+        id: text_in(r, "id"), title: text_in(r, "title"), organization: text_in(r, "organization"), location: text_in(r, "location")
+        start: date_in(r, "start"), end: date_in(r, "end"), bullets: bullets_in(r, "bullets")
+    } })
+}
+
+/// The first releases saved skills as one flat list of words.
+priv fn skills_in(v: std.json.Value) -> Vec<SkillGroup> {
+    let flat = each_in(v, "skills", { item => item.is_str() })
+    if flat.len() > 0 && !flat.contains(false) { return [SkillGroup { items: texts_in(v, "skills") }] }
+    each_in(v, "skills", { g => SkillGroup { label: text_in(g, "label"), items: texts_in(g, "items") } })
+}
+
+priv fn doc_in(v: std.json.Value) -> Doc {
+    let contact = if v.get_view("contact") is .Some(c) {
+        Contact { name: text_in(c, "name"), email: text_in(c, "email"), phone: text_in(c, "phone"), location: text_in(c, "location"), links: texts_in(c, "links") }
+    } else { Contact {} }
+    Doc {
+        contact, headline: text_in(v, "headline"), summary: text_in(v, "summary")
+        experience: roles_in(v, "experience")
+        education: each_in(v, "education", { s => School {
+            id: text_in(s, "id"), institution: text_in(s, "institution"), credential: text_in(s, "credential"), location: text_in(s, "location")
+            start: date_in(s, "start"), end: date_in(s, "end"), notes: bullets_in(s, "notes")
+        } })
+        projects: roles_in(v, "projects"), leadership: roles_in(v, "leadership")
+        awards: texts_in(v, "awards"), interests: texts_in(v, "interests"), skills: skills_in(v)
+    }
+}

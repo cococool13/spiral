@@ -1,0 +1,303 @@
+/// PDF files in. Core Graphics opens the file and unpacks its streams; what a page draws
+/// is read here, because only the letters' own positions and widths tell a column from a gap.
+namespace paper
+
+/// A dictionary, array or stream inside an open PDF. It lives as long as the document does.
+@derive(Copy, Eq)
+@repr(transparent)
+priv struct Node { priv raw: u64 }
+
+pub shareable extern service ReadSys {
+    priv fn document(from: mac.Obj) -> Option<mac.Obj> = "CGPDFDocumentCreateWithProvider"
+    priv fn unlocked(d: mac.Obj) -> bool = "CGPDFDocumentIsUnlocked"
+    priv fn page_count(d: mac.Obj) -> u64 = "CGPDFDocumentGetNumberOfPages"
+    priv fn page(d: mac.Obj, number: u64) -> Option<mac.Obj> = "CGPDFDocumentGetPage"
+    priv fn page_box(p: mac.Obj, which: i32) -> mac.Rect = "CGPDFPageGetBoxRect"
+    priv fn page_dict(p: mac.Obj) -> Option<Node> = "CGPDFPageGetDictionary"
+    priv fn dict(d: Node, key: std.ffi.CStr, mut out: Option<Node>) -> bool = "CGPDFDictionaryGetDictionary"
+    /// The same two by a name read from the page.
+    priv fn dict_by(d: Node, @ptr key: [u8], mut out: Option<Node>) -> bool = "CGPDFDictionaryGetDictionary"
+    priv fn stream_by(d: Node, @ptr key: [u8], mut out: Option<Node>) -> bool = "CGPDFDictionaryGetStream"
+    priv fn array(d: Node, key: std.ffi.CStr, mut out: Option<Node>) -> bool = "CGPDFDictionaryGetArray"
+    priv fn stream(d: Node, key: std.ffi.CStr, mut out: Option<Node>) -> bool = "CGPDFDictionaryGetStream"
+    priv fn number(d: Node, key: std.ffi.CStr, mut out: f64) -> bool = "CGPDFDictionaryGetNumber"
+    priv fn name(d: Node, key: std.ffi.CStr, mut out: Option<std.ffi.CStr>) -> bool = "CGPDFDictionaryGetName"
+    priv fn count(a: Node) -> u64 = "CGPDFArrayGetCount"
+    priv fn dict_at(a: Node, i: u64, mut out: Option<Node>) -> bool = "CGPDFArrayGetDictionary"
+    priv fn array_at(a: Node, i: u64, mut out: Option<Node>) -> bool = "CGPDFArrayGetArray"
+    priv fn stream_at(a: Node, i: u64, mut out: Option<Node>) -> bool = "CGPDFArrayGetStream"
+    priv fn number_at(a: Node, i: u64, mut out: f64) -> bool = "CGPDFArrayGetNumber"
+    priv fn name_at(a: Node, i: u64, mut out: Option<std.ffi.CStr>) -> bool = "CGPDFArrayGetName"
+    priv fn stream_dict(s: Node) -> Option<Node> = "CGPDFStreamGetDictionary"
+    priv fn stream_data(s: Node, mut format: i32) -> Option<mac.Obj> = "CGPDFStreamCopyData"
+}
+
+/// A form inside a form inside a form: past this a file is only trying to be slow.
+priv const DEEPEST_FORM: u64 = 8
+priv const MOST_FORMS: u64 = 5_000
+/// No resume draws more. Reading stops and keeps what it has.
+priv const MOST_LETTERS: u64 = 1_000_000
+
+/// `[a, b, c, d, x, y]`, as a PDF writes a matrix.
+@derive(Copy)
+priv struct Matrix { a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 1.0, x: f64 = 0.0, y: f64 = 0.0 }
+
+/// `m` first, then `n`.
+priv fn Matrix.then(m: Matrix, n: Matrix) -> Matrix {
+    Matrix {
+        a: m.a * n.a + m.b * n.c, b: m.a * n.b + m.b * n.d
+        c: m.c * n.a + m.d * n.c, d: m.c * n.b + m.d * n.d
+        x: m.x * n.a + m.y * n.c + n.x, y: m.x * n.b + m.y * n.d + n.y
+    }
+}
+
+@derive(Copy)
+priv struct Drawing {
+    page: Matrix = Matrix {}
+    font: Option<u64> = .None
+    size: f64 = 0.0
+    letter_space: f64 = 0.0
+    word_space: f64 = 0.0
+    stretch: f64 = 1.0
+    leading: f64 = 0.0
+    rise: f64 = 0.0
+}
+
+/// How a font's codes become characters and widths.
+priv struct Type {
+    /// Codes are two bytes.
+    wide: bool
+    text: Map<u32, str>
+    widths: Map<u32, f64>
+    other_width: f64
+    /// Letter space to text space: a thousandth, but for a font drawn as little pictures.
+    scale: f64
+}
+
+priv struct Reader {
+    fonts: Vec<Type> = []
+    /// The dictionaries `fonts` were read from, in the same order.
+    seen: Vec<Node> = []
+    letters: u64 = 0
+    forms: u64 = 0
+    names: Map<str, u32>
+}
+
+priv fn read_pdf(bytes: [u8]) -> str needs { ReadSys, Sys, mac.Cf } fails { Unreadable } {
+    let locked = "That PDF is protected with a password, so its text cannot be read. Open it, save an unprotected copy, and choose that — or paste the text instead."
+    let damaged = "That PDF could not be read — it may be damaged. Try opening it and re-saving it as a PDF, or paste the text instead."
+    let data = mac.Cf.data(.None, bytes)
+    defer mac.Cf.release(data)
+    let .Some(provider) = Sys.provider(data) else { fail Unreadable { why: move damaged } }
+    defer mac.Cf.release(provider)
+    let .Some(doc) = ReadSys.document(provider) else { fail Unreadable { why: if find_bytes(bytes, "/Encrypt", 0) is .Some(_) { move locked } else { move damaged } } }
+    defer mac.Cf.release(doc)
+    if !ReadSys.unlocked(doc) { fail Unreadable { why: move locked } }
+    let pages = ReadSys.page_count(doc)
+    if pages == 0 { fail Unreadable { why: if find_bytes(bytes, "/Encrypt", 0) is .Some(_) { move locked } else { move damaged } } }
+    let r = Reader { names: glyph_names() }
+    let out: Vec<str> = []
+    for n in 1..pages + 1 {
+        if r.letters >= MOST_LETTERS { break }
+        if ReadSys.page(doc, n) is .Some(p) && ReadSys.page_dict(p) is .Some(dict) {
+            let frame = ReadSys.page_box(p, 0)
+            let sheet = Sheet { width: frame.size.width.max(1.0), height: frame.size.height }
+            r.draw(mut sheet, page_content(dict), inherited(dict, c"Resources"), Drawing {}, 0)
+            out.push(read_sheet(sheet))
+        }
+    }
+    let lines: Vec<str> = []
+    for page in out { for l in page.lines() { if !std.text.trim(l).is_empty() { lines.push(l.clone()) } } }
+    if lines.is_empty() { fail Unreadable { why: "That PDF has no text in it — it looks like a scan or a picture of a resume. Paste the text instead, or export a PDF from the original document." } }
+    std.text.join(lines, "\n")
+}
+
+priv fn dict_in(d: Node, key: std.ffi.CStr) -> Option<Node> needs { ReadSys } {
+    let out: Option<Node> = .None
+    if ReadSys.dict(d, key, mut out) { out } else { .None }
+}
+priv fn array_in(d: Node, key: std.ffi.CStr) -> Option<Node> needs { ReadSys } {
+    let out: Option<Node> = .None
+    if ReadSys.array(d, key, mut out) { out } else { .None }
+}
+priv fn stream_in(d: Node, key: std.ffi.CStr) -> Option<Node> needs { ReadSys } {
+    let out: Option<Node> = .None
+    if ReadSys.stream(d, key, mut out) { out } else { .None }
+}
+/// `name` with the zero C ends it on.
+priv fn ended(name: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_str(name)
+    out.push(0)
+    out
+}
+priv fn dict_named(d: Node, name: str) -> Option<Node> needs { ReadSys } {
+    let out: Option<Node> = .None
+    if ReadSys.dict_by(d, ended(name), mut out) { out } else { .None }
+}
+priv fn stream_named(d: Node, name: str) -> Option<Node> needs { ReadSys } {
+    let out: Option<Node> = .None
+    if ReadSys.stream_by(d, ended(name), mut out) { out } else { .None }
+}
+priv fn number_in(d: Node, key: std.ffi.CStr) -> Option<f64> needs { ReadSys } {
+    let out = 0.0
+    if ReadSys.number(d, key, mut out) { .Some(out) } else { .None }
+}
+priv fn name_in(d: Node, key: std.ffi.CStr) -> str needs { ReadSys } {
+    let out: Option<std.ffi.CStr> = .None
+    if ReadSys.name(d, key, mut out) && out is .Some(s) { said_c(s) ?? "" } else { "" }
+}
+priv fn said_c(s: std.ffi.CStr) -> Option<str> {
+    let text = s.to_str() catch { std.Malformed { .. } => return .None }
+    .Some(text)
+}
+
+priv fn unpacked(stream: Node) -> Vec<u8> needs { ReadSys, mac.Cf } {
+    let format: i32 = 0
+    let .Some(data) = ReadSys.stream_data(stream, mut format) else { return [] }
+    defer mac.Cf.release(data)
+    // Any other format is a picture.
+    if format == 0 { mac.bytes(data) } else { [] }
+}
+
+/// A page's own entry, or the one of the group of pages it sits in.
+priv fn inherited(page: Node, key: std.ffi.CStr) -> Option<Node> needs { ReadSys } {
+    let at = page
+    for _ in 0..32 {
+        if dict_in(at, key) is .Some(found) { return .Some(found) }
+        at = dict_in(at, c"Parent") ?? return .None
+    }
+    .None
+}
+
+priv fn page_content(page: Node) -> Vec<u8> needs { ReadSys, mac.Cf } {
+    if stream_in(page, c"Contents") is .Some(s) { return unpacked(s) }
+    let out: Vec<u8> = []
+    if array_in(page, c"Contents") is .Some(a) {
+        for i in 0..ReadSys.count(a) {
+            let part: Option<Node> = .None
+            if ReadSys.stream_at(a, i, mut part) && part is .Some(s) {
+                out.append_copy(unpacked(s))
+                out.push('\n')
+            }
+        }
+    }
+    out
+}
+
+priv fn matrix_of(v: Vec<f64>) -> Matrix { if v.len() < 6 { Matrix {} } else { Matrix { a: v[0], b: v[1], c: v[2], d: v[3], x: v[4], y: v[5] } } }
+
+priv fn numbers_at(a: Node) -> Vec<f64> needs { ReadSys } {
+    let out: Vec<f64> = []
+    for i in 0..ReadSys.count(a) {
+        let n = 0.0
+        let _ = ReadSys.number_at(a, i, mut n)
+        out.push(n)
+    }
+    out
+}
+
+/// Runs one content stream and puts the letters it draws on `sheet`.
+priv fn Reader.draw(mut r: Reader, mut sheet: Sheet, move content: Vec<u8>, resources: Option<Node>, start: Drawing, deep: u64) needs { ReadSys, Sys, mac.Cf } {
+    let now = start
+    let kept: Vec<Drawing> = []
+    let line = Matrix {}
+    let at = Matrix {}
+    let words = Words { b: move content }
+    let args: Vec<Word> = []
+    while next_word(mut words) is .Some(w) {
+        let .Op(op) = w else {
+            args.push(move w)
+            continue
+        }
+        let n: Vec<f64> = [if a is .Number(x) { x } else { 0.0 } for a in args]
+        let k = n.len()
+        match op {
+            "q" => if kept.len() < 1000 { kept.push(now) }
+            "Q" => if kept.try_pop() is .Some(d) { now = d }
+            "cm" => if k >= 6 { now.page = matrix_of(n).then(now.page) }
+            "BT" => {
+                line = Matrix {}
+                at = line
+            }
+            "Tf" => if k >= 2 {
+                now.size = n[k - 1]
+                now.font = if args[k - 2] is .Name(name) { font_named(mut r, resources, name) } else { .None }
+            }
+            "Tc" => if k > 0 { now.letter_space = n[k - 1] }
+            "Tw" => if k > 0 { now.word_space = n[k - 1] }
+            "Tz" => if k > 0 { now.stretch = n[k - 1] / 100.0 }
+            "TL" => if k > 0 { now.leading = n[k - 1] }
+            "Ts" => if k > 0 { now.rise = n[k - 1] }
+            "Td" | "TD" => if k >= 2 {
+                if op == "TD" { now.leading = 0.0 - n[1] }
+                line = Matrix { x: n[0], y: n[1] }.then(line)
+                at = line
+            }
+            "Tm" => if k >= 6 {
+                line = matrix_of(n)
+                at = line
+            }
+            "T*" | "'" | "\"" => {
+                if op == "\"" && k >= 3 {
+                    now.word_space = n[0]
+                    now.letter_space = n[1]
+                }
+                line = Matrix { x: 0.0, y: 0.0 - now.leading }.then(line)
+                at = line
+                if k > 0 && args[k - 1] is .Text(s) { r.show(mut sheet, now, mut at, s) }
+            }
+            "Tj" => if k > 0 && args[k - 1] is .Text(s) { r.show(mut sheet, now, mut at, s) }
+            "TJ" => for a in args {
+                match a {
+                    .Text(s) => r.show(mut sheet, now, mut at, s)
+                    .Number(x) => at = Matrix { x: 0.0 - x / 1000.0 * now.size * now.stretch }.then(at)
+                    _ => {}
+                }
+            }
+            "Do" => if k > 0 && args[k - 1] is .Name(name) { r.form(mut sheet, resources, name, now, deep) }
+            "ID" => skip_picture(mut words)
+            _ => {}
+        }
+        args.clear()
+        if r.letters >= MOST_LETTERS { return }
+    }
+}
+
+/// Draws a form: a piece of page kept once and used by name.
+priv fn Reader.form(mut r: Reader, mut sheet: Sheet, resources: Option<Node>, name: str, now: Drawing, deep: u64) needs { ReadSys, Sys, mac.Cf } {
+    let .Some(res) = resources else { return }
+    let forms = dict_in(res, c"XObject") ?? return
+    let stream = stream_named(forms, name) ?? return
+    let dict = ReadSys.stream_dict(stream) ?? return
+    if name_in(dict, c"Subtype") != "Form" || deep >= DEEPEST_FORM || r.forms >= MOST_FORMS { return }
+    r.forms += 1
+    let inner = now
+    if array_in(dict, c"Matrix") is .Some(m) { inner.page = matrix_of(numbers_at(m)).then(now.page) }
+    let own = dict_in(dict, c"Resources")
+    r.draw(mut sheet, unpacked(stream), if own.is_some() { own } else { resources }, inner, deep + 1)
+}
+
+/// Draws a string and moves past it.
+priv fn Reader.show(mut r: Reader, mut sheet: Sheet, now: Drawing, mut at: Matrix, s: Vec<u8>) {
+    let .Some(f) = now.font else { return }
+    let font: view Type = r.fonts[f]
+    let step: u64 = if font.wide { 2 } else { 1 }
+    let i: u64 = 0
+    while i + step <= s.len() {
+        let code = if font.wide { s[i].to_u32() << 8 | s[i + 1].to_u32() } else { s[i].to_u32() }
+        i += step
+        let width = (font.widths.lookup(code) ?? font.other_width) * font.scale
+        let to = at.then(now.page)
+        if font.text.lookup(code) is .Some(text) && !text.is_empty() && text != "\n" && text != "\r" {
+            let base = Matrix { x: 0.0, y: now.rise }.then(to)
+            let size = ((to.c.hypot(to.d)) * now.size).abs().max(1.0)
+            // Letter-spacing belongs to the letter, or a spaced heading reads as separate words.
+            let across = ((width * now.size + now.letter_space.max(0.0)) * to.a.hypot(to.b) * now.stretch).abs()
+            put(mut sheet, base.x, sheet.height - base.y, across, size, text)
+            r.letters += 1
+        }
+        let gap = now.letter_space + (if step == 1 && code == 32 { now.word_space } else { 0.0 })
+        at = Matrix { x: (width * now.size + gap) * now.stretch }.then(at)
+    }
+}

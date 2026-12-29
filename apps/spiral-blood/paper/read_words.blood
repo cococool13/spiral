@@ -1,0 +1,150 @@
+/// The words of the little language PDFs are drawn in. Font tables use the same one.
+namespace paper
+
+priv enum Word {
+    Number(f64)
+    Text(Vec<u8>)
+    Name(str)
+    Open
+    Close
+    Op(str)
+}
+
+priv struct Words {
+    b: Vec<u8>
+    at: u64 = 0
+}
+
+priv fn is_gap(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) || c == 0 }
+priv fn is_mark(c: u8) -> bool { c == '(' || c == ')' || c == '<' || c == '>' || c == '[' || c == ']' || c == '{' || c == '}' || c == '/' || c == '%' }
+
+priv fn next_word(mut w: Words) -> Option<Word> {
+    let n = w.b.len()
+    while w.at < n {
+        let c = w.b[w.at]
+        if is_gap(c) || c == '{' || c == '}' || c == ')' { w.at += 1 } else if c == '%' { while w.at < n && w.b[w.at] != '\n' && w.b[w.at] != '\r' { w.at += 1 } } else { break }
+    }
+    if w.at >= n { return .None }
+    let c = w.b[w.at]
+    w.at += 1
+    match c {
+        '(' => return .Some(.Text(w.text()))
+        '[' => return .Some(.Open)
+        ']' => return .Some(.Close)
+        '<' => {
+            if w.at < n && w.b[w.at] == '<' {
+                w.at += 1
+                return .Some(.Open)
+            }
+            return .Some(.Text(w.hex()))
+        }
+        '>' => {
+            if w.at < n && w.b[w.at] == '>' { w.at += 1 }
+            return .Some(.Close)
+        }
+        _ => {}
+    }
+    let from = if c == '/' { w.at } else { w.at - 1 }
+    while w.at < n && !is_gap(w.b[w.at]) && !is_mark(w.b[w.at]) { w.at += 1 }
+    if c == '/' { return .Some(.Name(w.name(from))) }
+    let word = w.b.view_of()[from..w.at]
+    if (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' { return .Some(.Number(decimal(word))) }
+    .Some(.Op(std.text.from_utf8_lossy(word)))
+}
+
+/// A name with its `#20` escapes undone.
+priv fn Words.name(w: Words, from: u64) -> str {
+    let out: Vec<u8> = []
+    let i = from
+    while i < w.at {
+        if w.b[i] == '#' && i + 2 < w.at && hex_digit(w.b[i + 1]) is .Some(a) && hex_digit(w.b[i + 2]) is .Some(b) {
+            out.push((a << 4 | b).to_u8())
+            i += 3
+        } else {
+            out.push(w.b[i])
+            i += 1
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Written by hand because files hold numbers no parser takes, such as `--3` and `1.2.3`.
+priv fn decimal(b: [u8]) -> f64 {
+    let sign: f64 = 1.0
+    let n: f64 = 0.0
+    let place: f64 = 0.0
+    for c in b {
+        if c == '-' { sign = -1.0 } else if c == '.' { place = 1.0 } else if c >= '0' && c <= '9' {
+            if place > 0.0 {
+                place = place / 10.0
+                n += (c - '0').to_f64() * place
+            } else { n = n * 10.0 + (c - '0').to_f64() }
+        }
+    }
+    n * sign
+}
+
+priv fn Words.hex(mut w: Words) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let half: Option<u32> = .None
+    while w.at < w.b.len() {
+        let c = w.b[w.at]
+        w.at += 1
+        if c == '>' { break }
+        let d = hex_digit(c) ?? continue
+        if half is .Some(h) {
+            out.push((h << 4 | d).to_u8())
+            half = .None
+        } else { half = .Some(d) }
+    }
+    if half is .Some(h) { out.push((h << 4).to_u8()) }
+    out
+}
+
+/// The rest of a string in brackets, which may hold brackets of its own.
+priv fn Words.text(mut w: Words) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let deep: u64 = 0
+    let n = w.b.len()
+    while w.at < n {
+        let c = w.b[w.at]
+        w.at += 1
+        if c == ')' {
+            if deep == 0 { break }
+            deep -= 1
+        } else if c == '(' { deep += 1 } else if c == '\\' && w.at < n {
+            let e = w.b[w.at]
+            w.at += 1
+            match e {
+                'n' => out.push('\n')
+                'r' => out.push('\r')
+                't' => out.push('\t')
+                'b' => out.push(8)
+                'f' => out.push(12)
+                '\n' => {}
+                '\r' => if w.at < n && w.b[w.at] == '\n' { w.at += 1 }
+                _ => if e >= '0' && e <= '7' {
+                    let code = (e - '0').to_u32()
+                    for _ in 0..2 {
+                        if w.at >= n || w.b[w.at] < '0' || w.b[w.at] > '7' { break }
+                        code = code * 8 + (w.b[w.at] - '0').to_u32()
+                        w.at += 1
+                    }
+                    out.push((code & 255).to_u8())
+                } else { out.push(e) }
+            }
+            continue
+        }
+        out.push(c)
+    }
+    out
+}
+
+/// Past a picture written into the page: raw bytes up to an `EI` standing on its own.
+priv fn skip_picture(mut w: Words) {
+    while find_bytes(w.b, "EI", w.at) is .Some(i) {
+        w.at = i + 2
+        if i > 0 && is_gap(w.b[i - 1]) && (w.at >= w.b.len() || is_gap(w.b[w.at])) { return }
+    }
+    w.at = w.b.len()
+}

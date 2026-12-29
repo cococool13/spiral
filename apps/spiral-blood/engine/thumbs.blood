@@ -1,0 +1,91 @@
+namespace engine
+
+priv const THUMB_CAP: u64 = 209_715_200
+/// The ledger reaches the disk after this many changes, or this long after the last time.
+priv const SAVE_EVERY: u64 = 256
+priv const SAVE_AFTER_MS: u64 = 30_000
+
+@derive(Copy, std.Json)
+priv struct Thumb { bytes: u64, touched: u64 }
+
+@derive(std.Json)
+priv struct LedgerFile { files: Map<str, Thumb> = Map.new() }
+
+/// What is in `thumbs/` and when each file was last used, in `ledger.json`.
+///
+/// Reads only change memory. The file is written every `SAVE_EVERY` changes, `SAVE_AFTER_MS` after
+/// the last write, and when Spiral quits. A crash loses at most that much of the order of use: the
+/// folder itself says which files exist, so `open` sets the rest right.
+priv struct Ledger {
+    files: Map<str, Thumb> = Map.new()
+    total: u64 = 0
+    unsaved: u64 = 0
+    saved: u64 = 0
+    opened: bool = false
+}
+
+/// Reads the ledger once, dropping files that are gone and adding ones it never heard of.
+pub fn Ledger.open(mut l: Ledger, dir: str) needs { std.sys.Fs, std.sys.Clock } {
+    if l.opened { return }
+    l.opened = true
+    l.saved = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    let known = load<LedgerFile>(dir, "ledger.json") ?? LedgerFile {}
+    let there = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
+    for f in there {
+        if !(f.kind is .File) || !picture_name(f.name) { continue }
+        let thumb = if known.files.lookup_str(f.name) is .Some(t) { t } else {
+            let stat = std.sys.Fs.stat(std.path.join(dir, f.name)) catch { std.sys.IoError { .. } => continue }
+            l.unsaved += 1
+            Thumb { bytes: stat.len, touched: (std.num.max(stat.modified.ns, 0) / 1_000_000).to_u64() }
+        }
+        l.total += thumb.bytes
+        l.files.insert(f.name.clone(), thumb)
+    }
+}
+
+priv fn picture_name(name: str) -> bool { name.ends_with(".jpg") || name.ends_with(".png") || name.ends_with(".webp") }
+
+pub fn Ledger.touch(mut l: Ledger, name: str, bytes: u64, now: u64) {
+    let old: u64 = if l.files.get_view_str(name) is .Some(t) { t.bytes } else { 0 }
+    l.files.insert(name.clone(), Thumb { bytes, touched: now })
+    l.total = l.total - old + bytes
+    l.unsaved += 1
+}
+
+/// Over `cap`, forgets the longest unused files until a twentieth is free, so a full cache sorts
+/// once in a few hundred pictures and not for each one. Returns the names to delete.
+pub fn Ledger.evict(mut l: Ledger, cap: u64) -> Vec<str> {
+    let gone: Vec<str> = []
+    if l.total <= cap { return gone }
+    let order: Vec<(u64, str)> = []
+    l.files.for_each({ name, t => order.push((t.touched, name.clone())) })
+    order.sort_by({ a, b => a.0.cmp(b.0) })
+    for old in move order {
+        if l.total <= cap - cap / 20 { break }
+        if l.files.remove(old.1) is .Some(t) { l.total -= t.bytes }
+        gone.push(old.1.clone())
+    }
+    l.unsaved += gone.len()
+    gone
+}
+
+pub fn Ledger.due(l: Ledger, now: u64) -> bool {
+    l.unsaved >= SAVE_EVERY || (l.unsaved > 0 && now > l.saved + SAVE_AFTER_MS)
+}
+
+pub fn Ledger.save(mut l: Ledger, dir: str, now: u64) needs { std.sys.Fs } {
+    let file = LedgerFile { files: std.mem.take(mut l.files) }
+    let _ = try { write(dir, "ledger.json", std.bytes.of_str(std.json.encode(file)))? } catch { core.UserError { .. } => "" }
+    l.files = file.files
+    l.unsaved = 0
+    l.saved = now
+}
+
+/// Deletes every file in `dir`; false when one would not go.
+priv fn empty(dir: str) -> bool needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(dir) ?? false) { return true }
+    try {
+        for f in std.sys.Fs.list(dir)? { if f.kind is .File { std.sys.Fs.remove(std.path.join(dir, f.name))? } }
+        true
+    } catch { std.sys.IoError { .. } => false }
+}

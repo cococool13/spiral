@@ -1,0 +1,101 @@
+namespace core
+
+/// A URL without its query string (Wikimedia adds tracking parameters).
+pub fn bare(url: str) -> str {
+    for i in 0..url.len() { if url.byte(i) == '?' || url.byte(i) == '#' { return url[..i].clone() } }
+    url.clone()
+}
+
+/// `https://a.b/c/` becomes `a.b/c`: a place a person can read and type.
+pub fn readable(url: str) -> str {
+    let s = bare(url)
+    let from: u64 = 0
+    for start in ["https://", "http://", "www."] { if s[from..].starts_with(start) { from += start.len() } }
+    let end = s.len()
+    while end > from && s.byte(end - 1) == '/' { end -= 1 }
+    s[from..end].clone()
+}
+
+/// Plain text from a short HTML fragment: tags dropped, entities decoded, whitespace collapsed,
+/// at most `max` characters.
+pub fn plain_text(html: str, max: u64) -> str {
+    let decoded = decode_entities(untagged(html))
+    let out = ""
+    let count: u64 = 0
+    // Where the text is cut if it turns out to be too long: one character short, for the ellipsis.
+    let cut: u64 = 0
+    let gap = false
+    for c in decoded.chars() {
+        if std.text.is_whitespace(c) {
+            gap = count > 0
+            continue
+        }
+        if gap && c != ',' && c != '.' {
+            out.push(" ")
+            count += 1
+            if count < max { cut = out.len() }
+        }
+        gap = false
+        std.text.push_char(mut out, c)
+        count += 1
+        if count < max { cut = out.len() }
+        if count > max { return "${out[..cut]}…" }
+    }
+    out
+}
+
+/// A bare `<` in plain text ("<1 micron") does not open a tag.
+priv fn untagged(html: str) -> str {
+    if !html.contains("<") { return html.clone() }
+    let out = ""
+    let from: u64 = 0
+    loop {
+        let at = html.find_from("<", from) catch { NotFound => break }
+        out.push(html[from..at])
+        let next: u8 = if at + 1 < html.len() { html.byte(at + 1) } else { ' ' }
+        let end = if std.text.is_ascii_alpha(next) || next == '/' || next == '!' { html.find_from(">", at) ?? 0 } else { 0 }
+        out.push(if end > 0 { " " } else { "<" })
+        from = if end > 0 { end + 1 } else { at + 1 }
+    }
+    out.push(html[from..])
+    out
+}
+
+/// Decodes the named entities HTML shares with XML, `&nbsp;` and numeric ones; leaves others alone.
+pub fn decode_entities(text: str) -> str {
+    if !text.contains("&") { return text.clone() }
+    let out = ""
+    let from: u64 = 0
+    loop {
+        let at = text.find_from("&", from) catch { NotFound => break }
+        out.push(text[from..at])
+        let end = std.text.find_byte_in(text, at, std.num.min(at + 12, text.len()), ';')
+        let found: Option<u32> = if end < text.len() && text.byte(end) == ';' { entity(text[at + 1..end]) } else { .None }
+        if found is .Some(c) {
+            std.text.push_scalar(mut out, c)
+            from = end + 1
+        } else {
+            out.push("&")
+            from = at + 1
+        }
+    }
+    out.push(text[from..])
+    out
+}
+
+priv fn entity(name: str) -> Option<u32> {
+    match name {
+        "amp" => .Some('&')
+        "lt" => .Some('<')
+        "gt" => .Some('>')
+        "quot" => .Some('"')
+        "apos" => .Some('\'')
+        "nbsp" => .Some(' ')
+        _ => {
+            if !name.starts_with("#") || name.len() < 2 { return .None }
+            let hex = name.byte(1) == 'x' || name.byte(1) == 'X'
+            let n = std.num.parse_u64_radix(if hex { name[2..] } else { name[1..] }, if hex { 16 } else { 10 }) catch { _ => return .None }
+            if n > 0x10FFFF || (n >= 0xD800 && n <= 0xDFFF) { .None } else { .Some(n.to_u32()) }
+        }
+    }
+}

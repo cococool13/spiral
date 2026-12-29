@@ -1,0 +1,97 @@
+/// Smithsonian Open Access, CC0 images only.
+///
+/// api.data.gov counts `DEMO_KEY` per internet address, so the shared demo key is fair to use from
+/// each person's own app. The key is not part of any URL built here: `engine.Net` adds it as the
+/// request leaves, so no cache name, log line or error can hold it.
+namespace core.smithsonian
+
+pub const HOST: str = "api.si.edu"
+pub const DEMO_KEY: str = "DEMO_KEY"
+/// What a person's own key allows.
+pub const OWN_RATE: core.Rate = core.Rate { requests: 30 }
+priv const IMAGES: str = "https://ids.si.edu/ids/deliveryService"
+priv const PER_PAGE: u64 = 40
+priv const FULL_MAX: u64 = 4000
+
+pub fn search_url(q: core.Query) -> str {
+    let words = q.text_or("landscape").replace("\"", " ").replace(":", " ")
+    let url = "https://$HOST/openaccess/api/v1.0/search"
+    core.param(mut url, "q", "$words AND online_media_type:Images AND media_usage:CC0")
+    core.param(mut url, "rows", "$PER_PAGE")
+    core.param(mut url, "start", "${(q.page - 1) * PER_PAGE}")
+    url
+}
+
+/// api.data.gov keys are 40 letters and digits. Anything that cannot be one is refused, not sent.
+pub fn clean_key(raw: str) -> Option<str> {
+    let key = raw.trim()
+    if key.len() < 20 || key.len() > 64 { return .None }
+    for i in 0..key.len() { if !std.text.is_ascii_alnum(key.byte(i)) { return .None } }
+    .Some(key)
+}
+
+@derive(std.Json)
+priv struct Response { rows: Vec<std.json.Value> = [], @std.Json(rename: "rowCount") count: u64 = 0 }
+
+@derive(std.Json)
+priv struct Answer { response: Response }
+
+pub fn parse(body: [u8], q: core.Query, floor: core.Size) -> core.Page fails { core.UserError } {
+    let answer = std.json.decode_bytes<Answer>(body) catch { std.json.Bad { .. } => fail core.UserError { code: "bad_answer" } }
+    let items: Vec<core.Item> = []
+    for row in answer.response.rows { if item(row, floor) is .Some(i) { items.push(i) } }
+    core.Page.at(q.page, core.pages(answer.response.count, PER_PAGE), move items)
+}
+
+priv struct Media { ids: str, width: u64, height: u64 }
+
+/// The first CC0 image among a record's media.
+priv fn media(record: std.json.Value) -> Option<Media> {
+    let all = record.get_view("online_media")?.get_view("media")?
+    for i in 0..all.len() {
+        let m = all.at_view(i)?
+        if core.text_at(m, "type") != "Images" { continue }
+        if m.get_view("usage") is .Some(usage) && core.text_at(usage, "access") == "CC0" {
+            let found = one(m)
+            if found.is_some() { return found }
+        }
+    }
+    .None
+}
+
+priv fn one(m: std.json.Value) -> Option<Media> {
+    .Some(Media { ids: m.get_view("idsId")?.as_str()?, width: m.get_view("width")?.as_u64()?, height: m.get_view("height")?.as_u64()? })
+}
+
+priv fn item(row: std.json.Value, floor: core.Size) -> Option<core.Item> {
+    let content = row.get_view("content")?
+    let record = content.get_view("descriptiveNonRepeating")?
+    let m = media(record)?
+    if m.ids.is_empty() { return .None }
+    for i in 0..m.ids.len() {
+        let c = m.ids.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '-' && c != '_' && c != '.' { return .None }
+    }
+    let size = core.rendition(m.width, m.height, FULL_MAX, floor)?
+    let title = if row.get_view("title") is .Some(t) && t.as_str_view() is .Some(text) { core.plain_text(text, 120) } else { "Untitled" }
+    let line = "${maker(content) ?? "Maker unknown"}, $title"
+    let museum = core.text_at(record, "data_source")
+    if !museum.is_empty() { line.push(". ${core.plain_text(museum, 80)}") }
+    let link = core.text_at(record, "record_link")
+    let page: Option<str> = .None
+    if !link.is_empty() { page = .Some(core.readable(link)) }
+    core.Item.checked(core.Item {
+        id: "s-${std.text.replace_ascii_byte(m.ids, '.', '_')}"
+        resolution: size.text()
+        thumb_small: "$IMAGES?id=${m.ids}&max=640"
+        thumb_large: "$IMAGES?id=${m.ids}&max=1600"
+        full: "$IMAGES?id=${m.ids}&max=${size.width}"
+        title: .Some(title)
+        credit: .Some(core.Credit { line, licence: "CC0 · Smithsonian Open Access", page })
+    })
+}
+
+priv fn maker(content: std.json.Value) -> Option<str> {
+    let name = content.get_view("freetext")?.get_view("name")?.at_view(0)?.get_view("content")?.as_str_view()?
+    .Some(core.plain_text(name, 100))
+}

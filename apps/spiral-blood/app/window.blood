@@ -1,0 +1,124 @@
+namespace app
+
+/// Pictures are fetched on the same threads as everything else that waits.
+priv const WORKERS: u64 = 8
+
+/// Where this copy of Spiral keeps and finds its files.
+pub struct Home { pub here: prefs.Here, pub fonts: str }
+
+priv fn resume_folder(h: Home) -> str { std.path.join(h.here.places.root, "resume") }
+
+priv fn known_models() -> Vec<guard.KnownModel> {
+    words.CATALOGUE.to_vec().map({ m => guard.KnownModel { id: m.id.clone(), file: m.file.clone(), bytes: m.bytes } })
+}
+
+priv fn work(h: Home, move job: Job) -> Option<Done> needs { desk.Signal, words.Keys, words.Llama, words.PidSys, words.FetchSys, paper.Sys, paper.ReadSys, guard.License, guard.Vault, guard.BundleSys, live.Helper, engine.Net, mac.Http, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+    let pin = guard.Pin { root: h.here.places.root.clone(), helper: guard.helper_app(h.here.app) }
+    match move job {
+        .Wall { j } => wall.work(pin, move j).map({ move d => .Wall { d } })
+        .Desk { j } => desk.work(resume_folder(h), h.fonts, move j).map({ move d => .Desk { d } })
+        .Prefs { j } => prefs.work(h.here, move j).map({ move d => .Prefs { d } })
+        .Resume => { let _ = (try pin.resume()).ok(); .None }
+        .Follow { picture, fit } => { pin.follow(picture, fit); .None }
+    }
+}
+
+/// Someone looking on: nobody in the app, a script in `trial`.
+pub service Visitor {
+    /// Keeps turns coming when nothing happens.
+    fn here() -> bool
+    /// Runs once a turn, after everything else.
+    fn step(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>)
+}
+
+/// Opens the window and runs until it closes.
+pub fn run(h: Home, bell: mac.Bell) needs { Visitor, mac.DropSys, ui.WindowHost, ui.desktop.Host, desk.Signal, words.Keys, words.Llama, words.PidSys, words.FetchSys, paper.Sys, paper.ReadSys, guard.License, guard.Vault, guard.BundleSys, live.Helper, live.LoginItem, engine.Net, mac.Http, mac.Desktop, mac.Cf, mac.Ns, mac.PictureSys, mac.BellSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+    let root = h.here.places.root.clone()
+    let watched = Visitor.here()
+    let settings = prefs.open(h.here)
+    // After the settings, which look at the old folder to learn what was used.
+    let _ = (try guard.adopt(h.here.places, known_models())).ok()
+    let s = State.new(move settings, wall.open(root), desk.open(resume_folder(h), h.fonts))
+    s.wall.fit = s.prefs.general.fit
+    let dropping = false
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
+    let done: std.sync.Channel<Done> = std.sync.Channel.new(0)
+    scope {
+        let team = fork {
+            std.tasks.for_n_unordered(WORKERS, WORKERS, { _i =>
+                loop {
+                    let job = jobs.recv() catch { _ => return }
+                    if work(h, move job) is .Some(answer) {
+                        let _ = done.send(move answer)
+                        bell.ring()
+                    }
+                }
+            })
+        }
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        while r.next(
+            mut s
+            { s, mut sh => {
+                sh.window(ui.app.MAIN, "Spiral", 1280.0, 820.0)
+                sh.fd(bell.ends.read, .Rang)
+                if s.wall.waits() { sh.every("wall", std.time.seconds(1), .Tick) }
+                if watched { sh.every("watched", std.time.millis(100), .Tick) }
+            } }
+            { _w, s, mut v => draw(s, mut v) }
+            { mut s, move m, mut cmds => update(mut s, move m, mut cmds) }
+        ) {
+            let changed = s.rang
+            if s.rang {
+                s.rang = false
+                bell.hush()
+            }
+            r.with_window(ui.app.MAIN, { mut w => {
+                while done.try_recv() is .Ok(answer) {
+                    changed = true
+                    match move answer {
+                        .Wall { d } => wall.settle(root, move d, mut s.wall, mut w)
+                        .Desk { d } => desk.settle(move d, mut s.desk)
+                        .Prefs { d } => prefs.settle(move d, mut s.prefs, mut w)
+                    }
+                }
+                match s.tool() {
+                    .Some(.Wallpaper) => {
+                        if !s.looked {
+                            s.looked = true
+                            let _ = jobs.send(.Resume)
+                        }
+                        changed = wall.act(root, mut s.wall, mut w) || changed
+                    }
+                    .Some(.Resume) => changed = desk.act(mut s.desk, mut w) || changed
+                    .None => {}
+                }
+            } })
+            if s.wall.applied > s.applied {
+                let screens = mac.Desktop.capture()
+                if !screens.is_empty() { let _ = jobs.send(.Follow { picture: screens[0].path.clone(), fit: s.wall.fit }) }
+            }
+            // Only while a resume can be opened, so macOS sends the file back at any other time.
+            let wanted = s.tool() is .Some(.Resume) && s.desk.ready()
+            if wanted != dropping && mac.accept_files(wanted, bell) {
+                dropping = wanted
+                if !wanted { changed = s.desk.dragged(.None) || changed }
+            }
+            if dropping { changed = s.desk.dragged(mac.dragged()) || changed }
+            s.count()
+            prefs.act(h.here, mut s.prefs)
+            Visitor.step(mut s, mut r)
+            for j in std.mem.take(mut s.prefs.outbox) { let _ = jobs.send(.Prefs { j: j.clone() }) }
+            for j in std.mem.take(mut s.desk.outbox) { let _ = jobs.send(.Desk { j: j.clone() }) }
+            if s.looked { for j in std.mem.take(mut s.wall.outbox) { let _ = jobs.send(.Wall { j: j.clone() }) } }
+            if changed { r.invalidate_all() }
+            if s.prefs.quit { r.request_quit() }
+        }
+        desk.stop()
+        jobs.close()
+        std.tasks.Task.join_ok(move team)
+    }
+    let _ = desk.close(resume_folder(h), mut s.desk)
+    jobs.release()
+    done.release()
+}

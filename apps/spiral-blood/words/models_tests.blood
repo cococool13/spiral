@@ -1,0 +1,169 @@
+namespace words
+
+/// Counts what a job reports, and says "cancel" once it has reported `after` times.
+pub shareable service Seen { fn percents() -> Vec<u64> }
+pub layer Watch.Note(after: u64): Watch, Seen {
+    let told: std.sync.Mutex<Vec<u64>> = std.sync.Mutex.new([])
+    fn cancelled() -> bool { told.with({ mut t => t.len() >= after }) }
+    fn progress(percent: u64) { told.with({ mut t => t.push(percent) }) }
+    fn percents() -> Vec<u64> { told.with({ mut t => t.clone() }) }
+}
+
+priv const HELLO_SUM: str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+
+/// Answers one request on this Mac with `head` and `body`, then hangs up, or first waits for the
+/// other side to.
+priv fn serve(l: std.os.Fd, head: str, body: str, hang_up: bool) needs { std.sys.Net } {
+    try {
+        let s = std.sys.Net.accept(l)?
+        defer std.sys.Net.close(move s)?
+        let got = std.bytes.Bytes.new()
+        while !(got.to_str() ?? "").contains("\r\n\r\n") { if std.sys.Net.recv(s, mut got)? == 0 { break } }
+        std.sys.Net.send(s, "$head\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n$body")?
+        if !hang_up { while std.sys.Net.recv(s, mut got)? > 0 {} }
+    } catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn test_model(port: u16, sha256: str, bytes: u64) -> Model {
+    Model { id: "test", name: "Test", note: "", url: "http://127.0.0.1:$port/model.gguf", sha256: sha256.clone(), bytes, file: "test.gguf" }
+}
+
+/// Installs from a server that gives one answer. Returns the sentence it failed with, or "ok".
+priv fn try_install(root: str, head: str, body: str, hang_up: bool, sha256: str) -> str needs { Watch, FetchSys, mac.Cf, mac.Ns, std.sys.Fs, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
+    let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close(move l)?
+    let m = test_model(std.sys.Net.local_port(l)?, sha256, 5)
+    scope {
+        let server = fork { serve(l, head, body, hang_up) }
+        let said = try { let _ = install(root, m)?; "ok" } catch { Error { message } => message }
+        std.tasks.Task.join_ok(move server)
+        said
+    }
+}
+
+test "a good download is checked, installed and reported" {
+    provide { std.sys.Host, std.tasks.PoolTasks, FetchSys, mac.Cf, mac.Ns } {
+        let t = std.test.TempDir.with_prefix("words")?
+        defer std.test.TempDir.close_quiet(move t)
+        provide { Watch.Note(1000) } {
+            assert try_install(t.path(), "HTTP/1.1 200 OK\r\nContent-Length: 5", "hello", true, HELLO_SUM)? == "ok"
+            let last = Seen.percents()
+            assert last[last.len() - 1] == 100
+        }
+        assert std.sys.Fs.read_text(t.join("models/test.gguf")?)? == "hello"
+        assert !there(t.join("models/test.gguf.part")?)
+    }
+}
+
+test "a wrong checksum, a refusal, a dropped line or a dead host leaves nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, FetchSys, mac.Cf, mac.Ns } {
+        let t = std.test.TempDir.with_prefix("words")?
+        defer std.test.TempDir.close_quiet(move t)
+        provide { Watch.Note(1000) } {
+            let zeros = "0000000000000000000000000000000000000000000000000000000000000000"
+            assert try_install(t.path(), "HTTP/1.1 200 OK\r\nContent-Length: 5", "hello", true, zeros)?.contains("checksum")
+            assert try_install(t.path(), "HTTP/1.1 503 Busy\r\nContent-Length: 5", "hello", true, HELLO_SUM)?.contains("(503)")
+            assert try_install(t.path(), "HTTP/1.1 200 OK\r\nContent-Length: 100", "hello", true, HELLO_SUM)?.contains("stopped partway")
+            let dead = free_port()?
+            let said = try { let _ = install(t.path(), test_model(dead, HELLO_SUM, 5))?; "ok" } catch { Error { message } => message }
+            assert said.contains("Could not reach the download host")
+        }
+        assert std.sys.Fs.list(t.join("models")?)?.len() == 0
+    }
+}
+
+test "cancelling a download in flight stops it and leaves nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, FetchSys, mac.Cf, mac.Ns } {
+        let t = std.test.TempDir.with_prefix("words")?
+        defer std.test.TempDir.close_quiet(move t)
+        provide { Watch.Note(1) } {
+            assert try_install(t.path(), "HTTP/1.1 200 OK\r\nContent-Length: 100", "hello", false, HELLO_SUM)? == CANCELLED
+            assert Seen.percents().len() == 1
+        }
+        assert std.sys.Fs.list(t.join("models")?)?.len() == 0
+    }
+}
+
+test "sizes read the way a person would say them" {
+    assert human_size(2_500_000_000) == "2.5 GB"
+    assert human_size(1_000_000_000) == "1.0 GB"
+    assert human_size(650_000_000) == "650 MB"
+    assert human_size(CATALOGUE[1].bytes) == "2.7 GB"
+}
+
+test "every model on offer is pinned whole" {
+    for i in 0..CATALOGUE.len() {
+        let m = CATALOGUE[i]
+        assert m.url.starts_with("https://") && m.sha256.len() == 64 && m.bytes > 0
+        assert !m.name.is_empty() && m.file.ends_with(".gguf") && !m.file.contains("/")
+        for j in 0..i { assert CATALOGUE[j].id != m.id && CATALOGUE[j].file != m.file }
+    }
+}
+
+test "the chosen model runs, a lone one needs no choosing, and two unchosen are a question" {
+    provide { std.sys.MemFs } {
+        let first = "/r/models/${CATALOGUE[0].file}"
+        let second = "/r/models/${CATALOGUE[1].file}"
+        assert chosen("/r", "").is_none()
+        assert models("/r").len() == 3 && !models("/r").any({ m => m.installed || m.in_use })
+        file("/r", "models/${CATALOGUE[0].file}", "x")?
+        assert chosen("/r", "") == .Some(first.clone())
+        assert chosen("/r", "nonesuch") == .Some(first.clone())
+        let row = models("/r")[0]
+        assert row.installed && row.in_use && row.path == first
+        file("/r", "models/${CATALOGUE[1].file}", "x")?
+        assert chosen("/r", "").is_none()
+        assert chosen("/r", "nonesuch").is_none()
+        assert chosen("/r", CATALOGUE[1].id) == .Some(second)
+        assert !remove("/r", CATALOGUE[1].id)?[1].installed
+        assert chosen("/r", "") == .Some(first)
+        let _ = remove("/r", CATALOGUE[2].id)?
+        let _ = remove("/r", "nonesuch")?
+    }
+}
+
+test "a model an older app kept elsewhere is used, and only forgotten when removed" {
+    provide { std.sys.MemFs } {
+        file("/old", "one.gguf", "one")?
+        file("/old", "two.gguf", "two")?
+        file("/r", "models.ref.json", r#"{"models":[{"id":"qwen3.5-2b","path":"/old/one.gguf"},{"id":"qwen3.5-4b","path":"/old/two.gguf"}]}"#)?
+        assert chosen("/r", "qwen3.5-2b") == .Some("/old/one.gguf")
+        let rows = remove("/r", "qwen3.5-2b")?
+        assert !rows[0].installed && rows[1].in_use
+        assert std.sys.Fs.read_text("/old/one.gguf")? == "one"
+        assert std.sys.Fs.read_text("/old/two.gguf")? == "two"
+        assert refs("/r")? == Refs { models: [Ref { id: "qwen3.5-4b", path: "/old/two.gguf" }] }
+        file("/r", "models.ref.json", "{ not json")?
+        assert (try remove("/r", "qwen3.5-4b")).is_err()
+    }
+}
+
+test "a partial file from a forced quit is cleared and an installed model is not" {
+    provide { std.sys.MemFs } {
+        let name = CATALOGUE[0].file
+        file("/r", "models/$name", "installed")?
+        file("/r", "models/$name.part", "half")?
+        clear_partials("/r")
+        assert !there("/r/models/$name.part") && there("/r/models/$name")
+    }
+}
+
+test "a download may be sent on to another address, and only a listed model is fetched" {
+    provide { std.sys.Host, std.tasks.PoolTasks, FetchSys, mac.Cf, mac.Ns } {
+        let t = std.test.TempDir.with_prefix("words")?
+        defer std.test.TempDir.close_quiet(move t)
+        let cdn_door = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close(move cdn_door)?
+        let next = std.sys.Net.local_port(cdn_door)?
+        provide { Watch.Note(1000) } {
+            scope {
+                let cdn = fork { serve(cdn_door, "HTTP/1.1 200 OK\r\nContent-Length: 5", "hello", true) }
+                let said = try try_install(t.path(), "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:$next/blob\r\nContent-Length: 0", "", true, HELLO_SUM)
+                std.tasks.Task.join_ok(move cdn)
+                assert said is .Ok("ok")
+            }
+            let said = try { let _ = download(t.path(), "nonesuch")?; "ok" } catch { Error { message } => message }
+            assert said.contains("does not offer that model")
+        }
+    }
+}

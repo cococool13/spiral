@@ -1,0 +1,95 @@
+namespace mac
+
+/// A Core Foundation or Objective-C object. Autoreleased unless the call that made it is named
+/// `new`, `create` or `copy`; those are given back with `Cf.release`.
+@derive(Copy)
+@repr(transparent)
+pub struct Obj { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+pub struct Class { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+pub struct Selector { priv raw: u64 }
+
+@derive(Copy)
+@repr(C)
+pub struct Point { pub x: f64, pub y: f64 }
+
+@derive(Copy)
+@repr(C)
+pub struct Extent { pub width: f64, pub height: f64 }
+
+/// `CGRect`.
+@derive(Copy)
+@repr(C)
+pub struct Rect { pub origin: Point, pub size: Extent }
+
+pub fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect { Rect { origin: Point { x, y }, size: Extent { width, height } } }
+
+pub shareable extern service Cf {
+    fn release(o: Obj) = "CFRelease"
+    fn retain(o: Obj) -> Obj = "objc_retain"
+    priv fn pool_push() -> Pool = "objc_autoreleasePoolPush"
+    priv fn pool_pop(p: Pool) = "objc_autoreleasePoolPop"
+    fn data(alloc: Option<Obj>, bytes: [u8]) -> Obj = "CFDataCreate"
+    fn data_length(d: Obj) -> i64 = "CFDataGetLength"
+    fn data_copy(d: Obj, move range: Range, @ptr mut into: [u8]) = "CFDataGetBytes"
+}
+
+@derive(Copy)
+@repr(C)
+pub struct Range { pub at: i64, pub len: i64 }
+
+pub shareable extern service Ns {
+    @objc_class("NSString") priv fn string_class() -> Class
+    @objc("stringWithUTF8String:") priv fn string_utf8(cls: Class, s: std.ffi.CStr) -> Obj
+    @objc("UTF8String") priv fn utf8(s: Obj) -> Option<str>
+    @objc_class("NSURL") priv fn url_class() -> Class
+    @objc("URLWithString:") priv fn url_with(cls: Class, s: Obj) -> Option<Obj>
+    @objc("fileURLWithPath:") priv fn file_url_with(cls: Class, s: Obj) -> Obj
+    @objc("path") priv fn url_path(u: Obj) -> Option<Obj>
+    @objc_class("NSNumber") priv fn number_class() -> Class
+    @objc("numberWithInteger:") priv fn number_int(cls: Class, n: i64) -> Obj
+    @objc("numberWithBool:") priv fn number_bool(cls: Class, b: bool) -> Obj
+    @objc("integerValue") priv fn int_value(n: Obj) -> i64
+    @objc("boolValue") priv fn bool_value(n: Obj) -> bool
+    @objc_class("NSMutableDictionary") priv fn dict_class() -> Class
+    @objc("new") priv fn new(cls: Class) -> Obj
+    @objc("setObject:forKey:") priv fn dict_set(d: Obj, v: Obj, k: Obj)
+    @objc("objectForKey:") priv fn dict_get(d: Obj, k: Obj) -> Option<Obj>
+    @objc("count") priv fn count(a: Obj) -> u64
+    @objc("objectAtIndex:") priv fn at(a: Obj, i: u64) -> Obj
+}
+
+@derive(Copy)
+@repr(transparent)
+priv struct Pool { priv raw: u64 }
+
+/// Runs `f`, then frees every autoreleased object it made. Return plain values, never an `Obj`.
+@inline
+pub fn with_pool<R>(f: () -> R from { f } fails E) -> R needs { Cf } fails E {
+    let p = Cf.pool_push()
+    defer Cf.pool_pop(p)
+    f()?
+}
+
+/// An autoreleased `NSString`. Text past a NUL is dropped, as every Cocoa caller would.
+pub fn string(s: str) -> Obj needs { Ns } {
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(s) catch { std.Malformed { .. } => std.ffi.cstr_static("") }
+        Ns.string_utf8(Ns.string_class(), c)
+    }
+}
+
+pub fn text(s: Obj) -> str needs { Ns } { Ns.utf8(s) ?? "" }
+
+/// The bytes of an `NSData`.
+pub fn bytes(d: Obj) -> Vec<u8> needs { Cf } {
+    let n = Cf.data_length(d)
+    let out = Vec.filled<u8>(n.to_u64(), 0)
+    if n > 0 { Cf.data_copy(d, move Range { at: 0, len: n }, mut out) }
+    out
+}

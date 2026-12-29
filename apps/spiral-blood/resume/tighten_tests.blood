@@ -1,0 +1,123 @@
+namespace resume.tighten_tests
+
+test "filler openers are removed and the sentence restarts" {
+    assert resume.tighten_bullet("Responsible for managing a team of 6 engineers", false).text == "Managed a team of 6 engineers"
+    assert resume.tighten_bullet("Was responsible for the ledger", false).text == "The ledger"
+    assert resume.tighten_bullet("Tasked with 3 audits", false).text == "3 audits"
+    assert resume.tighten_bullet("Was involved in training 25 operators on the Jacquard loom interface", false).text == "Trained 25 operators on the Jacquard loom interface"
+    assert resume.tighten_bullet("Involved in training 25 operators", false).text == "Trained 25 operators"
+    assert resume.tighten_bullet("Duties included: reducing turnaround from 9 days to 2", false).text == "Reduced turnaround from 9 days to 2"
+    assert resume.tighten_bullet("Helped with the migration of 15 readers", false).text == "The migration of 15 readers"
+    assert resume.tighten_bullet("My responsibilities included 3 audits", false).text == "3 audits"
+    assert resume.tighten_bullet("Was accountable for a budget of $12,000", false).text == "A budget of $12,000"
+}
+
+test "an opener inside a longer word is left alone" {
+    assert resume.tighten_bullet("Worked online systems for 3 clients", false).text == "Worked online systems for 3 clients"
+    assert resume.tighten_bullet("Helped toward a 40% reduction", false).text == "Helped toward a 40% reduction"
+    assert resume.tighten_bullet("Assisted internally with 2 audits", false).text == "Assisted internally with 2 audits"
+    assert resume.tighten_bullet("Worked on the migration of 15 readers", false).text == "The migration of 15 readers"
+}
+
+test "leading pronouns go" {
+    assert resume.tighten_bullet("I wrote the parser", false).text == "Wrote the parser"
+    assert resume.tighten_bullet("My work reduced errors by 40%", false).text == "Work reduced errors by 40%"
+}
+
+test "a known verb is put in the right tense" {
+    assert resume.tighten_bullet("Manage a team of 6", false).text == "Managed a team of 6"
+    assert resume.tighten_bullet("Helped the team ship 3 features", false).text == "Helped the team ship 3 features"
+    assert resume.tighten_bullet("Used Rust to cut latency", false).text == "Used Rust to cut latency"
+    assert resume.tighten_bullet("Responsible for developing 3 APIs", false).text == "Developed 3 APIs"
+    assert resume.tighten_bullet("Develop 3 APIs", true).text == "Develop 3 APIs"
+}
+
+test "a verb outside the table is left exactly as written" {
+    assert resume.tighten_bullet("Orchestrated the migration of 400 tables", false).text == "Orchestrated the migration of 400 tables"
+}
+
+test "a role still running keeps the tense it was written in" {
+    for text in ["Reduced costs by 40% in 2023", "Built 3 APIs", "Managed a team of 6", "Manage a team of 6"] {
+        assert resume.tighten_bullet(text, true).text == text
+    }
+}
+
+test "a first word that may not be a verb is left alone" {
+    for text in ["Lead engineer on 3 projects", "Lead for 3 projects", "Building maintenance for 12 sites", "Building the team took 3 months", "Training materials for 40 staff", "Design system used by 12 teams", "Run rate of $2M", "LED lighting for 3 sites", "Create React App migration for 4 teams", "Managing director of 2 companies"] {
+        assert resume.tighten_bullet(text, false).text == text
+    }
+    assert resume.tighten_bullet("Responsible for building maintenance at 12 sites", false).text == "Building maintenance at 12 sites"
+    assert resume.tighten_bullet("Responsible for building 7 maintenance", false).text == "Building 7 maintenance"
+    assert resume.tighten_bullet("Lead a team of 6", false).text == "Led a team of 6"
+    assert resume.tighten_bullet("Design 3 databases", false).text == "Designed 3 databases"
+}
+
+test "runs of whitespace collapse" {
+    assert resume.tighten_bullet("Wrote   the    parser", false).text == "Wrote the parser"
+}
+
+test "a filler phrase on its own is left alone rather than emptied" {
+    assert resume.tighten_bullet("Responsible for", false).text == "Responsible for"
+}
+
+priv fn notes(text: str) -> str { std.text.join(resume.tighten_bullet(text, false).notes, "\n") }
+
+test "a bullet with no number is pointed out and not changed" {
+    assert resume.tighten_bullet("Wrote the parser", false).text == "Wrote the parser"
+    assert notes("Wrote the parser").contains("quantify")
+    assert !notes("Wrote 3 parsers").contains("quantify")
+}
+
+test "a long bullet is pointed out" {
+    assert notes("Delivered ".concat("word ".repeat(40))).contains("Long")
+    assert !notes("Delivered ".concat("word ".repeat(31))).contains("Long")
+}
+
+test "a weak opener is pointed out and not guessed at" {
+    for text in ["Participated in 4 reviews", "Helped the team ship 3 features"] {
+        assert resume.tighten_bullet(text, false).text == text
+        assert notes(text).contains("weakly")
+    }
+}
+
+test "every number survives" {
+    for text in ["Responsible for raising $2.4M across 3 rounds in 2021", "Helped 12 students pass 4 exams", "I used 5 tools and ran 5 pilots", "Managed 3 teams over 18 months, cutting cost 22%", "Delivered 99.99% uptime across 7 regions"] {
+        for running in [true, false] {
+            assert resume.gate.numbers_of(resume.tighten_bullet(text, running).text) == resume.gate.numbers_of(text)
+        }
+    }
+}
+
+test "names in the body survive" {
+    let text = resume.tighten_bullet("Responsible for migrating Postgres to CockroachDB at Admiralty", false).text
+    for word in ["Postgres", "CockroachDB", "Admiralty"] { assert text.contains(word) }
+}
+
+test "a bullet of pure facts comes back as it was" {
+    let text = "Raised $2.4M across 3 rounds in 2021"
+    assert resume.tighten_bullet(text, false).text == text
+}
+
+test "only bullets change in a document" {
+    let doc = resume.parse("Ada Lovelace\nada@example.com\n\nEXPERIENCE\nAnalyst, Admiralty\nJan 2021 - Present\n- Responsible for writing the parser\n")
+    let out = resume.tighten(doc)
+    assert out.experience[0].bullets[0].text == "Writing the parser"
+    out.experience[0].bullets[0].text = doc.experience[0].bullets[0].text.clone()
+    assert out == doc
+}
+
+test "a review names the bullets it would change or has something to say about" {
+    let doc = resume.parse("Ada\n\nEXPERIENCE\nAnalyst, Admiralty\n2020 - 2021\n- Responsible for 3 audits\n- Cut costs by 22%\n- Wrote the parser\n")
+    let found = resume.review(doc)
+    assert found.len() == 2
+    assert found[0] == resume.Review { bullet: "exp-0-b-0", text: "3 audits", notes: [] }
+    assert found[1].bullet == "exp-0-b-2" && found[1].text == "Wrote the parser" && found[1].notes.len() == 1
+}
+
+/// The first match wins, so a shorter phrase in front of a longer one would leave part of it behind.
+test "no opener hides a longer one after it" {
+    let openers = resume.openers.FILLERS
+    for i in 0..openers.len() {
+        for j in i + 1..openers.len() { assert !openers[j].starts_with(openers[i]) }
+    }
+}
