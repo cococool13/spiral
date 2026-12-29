@@ -1,0 +1,111 @@
+/// What a resume says, line by line. The page and the Word file both read from here, so neither can
+/// word a date or drop a separator differently.
+namespace paper
+
+/// Every line one role, one school or the top of the page can put down.
+priv struct Said {
+    name: str = ""
+    contact: str = ""
+    headline: str = ""
+    what: str = ""
+    who: str = ""
+    place: str = ""
+    when: str = ""
+    notes: Vec<str> = []
+}
+
+priv fn said_field(s: Said, f: Field) -> view str {
+    match f {
+        .Name => s.name
+        .Contact => s.contact
+        .Headline => s.headline
+        .What => s.what
+        .Who => s.who
+        .Place => s.place
+        .When => s.when
+    }
+}
+
+/// The parts that say something, with `sep` only between two of them.
+priv fn join_said(parts: Vec<str>, sep: str) -> str {
+    let out = ""
+    for p in parts {
+        if p.is_empty() { continue }
+        if !out.is_empty() { out.push(sep) }
+        out.push(p)
+    }
+    out
+}
+
+/// "Jan 2021 — Present", or whichever half exists, exactly as the person wrote it.
+pub fn date_range(start: resume.DateMark, end: resume.DateMark) -> str {
+    let last = if end.present && end.raw.is_empty() { "Present" } else { end.raw.clone() }
+    join_said([start.raw.clone(), move last], " — ")
+}
+
+pub fn contact_line(c: resume.Contact, sep: str) -> str {
+    let parts: Vec<str> = [c.email.clone(), c.phone.clone(), c.location.clone()]
+    for l in c.links { parts.push(l.clone()) }
+    join_said(parts, sep)
+}
+
+/// Skills ready to set: "Technical: Rust, Python", or one plain list when there are no categories.
+priv fn skill_lines(groups: Vec<resume.SkillGroup>) -> Vec<str> {
+    let out: Vec<str> = []
+    for g in groups {
+        if !g.label.is_empty() { out.push("${g.label}: ${std.text.join(g.items, ", ")}") } else if g.items.len() > 0 { out.push(std.text.join(g.items, " · ")) }
+    }
+    out
+}
+
+priv fn note_lines(notes: Vec<resume.Bullet>) -> Vec<str> { [n.text.clone() for n in notes if !n.text.is_empty()] }
+
+priv fn said_by_role(r: resume.Role) -> Said {
+    Said { what: r.title.clone(), who: r.organization.clone(), place: r.location.clone(), when: date_range(r.start, r.end), notes: note_lines(r.bullets) }
+}
+
+priv fn said_by_school(s: resume.School) -> Said {
+    Said { what: s.credential.clone(), who: s.institution.clone(), place: s.location.clone(), when: date_range(s.start, s.end), notes: note_lines(s.notes) }
+}
+
+/// The roles or schools a part prints, in order.
+priv fn entries(doc: resume.Doc, part: Part) -> Vec<Said> {
+    match part {
+        .Experience => [said_by_role(r) for r in doc.experience]
+        .Projects => [said_by_role(r) for r in doc.projects]
+        .Leadership => [said_by_role(r) for r in doc.leadership]
+        .Education => [said_by_school(s) for s in doc.education]
+        _ => []
+    }
+}
+
+/// `Ada Lovelace Resume`, the name both exported files share. Only letters, digits, hyphens and
+/// apostrophes survive, so a name can't carry a path into the folder the person chose.
+pub fn export_stem(doc: resume.Doc) -> str {
+    let words: Vec<str> = []
+    for w in std.text.split_whitespace(doc.contact.name) {
+        let kept = ""
+        let letters = false
+        for c in w.chars() {
+            let alnum = std.text.is_alphanumeric(c)
+            letters = letters || alnum
+            if alnum || c == '-' || c == '\'' || c == 0x2019 { kept.push_scalar(c) }
+        }
+        if letters { words.push(move kept) }
+    }
+    if words.is_empty() { "Resume" } else { "${std.text.join(words, " ")} Resume" }
+}
+
+/// Every word in the document, for a check that cares about characters and not where they sit.
+priv fn everything(doc: resume.Doc) -> str {
+    let out: Vec<str> = [doc.contact.name.clone(), contact_line(doc.contact, " "), doc.headline.clone(), doc.summary.clone()]
+    for part in [Part.Experience, Part.Projects, Part.Leadership, Part.Education] {
+        for s in entries(doc, part) {
+            for f in [Field.What, Field.Who, Field.Place, Field.When] { out.push(said_field(s, f).to_owned()) }
+            for n in s.notes { out.push(n.clone()) }
+        }
+    }
+    for l in [doc.awards.view_of(), doc.interests.view_of()] { for s in l { out.push(s.clone()) } }
+    for l in skill_lines(doc.skills) { out.push(l.clone()) }
+    std.text.join(out, " ")
+}

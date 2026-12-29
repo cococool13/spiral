@@ -1,0 +1,34 @@
+namespace guard
+
+/// A keychain file of its own, made under a home folder of its own, so the person's keychain and
+/// its search list are never involved.
+test "the keychain keeps, changes, finds and removes an item, and never answers for an empty name" {
+    provide { std.sys.Host, KeychainSys, mac.Cf } {
+        let t = std.test.TempDir.with_prefix("vault")?
+        defer std.test.TempDir.close_quiet(move t)
+        let file = t.join("t.keychain")?
+        let env: Vec<str> = ["HOME=${t.path()}"]
+        let made = std.sys.Process.run_status(std.sys.Command { args: ["create-keychain", "-p", "x", file.clone()], env: .Some(env), ..std.sys.command("/usr/bin/security") })?
+        assert made.status is .Code(0)
+        let real = if std.sys.Fs.exists(file)? { file.clone() } else { "$file-db" }
+        provide { Vault.Keychain(.Some(real)) } {
+            assert Vault.exists("app.spiral", "license")? is .Absent
+            assert Vault.get("app.spiral", "license", .Silent)? is .None
+            Vault.set("app.spiral", "license", "LIC1.one", .Silent)?
+            Vault.set("app.spiral", "license-status", "é", .Silent)?
+            assert Vault.exists("app.spiral", "license")? is .Present
+            assert Vault.get("app.spiral", "license", .Silent)? == .Some("LIC1.one")
+            Vault.set("app.spiral", "license", "LIC1.two and longer", .Silent)?
+            assert Vault.get("app.spiral", "license", .Silent)? == .Some("LIC1.two and longer")
+            assert Vault.get("app.spiral", "license-status", .Silent)? == .Some("é")
+            assert Vault.remove("app.spiral", "license")? is .Removed
+            assert Vault.remove("app.spiral", "license")? is .Absent
+            assert Vault.exists("app.spiral", "license")? is .Absent
+            let refused = try { let _ = Vault.exists("", "license")?; false } catch { VaultError.Unavailable { .. } => true, _ => false }
+            assert refused
+        }
+        let still: u8 = 7
+        assert KeychainSys.may_ask(mut still) == 0
+        assert still == 1
+    }
+}

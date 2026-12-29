@@ -1,0 +1,240 @@
+/// The questions the parser and the gate ask about characters, answered for all of Unicode the way
+/// the first Spiral answered them. Offsets are bytes.
+namespace resume.chars
+
+pub fn is_space(c: std.text.Char) -> bool { if c < 128 { c == ' ' || (c >= 9 && c <= 13) } else { std.text.is_whitespace(c) } }
+pub fn is_letter(c: std.text.Char) -> bool { std.text.is_alphabetic(c) }
+pub fn is_alnum(c: std.text.Char) -> bool { if c < 128 { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') } else { std.text.is_alphanumeric(c) } }
+
+pub fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// Any number sign, such as `7`, `½` or `Ⅷ`.
+pub fn is_numeric(c: std.text.Char) -> bool {
+    if c < 128 { return c >= '0' && c <= '9' }
+    std.text.is_alphanumeric(c) && (!std.text.is_alphabetic(c) || (c >= 0x2160 && c <= 0x2188) || c == 0x3007 || (c >= 0x3021 && c <= 0x3029))
+}
+
+pub fn is_upper(c: std.text.Char) -> bool {
+    if c < 128 { return c >= 'A' && c <= 'Z' }
+    if std.text.lower_char(c) != c { !is_title_letter(c) } else { in_pairs(LONE_UPPER, c) }
+}
+
+pub fn is_lower(c: std.text.Char) -> bool {
+    if c < 128 { return c >= 'a' && c <= 'z' }
+    if std.text.upper_char(c) != c { !is_title_letter(c) } else { in_pairs(LONE_LOWER, c) }
+}
+
+/// A letter that is a capital and a small letter in one, such as `ǅ`.
+priv fn is_title_letter(c: std.text.Char) -> bool {
+    c == 0x1C5 || c == 0x1C8 || c == 0x1CB || c == 0x1F2 || (c >= 0x1F88 && c <= 0x1F8F) || (c >= 0x1F98 && c <= 0x1F9F) || (c >= 0x1FA8 && c <= 0x1FAF) || c == 0x1FBC || c == 0x1FCC || c == 0x1FFC
+}
+
+/// A character that is part of a word: a letter, a digit, `_`, or an accent stored on its own.
+pub fn is_word(c: std.text.Char) -> bool {
+    if c < 128 { return c == '_' || is_alnum(c) }
+    if (c >= 0x300 && c <= 0x36F) || c == 0x200C || c == 0x200D { return true }
+    let raised = c == 0xB2 || c == 0xB3 || c == 0xB9 || (c >= 0xBC && c <= 0xBE) || (c >= 0x2070 && c <= 0x2089) || (c >= 0x2150 && c <= 0x215F) || c == 0x2189 || (c >= 0x2460 && c <= 0x24FF) || (c >= 0x2776 && c <= 0x2793)
+    std.text.is_alphanumeric(c) && !raised
+}
+
+priv fn in_pairs(pairs: [u32], c: u32) -> bool {
+    let lo: u64 = 0
+    let hi: u64 = pairs.len() / 2
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if c > pairs[mid * 2 + 1] { lo = mid + 1 } else { hi = mid }
+    }
+    lo * 2 < pairs.len() && c >= pairs[lo * 2]
+}
+
+pub fn before(s: str, at: u64) -> std.text.Decoded {
+    let from = std.text.char_start_before(s, at)
+    std.text.decode_char(s, from)
+}
+
+/// Where the text stops once every character `cut` accepts is taken off its end.
+pub fn end_without(s: str, cut: std.text.Char -> bool) -> u64 {
+    let end = s.len()
+    while end > 0 {
+        let d = before(s, end)
+        if !cut(d.c) { break }
+        end -= d.len
+    }
+    end
+}
+
+pub fn start_without(s: str, cut: std.text.Char -> bool) -> u64 {
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if !cut(d.c) { break }
+        at += d.len
+    }
+    at
+}
+
+pub fn trim_end_by(s: str, cut: std.text.Char -> bool) -> view str { s[..end_without(s, cut)] }
+pub fn trim_start_by(s: str, cut: std.text.Char -> bool) -> view str { s[start_without(s, cut)..] }
+
+pub fn trim_by(s: str, cut: std.text.Char -> bool) -> view str {
+    let from = start_without(s, cut)
+    if from == s.len() { return s[from..] }
+    s[from..end_without(s, cut)]
+}
+
+pub fn trim(s: str) -> view str { trim_by(s, { c => is_space(c) }) }
+pub fn trim_start(s: str) -> view str { trim_start_by(s, { c => is_space(c) }) }
+pub fn trim_end(s: str) -> view str { trim_end_by(s, { c => is_space(c) }) }
+
+pub fn any(s: str, pred: std.text.Char -> bool) -> bool {
+    for c in s.chars() {
+        if pred(c) { return true }
+    }
+    false
+}
+
+pub fn has_text(s: str) -> bool { any(s, { c => is_alnum(c) }) }
+pub fn has_nonspace(s: str) -> bool { any(s, { c => !is_space(c) }) }
+pub fn starts(s: str, pred: std.text.Char -> bool) -> bool { s.len() > 0 && pred(std.text.decode_char(s, 0).c) }
+pub fn ends(s: str, pred: std.text.Char -> bool) -> bool { s.len() > 0 && pred(before(s, s.len()).c) }
+
+/// The next run of characters that are not spaces, from byte `at`. Empty at the end of the text.
+pub fn next_word(s: str, at: u64) -> (u64, u64) {
+    let from = at
+    while from < s.len() {
+        if s.byte(from) > ' ' && s.byte(from) < 128 { break }
+        let d = std.text.decode_char(s, from)
+        if !is_space(d.c) { break }
+        from += d.len
+    }
+    let to = from
+    while to < s.len() {
+        if s.byte(to) > ' ' && s.byte(to) < 128 {
+            to += 1
+            continue
+        }
+        let d = std.text.decode_char(s, to)
+        if is_space(d.c) { break }
+        to += d.len
+    }
+    (from, to)
+}
+
+pub fn first_word(s: str) -> view str {
+    let (from, to) = next_word(s, 0)
+    s[from..to]
+}
+
+pub fn last_word(s: str) -> view str {
+    let end = end_without(s, { c => is_space(c) })
+    s[..end][end_without(s[..end], { c => !is_space(c) })..]
+}
+
+/// The pieces between the characters `cut` accepts, as offsets.
+pub fn split_by(s: str, cut: std.text.Char -> bool) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if cut(d.c) {
+            out.push((from, at))
+            from = at + d.len
+        }
+        at += d.len
+    }
+    out.push((from, s.len()))
+    out
+}
+
+pub fn word_count(s: str) -> u64 {
+    let n: u64 = 0
+    let inside = false
+    for c in s.chars() {
+        let space = is_space(c)
+        if !space && !inside { n += 1 }
+        inside = !space
+    }
+    n
+}
+
+/// The text with every run of spaces made one space, and none at the ends.
+pub fn squeeze(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let (from, to) = next_word(s, 0)
+    while from < to {
+        if out.len() > 0 { out.push_byte(' ') }
+        out.push_str(s[from..to])
+        let (a, b) = next_word(s, to)
+        from = a
+        to = b
+    }
+    out.to_str() ?? ""
+}
+
+/// Whether `s` holds `small` at byte `at`, in any ASCII case. `small` is lowercase.
+pub fn same_at(s: str, at: u64, small: str) -> bool {
+    if at + small.len() > s.len() { return false }
+    for i in 0..small.len() {
+        if std.text.ascii_lower(s.byte(at + i)) != small.byte(i) { return false }
+    }
+    true
+}
+
+pub fn same(s: str, small: str) -> bool { s.len() == small.len() && same_at(s, 0, small) }
+
+pub fn listed(list: [str], word: str) -> bool {
+    for known in list {
+        if known == word { return true }
+    }
+    false
+}
+
+/// The first character made a capital, the rest as it was. A letter whose capital is two
+/// characters stays as written.
+pub fn capitalised(s: str) -> str {
+    if s.len() == 0 { return "" }
+    let d = std.text.decode_char(s, 0)
+    let out = std.text.from_scalar(std.text.upper_char(d.c))
+    out.push(s[d.len..])
+    out
+}
+
+/// Capitals with no small twin, as first and last pairs.
+priv const LONE_UPPER: [u32; 96] = [
+    0x3D2, 0x3D4, 0x2102, 0x2102, 0x2107, 0x2107, 0x210B, 0x210D, 0x2110, 0x2112, 0x2115, 0x2115, 0x2119,
+    0x211D, 0x2124, 0x2124, 0x2128, 0x2128, 0x212C, 0x212D, 0x2130, 0x2131, 0x2133, 0x2133, 0x213E, 0x213F,
+    0x2145, 0x2145, 0x1D400, 0x1D419, 0x1D434, 0x1D44D, 0x1D468, 0x1D481, 0x1D49C, 0x1D49C, 0x1D49E, 0x1D49F,
+    0x1D4A2, 0x1D4A2, 0x1D4A5, 0x1D4A6, 0x1D4A9, 0x1D4AC, 0x1D4AE, 0x1D4B5, 0x1D4D0, 0x1D4E9, 0x1D504,
+    0x1D505, 0x1D507, 0x1D50A, 0x1D50D, 0x1D514, 0x1D516, 0x1D51C, 0x1D538, 0x1D539, 0x1D53B, 0x1D53E,
+    0x1D540, 0x1D544, 0x1D546, 0x1D546, 0x1D54A, 0x1D550, 0x1D56C, 0x1D585, 0x1D5A0, 0x1D5B9, 0x1D5D4,
+    0x1D5ED, 0x1D608, 0x1D621, 0x1D63C, 0x1D655, 0x1D670, 0x1D689, 0x1D6A8, 0x1D6C0, 0x1D6E2, 0x1D6FA,
+    0x1D71C, 0x1D734, 0x1D756, 0x1D76E, 0x1D790, 0x1D7A8, 0x1D7CA, 0x1D7CA, 0x1F130, 0x1F149, 0x1F150,
+    0x1F169, 0x1F170, 0x1F189,
+]
+
+/// Small letters with no single capital twin, as first and last pairs.
+priv const LONE_LOWER: [u32; 272] = [
+    0xAA, 0xAA, 0xBA, 0xBA, 0xDF, 0xDF, 0x138, 0x138, 0x149, 0x149, 0x18D, 0x18D, 0x1AA, 0x1AB, 0x1BA, 0x1BA,
+    0x1BE, 0x1BE, 0x1F0, 0x1F0, 0x221, 0x221, 0x234, 0x239, 0x255, 0x255, 0x258, 0x258, 0x25A, 0x25A, 0x25D,
+    0x25F, 0x262, 0x262, 0x267, 0x267, 0x26D, 0x26E, 0x270, 0x270, 0x273, 0x274, 0x276, 0x276, 0x278, 0x27B,
+    0x27E, 0x27F, 0x281, 0x281, 0x284, 0x286, 0x28D, 0x291, 0x293, 0x293, 0x296, 0x29C, 0x29F, 0x2B8, 0x2C0,
+    0x2C1, 0x2E0, 0x2E4, 0x37A, 0x37A, 0x390, 0x390, 0x3B0, 0x3B0, 0x3FC, 0x3FC, 0x558, 0x558, 0x560, 0x560,
+    0x587, 0x588, 0x58B, 0x58C, 0x10FC, 0x10FC, 0x1D00, 0x1D78, 0x1D7A, 0x1D7C, 0x1D7E, 0x1D8D, 0x1D8F,
+    0x1DBF, 0x1E96, 0x1E9A, 0x1E9C, 0x1E9D, 0x1E9F, 0x1E9F, 0x1F50, 0x1F50, 0x1F52, 0x1F52, 0x1F54, 0x1F54,
+    0x1F56, 0x1F56, 0x1F80, 0x1F87, 0x1F90, 0x1F97, 0x1FA0, 0x1FA7, 0x1FB2, 0x1FB4, 0x1FB6, 0x1FB7, 0x1FC2,
+    0x1FC4, 0x1FC6, 0x1FC7, 0x1FD2, 0x1FD3, 0x1FD6, 0x1FD7, 0x1FE2, 0x1FE4, 0x1FE6, 0x1FE7, 0x1FF2, 0x1FF4,
+    0x1FF6, 0x1FF7, 0x2071, 0x2071, 0x207F, 0x207F, 0x2090, 0x209F, 0x210A, 0x210A, 0x210E, 0x210F, 0x2113,
+    0x2113, 0x212F, 0x212F, 0x2134, 0x2134, 0x2139, 0x2139, 0x213C, 0x213D, 0x2146, 0x2149, 0x2C71, 0x2C71,
+    0x2C74, 0x2C74, 0x2C77, 0x2C7D, 0x2CE4, 0x2CE4, 0xA69C, 0xA69D, 0xA730, 0xA731, 0xA770, 0xA778, 0xA78E,
+    0xA78E, 0xA795, 0xA795, 0xA7AF, 0xA7AF, 0xA7F1, 0xA7F4, 0xA7F8, 0xA7FA, 0xAB30, 0xAB4A, 0xAB4D, 0xAB52,
+    0xAB54, 0xAB5A, 0xAB5C, 0xAB69, 0xFB00, 0xFB06, 0xFB13, 0xFB17, 0x10780, 0x10780, 0x10783, 0x10785,
+    0x10787, 0x107B0, 0x107B2, 0x107BF, 0x1D41A, 0x1D433, 0x1D44E, 0x1D454, 0x1D456, 0x1D467, 0x1D482,
+    0x1D49B, 0x1D4B6, 0x1D4B9, 0x1D4BB, 0x1D4BB, 0x1D4BD, 0x1D4C3, 0x1D4C5, 0x1D4CF, 0x1D4EA, 0x1D503,
+    0x1D51E, 0x1D537, 0x1D552, 0x1D56B, 0x1D586, 0x1D59F, 0x1D5BA, 0x1D5D3, 0x1D5EE, 0x1D607, 0x1D622,
+    0x1D63B, 0x1D656, 0x1D66F, 0x1D68A, 0x1D6A6, 0x1D6C2, 0x1D6DA, 0x1D6DC, 0x1D6E1, 0x1D6FC, 0x1D714,
+    0x1D716, 0x1D71B, 0x1D736, 0x1D74E, 0x1D750, 0x1D755, 0x1D770, 0x1D788, 0x1D78A, 0x1D78F, 0x1D7AA,
+    0x1D7C2, 0x1D7C4, 0x1D7C9, 0x1D7CB, 0x1D7CB, 0x1DF00, 0x1DF09, 0x1DF0B, 0x1DF3F, 0x1DF42, 0x1DF47,
+    0x1DF4C, 0x1DF4C, 0x1DF4F, 0x1DF50, 0x1DF53, 0x1DF67, 0x1DF70, 0x1DF71, 0x1DF90, 0x1DF96, 0x1DFCD,
+    0x1DFFF, 0x1E030, 0x1E06D,
+]

@@ -1,0 +1,118 @@
+namespace mac
+
+/// What a person is dragging over the window.
+@derive(Eq, Show)
+pub enum Drag { None, Over, Files { paths: Vec<str> } }
+
+pub shareable extern service DropSys {
+    @c_symbol("spiral_drag_over") priv fn over_imp() -> std.ffi.CFn<fn(Obj, Selector, Obj) -> u64>
+    @c_symbol("spiral_drag_away") priv fn away_imp() -> std.ffi.CFn<fn(Obj, Selector, Option<Obj>) -> ()>
+    @c_symbol("spiral_drag_drop") priv fn drop_imp() -> std.ffi.CFn<fn(Obj, Selector, Obj) -> bool>
+    priv fn class_of(o: Obj) -> Class = "object_getClass"
+    priv fn become_class(o: Obj, c: Class) -> Class = "object_setClass"
+    priv fn new_class(parent: Class, name: std.ffi.CStr, extra: u64) -> Option<Class> = "objc_allocateClassPair"
+    priv fn register(c: Class) = "objc_registerClassPair"
+    priv fn on_over(c: Class, sel: Selector, imp: std.ffi.CFn<fn(Obj, Selector, Obj) -> u64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn on_away(c: Class, sel: Selector, imp: std.ffi.CFn<fn(Obj, Selector, Option<Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn on_drop(c: Class, sel: Selector, imp: std.ffi.CFn<fn(Obj, Selector, Obj) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn selector(name: std.ffi.CStr) -> Selector = "sel_registerName"
+    priv fn keep(o: Obj, key: Selector, v: Option<Obj>, how: u64) = "objc_setAssociatedObject"
+    priv fn kept(o: Obj, key: Selector) -> Option<Obj> = "objc_getAssociatedObject"
+    @objc_class("NSApplication") priv fn app_class() -> Class
+    @objc("sharedApplication") priv fn app(c: Class) -> Obj
+    @objc("windows") priv fn windows(a: Obj) -> Obj
+    @objc("contentView") priv fn content(w: Obj) -> Option<Obj>
+    @objc_class("NSArray") priv fn array_class() -> Class
+    @objc("arrayWithObject:") priv fn array(c: Class, o: Obj) -> Obj
+    @objc("registerForDraggedTypes:") priv fn accept(v: Obj, types: Obj)
+    @objc("unregisterDraggedTypes") priv fn deny(v: Obj)
+    @objc("draggingPasteboard") priv fn board(drag: Obj) -> Obj
+    @objc_class("NSURL") priv fn url_kind() -> Obj
+    @objc("isFileURL") priv fn is_file(u: Obj) -> bool
+    @objc("readObjectsForClasses:options:") priv fn read(board: Obj, kinds: Obj, options: Option<Obj>) -> Option<Obj>
+}
+
+priv const RETAIN: u64 = 1
+priv const COPY: u64 = 1
+
+/// Names for what the view carries: the bell's pipe, and the last thing dragged.
+priv fn bell_key() -> Selector needs { DropSys } { DropSys.selector(c"spiralBell") }
+priv fn drag_key() -> Selector needs { DropSys } { DropSys.selector(c"spiralDrag") }
+
+/// Keeps what happened on the view and wakes the window.
+priv fn tell(view: Obj, what: Option<Obj>) needs { DropSys, Ns, BellSys } {
+    DropSys.keep(view, drag_key(), what, RETAIN)
+    if DropSys.kept(view, bell_key()) is .Some(fd) {
+        let one: [u8; 1] = [1]
+        let _ = BellSys.write(Ns.int_value(fd).to_i32(), one, 1)
+    }
+}
+
+@c_fn("spiral_drag_over")
+pub fn drag_over(this: Obj, _cmd: Selector, _drag: Obj) -> u64 {
+    provide { Ns, DropSys, BellSys } { tell(this, .Some(Ns.number_bool(Ns.number_class(), true))) }
+    COPY
+}
+
+@c_fn("spiral_drag_away")
+pub fn drag_away(this: Obj, _cmd: Selector, _drag: Option<Obj>) { provide { Ns, DropSys, BellSys } { tell(this, .None) } }
+
+@c_fn("spiral_drag_drop")
+pub fn drag_drop(this: Obj, _cmd: Selector, drag: Obj) -> bool {
+    provide { Ns, DropSys, BellSys } {
+        let files = DropSys.read(DropSys.board(drag), DropSys.array(DropSys.array_class(), DropSys.url_kind()), .None)
+        tell(this, files)
+        files.is_some()
+    }
+}
+
+priv fn main_view() -> Option<Obj> needs { Ns, DropSys } {
+    let windows = DropSys.windows(DropSys.app(DropSys.app_class()))
+    if Ns.count(windows) == 0 { .None } else { DropSys.content(Ns.at(windows, 0)) }
+}
+
+/// Lets files be dropped anywhere on the app's window, or stops it. `ui` has no drop of its own, so
+/// the window's view becomes a subclass of itself that also takes files. Main thread. False when
+/// there is no window yet.
+pub fn accept_files(on: bool, bell: Bell) -> bool needs { Cf, Ns, DropSys } {
+    with_pool() {
+        let .Some(view) = main_view() else { return false }
+        if on { take_files(view, bell) } else { refuse(view) }
+        true
+    }
+}
+
+priv fn refuse(view: Obj) needs { DropSys } {
+    DropSys.deny(view)
+    DropSys.keep(view, drag_key(), .None, RETAIN)
+}
+
+priv fn take_files(view: Obj, bell: Bell) needs { Ns, DropSys } {
+    if DropSys.new_class(DropSys.class_of(view), c"SpiralDropView", 0) is .Some(c) {
+        let _ = DropSys.on_over(c, DropSys.selector(c"draggingEntered:"), DropSys.over_imp(), c"Q@:@")
+        let _ = DropSys.on_away(c, DropSys.selector(c"draggingExited:"), DropSys.away_imp(), c"v@:@")
+        let _ = DropSys.on_drop(c, DropSys.selector(c"performDragOperation:"), DropSys.drop_imp(), c"B@:@")
+        DropSys.register(c)
+        let _ = DropSys.become_class(view, c)
+    }
+    DropSys.keep(view, bell_key(), .Some(Ns.number_int(Ns.number_class(), bell.ends.write.to_i64())), RETAIN)
+    DropSys.accept(view, DropSys.array(DropSys.array_class(), string("public.file-url")))
+}
+
+/// What is over the window now. Dropped files are handed out once.
+pub fn dragged() -> Drag needs { Cf, Ns, DropSys } {
+    with_pool() { if main_view() is .Some(view) { take_drag(view) } else { .None } }
+}
+
+priv fn take_drag(view: Obj) -> Drag needs { Ns, DropSys } {
+    let .Some(what) = DropSys.kept(view, drag_key()) else { return .None }
+    let number = DropSys.class_of(what).raw == DropSys.class_of(Ns.number_bool(Ns.number_class(), true)).raw
+    if number { return .Over }
+    let paths: Vec<str> = []
+    for i in 0..Ns.count(what) {
+        let u = Ns.at(what, i)
+        if DropSys.is_file(u) { if Ns.url_path(u) is .Some(p) { paths.push(text(p)) } }
+    }
+    DropSys.keep(view, drag_key(), .None, RETAIN)
+    if paths.is_empty() { .None } else { .Files { paths } }
+}

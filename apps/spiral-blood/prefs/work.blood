@@ -1,0 +1,227 @@
+namespace prefs
+
+priv const NOT_SAVED: str = "That setting did not save. Try again."
+
+/// Reads what the person chose and asks for the last known license. Never waits for the network.
+pub fn open(here: Here) -> State needs { std.sys.Fs } {
+    let settings = guard.Settings.open(here.places)
+    let tools = settings.tools()
+    let (place, chosen, active) = match settings.start() {
+        .Picker { chosen } => (Place.Picker, chosen.clone(), chosen[0])
+        .Open(tool) => (Place.Tool, tools.clone(), tool)
+    }
+    let s = State {
+        place, chosen, active, remembered: active, tools: settings.tools(), general: settings.general()
+        stats: guard.Stats.open(here.places.root, STATS_KEY, here.test_run)
+        pastes: [
+            Paste { provider: .Anthropic, label: "Anthropic" }
+            Paste { provider: .OpenAi, label: "OpenAI" }
+            Paste { provider: .Compatible, label: "Compatible" }
+        ]
+        settings
+    }
+    if place is .Picker { s.note(.PickerOpened) }
+    s.outbox.push(.Peek)
+    s.outbox.push(.Art)
+    if !here.app.is_empty() { s.outbox.push(.Tidy) }
+    s
+}
+
+/// Runs once a turn on the main thread, for what `update` may not do.
+pub fn act(here: Here, mut s: State) needs { std.sys.Fs, std.sys.Random, live.LoginItem, mac.Desktop, ui.desktop.Host } {
+    s.stats.route = s.route()
+    if !s.begun {
+        s.begun = true
+        s.stats.begin(s.general.analytics_opt_out)
+        if !here.test_run && !here.places.chosen { s.settings.settle_login(here.home) }
+    }
+    let asked = std.mem.take(mut s.wishes)
+    for wish in asked { s.grant(wish) }
+    s.stats.route = s.route()
+    if s.screen() is .Room && s.active != s.remembered {
+        s.remembered = s.active
+        // Only which tool opens next time; the next change tries again.
+        let _ = (try s.settings.opened(s.active)).ok()
+    }
+    for body in s.stats.take() { s.outbox.push(.Count { body: body.clone() }) }
+}
+
+priv fn State.grant(mut s: State, wish: Wish) needs { std.sys.Fs, std.sys.Random, live.LoginItem, mac.Desktop, ui.desktop.Host } {
+    match wish {
+        .Choose => {
+            s.keep_tools(s.chosen.clone(), true)
+            if s.save_error.is_empty() { s.place = .Tool }
+        }
+        .Tools { next } => s.keep_tools(next.clone(), false)
+        .Save => s.keep_general()
+        .KeepName => {
+            s.settings.set_rename(.Declined) catch { _ => { s.general_error = "Spiral could not save that choice. Try again."; return } }
+            look_for_copies(mut s)
+        }
+        .PinOn => {
+            let screens = mac.Desktop.capture()
+            s.outbox.push(.PinOn { picture: if screens.is_empty() { "" } else { screens[0].path.clone() }, fit: s.general.fit })
+        }
+        .Go { url } => {
+            ui.desktop.Host.open_url(s.stats.checkout_url(url)) catch { _ => s.open_error = "Spiral could not open that page." }
+        }
+        .Note { event } => s.stats.note(event)
+    }
+}
+
+/// `first`: the picker, where every tool is a new choice.
+priv fn State.keep_tools(mut s: State, wanted: [guard.Tool], first: bool) needs { std.sys.Fs } {
+    let before = s.tools.clone()
+    s.settings.set_tools(wanted) catch { _ => { s.save_error = "Spiral could not save this choice. Try again."; return } }
+    s.save_error = ""
+    s.tools = s.settings.tools()
+    for t in s.tools { if first || !before.any({ b => b == t }) { s.stats.note(.ToolChosen(t)) } }
+    if first || !s.tools.any({ t => t == s.active }) { s.active = s.tools[0] }
+    // `set_tools` remembers the first tool.
+    s.remembered = s.tools[0]
+}
+
+priv fn State.keep_general(mut s: State) needs { std.sys.Fs, std.sys.Random, live.LoginItem } {
+    let was = s.settings.general()
+    let sharing = s.general.analytics_opt_out != was.analytics_opt_out
+    if sharing { s.stats.set_sharing(!s.general.analytics_opt_out) }
+    s.settings.set_general(s.general) catch {
+        _ => {
+            if sharing { s.stats.set_sharing(!was.analytics_opt_out) }
+            s.general = was
+            s.general_error = NOT_SAVED
+        }
+    }
+}
+
+/// Takes one worker answer, on the main thread.
+pub fn settle(move answer: Done, mut s: State, mut w: ui.Window) needs { ui.WindowHost, std.sys.Fs } {
+    if answer is .Art { mark, plates } {
+        if mark is .Some(p) { s.mark = .Some(w.upload_image(p.rgba, p.width, p.height)) }
+        s.plates = plates.map({ p => w.upload_image(p.rgba, p.width, p.height) })
+        return
+    }
+    finish(mut s, move answer)
+}
+
+/// Everything `settle` does without a window.
+priv fn finish(mut s: State, move answer: Done) needs { std.sys.Fs } {
+    if answer is .Renamed {
+        // The new copy is open already. A choice that is not saved is worked out from the name.
+        let _ = (try s.settings.set_rename(.Done)).ok()
+        s.quit = true
+    }
+    s.take(move answer)
+}
+
+/// Never reaches a server, so the license answers from what it already knows.
+priv layer Offline: mac.Http {
+    fn send(_r: mac.Request) -> mac.Response fails { mac.HttpError } { fail .Offline }
+}
+
+priv fn last_known(here: Here) -> guard.LicenseView needs { guard.Vault, std.sys.Clock } {
+    provide { Offline } { provide { guard.License.Live(here.shop.clone()) } { guard.License.view() } }
+}
+
+/// One job, off the main thread. Nothing when the answer is not worth telling.
+pub fn work(here: Here, move job: Job) -> Option<Done> needs { guard.License, guard.Vault, guard.BundleSys, live.Helper, engine.Net, mac.Http, std.sys.Fs, std.sys.Process, std.sys.Clock, mac.Cf, mac.Ns, mac.PictureSys } {
+    let pin = guard.Pin { root: here.places.root.clone(), helper: guard.helper_app(here.app) }
+    let folders = guard.copy_folders(here.app, here.home)
+    let answer: Done = match move job {
+        .Art => art(here.art)
+        .Peek => .Peeked { view: last_known(here) }
+        .Check => .License { view: guard.License.view() }
+        .Retry => .License { view: guard.License.retry() }
+        .UseOld { app } => try { .License { view: guard.License.use_old(app)? } } catch { why => .OldRefused { line: why.text(), view: guard.License.view() } }
+        .Activate { key } => try { guard.License.activate(key)?; .License { view: guard.License.view() } } catch { why => .Refused { line: hush(activation_line(why), key) } }
+        .SendCode { email } => try { guard.License.request_code(email)?; .CodeSent { email: email.clone() } } catch { why => .Refused { line: activation_line(why) } }
+        .Redeem { email, code } => try { guard.License.activate_email(email, code)?; .License { view: guard.License.view() } } catch { why => .Refused { line: activation_line(why) } }
+        .Forget => {
+            let failed = (try guard.License.clear()).is_err()
+            .Forgot { failed, view: guard.License.view() }
+        }
+        .Provider { at } => try { .Provider { at, view: guard.License.provider(provider_at(at))? } } catch { _ => .ProviderFailed { at, line: "Spiral could not read that provider." } }
+        .SaveProvider { at, key } => try {
+            guard.License.set_provider(provider_at(at), key)?
+            .Provider { at, view: guard.License.provider(provider_at(at))? }
+        } catch { why => .ProviderFailed { at, line: hush(why.text(), key) } }
+        .DropProvider { at } => try {
+            guard.License.clear_provider(provider_at(at))?
+            .Provider { at, view: guard.License.provider(provider_at(at))? }
+        } catch { why => .ProviderFailed { at, line: why.text() } }
+        .Cache => .Cache { bytes: engine.Net.thumbs_size() }
+        .ClearCache => try { engine.Net.clear_thumbs()?; .Cache { bytes: engine.Net.thumbs_size() } } catch { _ => .CacheStuck }
+        .PinState => .Pin { state: pin.state() }
+        .PinOn { picture, fit } => try { .Pin { state: pin.pin(picture, fit)? } } catch { why => .PinFailed { line: why.text(), state: pin.state() } }
+        .PinOff => try { .Pin { state: pin.unpin()? } } catch { why => .PinFailed { line: why.text(), state: pin.state() } }
+        .PinKeep { on } => try { .Pin { state: pin.set_keep(on)? } } catch { why => .PinFailed { line: why.text(), state: pin.state() } }
+        .Copies { choice } => {
+            if here.app.is_empty() { return .None }
+            .Copies { rename: guard.rename_offered(choice, here.app), other: guard.other_copy(here.app, folders) ?? "" }
+        }
+        .Rename { choice } => try { guard.rename_app(choice, here.app, guard.old_login_plist(here.home))?; .Renamed } catch { why => .BundleFailed { line: why.text() } }
+        .Trash { choice, path } => try {
+            guard.trash_copy(here.app, folders, path)?
+            .Copies { rename: guard.rename_offered(choice, here.app), other: guard.other_copy(here.app, folders) ?? "" }
+        } catch { why => .BundleFailed { line: why.text() } }
+        .CheckUpdate { quiet } => try { .Update { found: guard.check_update(here.feed, core.VERSION)? } } catch { _ => if quiet { return .None } else { .UpdateFailed } }
+        .Install { update } => install(here, update)
+        .Count { body } => { guard.send_count(body); return .None }
+        .Tidy => { guard.clear_update(here.app, here.places.root); return .None }
+    }
+    .Some(move answer)
+}
+
+priv fn install(here: Here, update: guard.Update) -> Done needs { guard.BundleSys, mac.Http, std.sys.Fs, std.sys.Process } {
+    if here.app.is_empty() { return .NotInstalled }
+    try {
+        let p = guard.fetch_update(here.feed, update)?
+        let _ = guard.install_update(p, here.app, here.places.root)?
+    } catch { _ => return .NotInstalled }
+    // `-n`: this copy still runs, and `open` alone would only bring it forward.
+    let cmd = std.sys.Command { args: ["-n", here.app.clone()], ..std.sys.command("/usr/bin/open") }
+    let reopened = try { std.sys.Process.run_status(cmd)?.status is .Code(0) } catch { std.sys.IoError { .. } => false }
+    .Installed { reopened }
+}
+
+priv fn provider_at(at: u64) -> guard.Provider { match at { 0 => .Anthropic, 1 => .OpenAi, _ => .Compatible } }
+
+/// The same refusals, in words that fit the form they came from.
+priv fn activation_line(why: guard.Refusal) -> str {
+    match why {
+        .InvalidCode => "That code didn't match. Check the latest email, or send a new code."
+        .InvalidKey => "That key isn't valid. Paste it again, or use your email instead."
+        .Network => "Spiral couldn't reach its license server. Check your network, then try again."
+        _ => why.text()
+    }
+}
+
+/// An error that repeats the key is not shown.
+priv fn hush(line: str, key: str) -> str {
+    if !key.is_empty() && line.contains(key) { "Spiral could not save that key. Paste it again." } else { line.clone() }
+}
+
+/// At twice the size they are drawn.
+priv fn art(folder: str) -> Done needs { std.sys.Fs, mac.Cf, mac.Ns, mac.PictureSys } {
+    let plates: Vec<mac.Picture> = []
+    for name in ["wallpaper.webp", "resume.webp"] { if picture(std.path.join(folder, name), 800, 500) is .Some(p) { plates.push(move p) } }
+    let mark = picture(std.path.join(folder, "mark.png"), 50, 80)
+    if move mark is .Some(m) { return .Art { mark: .Some(cut_out(move m)), plates } }
+    .Art { mark: .None, plates }
+}
+
+priv fn picture(path: str, w: u64, h: u64) -> Option<mac.Picture> needs { std.sys.Fs, mac.Cf, mac.Ns, mac.PictureSys } {
+    try { .Some(mac.cover(std.sys.Fs.read(path)?, w, h)?) } catch { std.sys.IoError { .. } | mac.NotAPicture { .. } => .None }
+}
+
+/// `mac.cover` lays the one-colour mark over black, so its red says how much of it each pixel holds.
+priv fn cut_out(move p: mac.Picture) -> mac.Picture {
+    for i in 0..p.rgba.len() / 4 {
+        let a = std.num.min(p.rgba[i * 4].to_u64() * 255 / 0xd5, 255)
+        p.rgba[i * 4] = 0xd5
+        p.rgba[i * 4 + 1] = 0x2e
+        p.rgba[i * 4 + 2] = 0x2b
+        p.rgba[i * 4 + 3] = a.to_u8()
+    }
+    p
+}

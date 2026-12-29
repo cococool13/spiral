@@ -1,0 +1,48 @@
+/// How the wording pass meets the resume: every rewrite goes through the fact gate, and its progress
+/// and its end are shared with the window.
+namespace desk
+
+/// `resume`'s fact gate, for `words`. A rewrite that moved a fact is refused here.
+pub layer words.Gate.Facts: words.Gate {
+    fn check(before: str, after: str) -> words.Verdict {
+        match resume.gate.check(before, after) {
+            .Accepted(text) => .Accepted { text }
+            .Unchanged => .Unchanged
+            .Rejected(why) => .Rejected { why }
+        }
+    }
+    fn openers() -> Vec<str> { [o.clone() for o in resume.openers.FILLERS] }
+}
+
+/// The two jobs with progress. They may run side by side, so each has its own number.
+@derive(Copy, Eq)
+pub enum Lane { Export, Download }
+
+/// What a worker tells the window while it is still busy, and the one thing the window tells it back.
+pub shareable service Signal {
+    fn note(lane: Lane, percent: u64)
+    fn percent(lane: Lane) -> u64
+    fn stop()
+    fn stopped() -> bool
+}
+
+/// `bell` wakes the window for each new number.
+pub layer Signal.Live(move bell: mac.Bell): Signal needs { mac.BellSys } {
+    let export: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let download: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let over: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+
+    fn note(lane: Lane, percent: u64) {
+        let before = match lane { .Export => export.swap(percent, .Relaxed), .Download => download.swap(percent, .Relaxed) }
+        if before != percent { bell.ring() }
+    }
+    fn percent(lane: Lane) -> u64 { match lane { .Export => export.load(.Relaxed), .Download => download.load(.Relaxed) } }
+    fn stop() { over.store(true, .Release) }
+    fn stopped() -> bool { over.load(.Acquire) }
+}
+
+/// One lane's progress, scaled so that a finished pass reads `full`.
+pub layer words.Watch.Lane(lane: Lane, full: u64): words.Watch needs { Signal } {
+    fn cancelled() -> bool { Signal.stopped() }
+    fn progress(percent: u64) { Signal.note(lane, std.num.min(percent, 100) * full / 100) }
+}

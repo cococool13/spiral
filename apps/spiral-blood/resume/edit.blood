@@ -1,0 +1,54 @@
+/// What the editor needs besides the document: where a blank one starts, ids for what is added, and a
+/// style to offer first.
+namespace resume
+
+/// A blank resume to type into. One empty role with one empty line, so the editor opens as a form and
+/// not as a heading and an Add button. Nothing empty is ever printed.
+pub fn scratch() -> Doc {
+    Doc { experience: [Role { id: entry_id("exp", 0), bullets: [Bullet { id: bullet_id("exp", 0, 0) }] }] }
+}
+
+/// An id for a new entry. `ids` are the ones its section has. Counting them is not enough: after a
+/// removal the count is an id already in use, and a rewrite would land on the wrong line.
+pub fn next_entry_id(section: str, ids: [str]) -> str { next_after("$section-", ids) }
+
+/// The same for a new line in `entry`.
+pub fn next_bullet_id(entry: str, ids: [str]) -> str { next_after("$entry-b-", ids) }
+
+priv fn next_after(prefix: str, ids: [str]) -> str {
+    let next: u64 = 0
+    for id in ids {
+        if !id.starts_with(prefix) { continue }
+        let end = prefix.len()
+        while end < id.len() && resume.chars.is_digit(id.byte(end)) { end += 1 }
+        let used = std.text.parse_u64(id[prefix.len()..end]) catch { std.Overflow { .. } | std.Malformed { .. } => continue }
+        if used >= next && used < std.u64.MAX { next = used + 1 }
+    }
+    "$prefix$next"
+}
+
+pub fn Role.is_named(r: Role) -> bool { r.title != "" || r.organization != "" }
+pub fn School.is_named(s: School) -> bool { s.institution != "" || s.credential != "" }
+
+/// The id of the style whose shape suits what is on the page. A guess, and shown as one.
+pub fn recommend(doc: Doc) -> str {
+    let roles: u64 = 0
+    let bullets: u64 = 0
+    for r in doc.experience {
+        if r.is_named() { roles += 1 }
+        for b in r.bullets { if resume.chars.has_nonspace(b.text) { bullets += 1 } }
+    }
+    let schools: u64 = 0
+    for s in doc.education { if s.is_named() { schools += 1 } }
+    let projects = false
+    for r in doc.projects { projects = projects || r.is_named() }
+    let skills: u64 = 0
+    for g in doc.skills { for i in g.items { if i != "" { skills += 1 } } }
+    if schools > roles && roles <= 1 { return "chronicle" }
+    if skills >= 8 && projects { return "index" }
+    if resume.chars.has_nonspace(doc.headline) && roles >= 4 { return "lead" }
+    if roles >= 3 && bullets >= 8 { return "timeline" }
+    if doc.skills.len() >= 2 && roles >= 1 { return "blend" }
+    if std.text.char_count(resume.chars.trim(doc.summary)) > 40 && schools >= 1 { return "brief" }
+    if roles >= 2 { "column" } else { "bullet" }
+}

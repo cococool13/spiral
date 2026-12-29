@@ -1,0 +1,274 @@
+namespace prefs
+
+priv const SIDE: f32 = 180.0
+
+priv fn settings(s: State, mut v: ui.View<Msg>) {
+    let w = std.num.min(880.0, v.width() - kit.EDGE * 2.0)
+    v.scroll("settings", ui.Box { h: .Fill, pad: ui.Insets { top: kit.TOP + 8.0, bottom: 24.0 } }) { mut v =>
+        v.row("center", ui.Box { justify: .Center }) { mut v =>
+            let look = v.style(ui.Style { bg: .Some(kit.brand.room_panel()), border_w: 1.0, border: .Some(kit.brand.room_line()), radius: 14.0, clip_children: true })
+            v.row("sheet", ui.Box { style: look, w: .Fixed(w), min_h: 420.0 }) { mut v => sheet(s, w, mut v) }
+        }
+    }
+}
+
+priv fn sheet(s: State, w: f32, mut v: ui.View<Msg>) {
+    v.col("tabs", ui.Box { w: .Fixed(SIDE), gap: 2.0, pad: ui.Insets.xy(8.0, 12.0) }) { mut v =>
+        tab(s, mut v, .General, "General", "gearshape")
+        tab(s, mut v, .Tools, "Tools", "square.grid.2x2")
+        tab(s, mut v, .License, "License", "key")
+        tab(s, mut v, .Updates, "Updates", "arrow.down.circle")
+    }
+    let line = v.style(ui.Style { bg: .Some(kit.brand.room_line()) })
+    v.rect("line", ui.Box { style: line, w: .Fixed(1.0), h: .Fill })
+    v.col("body", ui.Box { w: .Fixed(w - SIDE - 1.0) }) { mut v =>
+        match s.tab {
+            .General => general(s, mut v)
+            .Tools => tools_tab(s, mut v)
+            .License => license(s, mut v)
+            .Updates => updates(s, mut v)
+        }
+    }
+}
+
+priv fn tab(s: State, mut v: ui.View<Msg>, which: Tab, name: str, icon: str) {
+    let on = s.tab == which
+    let color = if on { kit.brand.room_paper() } else { kit.brand.room_mute() }
+    v.stack(name, ui.Box { h: .Fixed(34.0) }) { mut v =>
+        let hit = v.style(ui.Style {
+            font: ui.Font.sized(0.0, 0), radius: 8.0
+            bg: .Some(lit(if on { 0.09 } else { 0.0 })), hover_bg: .Some(lit(if on { 0.09 } else { 0.05 }))
+        })
+        v.button_box("hit", name, .Fill, .Fill, hit, .Show { tab: which })
+        v.describe_radio(on)
+        let over = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets.xy(10.0, 0.0) })
+        v.row("face", ui.Box { style: over, h: .Fixed(34.0), gap: 10.0, align: .Center }) { mut v =>
+            v.decorative()
+            v.system_symbol("icon", icon, 18.0, 13.0, ui.FACE_REGULAR, .Color { color })
+            let st = v.style(kit.ink(13.0, ui.FACE_MEDIUM, color))
+            v.text("name", name, st)
+        }
+    }
+}
+
+/// One line of Settings: words on the left, whatever changes them on the right.
+priv fn row(mut v: ui.View<Msg>, key: str, name: str, lines: [str], side: (mut ui.View<Msg>) -> ()) {
+    v.col(key, ui.Box {}) { mut v =>
+        v.row("row", ui.Box { gap: 16.0, align: .Center, min_h: 60.0, pad: ui.Insets.xy(24.0, 14.0) }) { mut v =>
+            v.col("copy", ui.Box { gap: 4.0 }) { mut v => words(mut v, name, lines) }
+            side(mut v)
+        }
+        kit.rule(mut v, "rule")
+    }
+}
+
+priv fn words(mut v: ui.View<Msg>, name: str, lines: [str]) {
+    let st = v.style(kit.ink(13.5, ui.FACE_MEDIUM, kit.brand.room_paper()))
+    v.text("name", name, st)
+    v.describe_heading()
+    let small = v.style(kit.ink(12.5, ui.FACE_REGULAR, kit.brand.room_mute()))
+    for i in 0..lines.len() {
+        v.col_at("line", i, ui.Box {}) { mut v => v.text_box("text", lines[i], .Fill, .Hug, small) }
+    }
+}
+
+/// A switch on its own; `name` is what a screen reader says. Faded while it cannot change.
+priv fn toggle(mut v: ui.View<Msg>, name: str, on: bool, free: bool, move msg: Msg) {
+    let fade = v.style(ui.Style { opacity: if free { 1.0 } else { 0.5 } })
+    v.stack("switch", ui.Box { style: fade, w: .Fixed(38.0), h: .Fixed(22.0) }) { mut v =>
+        let track = v.style(ui.Style { bg: .Some(if on { kit.brand.glass_500() } else { kit.brand.room_line() }), radius: 11.0, font: ui.Font.sized(0.0, 0) })
+        v.button_box("hit", name, .Fill, .Fill, track, move msg)
+        v.describe_switch(on)
+        let at = v.spring("thumb", if on { 18.0 } else { 2.0 }, motion.SNAP)
+        let over = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: at, top: 2.0 } })
+        v.row("over", ui.Box { style: over, w: .Fixed(38.0), h: .Fixed(22.0) }) { mut v =>
+            v.decorative()
+            let thumb = v.style(ui.Style { bg: .Some(kit.brand.on_glass()), radius: 9.0 })
+            v.rect("thumb", ui.Box { style: thumb, w: .Fixed(18.0), h: .Fixed(18.0) })
+        }
+    }
+}
+
+/// An error at the top of a tab.
+priv fn trouble(mut v: ui.View<Msg>, key: str, text: str) {
+    if text.is_empty() { return }
+    v.col(key, ui.Box { pad: ui.Insets { left: 24.0, top: 14.0, right: 24.0 } }) { mut v => kit.problem(mut v, "text", text) }
+}
+
+priv fn general(s: State, mut v: ui.View<Msg>) {
+    trouble(mut v, "error", s.general_error)
+    row(mut v, "share", "Share anonymous usage stats", ["Anonymous and privacy-safe. No personal data or content, IP discarded."]) { mut v =>
+        toggle(mut v, "Share anonymous usage stats", !s.general.analytics_opt_out, true, .Share)
+    }
+    row(mut v, "login", "Launch at login", []) { mut v => toggle(mut v, "Launch at login", s.general.launch_at_login, true, .AtLogin) }
+    row(mut v, "fit", "Wallpaper fit", ["Used the next time you set a wallpaper."]) { mut v =>
+        v.row("fits", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+            kit.chip(mut v, "fill", "Fill", s.general.fit is .Fill, false, .Fit { fit: .Fill })
+            kit.chip(mut v, "fit", "Fit", s.general.fit is .Fit, false, .Fit { fit: .Fit })
+            kit.chip(mut v, "center", "Center", s.general.fit is .Center, false, .Fit { fit: .Center })
+        }
+    }
+    if s.pin is .Some(p) { if p.available { pin(s, p, mut v) } }
+    row(mut v, "cache", "Thumbnail cache", [cache_line(s.cache)]) { mut v => kit.quiet(mut v, "clear", "Clear", .ClearCache) }
+    if s.rename {
+        row(mut v, "rename", "App name", ["This copy is named Spiral Wallpaper."]) { mut v =>
+            v.row("actions", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                kit.primary(mut v, "rename", "Rename this app to Spiral", !s.busy, .Rename)
+                kit.quiet(mut v, "keep", "Keep this name", .KeepName)
+            }
+        }
+    }
+    if !s.other_copy.is_empty() {
+        row(mut v, "other", "Another copy", ["Another copy of Spiral is at ${s.other_copy}."]) { mut v => kit.quiet(mut v, "trash", "Move to Trash", .Trash) }
+    }
+}
+
+/// "12.3 MB stored. The cap is 200 MB."
+pub fn cache_line(bytes: Option<u64>) -> str {
+    let .Some(n) = bytes else { return "The cap is 200 MB." }
+    let tenths = (n * 10 + 524_288) / 1_048_576
+    "${tenths / 10}.${tenths % 10} MB stored. The cap is 200 MB."
+}
+
+pub fn pin_line(p: guard.PinState, doing: Pinning) -> str {
+    if doing is .Pin { return if p.pinned { "Unpinning…" } else { "Starting Spiral Live…" } }
+    if !p.pinned { return "Off. Other Spaces keep their own wallpaper." }
+    if p.running { "Pinned. Spiral Live is in the menu bar." } else { "Pinned. Spiral Live is not running now; it starts again when you open Wallpaper." }
+}
+
+pub fn keep_line(p: guard.PinState) -> str {
+    if !p.keep_after_restart { return "Spiral Live opens at login. Off by default." }
+    match p.login {
+        .Enabled => "Spiral Live opens at login and keeps this wallpaper pinned."
+        .RequiresApproval => "macOS needs your OK: System Settings, General, Login Items, then allow Spiral Live."
+        _ => "macOS did not add the login item. Try again."
+    }
+}
+
+priv fn pin(s: State, p: guard.PinState, mut v: ui.View<Msg>) {
+    trouble(mut v, "pin-error", s.pin_error)
+    let free = s.pinning is .Idle
+    let promise = "Keeps a small helper running so every Space shows this wallpaper. It shows in the menu bar."
+    row(mut v, "pin", "Pin wallpaper to all Spaces", [promise, pin_line(p, s.pinning)]) { mut v => toggle(mut v, "Pin wallpaper to all Spaces", p.pinned, free, .Pin) }
+    if p.pinned {
+        row(mut v, "keep", "Keep pinned after restart", [keep_line(p)]) { mut v => toggle(mut v, "Keep pinned after restart", p.keep_after_restart, free, .Keep) }
+    }
+}
+
+priv fn tools_tab(s: State, mut v: ui.View<Msg>) {
+    trouble(mut v, "error", s.save_error)
+    tool_row(s, mut v, 0, .Wallpaper, "Connects to the source you pick when you search or apply.")
+    tool_row(s, mut v, 1, .Resume, "Opens no connection unless you add a model.")
+    for at in 0..s.pastes.len() { v.col_at("paste", at, ui.Box {}) { mut v => paste(s.pastes[at], at, mut v) } }
+}
+
+priv fn tool_row(s: State, mut v: ui.View<Msg>, at: u64, tool: guard.Tool, line: str) {
+    let on = s.tools.any({ t => t == tool })
+    let last = on && s.tools.len() == 1
+    v.col(name_of(tool), ui.Box {}) { mut v =>
+        v.row("row", ui.Box { gap: 16.0, align: .Center, pad: ui.Insets.xy(24.0, 14.0) }) { mut v =>
+            let ground = v.style(ui.Style { bg: .Some(kit.brand.room_panel_2()), radius: 5.0, clip_children: true })
+            v.stack("thumb", ui.Box { style: ground, w: .Fixed(72.0), h: .Fixed(45.0) }) { mut v =>
+                v.decorative()
+                if at < s.plates.len() {
+                    let round = v.style(ui.Style { radius: 5.0 })
+                    v.image_styled("picture", ui.Size { w: 72.0, h: 45.0 }, s.plates[at], round)
+                }
+            }
+            v.col("copy", ui.Box { gap: 4.0 }) { mut v => if last { words(mut v, name_of(tool), [line.clone(), "Keep one tool on."]) } else { words(mut v, name_of(tool), [line.clone()]) } }
+            toggle(mut v, name_of(tool), on, !last, .Tool { tool })
+        }
+        kit.rule(mut v, "rule")
+    }
+}
+
+priv fn paste(p: Paste, at: u64, mut v: ui.View<Msg>) {
+    v.row("row", ui.Box { gap: 16.0, align: .Center, min_h: 60.0, pad: ui.Insets.xy(24.0, 14.0) }) { mut v =>
+        let kept = p.view is .Some(.Present)
+        v.col("copy", ui.Box { gap: 6.0 }) { mut v =>
+            if kept { words(mut v, p.label, ["Saved."]) } else { words(mut v, p.label, []) }
+            if p.view is .Some(.NeedsPaste) { kit.problem(mut v, "lost", "Spiral could not read the saved key. Paste it again.") }
+            if !p.error.is_empty() { kit.problem(mut v, "error", p.error) }
+            if !kept && p.view.is_some() {
+                let spec = field_look(mut v, p.key.is_empty(), kit.brand.room_mute())
+                v.text_field("key", "Paste the key", p.key.shown, spec, { move change => .PasteEdit { at, change: move change } })
+                v.on_key(.Enter, ui.Mods {}, .SavePaste { at })
+            }
+        }
+        if kept { kit.quiet(mut v, "drop", "Remove", .DropPaste { at }) }
+        else if p.view.is_some() { kit.primary(mut v, "save", "Save", !p.busy && !p.key.is_empty(), .SavePaste { at }) }
+    }
+    kit.rule(mut v, "rule")
+}
+
+priv fn license(s: State, mut v: ui.View<Msg>) {
+    let .Some(.Licensed { grace, key, device }) = s.license else {
+        v.col("wait", ui.Box { pad: ui.Insets.xy(24.0, 18.0) }) { mut v => say(mut v, "text", "Checking the license.") }
+        return
+    }
+    v.col("state", ui.Box { pad: ui.Insets { left: 24.0, top: 18.0, right: 24.0, bottom: 4.0 } }) { mut v =>
+        say(mut v, "text", if grace && s.checked { "Spiral could not reach its license server. This computer stays licensed for now." } else { "This computer is licensed." })
+    }
+    v.row("card", ui.Box { gap: 16.0, align: .Center, min_h: 60.0, pad: ui.Insets.xy(24.0, 14.0) }) { mut v =>
+        v.col("copy", ui.Box { gap: 4.0 }) { mut v =>
+            let hot = v.style(kit.ink(13.0, ui.FACE_MONO, kit.brand.room_paper()))
+            v.text("key", key, hot)
+            let mute = v.style(kit.ink(12.0, ui.FACE_MONO, kit.brand.room_mute()))
+            if !device.is_empty() { v.text("device", device, mute) }
+        }
+        if !s.removing { kit.quiet(mut v, "remove", "Remove from this computer", .Remove) }
+    }
+    if s.removing { confirm(s, mut v) } else { trouble(mut v, "error", s.remove_error) }
+}
+
+priv fn confirm(s: State, mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, .KeepLicense)
+    v.row("place", ui.Box { pad: ui.Insets { left: 24.0, right: 24.0, bottom: 20.0 } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(kit.brand.room_panel_2()), border_w: 1.0, border: .Some(kit.brand.room_line()), radius: 10.0 })
+        v.col("confirm", ui.Box { style: st, w: .Fixed(460.0), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+            v.describe_dialog()
+            let head = v.style(kit.ink(13.5, ui.FACE_SEMIBOLD, kit.brand.room_paper()))
+            v.text("title", "Remove the license from this computer?", head)
+            say(mut v, "body", "You will need the key or your purchase email to unlock Spiral again. This does not free this computer from the 3-computer limit.")
+            v.row("actions", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { top: 8.0 } }) { mut v =>
+                kit.quiet(mut v, "cancel", "Cancel", .KeepLicense)
+                kit.primary(mut v, "remove", if s.busy { "Removing" } else { "Remove" }, !s.busy, .ReallyRemove)
+            }
+            if !s.remove_error.is_empty() { kit.problem(mut v, "error", s.remove_error) }
+        }
+    }
+}
+
+/// Where the update stands, in one line.
+pub fn update_line(update: Option<guard.Update>, at: Updating) -> str {
+    if update is .Some(u) {
+        return match at {
+            .Installing => "Downloading the update. Spiral restarts when it finishes."
+            .InstallFailed => "Spiral ${u.version} did not install. Try again."
+            .RestartFailed => "Spiral ${u.version} is installed. Quit Spiral and open it again."
+            _ => "Spiral ${u.version} is ready."
+        }
+    }
+    match at {
+        .Checking => "Version ${core.VERSION}. Asking GitHub."
+        .Current => "Version ${core.VERSION}. This is the latest version."
+        .CheckFailed => "The update check didn't reach GitHub. Check your network, then try again."
+        _ => "Version ${core.VERSION}."
+    }
+}
+
+priv fn updates(s: State, mut v: ui.View<Msg>) {
+    trouble(mut v, "error", s.general_error)
+    row(mut v, "auto", "Automatic update check", []) { mut v => toggle(mut v, "Automatic update check", s.general.auto_update_check, true, .AutoCheck) }
+    row(mut v, "now", "Updates", [update_line(s.update, s.updating)]) { mut v =>
+        if s.update.is_some() {
+            let busy = s.updating is .Installing
+            kit.primary(mut v, "install", if busy { "Installing" } else { "Update and restart" }, !busy, .Install)
+        } else {
+            kit.quiet(mut v, "check", if s.updating is .Checking { "Checking…" } else { "Check for updates" }, .CheckUpdate)
+        }
+    }
+}
+
+/// The panel, a little lighter.
+priv fn lit(by: f32) -> ui.Color { ui.Color.over_srgb(kit.brand.room_panel(), ui.Color.from_rgb(0xffffff, 1.0), by) }

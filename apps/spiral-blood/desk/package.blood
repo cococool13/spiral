@@ -1,0 +1,15 @@
+/// The Resume screens: read a resume, edit its facts beside the typeset page, export both files.
+Package {
+    name: "desk"
+    test_caps: [.Clock, .Env, .Fs]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "kit" }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "paper", allow_ffi: true }
+        Dep { name: "resume" }
+        Dep { name: "words", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+    ]
+}

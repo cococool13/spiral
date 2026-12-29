@@ -1,0 +1,265 @@
+/// Lines into roles, schools, skills and lists.
+namespace resume.entries
+
+/// A heading line is short. Anything this long with no dates in it is a sentence about the job, which
+/// is how a resume that uses paragraphs instead of bullets is written.
+const PROSE_LENGTH: u64 = 90
+
+const DETAIL_LABELS: [str; 11] = ["gpa", "grade", "minor", "thesis", "dissertation", "coursework", "relevant coursework", "technologies", "tech stack", "stack", "tools"]
+
+const VERBS: [str; 24] = [
+    "wrote", "cut", "led", "built", "managed", "developed", "created", "designed", "implemented", "delivered", "trained",
+    "launched", "improved", "reduced", "increased", "ran", "helped", "assisted", "worked", "checked", "migrated",
+    "shipped", "owned", "drove"
+]
+
+pub fn items_of(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for (from, to) in resume.chars.split_by(line, { c => c == ',' || c == ';' || c == '|' || c == 0xB7 }) {
+        let item = resume.lines.unmarked(line[from..to])
+        if item.len() > 0 { out.push(item.to_owned()) }
+    }
+    out
+}
+
+/// The label and the rest of "Technical: Rust, Python". The cap keeps a sentence with a colon in it
+/// from becoming a label.
+priv fn labelled(line: str) -> Option<(str, str)> {
+    let text = resume.lines.unmarked(line)
+    let colon = text.find(":") ?? text.len()
+    if colon == text.len() { return .None }
+    let label = resume.chars.trim(text[..colon])
+    if label.len() == 0 || label.contains(".") || label.char_count() > 28 { return .None }
+    .Some((label.to_owned(), text[colon + 1..].clone()))
+}
+
+/// Skills come as one line with commas, several lines, bullets, or groups with a label. A list with no
+/// label is a group with an empty one, and comes first.
+pub fn skills_of(body: [resume.lines.Line]) -> Vec<resume.SkillGroup> {
+    let groups: Vec<resume.SkillGroup> = []
+    let loose: Vec<str> = []
+    for l in body {
+        if labelled(l.text) is .Some(pair) {
+            groups.push(resume.SkillGroup { label: pair.0.clone(), items: items_of(pair.1) })
+        } else {
+            loose.append_move(items_of(l.text))
+        }
+    }
+    if loose.len() == 0 { return groups }
+    let out: Vec<resume.SkillGroup> = [resume.SkillGroup { items: loose }]
+    out.append_move(groups)
+    out
+}
+
+/// "2022", "(2019 - 2021)" or "in 2020": the date on a certification, not a second award.
+priv fn is_year(item: str) -> bool {
+    let s = resume.chars.trim(resume.chars.trim_by(resume.chars.trim(item), { c => c == '(' || c == ')' }))
+    if s.starts_with("in ") { s = resume.chars.trim(s[3..]) }
+    if !starts_with_year(s) { return false }
+    if s.len() == 4 { return true }
+    let rest = resume.chars.trim_start(s[4..])
+    let d = if rest.len() > 0 { std.text.decode_char(rest, 0) } else { return false }
+    if d.c != '-' && d.c != 0x2013 && d.c != 0x2014 { return false }
+    let end = resume.chars.trim_start(rest[d.len..])
+    resume.chars.same(end, "present") || (end.len() == 4 && starts_with_year(end))
+}
+
+priv fn starts_with_year(s: str) -> bool {
+    s.len() >= 4 && (s.starts_with("19") || s.starts_with("20")) && resume.chars.is_digit(s.byte(2)) && resume.chars.is_digit(s.byte(3))
+}
+
+/// Awards and interests, one to a line. The comma only divides when the whole section is one line:
+/// "Dean's List, Fall 2021" in a list is one award with a comma in it.
+pub fn list_of(body: [resume.lines.Line]) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in body {
+        let text = resume.lines.unmarked(l.text)
+        if body.len() != 1 || !text.contains(",") || text.len() >= 120 {
+            if text.len() > 0 { out.push(text.to_owned()) }
+            continue
+        }
+        for item in items_of(text) {
+            if out.len() > 0 && is_year(item) {
+                let last = out.len() - 1
+                out[last].push(", ")
+                out[last].push(item)
+            } else {
+                out.push(item.clone())
+            }
+        }
+    }
+    out
+}
+
+/// "Analyst, Admiralty", "Analyst at Admiralty" or "Analyst — Admiralty". A pipe divides before a
+/// comma does: "Job Title | Company, Location" is a title and a company, not a title and a city.
+pub fn title_and_organization(line: str) -> (str, str) {
+    for separator in [" — ", " – ", " - ", " | ", " • ", " · ", ", ", " at "] {
+        let at = line.find(separator) ?? line.len()
+        if at < line.len() { return (resume.chars.trim(line[..at]).to_owned(), resume.chars.trim(line[at + separator.len()..]).to_owned()) }
+    }
+    (resume.chars.trim(line).to_owned(), "")
+}
+
+/// "Activities: Chess Club" or "GPA: 3.9" is about an entry and never the name of one.
+priv fn is_labelled_detail(line: str) -> bool {
+    if !line.contains(":") { return false }
+    if resume.headings.heading_with_text(line) is .Some(_) { return true }
+    labelled(line) is .Some(pair) && resume.chars.has_nonspace(pair.1) && resume.chars.listed(DETAIL_LABELS, std.text.lower(pair.0))
+}
+
+/// An employer and a city are a few words with no full stop after them.
+priv fn is_detail(s: str) -> bool { !resume.wrap.ends_a_sentence(s) && resume.chars.word_count(s) <= 6 }
+
+/// Being short with no full stop is not enough to make a line a city.
+priv fn looks_like_achievement(s: str) -> bool {
+    resume.chars.any(s, { c => c >= '0' && c <= '9' }) || resume.wrap.ends_a_sentence(s) || opens_with_a_verb(s)
+}
+
+pub fn opens_with_a_verb(s: str) -> bool {
+    let word = resume.chars.trim_end_by(resume.chars.first_word(s), { c => c == ',' || c == ':' })
+    if word.len() < 3 || word.len() > 11 { return false }
+    for verb in VERBS {
+        if resume.chars.same(word, verb) { return true }
+    }
+    false
+}
+
+/// Where each entry starts. A plain line begins a new entry once the current one has bullets, once a
+/// line of nothing but dates has closed its heading, or when it carries dates of its own and the
+/// current entry already has some. A sentence, a labelled detail or a contact detail never does.
+///
+/// A short place under a line of dates is the office, unless dates follow it: then it is the heading
+/// of the next job.
+priv fn starts_of(body: [resume.lines.Line]) -> Vec<u64> {
+    let starts: Vec<u64> = []
+    let seen_text = false
+    let seen_label = false
+    let seen_date = false
+    let closed = false
+    for i in 0..body.len() {
+        let l: view resume.lines.Line = body[i]
+        let line: view str = l.text
+        let dated = l.dated()
+        let prose = !l.bullet && !dated && l.chars > PROSE_LENGTH
+        let label = !l.bullet && is_labelled_detail(line)
+        let starts_new = false
+        if !l.bullet && !prose && !label && (seen_text || closed || seen_label || (seen_date && dated)) {
+            let sentence = !dated && (resume.wrap.ends_a_sentence(line) || opens_with_a_verb(line))
+            let after = (closed || seen_label) && (dated || !looks_like_achievement(line))
+            starts_new = (seen_text && !sentence) || after || (seen_date && dated)
+            if starts_new && closed && !seen_text && !seen_label && !dated && is_detail(line) {
+                starts_new = i + 1 < body.len() && body[i + 1].dated()
+            }
+            starts_new = starts_new && !resume.contact.is_detail_line(line)
+        }
+        if starts.len() == 0 || starts_new {
+            starts.push(i)
+            seen_text = false
+            seen_label = false
+            seen_date = false
+            closed = false
+        }
+        seen_text = seen_text || l.bullet || prose
+        seen_label = seen_label || label
+        seen_date = seen_date || dated
+        closed = closed || l.only_dates()
+    }
+    starts
+}
+
+/// One role per entry. Experience, projects and leadership have one shape and differ only in the
+/// `section` their ids start with.
+pub fn roles_of(body: [resume.lines.Line], section: str) -> Vec<resume.Role> {
+    let starts = starts_of(body)
+    let out: Vec<resume.Role> = Vec.with_capacity(starts.len())
+    for i in 0..starts.len() {
+        let end = if i + 1 < starts.len() { starts[i + 1] } else { body.len() }
+        out.push(role_of(body[starts[i]..end], section, i))
+    }
+    out
+}
+
+/// The text of a line once its dates are taken out, and the dates put where they belong.
+priv fn undated(l: resume.lines.Line, mut start: resume.DateMark, mut end: resume.DateMark) -> str {
+    let .Some(r) = l.range else { return l.text.clone() }
+    start = r.start.clone()
+    end = r.end.clone()
+    r.rest.clone()
+}
+
+priv fn role_of(block: [resume.lines.Line], section: str, index: u64) -> resume.Role {
+    let role = resume.Role { id: resume.entry_id(section, index) }
+    let named = false
+    for l in block {
+        let text = if l.bullet { resume.lines.bullet_text(l.text).to_owned() } else { undated(l, mut role.start, mut role.end) }
+        if !l.bullet {
+            if text == "" { continue }
+            if !named {
+                let (title, organization) = title_and_organization(text)
+                role.title = title
+                role.organization = organization
+                named = true
+                continue
+            }
+            // A sentence is never an employer or a city, however empty the field is.
+            let said = looks_like_achievement(text) || !is_detail(text) || is_labelled_detail(text) || resume.contact.is_detail_line(text)
+            if !said && role.organization == "" {
+                role.organization = text
+                continue
+            }
+            if !said && role.location == "" {
+                role.location = text
+                continue
+            }
+        }
+        role.bullets.push(resume.Bullet { id: resume.bullet_id(section, index, role.bullets.len()), text })
+    }
+    role
+}
+
+/// One school per entry. A thesis title under a degree's dates looks exactly like the start of the
+/// next school, so it is told apart afterwards: a school with nothing but a name, under one that has
+/// dates, is a note on that one.
+pub fn schools_of(body: [resume.lines.Line]) -> Vec<resume.School> {
+    let starts = starts_of(body)
+    let out: Vec<resume.School> = []
+    for i in 0..starts.len() {
+        let end = if i + 1 < starts.len() { starts[i + 1] } else { body.len() }
+        let school = school_of(body[starts[i]..end], out.len())
+        let stray = school.credential == "" && school.notes.len() == 0 && school.start.raw == "" && school.end.raw == ""
+        if stray && out.len() > 0 && out[out.len() - 1].end.raw != "" {
+            let last = out.len() - 1
+            let id = resume.bullet_id("edu", last, out[last].notes.len())
+            out[last].notes.push(resume.Bullet { id, text: std.mem.take(mut school.institution) })
+        } else {
+            out.push(school)
+        }
+    }
+    out
+}
+
+priv fn school_of(block: [resume.lines.Line], index: u64) -> resume.School {
+    let school = resume.School { id: resume.entry_id("edu", index) }
+    for l in block {
+        let text = if l.bullet { resume.lines.bullet_text(l.text).to_owned() } else { undated(l, mut school.start, mut school.end) }
+        if !l.bullet {
+            if text == "" { continue }
+            if school.institution == "" {
+                school.institution = text
+                continue
+            }
+            let said = is_labelled_detail(text) || resume.contact.is_detail_line(text)
+            if !said && school.credential == "" {
+                school.credential = text
+                continue
+            }
+            if !said && school.location == "" {
+                school.location = text
+                continue
+            }
+        }
+        school.notes.push(resume.Bullet { id: resume.bullet_id("edu", index, school.notes.len()), text })
+    }
+    school
+}

@@ -48,7 +48,7 @@ export function homeJsonLd(): Record<string, unknown> {
         url: `${SITE}/`,
         description: DESCRIPTION,
         applicationCategory: "DesktopApplication",
-        operatingSystem: "macOS",
+        operatingSystem: "macOS 14.4 or later",
         softwareVersion: product.version,
         downloadUrl: product.downloads.mac.url,
         offers: OFFER,

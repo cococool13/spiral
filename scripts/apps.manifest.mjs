@@ -4,8 +4,7 @@ export const APPS = {
     name: "Spiral",
     builds: "macOS only",
     tag: (v) => `v${v}`,
-    dir: "apps/spiral",
-    crate: "spiral-wallpaper",
+    version: "apps/spiral-blood/core/version.blood",
     site: {
       slug: "spiral",
       releaseConst: "RELEASE",
