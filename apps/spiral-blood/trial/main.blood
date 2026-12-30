@@ -13,6 +13,8 @@ priv struct Visit {
     since: u64 = 0
     before: Vec<mac.Screen> = []
     missed: u64 = 0
+    last: u64 = 0
+    turns: Vec<u64> = []
     /// `ONLY=resume` goes straight to the page.
     resume_only: bool = false
     career: str = ""
@@ -37,6 +39,18 @@ priv fn Visit.next(mut m: Visit, now: u64, name: str, mut r: ui.app.Runner<ui.ap
     if m.missed > 0 { say("no picture of $name"); m.missed = 0; m.exit = 1 }
     m.stage += 1
     m.since = now
+}
+
+priv fn ms(ns: u64) -> f64 { (ns / 1000).to_f64() / 1000.0 }
+
+priv const TURNS: u64 = 300
+
+priv fn Visit.report(m: Visit, name: str) needs { std.sys.Stdio } {
+    let all = m.turns.clone()
+    all.sort()
+    let n = all.len()
+    let late = [t for t in all if t > 8_400_000].len()
+    say("$name: median ${ms(all[n / 2])} p99 ${ms(all[n * 99 / 100])} worst ${ms(all[n - 1])} ms, $late of $n over 8.4")
 }
 
 priv service Verdict { fn code() -> u8 }
@@ -130,10 +144,39 @@ priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.M
         }
         8 => if s.desk.exported > 0 {
             m.next(now, "two", mut r)
-            press(mut s, mut r, .Desk { m: .Scratch })
+            // Two full pages are the most work a key can cause.
+            touch(mut s, mut r, .Press { x: 200.0, y: 200.0, clicks: 1, extend: false })
+            touch(mut s, mut r, .Release)
             return
         }
         9 => {
+            // One key or one pull a turn, and how long each turn took to come round.
+            if m.last > 0 { m.turns.push(now - m.last) }
+            m.last = now
+            let n = m.turns.len()
+            if n < TURNS {
+                let words = " within two years of taking over"
+                touch(mut s, mut r, .Type { text: words[n % words.len()..n % words.len() + 1].clone() })
+                return
+            }
+            if n == TURNS { m.report("typing, turn to turn"); touch(mut s, mut r, .Grab) }
+            if n < TURNS * 2 {
+                touch(mut s, mut r, .Pull { by: (n - TURNS).to_f64() * -4.0 })
+                return
+            }
+            m.turns = [t for t in m.turns[TURNS..]]
+            m.report("pulling, turn to turn")
+            touch(mut s, mut r, .Drop)
+            m.stage += 1
+            m.since = now
+            return
+        }
+        10 => {
+            m.next(now, "pulled", mut r)
+            press(mut s, mut r, .Desk { m: .Scratch })
+            return
+        }
+        11 => {
             m.next(now, "scratch", mut r)
             press(mut s, mut r, .Prefs { m: .Settings })
             return

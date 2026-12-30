@@ -109,6 +109,8 @@ priv const TOAST_NS: u64 = 9_000_000_000
 /// How long a zoom takes to settle, as `Page` settles its lines.
 priv const SETTLE: f64 = 22.0
 
+priv const STEP: u64 = 128
+
 /// Runs once a turn on the main thread, after `update` and before the window draws, so the page
 /// follows the key that changed it in the same frame. Returns whether to draw and turn again.
 pub fn act(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, ui.desktop.Host, press.Sys, mac.Cf, mac.DesktopSys, std.sys.Clock } {
@@ -151,6 +153,8 @@ pub fn act(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, ui.des
     }
     s.clock = now
     let wide = (press.PAGE_WIDTH * s.zoom * s.scale.to_f64()).round().to_u64()
+    // On the move, letters are drawn at a few sizes and scaled, since a new size a frame draws every one again.
+    if s.zoom != want || o.pulled { wide = (wide + STEP - 1) / STEP * STEP }
     if changed || wide != s.drawn_at {
         o.paint(mut pr, mut s.sheets, mut w, wide)
         s.drawn_at = wide
