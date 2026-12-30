@@ -1,10 +1,21 @@
 /// What a page says, top to bottom, before anyone knows how much of it fits. The page, the PDF and the
 /// Word file are all made from these blocks.
+///
+/// Only what `on` names is printed. The ids are the record's own:
+///
+///   `contact` `summary` `skills` `awards` `interests`   the whole of each
+///   `exp-0` `proj-0` `lead-0` `edu-0`                   an entry: its employer, title, place and dates
+///   `exp-0-b-2`                                         one line of it, printed only with its entry
+///   `more-0-b-1`, and the ids of its entries            a part of an extra section. The person's own heading
+///                                                       comes with the first; `more-0` itself prints nothing
+///
+/// The name and the headline are always there. Where a thing stands on the page never depends on its rank.
 namespace press
 
-/// Where a block sits. `Rail` and `Edge` share a baseline with the block after them.
+/// Where a block sits. `Rail`, `Edge` and `Mark` share a baseline with the `Body` block after them:
+/// in the column on the left, at the right edge, and just before its first word.
 @derive(Copy, Eq)
-pub enum Place { Body, Rail, Edge }
+pub enum Place { Body, Rail, Edge, Mark }
 
 pub struct Block {
     /// The line or entry it belongs to, as `rank` names it.
@@ -18,103 +29,254 @@ pub struct Block {
     pub ems: f64 = 0.0
     /// Never the last thing on a page.
     pub keep: bool = false
+    /// Starts at the page's left margin instead of beside the column on the left.
+    pub wide: bool = false
+    pub align: Align = .Left
+    /// How far in it starts, as body sizes.
+    pub indent: f64 = 0.0
+    /// A line across the page above or below it, this many points thick.
+    pub rule: Rule = .None
+    pub weight: f64 = 0.0
 }
 
-pub struct Layout {
-    pub id: str
-    pub name: str
-    pub family: u64
-    /// Width of the column dates hang in, as body sizes. Zero for none.
-    pub rail: f64
-    pub gutter: f64
+/// What is decided once for a page, before any line is chosen.
+@derive(Copy)
+struct Shape {
+    /// Too short for headings: a name, and a statement under it.
+    slip: bool = false
+    /// The name's size.
+    called: f64 = 2.3
+    /// The ways to reach the person fit on the name's own line.
+    beside: bool = false
+    /// Leave out the links: they would push out what the person does.
+    unlinked: bool = false
+    /// Which language the headings are in, as `WORDS` numbers them.
+    words: u64 = 0
 }
 
-pub fn folio() -> Layout { Layout { id: "folio", name: "Folio", family: 0, rail: 7.6, gutter: 1.5 } }
-
-/// What is on the page: ids, and nothing else is printed.
-priv fn chosen(on: Set<str>, id: str) -> bool { on.contains(id) }
-
-priv fn put(spot: str, text: str, cast: Cast, ink: Ink) -> Say { Say { spot: spot.clone(), text: text.clone(), cast, ink } }
+priv fn put(spot: str, text: str, v: Voice) -> Say {
+    // Joined letters come apart when they are spaced out.
+    Say { spot: spot.clone(), text: text.clone(), cast: v.cast, scale: v.scale, track: if reads_left(text) { 0.0 } else { v.track }, caps: v.caps, ink: v.ink }
+}
 
 /// `parts` with `sep` between those that say something.
 priv fn strung(parts: Vec<Say>, sep: str) -> Vec<Say> {
     let out: Vec<Say> = []
     for p in parts {
         if p.text.is_empty() { continue }
-        if out.len() > 0 { out.push(Say { spot: "", text: sep.clone(), cast: .Roman, scale: p.scale, ink: .Quiet }) }
+        if out.len() > 0 { out.push(Say { text: sep.clone(), scale: p.scale, ink: p.ink }) }
         out.push(p.clone())
     }
     out
 }
 
-/// "2015–2019", each end exactly as the person wrote it. Longer dates take a line each.
-priv fn span(id: str, start: resume.DateMark, end: resume.DateMark) -> Vec<Say> {
-    let last = if end.present && end.raw.is_empty() { "Present" } else { end.raw.clone() }
-    let long = start.raw.contains(" ") || last.contains(" ")
-    let out = strung([put("$id.start", start.raw, .Roman, .Quiet), put("$id.end", last, .Roman, .Quiet)], if long { " –\n" } else { "–" })
-    for i in 0..out.len() { out[i].scale = 0.86 }
+/// "2015–2019", each end exactly as the person wrote it. Anything longer than years gets air around the
+/// dash, where a narrow column can break it.
+priv fn span(r: resume.Role, look: Layout, shape: Shape) -> Vec<Say> {
+    let last = if r.end.present && r.end.raw.is_empty() { WORDS[shape.words][7].clone() } else { r.end.raw.clone() }
+    let out = strung([put("${r.id}.start", r.start.raw, look.when), put("${r.id}.end", last, look.when)], if r.start.raw.len() == 4 && last.len() == 4 { "–" } else { " – " })
+    for i in 0..out.len() { out[i].solid = true; out[i].caps = SMALL_CAPPED[look.family] && is_shouted(r.start.raw, last) }
     out
 }
 
-priv fn heading(mut out: Vec<Block>, id: str, title: str) {
-    out.push(Block { id: title.clone(), name: "title", says: [Say { text: title.clone(), scale: 0.86, cast: .Strong, ink: .Accent, track: 0.02 }], gap: 1.0, ems: 0.35, keep: true })
+/// "JAN 2019" set as small capitals, or it would be the loudest thing on the line.
+priv fn is_shouted(a: str, b: str) -> bool {
+    let capitals: u64 = 0
+    for c in "$a$b".chars() {
+        let u: u32 = c
+        if u >= 'A' && u <= 'Z' { capitals += 1 }
+    }
+    capitals > 2
 }
 
-priv fn role(mut out: Vec<Block>, r: resume.Role, on: Set<str>, first: bool) {
-    let when = span(r.id, r.start, r.end)
-    let gap = if first { 0.0 } else { 0.62 }
-    let ems = if first { 0.12 } else { 0.1 }
-    let lines: Vec<resume.Bullet> = [b.clone() for b in r.bullets if chosen(on, b.id) && !b.text.is_empty()]
-    if !when.is_empty() { out.push(Block { id: r.id.clone(), name: "when", says: when.clone(), place: .Rail, gap, ems }) }
-    let head = strung([put("${r.id}.who", r.organization, .Strong, .Text), put("${r.id}.what", r.title, .Italic, .Text), put("${r.id}.place", r.location, .Roman, .Quiet)], ", ")
-    if head.len() > 0 { out.push(Block { id: r.id.clone(), name: "head", says: head, gap: if when.is_empty() { gap } else { 0.0 }, ems: if when.is_empty() { ems } else { 0.0 }, keep: lines.len() > 0 }) }
-    for i in 0..lines.len() { out.push(Block { id: lines[i].id.clone(), says: [put(lines[i].id, lines[i].text, .Roman, .Text)], gap: 0.0, ems: if i == 0 { 0.12 } else { 0.22 }, keep: i == 0 && lines.len() > 1 }) }
+/// A page being put together.
+priv struct Page { look: Layout, shape: Shape, out: Vec<Block> }
+
+priv fn Page.heading(mut p: Page, id: str, title: str) {
+    if p.shape.slip { return }
+    let l: view Layout = p.look
+    p.out.push(Block {
+        id: id.clone(), name: "title", says: [put("", title, l.title)], place: l.title_at, gap: 1.0, keep: true
+        wide: l.title_wide || l.align is .Center, align: l.align, rule: l.rule, weight: l.weight
+    })
 }
 
-/// The blocks of a page that prints only what `on` names.
-pub fn compose(doc: resume.Doc, on: Set<str>) -> Vec<Block> {
-    let out: Vec<Block> = [Block { id: "name", says: [Say { spot: "name", text: doc.contact.name.clone(), scale: 2.3, cast: .Roman }], keep: true }]
-    if !doc.headline.is_empty() { out.push(Block { id: "headline", says: [Say { spot: "headline", text: doc.headline.clone(), scale: 1.15, cast: .Italic, ink: .Quiet }], ems: 0.1, keep: true }) }
-    if chosen(on, "contact") {
-        let c = doc.contact
-        let parts: Vec<Say> = [put("email", c.email, .Roman, .Quiet), put("phone", c.phone, .Roman, .Quiet), put("location", c.location, .Roman, .Quiet)]
-        for i in 0..c.links.len() { parts.push(put("link-$i", c.links[i], .Roman, .Quiet)) }
-        for i in 0..parts.len() { parts[i].scale = 0.92 }
-        out.push(Block { id: "contact", says: strung(parts, "   "), ems: 0.25 })
+/// A line under a heading or an entry, with its mark.
+priv fn Page.line(mut p: Page, id: str, name: str, move says: Vec<Say>, first: bool, keep: bool) {
+    let marked = !p.look.mark.is_empty() && !p.shape.slip
+    let ems = if first { 0.1 } else if marked { 0.16 } else { 0.32 }
+    if marked { p.out.push(Block { id: id.clone(), name: "$name-mark", says: [Say { text: p.look.mark.clone(), ink: .Quiet }], place: .Mark, ems }) }
+    p.out.push(Block { id: id.clone(), name: name.clone(), says: move says, ems: if marked { 0.0 } else { ems }, keep, indent: if marked { p.look.hang } else { 0.0 } })
+}
+
+/// The lines of `all` that are on the page. The first two stay together, and so do the last two.
+priv fn Page.lines(mut p: Page, all: Vec<resume.Bullet>, on: Set<str>) {
+    let kept: Vec<resume.Bullet> = [b.clone() for b in all if on.contains(b.id) && !b.text.is_empty()]
+    for i in 0..kept.len() { p.line(kept[i].id, "", [put(kept[i].id, kept[i].text, Voice {})], i == 0, kept.len() > 1 && (i == 0 || i + 2 == kept.len())) }
+}
+
+/// How an entry stands among those around it with the same employer.
+@derive(Copy, Eq)
+priv enum Among { Alone, Opens, Follows }
+
+priv fn Page.entry(mut p: Page, r: resume.Role, on: Set<str>, among: Among, opens: bool) {
+    let l = p.look.clone()
+    // On a slip the name is the only large thing.
+    if p.shape.slip { l.first.scale = 1.0 }
+    let sep = comma(p.shape.words)
+    let has_lines = false
+    for b in r.bullets { has_lines = has_lines || (on.contains(b.id) && !b.text.is_empty()) }
+    let who = put("${r.id}.who", r.organization, if l.title_first { l.second } else { l.first })
+    let what = put("${r.id}.what", r.title, if l.title_first { l.first } else { l.second })
+    let place = put("${r.id}.place", r.location, Voice { ink: .Quiet })
+    // The rows an entry opens with, top to bottom.
+    let rows: Vec<Vec<Say>> = []
+    let at = if p.shape.slip { Place.Edge } else { l.when_at }
+    let when = span(r, l, p.shape)
+    if among is .Alone && !(l.stacked && !p.shape.slip) {
+        rows.push(strung(if l.title_first { [what, who, place] } else { [who, what, place] }, sep))
+    } else if among is .Alone && l.title_first {
+        rows.push(strung([what], ""))
+        rows.push(strung([who, place], sep))
+    } else {
+        if !(among is .Follows) { rows.push(strung([who, place], sep)) }
+        rows.push(strung([what], ""))
     }
-    if chosen(on, "summary") && !doc.summary.is_empty() { out.push(Block { id: "summary", says: [put("summary", doc.summary, .Roman, .Text)], gap: 0.8, ems: 0.3 }) }
-    for (title, roles) in [("Experience", doc.experience.view_of()), ("Projects", doc.projects.view_of()), ("Leadership", doc.leadership.view_of())] {
-        let first = true
-        for r in roles {
-            if !chosen(on, r.id) { continue }
-            if first { heading(mut out, r.id, title) }
-            role(mut out, r, on, first)
-            first = false
+    rows.retain { r => r.len() > 0 }
+    // Dates go with the row that names the job; in a stack that opens wide, with the one after.
+    let beside: u64 = if among is .Opens { rows.len().saturating_sub(1) } else if l.first.scale > 1.0 && rows.len() > 1 { 1 } else { 0 }
+    if at is .Body && when.len() > 0 {
+        if rows.is_empty() { rows.push(when.clone()) }
+        else {
+            let k = rows.len() - 1
+            rows[k].push(Say { text: "   ", solid: false })
+            for w in when { rows[k].push(w.clone()) }
         }
+    } else if when.len() > 0 && rows.is_empty() { rows.push(when.clone()) }
+    let gap = if opens { 0.0 } else if p.shape.slip { 0.34 } else if among is .Follows { 0.42 } else { 0.66 }
+    let ems = if !opens { 0.0 } else if l.title_at is .Rail { 0.0 } else if l.align is .Center { 0.35 } else { 0.25 }
+    for i in 0..rows.len() {
+        let dated = i == beside && !(at is .Body) && when.len() > 0 && !(rows[i].len() > 0 && rows[i][0].spot == when[0].spot)
+        let g = if i == 0 { gap } else { 0.0 }
+        let e = if i == 0 { ems } else { 0.0 }
+        if dated { p.out.push(Block { id: r.id.clone(), name: "when", says: when.clone(), place: at, gap: g, ems: e, keep: true }) }
+        p.out.push(Block { id: r.id.clone(), name: if i == 0 { "head" } else { "head-$i" }, says: rows[i].clone(), wide: l.first_wide && !p.shape.slip && i == 0 && rows.len() > 1, gap: if dated { 0.0 } else { g }, ems: if dated { 0.0 } else { e }, keep: has_lines || i + 1 < rows.len() })
     }
-    let first = true
-    for s in doc.education {
-        if !chosen(on, s.id) { continue }
-        if first { heading(mut out, s.id, "Education") }
-        let as_role = resume.Role { id: s.id.clone(), title: s.credential.clone(), organization: s.institution.clone(), location: s.location.clone(), start: s.start.clone(), end: s.end.clone(), bullets: s.notes.clone() }
-        role(mut out, as_role, on, first)
-        first = false
+    p.lines(r.bullets, on)
+}
+
+priv fn together(a: resume.Role, b: resume.Role) -> bool { !a.organization.is_empty() && a.organization == b.organization && !a.title.is_empty() && !b.title.is_empty() }
+
+priv fn Page.entries(mut p: Page, roles: Vec<resume.Role>, on: Set<str>, title: str, headed: bool) {
+    let shown: Vec<resume.Role> = [r.clone() for r in roles if on.contains(r.id)]
+    for i in 0..shown.len() {
+        if i == 0 && !headed { p.heading(shown[0].id, title) }
+        let after = p.look.groups && i > 0 && together(shown[i - 1], shown[i])
+        let before = p.look.groups && i + 1 < shown.len() && together(shown[i], shown[i + 1])
+        p.entry(shown[i], on, if p.shape.slip { .Alone } else if after { .Follows } else if before { .Opens } else { .Alone }, i == 0 && !p.shape.slip && !headed)
     }
-    if chosen(on, "skills") && doc.skills.len() > 0 {
-        heading(mut out, "skills", "Skills")
-        for i in 0..doc.skills.len() {
-            let g = doc.skills[i]
-            let says: Vec<Say> = []
-            if !g.label.is_empty() {
-                says.push(put("skills-$i.label", g.label, .Strong, .Text))
-                says.push(Say { text: ": ", cast: .Strong })
-            }
-            for k in 0..g.items.len() {
-                if k > 0 { says.push(Say { text: ", " }) }
-                says.push(put("skills-$i-$k", g.items[k], .Roman, .Text))
-            }
-            out.push(Block { id: "skills", name: "$i", says: move says, ems: 0.12 })
-        }
+}
+
+/// A label and what it covers. Styles with a column on the left hang the label there.
+priv fn Page.listed(mut p: Page, id: str, name: str, label: str, items: Vec<str>, first: bool) {
+    let says: Vec<Say> = []
+    let hung = p.look.when_at is .Rail && !label.is_empty()
+    if hung { p.out.push(Block { id: id.clone(), name: "$name-label", says: [put("$name.label", label, p.look.when)], place: .Rail, ems: if first { 0.25 } else { 0.2 } }) }
+    else if !label.is_empty() {
+        says.push(put("$name.label", label, Voice { cast: .Strong }))
+        says.push(Say { text: "  " })
     }
-    out
+    for k in 0..items.len() {
+        if k > 0 { says.push(Say { text: comma(p.shape.words) }) }
+        says.push(Say { spot: "$name-$k", text: items[k].clone(), solid: items[k].len() < 26 })
+    }
+    p.out.push(Block { id: id.clone(), name: name.clone(), says: move says, ems: if hung { 0.0 } else if first { 0.25 } else { 0.2 } })
+}
+
+/// Papers a person must hold to do the work come before their schooling.
+priv const PAPERS: [str; 18] = ["licen", "certif", "clearance", "admission", "registration", "ticket", "zertifi", "lizenz", "permis", "habilita", "colegia", "лиценз", "сертиф", "άδει", "πιστοπ", "证书", "资格", "رخص"]
+
+priv fn is_papers(title: str) -> bool {
+    let low = std.text.ascii_lower_str(title)
+    for w in PAPERS { if low.contains(w) { return true } }
+    false
+}
+
+/// Whether schooling is the news: a student, someone just out, or a calling with more training than jobs.
+priv fn school_first(doc: resume.Doc) -> bool {
+    if doc.education.is_empty() { return false }
+    if doc.experience.is_empty() || doc.education.len() > doc.experience.len() { return true }
+    let school: u64 = 0
+    let first = std.u64.MAX
+    for s in doc.education { school = std.num.max(school, if s.end.present { 9999 } else { s.end.year ?? s.start.year ?? 0 }) }
+    let last: u64 = 0
+    for r in doc.experience {
+        first = std.num.min(first, r.start.year ?? r.end.year ?? first)
+        last = std.num.max(last, std.num.max(r.start.year ?? 0, r.end.year ?? 0))
+    }
+    school >= last && first != std.u64.MAX && first + 6 > last
+}
+
+priv fn Page.schools(mut p: Page, doc: resume.Doc, on: Set<str>) {
+    let as_roles: Vec<resume.Role> = [resume.Role { id: s.id.clone(), title: s.credential.clone(), organization: s.institution.clone(), location: s.location.clone(), start: s.start.clone(), end: s.end.clone(), bullets: s.notes.clone() } for s in doc.education]
+    p.entries(as_roles, on, WORDS[p.shape.words][3], false)
+}
+
+priv fn Page.extras(mut p: Page, doc: resume.Doc, on: Set<str>, papers: bool) {
+    for e in doc.extras {
+        if is_papers(e.title) != papers { continue }
+        let some = false
+        for b in e.lines { some = some || (on.contains(b.id) && !b.text.is_empty()) }
+        if some { p.heading(e.id, e.title); p.lines(e.lines, on) }
+        p.entries(e.entries, on, e.title, some)
+    }
+}
+
+/// The blocks of a page that prints only what `on` names, in Folio.
+pub fn compose(doc: resume.Doc, on: Set<str>) -> Vec<Block> { compose_in(doc, on, folio(), Shape { words: tongue(doc) }) }
+
+fn contact_says(doc: resume.Doc, look: Layout, linked: bool) -> Vec<Say> {
+    let c = doc.contact
+    let parts: Vec<Say> = [put("email", c.email, look.contact), put("phone", c.phone, look.contact), put("location", c.location, look.contact)]
+    if linked { for i in 0..c.links.len() { parts.push(put("link-$i", c.links[i], look.contact)) } }
+    for i in 0..parts.len() { parts[i].solid = true }
+    strung(parts, "    ")
+}
+
+fn name_say(doc: resume.Doc, look: Layout, scale: f64) -> Say { Say { scale, ..put("name", doc.contact.name, look.called) } }
+
+fn compose_in(doc: resume.Doc, on: Set<str>, look: Layout, shape: Shape) -> Vec<Block> {
+    let words = WORDS[shape.words]
+    let p = Page { look: look.clone(), shape, out: [] }
+    let reach = if on.contains("contact") { contact_says(doc, look, !shape.unlinked) } else { [] }
+    let beside = shape.beside && reach.len() > 0
+    if beside { p.out.push(Block { id: "contact", says: reach.clone(), place: .Edge }) }
+    p.out.push(Block { id: "name", says: [name_say(doc, look, shape.called)], keep: true, wide: true, align: look.align })
+    if !doc.headline.is_empty() && !shape.slip { p.out.push(Block { id: "headline", says: [put("headline", doc.headline, look.headline)], ems: 0.1, keep: true, wide: true, align: look.align }) }
+    if reach.len() > 0 && !beside {
+        let ruled = look.header_rule > 0.0 && !shape.slip
+        p.out.push(Block { id: "contact", says: reach.clone(), ems: if shape.slip { 0.0 } else { 0.3 }, wide: true, align: look.align, rule: if ruled { .Under } else { .None }, weight: look.header_rule })
+    }
+    if on.contains("summary") && !doc.summary.is_empty() { p.out.push(Block { id: "summary", says: [put("summary", doc.summary, look.summary)], gap: if shape.slip { 0.4 } else { 0.85 }, wide: look.summary.scale > 1.0 }) }
+    let young = school_first(doc)
+    if young { p.schools(doc, on) }
+    p.entries(doc.experience, on, words[0], false)
+    p.extras(doc, on, true)
+    p.entries(doc.projects, on, words[1], false)
+    if !young { p.schools(doc, on) }
+    p.entries(doc.leadership, on, words[2], false)
+    p.extras(doc, on, false)
+    if on.contains("awards") && doc.awards.len() > 0 {
+        p.heading("awards", words[5])
+        for i in 0..doc.awards.len() { p.line("awards", "$i", [put("awards-$i", doc.awards[i], Voice {})], i == 0, i + 1 < doc.awards.len() && (i == 0 || i + 2 == doc.awards.len())) }
+    }
+    if on.contains("skills") && doc.skills.len() > 0 {
+        p.heading("skills", words[4])
+        for i in 0..doc.skills.len() { p.listed("skills", "skills-$i", doc.skills[i].label, doc.skills[i].items, i == 0) }
+    }
+    if on.contains("interests") && doc.interests.len() > 0 {
+        p.heading("interests", words[6])
+        p.listed("interests", "interests", "", doc.interests, true)
+    }
+    p.out
 }

@@ -28,6 +28,7 @@ pub shareable extern service Sys {
     priv fn whole(s: mac.Obj) -> mac.Obj = "CTLineCreateWithAttributedString"
     priv fn offset(l: mac.Obj, at: i64, second: Option<std.ffi.Ptr<f64>>) -> f64 = "CTLineGetOffsetForStringIndex"
     priv fn index_at(l: mac.Obj, move p: mac.Point) -> i64 = "CTLineGetStringIndexForPosition"
+    priv fn width(l: mac.Obj, ascent: Option<std.ffi.Ptr<f64>>, descent: Option<std.ffi.Ptr<f64>>, leading: Option<std.ffi.Ptr<f64>>) -> f64 = "CTLineGetTypographicBounds"
     priv fn line_draw(l: mac.Obj, c: mac.Obj) = "CTLineDraw"
 
     priv fn color(r: f64, g: f64, b: f64, a: f64) -> mac.Obj = "CGColorCreateSRGB"
@@ -39,6 +40,8 @@ pub shareable extern service Sys {
     priv fn restore(c: mac.Obj) = "CGContextRestoreGState"
     priv fn alpha(c: mac.Obj, a: f64) = "CGContextSetAlpha"
     priv fn text_at(c: mac.Obj, x: f64, y: f64) = "CGContextSetTextPosition"
+    priv fn fill_color(c: mac.Obj, color: mac.Obj) = "CGContextSetFillColorWithColor"
+    priv fn fill(c: mac.Obj, move r: mac.Rect) = "CGContextFillRect"
     priv fn growing(alloc: Option<mac.Obj>, most: i64) -> mac.Obj = "CFDataCreateMutable"
     priv fn consumer(data: mac.Obj) -> mac.Obj = "CGDataConsumerCreateWithCFData"
     priv fn pdf(to: mac.Obj, mut page: mac.Rect, info: Option<mac.Obj>) -> Option<mac.Obj> = "CGPDFContextCreate"

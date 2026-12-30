@@ -1,0 +1,179 @@
+/// The styles, as data. Each has its own typeface, its own place for dates and headings, and its own way
+/// to open an entry; the words and their order are the same in all of them.
+///
+/// Folio     A book page: dates hang in the margin, no bullets, old-style figures.
+/// Swiss     A grid: headings in the left column, dates at the right edge, everything on two lines.
+/// Counsel   Centred and formal, employer first, for law, finance and the academy.
+/// Register  Narrow type across the whole page, one line to a job, for long careers.
+/// Plain     One column with nothing beside it, for application forms that read files.
+/// Poster    The name as wide as the page, for people whose work is looked at.
+namespace press
+
+/// How open a page is. Lengths are points; `lead` is a share of the type size.
+@derive(Copy)
+struct Air { size: f64, lead: f64, gap: f64, side: f64, top: f64 }
+
+@derive(Copy, Eq)
+pub enum Align { Left, Center }
+
+@derive(Copy, Eq)
+pub enum Rule { None, Over, Under, Beside }
+
+/// How a kind of text is set. The words are filled in later.
+@derive(Copy)
+struct Voice { cast: Cast = .Roman, scale: f64 = 1.0, track: f64 = 0.0, caps: bool = false, ink: Ink = .Text }
+
+pub struct Layout {
+    pub id: str
+    pub name: str
+    /// Which typeface, as `FAMILIES` numbers them.
+    pub family: u64
+    /// Width of the column on the left, as body sizes. Zero for none.
+    pub rail: f64 = 0.0
+    pub gutter: f64 = 0.0
+    /// The name, the ways to reach the person and the headings.
+    align: Align = .Left
+    /// How far the name may grow, and how wide it wants to be, as body sizes.
+    called: Voice
+    wide: f64
+    headline: Voice
+    contact: Voice
+    summary: Voice = Voice {}
+    title: Voice
+    /// `Rail` puts headings beside the first entry, `Body` above it.
+    title_at: Place = .Body
+    /// Headings start at the left edge, not where the text does.
+    title_wide: bool = false
+    rule: Rule = .None
+    weight: f64 = 0.0
+    /// A thin line under the ways to reach the person.
+    header_rule: f64 = 0.0
+    /// What opens an entry, and what comes second.
+    title_first: bool = true
+    first: Voice = Voice { cast: .Strong }
+    second: Voice = Voice {}
+    /// The second goes on a line of its own.
+    stacked: bool = false
+    /// The first line starts at the left edge.
+    first_wide: bool = false
+    /// Several jobs with one employer stand under its name once.
+    groups: bool = true
+    /// `Body` puts dates after the employer.
+    when_at: Place = .Rail
+    when: Voice
+    mark: str = ""
+    hang: f64 = 0.0
+    /// The tightest page, the usual one, the largest type, and a page with little to say.
+    air: [Air; 4]
+}
+
+pub fn folio() -> Layout {
+    Layout {
+        id: "folio", name: "Folio", family: 0, rail: 7.4, gutter: 1.6
+        called: Voice { scale: 2.7, track: -0.005 }, wide: 23.0
+        headline: Voice { cast: .Italic, scale: 1.2, ink: .Quiet }, contact: Voice { scale: 0.92, ink: .Quiet }
+        title: Voice { cast: .Strong, scale: 1.0, caps: true, track: 0.07, ink: .Accent }
+        second: Voice { cast: .Italic }, when: Voice { scale: 0.92, ink: .Quiet }
+        air: [
+            Air { size: 10.2, lead: 1.32, gap: 14.0, side: 56.0, top: 48.0 }, Air { size: 10.2, lead: 1.44, gap: 25.0, side: 56.0, top: 60.0 }
+            Air { size: 11.2, lead: 1.5, gap: 29.0, side: 60.0, top: 72.0 }, Air { size: 11.8, lead: 1.54, gap: 38.0, side: 74.0, top: 128.0 }
+        ]
+    }
+}
+
+fn swiss() -> Layout {
+    Layout {
+        id: "swiss", name: "Swiss", family: 1, rail: 11.4, gutter: 1.6
+        called: Voice { cast: .Strong, scale: 3.3, track: -0.022 }, wide: 30.0
+        headline: Voice { scale: 1.3, track: -0.006 }, contact: Voice { scale: 0.95, ink: .Quiet }
+        title: Voice { cast: .Strong, ink: .Accent }, title_at: .Rail, rule: .Over, weight: 0.5
+        second: Voice { ink: .Quiet }, stacked: true, when_at: .Edge, when: Voice { ink: .Quiet }
+        air: [
+            Air { size: 9.2, lead: 1.42, gap: 15.0, side: 48.0, top: 44.0 }, Air { size: 9.2, lead: 1.54, gap: 25.0, side: 48.0, top: 54.0 }
+            Air { size: 10.0, lead: 1.6, gap: 29.0, side: 50.0, top: 62.0 }, Air { size: 10.6, lead: 1.64, gap: 40.0, side: 58.0, top: 108.0 }
+        ]
+    }
+}
+
+fn counsel() -> Layout {
+    Layout {
+        id: "counsel", name: "Counsel", family: 2, align: .Center
+        called: Voice { scale: 2.35, caps: true, track: 0.07 }, wide: 21.0
+        headline: Voice { cast: .Italic, scale: 1.15 }, contact: Voice { scale: 0.96 }
+        title: Voice { scale: 1.12, caps: true, track: 0.12, ink: .Accent }, header_rule: 0.5
+        title_first: false, second: Voice { cast: .Italic }, stacked: true, when_at: .Edge, when: Voice {}
+        mark: "•", hang: 1.15
+        air: [
+            Air { size: 11.2, lead: 1.2, gap: 13.0, side: 68.0, top: 48.0 }, Air { size: 11.2, lead: 1.32, gap: 23.0, side: 68.0, top: 60.0 }
+            Air { size: 12.3, lead: 1.38, gap: 27.0, side: 72.0, top: 70.0 }, Air { size: 13.0, lead: 1.42, gap: 36.0, side: 92.0, top: 124.0 }
+        ]
+    }
+}
+
+fn register() -> Layout {
+    Layout {
+        id: "register", name: "Register", family: 3
+        called: Voice { cast: .Strong, scale: 2.0 }, wide: 17.0
+        headline: Voice { scale: 1.15, ink: .Quiet }, contact: Voice {}
+        title: Voice { cast: .Strong, scale: 1.1, ink: .Accent }, rule: .Beside, weight: 0.5
+        title_first: false, when_at: .Edge, when: Voice {}, mark: "–", hang: 1.0
+        air: [
+            Air { size: 9.8, lead: 1.25, gap: 11.0, side: 54.0, top: 38.0 }, Air { size: 9.8, lead: 1.38, gap: 20.0, side: 54.0, top: 48.0 }
+            Air { size: 11.0, lead: 1.44, gap: 24.0, side: 60.0, top: 58.0 }, Air { size: 11.8, lead: 1.5, gap: 32.0, side: 84.0, top: 100.0 }
+        ]
+    }
+}
+
+fn plain() -> Layout {
+    Layout {
+        id: "plain", name: "Plain", family: 4
+        called: Voice { cast: .Strong, scale: 2.2, track: -0.005 }, wide: 18.0
+        headline: Voice { scale: 1.2 }, contact: Voice {}
+        title: Voice { cast: .Strong, scale: 1.35, ink: .Accent }
+        stacked: true, groups: false, when_at: .Body, when: Voice { ink: .Quiet }, second: Voice {}, mark: "•", hang: 1.1
+        air: [
+            Air { size: 10.5, lead: 1.27, gap: 13.0, side: 62.0, top: 48.0 }, Air { size: 10.5, lead: 1.4, gap: 23.0, side: 62.0, top: 58.0 }
+            Air { size: 11.5, lead: 1.46, gap: 27.0, side: 70.0, top: 70.0 }, Air { size: 12.2, lead: 1.5, gap: 36.0, side: 90.0, top: 116.0 }
+        ]
+    }
+}
+
+fn poster() -> Layout {
+    Layout {
+        id: "poster", name: "Poster", family: 5, rail: 11.0, gutter: 1.4
+        called: Voice { cast: .Strong, scale: 7.4, track: -0.022, ink: .Accent }, wide: 50.0
+        headline: Voice { cast: .Strong, scale: 1.5 }, contact: Voice {}
+        summary: Voice { scale: 1.25 }, title: Voice { cast: .Strong, scale: 1.9, track: -0.01, ink: .Accent }, title_wide: true
+        first: Voice { cast: .Strong, scale: 1.35 }, first_wide: true, stacked: true, groups: false, when: Voice {}
+        air: [
+            Air { size: 9.8, lead: 1.36, gap: 16.0, side: 44.0, top: 40.0 }, Air { size: 9.8, lead: 1.48, gap: 26.0, side: 44.0, top: 46.0 }
+            Air { size: 10.3, lead: 1.52, gap: 32.0, side: 44.0, top: 48.0 }, Air { size: 10.4, lead: 1.6, gap: 46.0, side: 44.0, top: 56.0 }
+        ]
+    }
+}
+
+pub const STYLES: [str; 6] = ["folio", "swiss", "counsel", "register", "plain", "poster"]
+
+/// The style a save names. The twelve before these open in the nearest one, and anything else in Folio.
+pub fn style(id: str) -> Layout {
+    match id {
+        "swiss" | "card" | "blend" => swiss()
+        "counsel" | "column" | "bullet" | "chronicle" | "lead" => counsel()
+        "register" | "index" | "brief" => register()
+        "plain" | "sheet" | "rule" => plain()
+        "poster" => poster()
+        _ => folio()
+    }
+}
+
+/// The accents a person can pick. All stay dark enough to read as text and to print in grey.
+pub const ACCENTS: [(str, u32); 8] = [
+    ("ink", 0x1A1A1A), ("slate", 0x4A5B6B), ("navy", 0x1D3F7A), ("teal", 0x0B5F60), ("forest", 0x1F5C38), ("copper", 0x96461A), ("oxblood", 0x8A1C1C), ("plum", 0x6C2A60),
+]
+
+/// The colour of an accent. Two dropped names go to their neighbours, and anything else is ink.
+pub fn accent(id: str) -> u32 {
+    let known = match id { "wine" => "oxblood", "charcoal" => "ink", _ => id }
+    for a in ACCENTS { if a.0 == known { return a.1 } }
+    ACCENTS[0].1
+}
