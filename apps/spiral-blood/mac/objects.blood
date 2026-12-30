@@ -48,9 +48,9 @@ pub shareable extern service Ns {
     @objc("stringWithUTF8String:") priv fn string_utf8(cls: Class, s: std.ffi.CStr) -> Obj
     @objc("UTF8String") priv fn utf8(s: Obj) -> Option<str>
     @objc_class("NSURL") pub fn url_class() -> Class
-    @objc("URLWithString:") priv fn url_with(cls: Class, s: Obj) -> Option<Obj>
+    @objc("URLWithString:") pub fn url_with(cls: Class, s: Obj) -> Option<Obj>
     @objc("fileURLWithPath:") pub fn file_url_with(cls: Class, s: Obj) -> Obj
-    @objc("path") priv fn url_path(u: Obj) -> Option<Obj>
+    @objc("path") pub fn url_path(u: Obj) -> Option<Obj>
     @objc_class("NSNumber") pub fn number_class() -> Class
     @objc("numberWithInteger:") pub fn number_int(cls: Class, n: i64) -> Obj
     @objc("numberWithBool:") pub fn number_bool(cls: Class, b: bool) -> Obj

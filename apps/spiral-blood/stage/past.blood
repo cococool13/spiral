@@ -8,7 +8,8 @@ pub enum Failed {
     NotAPicture
     /// The copies, or what was there before, could not be saved.
     Disk
-    /// A screen has a moving or system wallpaper. No public call can put one back, so it is never replaced.
+    /// A screen has a moving wallpaper, and macOS keeps its choice in a way Spiral does not know, so it
+    /// could not be put back and was not replaced.
     Moving
     /// macOS would not take a picture for this screen.
     Refused { screen: str }
@@ -25,36 +26,86 @@ priv fn to_mac(s: core.Screen) -> mac.Screen {
     mac.Screen { name: s.name.clone(), index: s.index, path: s.path.clone(), scaling: s.scaling, clipping: s.clipping }
 }
 
+/// Copies of macOS's own list, for the steps that replaced a moving wallpaper.
+priv fn lists(root: str) -> str { std.path.join(root, "choices") }
+
+/// Saves macOS's list and gives the line that points a step at it. Every reader of the history takes a
+/// screen with no scaling for a moving one and leaves it alone.
+priv fn save_list(root: str) -> core.Screen needs { Choice, mac.Cf, mac.Ns, Sys, std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let .Some(list) = Choice.read() else { fail .Moving }
+    if files_in(list).is_none() { fail .Moving }
+    let path = std.path.join(lists(root), "${std.sys.Clock.wall().ns}.plist")
+    try {
+        std.sys.Fs.make_dir_all(lists(root))?
+        std.sys.Fs.write(path, list)?
+    } catch { std.sys.IoError { .. } => fail .Disk }
+    core.Screen { name: "", index: 0, path }
+}
+
+priv fn list_of(root: str, screens: [core.Screen]) -> Option<str> {
+    for s in screens { if s.path.starts_with("${lists(root)}/") { return .Some(s.path.clone()) } }
+    .None
+}
+
+/// macOS's list with every place Spiral changed since `path` was saved put back.
+priv fn list_before(root: str, path: str) -> Vec<u8> needs { Choice, mac.Cf, mac.Ns, Sys, std.sys.Fs } fails { Failed } {
+    let saved = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail .NothingToUndo }
+    let .Some(now) = Choice.read() else { fail .Refused { screen: "this Mac" } }
+    let .Some(list) = undone(saved, now, engine.wallpapers(root)) else { fail .NothingToUndo }
+    list
+}
+
+priv fn put_list(list: [u8]) needs { Choice } fails { Failed } {
+    Choice.write(list) catch { std.sys.IoError { .. } => fail .Refused { screen: "this Mac" } }
+}
+
 /// Puts `next` on the screens. What was there is on disk first, and comes back if macOS refuses.
 /// `next` lists every screen: one whose wallpaper macOS will not name counts as moving.
-priv fn change(root: str, next: [mac.Screen]) needs { mac.Desktop, std.sys.Fs } fails { Failed } {
+priv fn change(root: str, next: [mac.Screen]) needs { Choice, mac.Desktop, mac.Cf, mac.Ns, Sys, std.sys.Fs, std.sys.Clock } fails { Failed } {
     let before = mac.Desktop.capture()
     if before == next { return }
-    if before.len() < next.len() || before.any({ s => s.scaling.is_none() }) { fail .Moving }
+    let step = before.map({ s => to_core(s) })
+    if before.len() < next.len() || before.any({ s => s.scaling.is_none() }) { step.push(save_list(root)?) }
+    let list = list_of(root, step)
     let old = engine.load<core.History>(root, HISTORY) ?? core.History {}
     let new = old.clone()
-    new.record(before.map({ s => to_core(s) }), engine.wallpapers(root))
+    new.record(move step, engine.wallpapers(root))
     engine.save(root, HISTORY, new) catch { std.sys.IoError { .. } => fail .Disk }
     let _ = mac.Desktop.restore(next) catch {
         mac.Refused { screen } => {
+            let back = if list is .Some(path) {
+                // The screens that did change reach macOS's list a moment later.
+                std.sys.Clock.sleep(std.time.millis(300))
+                match try list_before(root, path) { .Ok(l) => (try put_list(l)).is_ok(), .Err(why) => why is .NothingToUndo }
+            } else { (try mac.Desktop.restore(before)).is_ok() }
             // If even that is refused the step stays, so `back` can try again.
-            if (try mac.Desktop.restore(before)).is_ok() { engine.save(root, HISTORY, old) catch { std.sys.IoError { .. } => {} } }
+            if back { engine.save(root, HISTORY, old) catch { std.sys.IoError { .. } => {} } }
             fail .Refused { screen }
         }
     }
 }
 
 /// Steps back to the last desktop that differs from this one and still has its files, and to the
-/// person's own once the steps run out.
-priv fn step_back(root: str) needs { mac.Desktop, std.sys.Fs } fails { Failed } {
+/// person's own once the steps run out. Gives what macOS will name on each screen when that takes a
+/// restart of its agent, for which `cover` runs first.
+priv fn step_back(root: str, cover: () -> () from { cover }) -> Option<Vec<str>> needs { Choice, mac.Desktop, mac.Cf, mac.Ns, Sys, std.sys.Fs } fails { Failed } {
     let now = mac.Desktop.capture()
-    // macOS changes only the Space in front. On another one, the last step belongs elsewhere.
-    if !now.any({ s => s.path.starts_with("${engine.wallpapers(root)}/") }) { fail .NothingToUndo }
+    let ours = now.any({ s => s.path.starts_with("${engine.wallpapers(root)}/") })
     let h = engine.load<core.History>(root, HISTORY) ?? core.History {}
     loop {
         let last = h.undo.try_pop()
         let own = last.is_none()
         let .Some(screens) = (if own { h.original.clone() } else { move last }) else { fail .NothingToUndo }
+        if list_of(root, screens) is .Some(path) {
+            let list = list_before(root, path)?
+            cover()
+            put_list(list)?
+            // Unsaved, this step finds nothing of Spiral's next time.
+            engine.save(root, HISTORY, h) catch { std.sys.IoError { .. } => {} }
+            return .Some(screens.filter({ s => s.path != path }).map({ s => s.path.clone() }))
+        }
+        // This way macOS changes only the Space in front. On another one, the step belongs elsewhere.
+        if !ours { fail .NothingToUndo }
         let there: Vec<mac.Screen> = []
         for s in screens { if s.scaling.is_some() && (std.sys.Fs.exists(s.path) ?? false) { there.push(to_mac(s)) } }
         if there.is_empty() || there == now {
@@ -64,6 +115,29 @@ priv fn step_back(root: str) needs { mac.Desktop, std.sys.Fs } fails { Failed } 
         let _ = mac.Desktop.restore(there) catch { mac.Refused { screen } => fail .Refused { screen } }
         // Unsaved, this step equals the desktop next time and is passed over.
         engine.save(root, HISTORY, h) catch { std.sys.IoError { .. } => {} }
-        return
+        return .None
+    }
+}
+
+/// Deletes the copies no Space, display or step points at. `kept` was just set: a list that does not
+/// name it is late or not understood, and then nothing is deleted.
+priv fn sweep(root: str, kept: [str]) needs { Choice, mac.Cf, mac.Ns, Sys, std.sys.Fs } {
+    let used = files_in(Choice.read() ?? []) ?? []
+    if kept.is_empty() || kept.any({ k => !used.contains(k) }) { return }
+    let h = engine.load<core.History>(root, HISTORY) ?? core.History {}
+    for path in h.pinned() {
+        used.push(path.clone())
+        if !path.starts_with("${lists(root)}/") { continue }
+        let list = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => continue }
+        let .Some(files) = files_in(list) else { return }
+        for f in files { used.push(f.clone()) }
+    }
+    let folders: Vec<str> = [lists(root)]
+    for d in std.sys.Fs.list(engine.wallpapers(root)) ?? [] { if d.kind is .Dir { folders.push(std.path.join(engine.wallpapers(root), d.name)) } }
+    for folder in folders {
+        for f in std.sys.Fs.list(folder) ?? [] {
+            let path = std.path.join(folder, f.name)
+            if f.kind is .File && !used.contains(path) { std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => {} } }
+        }
     }
 }

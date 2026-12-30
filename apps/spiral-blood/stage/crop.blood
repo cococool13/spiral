@@ -3,7 +3,7 @@ namespace stage
 /// A picture to look at. Sizes are in its own pixels, as it is seen the right way up.
 @derive(Eq, Show)
 pub struct Picture {
-    /// A small copy on disk, about a screen wide. Read on the main thread, so never the full file.
+    /// A small copy on disk, about a screen wide.
     pub preview: str
     pub width: u64
     pub height: u64
