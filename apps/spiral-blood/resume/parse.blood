@@ -86,11 +86,11 @@ priv struct Part { section: resume.headings.Section, title: str, lines: Vec<resu
 
 /// How a heading is set on this page.
 @derive(Copy)
-priv struct Look { size: f64, bold: bool, caps: bool, ruled: bool }
+priv struct Look { size: f64, bold: bool, caps: bool, ruled: bool, colon: bool }
 
-priv fn look_of(l: resume.layout.Line) -> Look { Look { size: l.size, bold: l.bold || l.heavy, caps: is_caps(l.said), ruled: l.ruled } }
+priv fn look_of(l: resume.layout.Line) -> Look { Look { size: l.size, bold: l.bold || l.heavy, caps: is_caps(l.said), ruled: l.ruled, colon: l.said.ends_with(":") } }
 priv fn is_caps(s: str) -> bool { resume.chars.any(s, { c => resume.chars.is_upper(c) }) && !resume.chars.any(s, { c => resume.chars.is_lower(c) }) }
-priv fn alike(a: Look, b: Look) -> bool { a.bold == b.bold && a.caps == b.caps && a.ruled == b.ruled && (a.size - b.size).abs() <= a.size * 0.07 }
+priv fn alike(a: Look, b: Look) -> bool { a.bold == b.bold && a.caps == b.caps && a.ruled == b.ruled && a.colon == b.colon && (a.size - b.size).abs() <= a.size * 0.07 }
 
 /// The looks of the headings with a known name, and how many share each.
 priv fn looks_of(flows: [resume.layout.Flow], known: bool, body: f64) -> Vec<(Look, u64)> {
@@ -127,6 +127,31 @@ priv fn usual_look(flows: [resume.layout.Flow], body: f64) -> Option<(Look, u64)
         }
         if best is .Some(b) && b.1 >= 2 { return best }
     }
+    if best is .None { marked_look(flows) } else { best }
+}
+
+/// The look of the headings on a page that names none of them in a way Spiral knows: at least three short
+/// lines with room above them, in capitals, ruled or with a colon, and set in no other way.
+priv fn marked_look(flows: [resume.layout.Flow]) -> Option<(Look, u64)> {
+    let all: Vec<(Look, u64)> = []
+    for f in flows {
+        for i in 1..f.lines.len() {
+            let l: view resume.layout.Line = f.lines[i]
+            let look = look_of(l)
+            if l.bullet || l.cells.len() != 1 || l.gap < 1.5 || !(look.caps || look.ruled || look.colon) || resume.chars.word_count(l.said) > 5 || l.dated() { continue }
+            if resume.chars.any(l.said, { c => c >= '0' && c <= '9' || c == ',' || c == '@' }) || i + 1 >= f.lines.len() || alike(look, look_of(f.lines[i + 1])) || f.lines[i + 1].only_dates() { continue }
+            if resume.kinds.title(l.said) >= 4 || resume.kinds.employer(l.said) >= 4 || resume.kinds.school(l.said) >= 4 { continue }
+            let found = false
+            for a in mut all {
+                if found || !alike(a.0, look) { continue }
+                a.1 += 1
+                found = true
+            }
+            if !found { all.push((look, 1)) }
+        }
+    }
+    let best: Option<(Look, u64)> = .None
+    for a in all { if a.1 >= 3 && (best is .None || (best is .Some(b) && a.1 > b.1)) { best = .Some(a) } }
     best
 }
 
@@ -155,8 +180,8 @@ priv fn is_set_as_heading(l: resume.layout.Line, usual: Look, many: u64, dates_f
     // Size and weight say enough when they set the headings apart from the text.
     let look = look_of(l)
     if !alike(usual, look) && !(usual.bold && usual.size > body * 1.08 && look.caps && alike(usual, Look { caps: usual.caps, ..look })) { return false }
-    let strong = many >= 2 && (usual.caps || usual.ruled || usual.size > body * 1.08)
-    let apart = usual.caps || usual.ruled || usual.size > body * 1.08 || (usual.bold && l.gap > 1.5)
+    let strong = many >= 2 && (usual.caps || usual.ruled || usual.colon || usual.size > body * 1.08)
+    let apart = usual.caps || usual.ruled || usual.colon || usual.size > body * 1.08 || (usual.bold && l.gap > 1.5)
     if !apart || !resume.chars.has_text(l.said) || resume.chars.any(l.said, { c => c >= '0' && c <= '9' || (c == ',' && !strong) || c == '@' }) { return false }
     if strong { return if next is .Some(n) { dates_first || !n.only_dates() } else { false } }
     if resume.kinds.title(l.said) >= 4 && resume.headings.kind_of(l.said) == .More || resume.kinds.employer(l.said) >= 6 || resume.kinds.place(l.said) >= 3 { return false }
