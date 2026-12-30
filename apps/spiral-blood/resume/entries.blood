@@ -3,10 +3,11 @@
 /// and which the employer. Where neither says enough, the field is flagged.
 namespace resume.entries
 
-const DETAIL_LABELS: [str; 34] = [
+const DETAIL_LABELS: [str; 49] = [
     "relevant courses", "courses", "key courses", "modules", "key modules", "relevant modules",
     "gpa", "grade", "minor", "major", "concentration", "thesis", "dissertation", "coursework", "relevant coursework", "technologies", "tech stack", "stack", "tools",
     "activities", "honors", "honours", "awards", "advisor", "focus", "specialization", "note", "abschlussarbeit", "masterarbeit", "bachelorarbeit", "mention", "tesis", "tfg", "tese"
+    "committee", "supervisor", "supervisors", "semester abroad", "study abroad", "exchange", "exchange semester", "year abroad", "electives", "capstone", "ects", "final project", "rank", "class rank", "reviewer"
 ]
 
 const VERBS: [str; 75] = [
@@ -21,6 +22,10 @@ const VERBS: [str; 75] = [
 /// Where the entries of a section go in the document, for the flags.
 pub struct Notes {
     pub flags: Vec<resume.Flag> = []
+    /// Which name comes first in the jobs, when all of them agree: more than zero for the title.
+    order: i64 = 0
+    /// It was read off a picture, where words go missing.
+    pub seen: bool = false
 }
 pub fn Notes.say(mut n: Notes, place: str, why: str) { n.flags.push(resume.Flag { place: place.clone(), why: why.clone() }) }
 
@@ -84,6 +89,18 @@ priv fn groups_on(line: str) -> Vec<(str, str)> {
     out
 }
 
+/// "Marketing – SEO, Media buying".
+priv fn dash_label(line: str) -> Option<(str, str)> {
+    let text = resume.lines.unmarked(line)
+    for mark in [" – ", " — ", " - "] {
+        let at = text.find(mark) ?? continue
+        if at == 0 || resume.chars.word_count(text[..at]) > 4 || text[..at].contains(",") { return .None }
+        let rest = resume.chars.trim(text[at + mark.len()..])
+        return if items_of(rest).len() >= 2 { .Some((text[..at].clone(), rest.to_owned())) } else { .None }
+    }
+    .None
+}
+
 /// Skills come as one line with commas, several lines, bullets, or groups with a label. A list with no
 /// label is a group with an empty one, and comes first.
 pub fn skills_of(body: [resume.layout.Line], mut notes: Notes) -> Vec<resume.SkillGroup> {
@@ -92,8 +109,17 @@ pub fn skills_of(body: [resume.layout.Line], mut notes: Notes) -> Vec<resume.Ski
     // Whether the group open now was named on a line of its own.
     let open = false
     let commas = body.any({ l => l.said.contains(",") || l.said.contains("·") || l.said.contains("|") })
+    // Lists set apart from each other, each with its name on top: "Software" over "gINT".
+    let wide = [true for l in body if l.gap > 1.5].len()
+    let grouped = wide >= 2 && wide * 3 <= body.len() && !commas && body.all({ l => !l.bullet && l.cells.len() == 1 && l.chars <= 34 })
+    // "Marketing – SEO, Media buying" over "Tools – WordPress, HubSpot".
+    let dashed = body.len() >= 2 && body.all({ l => dash_label(l.said) is .Some(_) })
     for i in 0..body.len() {
         let l: view resume.layout.Line = body[i]
+        if dashed && dash_label(l.said) is .Some(pair) {
+            groups.push(resume.SkillGroup { label: pair.0.clone(), items: items_of(pair.1) })
+            continue
+        }
         let place = "skills.${groups.len()}"
         if l.unsure { notes.say("skills", UNCLEAR) }
         if !l.bullet && bracketed(l.said) is .Some(pair) {
@@ -119,7 +145,7 @@ pub fn skills_of(body: [resume.layout.Line], mut notes: Notes) -> Vec<resume.Ski
             continue
         }
         let alone = !l.bullet && l.cells.len() == 1 && items_of(l.said).len() == 1 && l.chars <= 34
-        let heads = alone && i + 1 < body.len() && ((l.bold && !body[i + 1].bold) || (body[i + 1].bullet && commas == false && l.placed) || (commas && !body[i + 1].bullet && items_of(body[i + 1].said).len() > 2 && l.gap > body[i + 1].gap))
+        let heads = alone && i + 1 < body.len() && (grouped && l.gap > 1.5 && body[i + 1].gap < l.gap * 0.8 || (l.bold && !body[i + 1].bold) || (body[i + 1].bullet && commas == false && l.placed) || (commas && !body[i + 1].bullet && items_of(body[i + 1].said).len() > 2 && l.gap > body[i + 1].gap))
         if heads {
             groups.push(resume.SkillGroup { label: l.said.clone() })
             open = true
@@ -245,6 +271,10 @@ priv fn is_body(l: resume.layout.Line) -> bool {
         return resume.chars.word_count(rest) > 16 && resume.wrap.ends_a_sentence(l.said)
     }
     if l.cells.len() > 1 { return false }
+    if l.said.contains(" dir. ") && words <= 12 { return false }
+    // "2019: Diplomado en Gestión, Escuela de Negocios".
+    let colon = l.said.find(":") ?? 0
+    if colon >= 4 && colon < 20 && resume.dates.find(l.said[..colon]) is .Some(d) && d.rest == "" { return false }
     // "$3,200,000; Principal Investigator".
     if resume.chars.starts(l.said, { c => c == '$' || c == 0xA3 || c == 0x20AC }) && resume.dates.find(l.said) is .None { return true }
     // "Key Achievements:" opens a list inside the entry.
@@ -254,6 +284,7 @@ priv fn is_body(l: resume.layout.Line) -> bool {
     // "Career Center · Machinist Certificate, 8,000 hours · Brecksville, OH".
     let parts = divided(l.said)
     if parts.len() >= 3 && !parts.any({ p => resume.chars.word_count(p.0) > 8 }) && parts.any({ p => resume.kinds.place(p.0) >= 2 }) { return false }
+    if parts.len() == 2 && words <= 12 && resume.kinds.place(parts[1].0) >= 3 { return false }
     let shaped = resume.wrap.is_heading_shaped(l.said)
     if opens_with_a_verb(l.said) && words >= 3 && !(shaped && l.bold) { return true }
     if words > 16 { return true }
@@ -296,6 +327,12 @@ pub fn blocks_of(lines: [resume.layout.Line]) -> Vec<Block> {
         let n: view resume.layout.Line = lines[i + 1]
         if !body[i + 1] && resume.dates.find(n.said) is .Some(r) && resume.chars.word_count(r.rest) <= 5 && (r.rest == "" || resume.kinds.place(resume.chars.trim_by(r.rest, { c => !resume.chars.is_alnum(c) })) >= 1) && !(i > 0 && body[i - 1] && lines[i].gap < 1.5) { body[i] = false }
     }
+    // "Mentored Career Development Award" under who gave it and when, and over what came of it.
+    for i in 1..lines.len() {
+        if !body[i] || i + 1 >= lines.len() || lines[i].bullet || !lines[i + 1].bullet || body[i - 1] || !has_date(lines[i - 1]) || lines[i].cells.len() > 1 { continue }
+        let words = resume.chars.word_count(lines[i].said)
+        if words >= 2 && words <= 8 && resume.wrap.is_heading_shaped(lines[i].said) && !resume.wrap.ends_a_sentence(lines[i].said) && !lines[i].said.contains(":") && !is_grade(lines[i].said) { body[i] = false }
+    }
     // "JavaScript, React, REST APIs" under the bullets of a job is what it was done with.
     for i in 1..lines.len() {
         let l: view resume.layout.Line = lines[i]
@@ -311,6 +348,15 @@ pub fn blocks_of(lines: [resume.layout.Line]) -> Vec<Block> {
     }
     let dated: Vec<bool> = []
     for i in 0..lines.len() { dated.push(!body[i] && has_date(lines[i])) }
+    // "Tulsa Interiors 1920–1940" over "2008", or beside a town: those years are part of the name.
+    for i in 0..lines.len() {
+        if !dated[i] || i + 1 >= lines.len() || !dated[i + 1] || lines[i + 1].gap > 1.8 || lines[i].bullet { continue }
+        let l: view resume.layout.Line = lines[i]
+        let below = resume.dates.find(lines[i + 1].said) is .Some(d) && d.rest == ""
+        let last: view str = l.cells[l.cells.len() - 1].text
+        let own = resume.dates.find(l.cells[0].text)
+        if own is .Some(r) && resume.chars.word_count(r.rest) >= 3 && (l.cells.len() == 1 && below || l.cells.len() == 2 && resume.dates.find(last) is .None && resume.kinds.place(last) >= 2) { dated[i] = false }
+    }
     // How many lines stand above the dates in an entry, wherever that is plain.
     let above: Vec<u64> = Vec.filled(6, 0)
     let i: u64 = 0
@@ -406,6 +452,7 @@ priv struct Head {
     /// The line the dates are on.
     dates_at: u64 = 0
     terms: Vec<Atom> = []
+    links: Vec<str> = []
 }
 
 const DIVIDERS: [str; 9] = [" — ", " – ", " - ", " | ", " • ", " · ", " @ ", " // ", " ‖ "]
@@ -419,15 +466,25 @@ priv fn head_of(lines: [resume.layout.Line], some: [u64]) -> Head {
     }
     // The dates: a range anywhere before a lone date anywhere.
     let found = false
-    for lone in [false, true] {
+    // What is nothing but a date goes first: "Oil Boom Interiors 1920–1940" has its own across from it.
+    for (lone, whole) in [(false, true), (true, true), (false, false), (true, false)] {
         if found { break }
         // A lone date is most often the last thing said.
         for n in 0..cells.len() {
             let k = if lone { cells.len() - 1 - n } else { n }
             let r = if lone { resume.dates.find(cells[k].0) } else { resume.dates.split(cells[k].0) }
             let .Some(range) = r else { continue }
+            if whole && (cells.len() < 2 || range.rest != "") { continue }
             h.start = range.start.clone()
             h.end = range.end.clone()
+            // "Curso de mediación (2010) Instituto Ibérico, Madrid": the dates divide two names.
+            let raw = if range.start.raw != "" { range.start.raw.clone() } else { range.end.raw.clone() }
+            let from = cells[k].0.find("($raw") ?? 0
+            let to = cells[k].0.find("${range.end.raw})") ?? 0
+            if from > 0 && to >= from && range.end.raw != "" && resume.chars.word_count(cells[k].0[..from]) >= 2 && resume.chars.word_count(cells[k].0[to + range.end.raw.len() + 1..]) >= 2 {
+                let after = resume.chars.trim(cells[k].0[to + range.end.raw.len() + 1..]).to_owned()
+                range.rest = "${resume.chars.trim(cells[k].0[..from])} | $after"
+            }
             cells[k].0 = range.rest.clone()
             h.dates_at = cells[k].1
             found = true
@@ -514,7 +571,7 @@ priv fn divided(text: str) -> Vec<(str, str)> {
         // Where nothing names a job, a few words in front of a name do.
         let few = resume.chars.word_count(first) <= 6 && resume.kinds.employer(first) < 4 && resume.wrap.is_heading_shaped(first)
         let named = at < part.len() && resume.kinds.employer(part[at + 3..]) >= 3 && resume.wrap.is_heading_shaped(part)
-        if at < part.len() && (few || named || resume.kinds.title(first) >= 2 || part[at..].starts_with(" at dir. ")) && (resume.kinds.school(first) < 4 || resume.kinds.title(first) >= 3) {
+        if at < part.len() && (few && !first.contains(":") || named || resume.kinds.title(first) >= 2 || part[at..].starts_with(" at dir. ")) && (resume.kinds.school(first) < 4 || resume.kinds.title(first) >= 3) {
             let rest = resume.chars.trim_start(part[at + 1..])
             let word = resume.chars.first_word(rest).len()
             whole.push((first, joint.clone()))
@@ -525,12 +582,52 @@ priv fn divided(text: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     for (part, joint) in whole {
         let at = part.find(": ") ?? part.len()
-        if at < part.len() && (resume.kinds.place_at_end(part[..at]) is .Some(_) || resume.kinds.place(part[..at]) >= 2 || resume.kinds.employer(part[..at]) >= 4 && resume.kinds.title(part[at + 2..]) >= 3) && resume.chars.has_text(part[at + 2..]) {
+        if at < part.len() && (resume.kinds.place_at_end(part[..at]) is .Some(_) || resume.kinds.place(part[..at]) >= 2 || resume.kinds.employer(part[..at]) >= 4 && resume.kinds.title(part[at + 2..]) >= 3 || resume.kinds.school(part[..at]) >= 4 && resume.kinds.degree(part[at + 2..]) >= 3) && resume.chars.has_text(part[at + 2..]) {
             out.push((part[..at].clone(), joint.clone()))
             out.push((resume.chars.trim(part[at + 2..]).to_owned(), ": "))
+        } else if in_brackets(part) is .Some(open) {
+            out.push((resume.chars.trim(part[..open]).to_owned(), joint.clone()))
+            out.push((part[open + 1..part.len() - 1].clone(), " ("))
+        } else if place_before(part) is .Some(end) {
+            out.push((part[..end].clone(), joint.clone()))
+            out.push((resume.chars.trim(part[end..]).to_owned(), " "))
         } else { out.push((part.clone(), joint.clone())) }
     }
     out
+}
+
+/// Where the place ends in "Rochester, NY Director of Information Technology", two parts of a line that
+/// a scan ran together.
+priv fn place_before(part: str) -> Option<u64> {
+    let at = part.find(", ") ?? return .None
+    while at < part.len() {
+        let code = resume.chars.first_word(part[at + 2..])
+        let end = at + 2 + code.len()
+        let rest = resume.chars.trim(part[end..])
+        if resume.kinds.is_code(code) && resume.chars.starts(rest, { c => resume.chars.is_upper(c) }) && std.num.max(resume.kinds.title(rest), resume.kinds.degree(rest)) >= 3 && resume.kinds.place_at_end(", ${part[..end]}") is .Some(_) { return .Some(end) }
+        at = at + 2 + (part[at + 2..].find(", ") ?? return .None)
+    }
+    .None
+}
+
+/// Where the second name starts in "Staff Nurse (Mercy Hospital, Dublin)". "Certificate (Hons)" has none.
+priv fn in_brackets(part: str) -> Option<u64> {
+    if !part.ends_with(")") { return .None }
+    let open = part.rfind(" (") ?? return .None
+    let inside: view str = part[open + 2..part.len() - 1]
+    if open == 0 || inside.contains("(") || inside.contains(")") { return .None }
+    if is_link(inside) { return .Some(open + 1) }
+    let outside: view str = part[..open]
+    // "Massachusetts Institute of Technology (MIT)" and "Lattice (HR Software)" are one name.
+    let named = resume.chars.word_count(inside) >= 2 && resume.wrap.is_heading_shaped(inside) && (resume.kinds.school(inside) >= 4 && std.num.max(resume.kinds.title(outside), resume.kinds.degree(outside)) >= 3 || resume.kinds.employer(inside) >= 4 && resume.kinds.title(outside) >= 3)
+    let placed = resume.kinds.place_at_end(inside) is .Some(at) && at > 0 && resume.kinds.place(inside) < 3
+    if named || placed { .Some(open + 1) } else { .None }
+}
+
+/// "github.com/ada/engine", and nothing else.
+priv fn is_link(s: str) -> bool {
+    let found = resume.contact.links(s)
+    found.len() == 1 && found[0].from == 0 && found[0].to + 1 >= s.len()
 }
 
 /// Takes the place out of the parts: one that is nothing else, or the end of one.
@@ -595,7 +692,7 @@ priv fn guess_place(mut h: Head, usual: u64, needs: u64, ends: bool) {
         }
     }
     // Beside the dates, under the names.
-    if h.atoms.len() >= 2 {
+    if h.atoms.len() > 2 {
         let i = h.atoms.len() - 1
         if h.atoms[i].line == h.dates_at && h.start.raw != "" && !h.atoms.any({ a => a.line == h.dates_at && a.slot != h.atoms[i].slot }) && h.atoms[i].line > h.atoms[i - 1].line && could_be_place(h.atoms[i].text) {
             h.take(i)
@@ -629,10 +726,9 @@ priv fn guess_place(mut h: Head, usual: u64, needs: u64, ends: bool) {
         }
         let name = resume.chars.trim(text[if above > 0 { above + 1 } else { 0 }..at])
         let plain = std.num.max(resume.kinds.employer(name), resume.kinds.school(name)) >= 4 || (ends && above == 0 && h.atoms.len() >= 2)
-        if !plain || resume.kinds.title(name) >= 3 || resume.kinds.degree(name) >= 3 || resume.kinds.is_state_university(name) { continue }
+        if !plain || resume.kinds.title(name) >= 3 && resume.kinds.school(name) < 4 || resume.kinds.degree(name) >= 3 || resume.kinds.is_state_university(name) { continue }
         h.place = resume.chars.trim(text[at + 1..]).to_owned()
         h.atoms[k].text = resume.chars.trim(text[..at]).to_owned()
-        h.place_guessed = true
         return
     }
     // One part more than the entry has names for: the last that could be a town is one.
@@ -802,6 +898,11 @@ priv fn entries_of(kind: Kind, lines: [resume.layout.Line]) -> Vec<Entry> {
         let k = h.atoms.len()
         while k > 0 {
             k -= 1
+            if h.atoms.len() > 1 && is_link(h.atoms[k].text) {
+                h.links.push(h.atoms[k].text.clone())
+                h.atoms = [h.atoms[i].clone() for i in 0..h.atoms.len() if i != k]
+                continue
+            }
             if h.atoms.len() > 1 && resume.chars.listed(TERMS, std.text.lower(h.atoms[k].text)) { h.terms.push((try h.atoms.remove(k)).ok() ?? continue) }
         }
         if h.slot > 0 { slots.insert(h.slot, (slots.lookup(h.slot) ?? 0) + 1) }
@@ -837,38 +938,67 @@ priv fn usual_side(all: [Entry]) -> i64 {
     if n == 0 { 0 } else { sum / n }
 }
 
+/// A committee is what someone sits on, and what it serves is the other name: "Program Committee" at a
+/// meeting, "Editorial Board" at a journal.
+priv fn seat(first: str, second: str) -> i64 {
+    let a = is_seat(first)
+    if a == is_seat(second) || resume.kinds.title(if a { second } else { first }) >= 3 { return 0 }
+    if a { 8 } else { -8 }
+}
+priv fn is_seat(s: str) -> bool { ["committee", "panel", "board", "jury", "task force"].any({ w => resume.headings.plain(s).ends_with(w) }) }
+
+/// The order every job of a section keeps, when at least two are plain about it.
+priv fn order_of(all: [Entry]) -> i64 {
+    let first = [e.names.sides for e in all if e.names.second != "" && e.names.sides >= 3].len()
+    let last = [e.names.sides for e in all if e.names.second != "" && e.names.sides <= -3].len()
+    if first >= 2 && last == 0 { 4 } else if last >= 2 && first == 0 { -4 } else { 0 }
+}
+
 /// One role per entry. Experience, projects, leadership and what is kept under its own name have one
 /// shape. `section` starts the ids and `place` the flags.
 pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes: Notes) -> Vec<resume.Role> {
     let all = entries_of(if section == "proj" { .Project } else { .Job }, lines)
     let usual = usual_side(all)
+    // One resume is set in one way: what the jobs show holds for the rest of it.
+    if section == "exp" { notes.order = order_of(all) } else { usual += notes.order }
+    let two = [true for e in all if e.names.second != ""].len()
     let out: Vec<resume.Role> = Vec.with_capacity(all.len())
     // The employer several jobs stand under, and its place.
     let over = ""
     let over_place = ""
     let waiting: Option<resume.Role> = .None
     let under = false
+    let set_apart = false
     // The entries whose two names only a comma divides.
     let commas: Vec<str> = []
-    for e in all {
+    for nth in 0..all.len() {
+        let e: view Entry = all[nth]
         let i = out.len()
         let at = "$place.$i"
         let role = resume.Role { id: resume.entry_id(section, i) }
         role.start = e.head.start.clone()
         role.end = e.head.end.clone()
         role.location = e.head.place.clone()
-        if e.head.place_guessed { notes.say("$at.location", "“${role.location}” may not be a place") }
+        if e.head.place_guessed && notes.seen { notes.say("$at.location", "“${role.location}” may not be a place") }
         let n = e.names.clone()
         // Under an employer's own line every job is one name, whatever commas it has.
         under = under && e.head.atoms.len() == 1 || waiting is .Some(_)
-        if under && e.head.atoms.len() == 1 && lean(.Job, e.head.atoms[0].text) > 0 { n = Names { first: e.head.atoms[0].text.clone() } }
+        if under && e.head.atoms.len() == 1 && (lean(.Job, e.head.atoms[0].text) > 0 || resume.kinds.title(e.head.atoms[0].text) >= 4) { n = Names { first: e.head.atoms[0].text.clone() } }
+        // "Deputy Director, Rail Franchising" after "Ministry of Transport | London" over the job before it:
+        // an entry whose names stood apart, with a place, and then jobs that name neither.
+        if section == "exp" && n.by_comma && set_apart && e.head.atoms.len() == 1 && e.head.place == "" && resume.kinds.title(n.first) >= 4 && resume.kinds.employer(n.second) < 3 && resume.kinds.school(n.second) < 3 { n = Names { first: e.head.atoms[0].text.clone() } }
+        if n.second != "" { set_apart = e.head.atoms.len() >= 2 && e.head.place != "" }
         if n.second != "" {
-            // A project is named first, and then who it was for.
-            let side = n.sides + usual + (if section == "proj" { 4 } else { 0 })
-            let job_first = side >= 0 || section == "proj"
+            // A project is named first, and then who it was for: "Open source" is no name of one.
+            let who_first = n.sides <= -6 && resume.kinds.title(n.second) < 3
+            let side = if section == "proj" { if who_first { -4 } else { 6 } } else { n.sides + usual + (if section == "exp" { 0 } else { seat(n.first, n.second) }) }
+            let job_first = side >= 0
             role.title = if job_first { n.first.clone() } else { n.second.clone() }
             role.organization = if job_first { n.second.clone() } else { n.first.clone() }
-            if side.abs() < 3 || n.cut_by_guess || (n.sides > 0) != job_first && n.sides.abs() >= 4 {
+            let against = (n.sides > 0) != job_first && n.sides.abs() >= 4 && section != "proj" && notes.order == 0
+            // Nothing said which is which, or the comma that divides them was one of several.
+            let several = n.by_comma && notes.order == 0 && n.second.contains(",") && !lists_partners(n.second) && !is_form_of_firm(resume.chars.last_word(n.second))
+            if (section != "proj" && side.abs() < 2) || (several && section != "exp") || against {
                 notes.say("$at.title", "The job and the employer may be swapped")
                 notes.say("$at.organization", "The job and the employer may be swapped")
             }
@@ -877,7 +1007,9 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
             over_place = role.location.clone()
         } else if n.first != "" {
             let weight = if section == "proj" { 6 } else { lean(.Job, n.first) }
-            let names_employer = weight < 0 || (weight == 0 && e.body.is_empty() && over == "" && role.start.raw == "")
+            // "Sierra Foothill Consultants, 1998 – 2011" right over "Senior Associate, 2003 – 2011".
+            let next_is_job = nth + 1 < all.len() && role.start.raw != "" && all[nth + 1].head.start.raw != "" && all[nth + 1].head.atoms.len() == 1 && all[nth + 1].head.place == "" && resume.kinds.title(all[nth + 1].names.first) >= 3
+            let names_employer = weight < 0 || (weight == 0 && e.body.is_empty() && role.location != "" && next_is_job) || (weight == 0 && e.body.is_empty() && over == "" && role.start.raw == "")
             if names_employer && e.body.is_empty() {
                 // Nothing stood under the one before.
                 if waiting is .Some(left) {
@@ -892,18 +1024,29 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
                 continue
             }
             if names_employer { role.organization = n.first.clone() } else { role.title = n.first.clone() }
-            if !names_employer && over != "" {
+            if !names_employer && over != "" && section != "proj" {
                 role.organization = over.clone()
                 if role.location == "" { role.location = over_place.clone() }
-                if waiting is .None && i > 0 { notes.say("$at.organization", "Taken from the job above") }
+                if waiting is .None && i > 0 && two * 3 > all.len() * 2 { notes.say("$at.organization", "Taken from the job above") }
             } else if weight.abs() < 3 { notes.say(if names_employer { "$at.organization" } else { "$at.title" }, "Only one name stands over this entry") }
         }
         waiting = .None
         for t in e.head.terms { n.more.push(t.text.clone()) }
+        // A link stands for who it was for when nobody is named.
+        let links = e.head.links.clone()
+        let body = e.body.clone()
+        if section != "exp" && role.title != "" && links.is_empty() && !body.is_empty() && !lines[body[0]].bullet && is_link(lines[body[0]].said) {
+            links.push(lines[body[0]].said.clone())
+            if role.organization == "" { body = body[1..].to_vec() } else { links.clear() }
+        }
+        // "Booking.com" is an employer; "github.com/ada/engine" under a job is not.
+        for link in links { if role.organization == "" && (section != "exp" || !link.contains("/")) { role.organization = link.clone() } else { n.more.push(link.clone()) } }
         if e.head.unsure { notes.say(at, UNCLEAR) }
-        for text in n.more { add(mut role.bullets, role.id, text.clone()) }
-        if n.more.len() > 0 { for b in 0..n.more.len() { notes.say("$at.bullets.$b", "This stood beside the job’s name") } }
-        for k in e.body {
+        for b in 0..n.more.len() {
+            if section == "exp" || names_something(n.more[b]) { notes.say("$at.bullets.$b", "This stood beside the job’s name") }
+            add(mut role.bullets, role.id, n.more[b].clone())
+        }
+        for k in body {
             if lines[k].unsure { notes.say("$at.bullets.${role.bullets.len()}", UNCLEAR) }
             add(mut role.bullets, role.id, lines[k].said.clone())
         }
@@ -928,6 +1071,9 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
     out
 }
 
+/// Whether a part left over could have been one of the names.
+priv fn names_something(s: str) -> bool { std.num.max(resume.kinds.title(s), resume.kinds.employer(s)) >= 4 || resume.kinds.school(s) >= 4 || resume.kinds.place(s) >= 2 || resume.dates.find(s) is .Some(_) }
+
 priv fn add(mut to: Vec<resume.Bullet>, entry: str, move text: str) { to.push(resume.Bullet { id: "$entry-b-${to.len()}", text }) }
 
 /// One school per entry.
@@ -942,20 +1088,22 @@ pub fn schools_of(lines: [resume.layout.Line], place: str, mut notes: Notes) -> 
         let n: view Names = e.names
         // A thesis title under a degree's dates looks like the start of the next school.
         let stray = n.second == "" && e.head.start.raw == "" && e.head.place == "" && e.body.is_empty() && lean(.School, n.first).abs() < 3
-        if stray && i > 0 {
+        // "Accounting Club, Treasurer 2015–2017" under a degree: what was done there.
+        let done = n.second != "" && e.head.place == "" && e.body.is_empty() && e.head.atoms.len() <= 1 && [n.first.clone(), n.second.clone()].all({ x => resume.kinds.school(x) < 3 && resume.kinds.degree(x) < 3 }) && std.num.max(resume.kinds.title(n.first), resume.kinds.title(n.second)) >= 3
+        if (stray || done) && i > 0 {
             let id = out[i - 1].id.clone()
-            notes.say("$place.${i - 1}.notes.${out[i - 1].notes.len()}", "This may be a school of its own")
+            if stray { notes.say("$place.${i - 1}.notes.${out[i - 1].notes.len()}", "This may be a school of its own") }
             add(mut out[i - 1].notes, id, e.said.clone())
             continue
         }
         let s = resume.School { id: resume.entry_id("edu", i), start: e.head.start.clone(), end: e.head.end.clone(), location: e.head.place.clone() }
-        if e.head.place_guessed { notes.say("$at.location", "“${s.location}” may not be a place") }
+        if e.head.place_guessed && notes.seen { notes.say("$at.location", "“${s.location}” may not be a place") }
         if n.second != "" {
             let side = n.sides + usual
             let degree_first = side > 0
             s.credential = if degree_first { n.first.clone() } else { n.second.clone() }
             s.institution = if degree_first { n.second.clone() } else { n.first.clone() }
-            if side.abs() < 3 || n.cut_by_guess {
+            if side.abs() < 2 {
                 notes.say("$at.institution", "The school and the degree may be swapped")
                 notes.say("$at.credential", "The school and the degree may be swapped")
             }
@@ -974,8 +1122,9 @@ pub fn schools_of(lines: [resume.layout.Line], place: str, mut notes: Notes) -> 
             }
         }
         if e.head.unsure { notes.say(at, UNCLEAR) }
+        for link in e.head.links { add(mut s.notes, s.id, link.clone()) }
         for text in n.more {
-            notes.say("$at.notes.${s.notes.len()}", "This stood beside the school’s name")
+            if notes.seen && names_something(text) { notes.say("$at.notes.${s.notes.len()}", "This stood beside the school’s name") }
             add(mut s.notes, s.id, text.clone())
         }
         for k in e.body {
@@ -983,7 +1132,8 @@ pub fn schools_of(lines: [resume.layout.Line], place: str, mut notes: Notes) -> 
             let said = lines[k].said.clone()
             // "BS Biology, minor in Statistics. GPA 3.7" under the school.
             if s.credential == "" && s.institution != "" && s.notes.is_empty() && !lines[k].bullet {
-                let stop = said.find(". ") ?? said.len()
+                let stop = said.len()
+                for k in 0..said.len() { if stop == said.len() && said.matches_at(k, ". ") && resume.wrap.ends_a_sentence(said[..k + 1]) { stop = k } }
                 if resume.kinds.degree(said[..stop]) >= 3 {
                     s.credential = said[..stop].clone()
                     said = resume.chars.trim(said[std.num.min(stop + 2, said.len())..]).to_owned()
@@ -1009,11 +1159,11 @@ pub fn holds_entries(lines: [resume.layout.Line], title: str) -> bool {
     let apart = blocks.count({ b => b.head.any({ k => {
         let l: view resume.layout.Line = lines[k]
         let across = l.cells.len() == 2 && is_year(l.cells[1].text) && resume.dates.find(l.cells[0].text) is .None
-        l.placed && !l.bullet && (across && title_and_organization(l.cells[0].text).1 != "" || k != b.head[0] && blocks.len() >= 2 && resume.dates.find(l.said) is .Some(_))
+        l.placed && !l.bullet && (across && (title_and_organization(l.cells[0].text).1 != "" || blocks.len() >= 2 && b.head.len() == 2 && k == b.head[0]) || k != b.head[0] && blocks.len() >= 2 && resume.dates.find(l.said) is .Some(_))
     } }) })
     let low = resume.headings.plain(title)
     if apart > 0 && apart * 3 >= blocks.len() * 2 && !["publica", "patent", "talk", "present", "langu"].any({ w => low.contains(w) }) { return true }
-    for word in ["certif", "licen", "publica", "patent", "langu", "idiom", "sprach", "lingu", "talk", "grant", "member", "clip", "record", "present", "zertif", "admission", "break", "referenc", "clearance", "student", "mentee", "supervis", "advisee"] { if low.contains(word) { return false } }
+    for word in ["certif", "licen", "publica", "patent", "langu", "idiom", "sprach", "lingu", "talk", "grant", "member", "clip", "record", "present", "zertif", "admission", "break", "referenc", "clearance", "student", "mentee", "supervis", "advisee", "kurs", "cours", "corso", "curso", "szkolen", "training"] { if low.contains(word) { return false } }
     let named: u64 = 0
     for b in blocks {
         if b.head.is_empty() { continue }

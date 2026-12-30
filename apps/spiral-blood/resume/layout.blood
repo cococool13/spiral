@@ -89,6 +89,17 @@ pub struct Line {
 }
 
 pub fn Line.settle(mut l: Line) {
+    // "Jul.   2016 – present": a month set a wide gap from its year.
+    let k: u64 = 1
+    while k < l.cells.len() {
+        let month = resume.chars.last_word(l.cells[k - 1].text)
+        let alone = month.len() == l.cells[k - 1].text.len() || resume.dates.find(l.cells[k - 1].text) is .Some(_)
+        if alone && resume.dates.month_number(resume.chars.trim_end_by(month, { c => c == '.' })) is .Some(_) && resume.chars.starts(l.cells[k].text, { c => c == '1' || c == '2' }) && resume.dates.find(l.cells[k].text) is .Some(_) {
+            l.cells[k].text = "${l.cells[k - 1].text} ${l.cells[k].text}"
+            l.cells[k].x0 = l.cells[k - 1].x0
+            l.cells = [l.cells[i].clone() for i in 0..l.cells.len() if i + 1 != k]
+        } else { k += 1 }
+    }
     l.said = l.text()
     l.chars = l.said.char_count()
     l.when = resume.dates.split(l.said)
@@ -209,7 +220,9 @@ priv fn prepared(given: Sheet) -> Sheet {
             if step < a.size * 0.8 || !under || a.bold != b.bold || (a.size - b.size).abs() > a.size * 0.1 || b.text.char_count() > 24 { continue }
             if resume.headings.heading_of(a.text) is .Some(_) && resume.headings.heading_of(b.text) is .Some(_) { continue }
             let whole = "${a.text} ${b.text}"
-            if resume.headings.heading_of(whole) is .None { continue }
+            // "Work Experience and" over "Accomplishments".
+            let open = (a.text.ends_with(" and") || a.text.ends_with(" &")) && a.bold && resume.headings.kind_of(whole) != .More && resume.headings.heading_of(b.text) is .Some(_)
+            if resume.headings.heading_of(whole) is .None && !open { continue }
             s.pieces[i].x1 = a.x1.max(b.x1)
             s.pieces[i].text = whole
             s.pieces[j].text = ""
@@ -483,7 +496,12 @@ priv fn judged(s: Sheet, run: [u64], x: f64) -> Option<Gutter> {
 priv fn begin_level(s: Sheet, left: Vec<u64>, right: Vec<u64>) -> bool {
     let a: view Piece = s.pieces[left[0]]
     let b: view Piece = s.pieces[right[0]]
-    (a.y - b.y).abs() < 1.0 && resume.headings.heading_of(a.text) is .Some(_) && resume.headings.heading_of(b.text) is .Some(_)
+    if (a.y - b.y).abs() >= 1.0 { return false }
+    let one = resume.headings.heading_of(a.text) is .Some(_)
+    let two = resume.headings.heading_of(b.text) is .Some(_)
+    // "GET IN TOUCH" beside "BACKGROUND": a name nobody knows, set the same way.
+    let capitals = [a, b].all({ p => resume.chars.word_count(p.text) <= 4 && resume.chars.any(p.text, { c => resume.chars.is_upper(c) }) && !resume.chars.any(p.text, { c => resume.chars.is_lower(c) || c >= '0' && c <= '9' }) })
+    one && two || (one || two) && a.bold == b.bold && (a.size - b.size).abs() < 0.1 && capitals
 }
 
 /// Where two columns start. A name and an address set to the right, over the headings of both, are still
@@ -909,6 +927,14 @@ priv fn goes_on_small(text: str) -> bool {
 
 priv fn starts_with_a_date(s: str) -> bool { resume.chars.starts(s, { c => c >= '0' && c <= '9' }) && resume.dates.find(resume.chars.first_word(s)) is .Some(_) }
 
+/// "2015 - 2019 | Froid de l'Estuaire": a whole range of dates, a mark, and a name.
+priv fn opens_with_a_range(s: str) -> bool {
+    let r = resume.dates.split(s) ?? return false
+    if r.start.raw == "" || r.end.raw == "" || !s.starts_with(r.start.raw) { return false }
+    let rest = resume.chars.trim_start(s[(s.find(r.end.raw) ?? 0) + r.end.raw.len()..])
+    resume.chars.starts(rest, { c => c == '|' || c == 0xB7 || c == 0x2022 || c == 0x2014 })
+}
+
 priv fn near(a: f64, b: f64, size: f64) -> bool { (a - b).abs() <= size * ALIGNED }
 
 /// Whether a date was broken between the two.
@@ -925,6 +951,10 @@ priv fn breaks_a_place(first: str, second: str) -> bool {
     if resume.chars.word_count(second) > 3 { return false }
     let opens = ["South", "North", "New", "San", "Los", "Las", "El", "Santa", "Saint", "St.", "Fort", "United", "Côte", "Costa", "Buenos", "Rio", "São", "Hong"].any({ w => resume.chars.last_word(first) == w })
     if opens && first.contains(",") && resume.chars.word_count(second) == 1 && resume.chars.starts(second, { c => resume.chars.is_upper(c) }) { return true }
+    // "2025–2027 | Chapel" over "Hill, NC".
+    let tail = resume.chars.trim(first[std.num.max((first.rfind("|") ?? 0), (first.rfind("·") ?? 0))..])
+    let town = resume.chars.trim_start_by(tail, { c => c == '|' || c == 0xB7 || resume.chars.is_space(c) })
+    if town.len() < tail.len() && resume.chars.word_count(town) <= 2 && resume.kinds.place(town) == 1 && second.contains(",") && resume.kinds.place(second) >= 4 && resume.kinds.place(second[..second.find(",") ?? 0]) < 3 && resume.kinds.title(town) < 3 && !town.contains(",") { return true }
     if !opens && resume.chars.trim_by(resume.chars.first_word(second), { c => c == ',' }) != "City" { return false }
     let from: u64 = 0
     for mark in ["|", "·", "•", "  "] { from = std.num.max(from, (first.rfind(mark) ?? 0)) }
@@ -972,9 +1002,21 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     if above.cells.len() > 1 && whole.cells.len() == above.cells.len() && l.gap < 1.9 && near(l.x, above.cells[0].x0, l.size) && above.cells[0].text.ends_with("-") && resume.dates.find(above.cells[0].text) is .None && resume.chars.word_count(above.cells[0].text) > 1 && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) { return .Some(0) }
     // "2025 — Ash Weather" over "2022 — Slow Heat".
     if starts_with_a_date(whole.text()) && starts_with_a_date(l.cells[0].text) && l.gap > 0.6 && !resume.wrap.dangles(above.text()) { return .None }
+    // "févr. 2015 - mars 2019 | Froid de l'Estuaire" under a list: an entry that opens with its dates.
+    if !resume.wrap.dangles(above.text()) && opens_with_a_range(l.cells[0].text) { return .None }
+    // "RECENT PROJECTS" over "forecastkit".
+    if !whole.bullet && whole.y == above.y && whole.page == above.page && resume.headings.heading_of(above.text()) is .Some(_) && (l.bold != above.bold || (l.size - above.size).abs() > 0.3 || resume.chars.any(above.text(), { c => resume.chars.is_upper(c) }) && !resume.chars.any(above.text(), { c => resume.chars.is_lower(c) })) && resume.headings.heading_of("${above.text()} ${l.cells[0].text}") is .None { return .None }
+    // "education & credentials", in small letters, back at the margin under a list.
+    if whole.bullet && !near(l.x, whole.x, l.size) && l.x < whole.x && l.gap > 1.5 && !resume.wrap.dangles(above.text()) && resume.headings.heading_of(l.cells[0].text) is .Some(_) { return .None }
+    // Closer still, two words or more make sure of it.
+    if whole.bullet && !near(l.x, whole.x, l.size) && l.x < whole.x && l.gap > 1.1 && !resume.wrap.dangles(above.text()) && resume.chars.word_count(l.cells[0].text) >= 3 && resume.headings.heading_of(l.cells[0].text) is .Some(_) { return .None }
     // "$41 million in" over "revenue": whatever the room between them, only a sentence goes on so.
     if whole.bullet && l.page == above.page && l.gap < 2.6 && l.x > whole.left - l.size && l.x < whole.x + l.size * 2.0 && !resume.wrap.ends_a_sentence(above.text()) && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) && resume.chars.word_count(above.text()) > 3 { return .Some(whole.cells.len() - 1) }
     if above.text().ends_with("-") && !above.text().contains(" ") && l.gap < 1.9 && resume.chars.first_word(l.cells[0].text).contains("@") { return .Some(whole.cells.len() - 1) }
+    // "linkedin.com/in/meilin-abernethy-" over "example".
+    if above.cells.len() == whole.cells.len() && (l.page == above.page && l.gap < 3.0) && l.text().char_count() < 40 && above.text().ends_with("-") && resume.wrap.breaks_an_address(above.text(), l.text()) { return .Some(whole.cells.len() - 1) }
+    // "Greensboro, NC" over "| 1998–2002".
+    if !whole.bullet && above.cells.len() == whole.cells.len() && l.gap < 1.9 && near(l.x, whole.x, l.size) && (l.text().starts_with("| ") || l.text().starts_with("· ")) { return .Some(whole.cells.len() - 1) }
     if (l.size - above.size).abs() > l.size * 0.16 { return .None }
     if l.page == above.page && (l.gap > MOST_LEADING || l.gap < 0.6) { return .None }
     let text: view str = l.cells[0].text
@@ -991,6 +1033,9 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
         }
         // "Vice President, Clinical", with its dates across, over "and Support Services".
         if above.cells.len() > 1 && end == above.cells.len() - 1 && l.gap < 1.6 && near(above.cells[0].x0, l.x, l.size) && !resume.wrap.ends_a_sentence(above.cells[0].text) && goes_on_small(text) && resume.dates.find(text) is .None { return .Some(0) }
+        // "National Kidney Institute, *Training Program in Kidney*", with its dates across, over "*Disease
+        // Epidemiology*": the type that began in the middle of a line goes on.
+        if above.cells.len() > 1 && end == above.cells.len() - 1 && !l.bullet && l.gap < 1.35 && near(above.cells[0].x0, l.x, l.size) && l.bold && above.cells[0].ends_bold && !above.cells[0].bold && resume.dates.find(text) is .None { return .Some(0) }
         // The first part of a line runs as far as the next one lets it: "M.Sc. in Computer" over
         // "Science", with the dates across from them.
         if above.cells.len() > 1 && end == above.cells.len() - 1 && !l.bullet && l.gap < 1.5 && near(above.cells[0].x0, l.x, l.size) && l.bold == above.cells[0].ends_bold && l.italic == above.cells[0].italic {
@@ -1000,6 +1045,14 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
         }
         return .None
     }
+    // "Polymer Separation Letters." over "2023;15(4):301–312.", "Java SE" over "11, 2020": no line of its own
+    // is all numbers.
+    let bare = !resume.chars.any(text, { c => resume.chars.is_letter(c) })
+    if within is .Some(.More) && l.gap < 1.6 && (near(l.x, whole.x, l.size) || near(l.x, whole.left, l.size)) && !has_year(whole.text()) && has_year(text) && l.bold == above.bold && (bare && resume.dates.find(text) is .None || bare && resume.dates.find(text) is .Some(d) && d.rest != "" || resume.wrap.is_sentence(whole.text()) && resume.wrap.ends_a_sentence(text) && text.char_count() * 10 < above.text().char_count() * 7) { return .Some(0) }
+    // "Labor relations, Public" over "speaking".
+    if listing && !whole.bullet && near(l.x, whole.x, l.size) && l.gap < 1.9 && above.text().count(",") >= 2 && !above.text().ends_with(",") && goes_on_small(text) && !resume.wrap.ends_a_sentence(above.text()) { return .Some(0) }
+    // "Textile History Quarterly 51, no." over "2 (2020): 144–169.": a reference with its end still to come.
+    if within is .Some(.More) && !whole.bullet && l.gap < 1.6 && (near(l.x, whole.x, l.size) || l.x > whole.x && l.x < whole.x + l.size * 5.0) && resume.wrap.is_sentence(whole.text()) && !resume.wrap.ends_a_sentence(above.text()) && above.right > (m.right - whole.x) * 0.6 + whole.x && resume.chars.starts(text, { c => c >= '0' && c <= '9' }) && !starts_with_a_date(text) && resume.wrap.ends_a_sentence(text) { return .Some(0) }
     // "Charles River Business" over "School". A heading stands farther off or is set another way.
     let set_apart = l.gap > 1.45 || l.bold != above.bold || (l.size - above.size).abs() > 0.3 || l.ruled
     if resume.headings.heading_of(text) is .Some(_) && (set_apart || (whole.bullet && !resume.chars.starts(text, { c => resume.chars.is_lower(c) }))) && !(whole.bullet && resume.wrap.dangles(above.text())) { return .None }
@@ -1011,8 +1064,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     // "Accounting - Kutztown Hills" over "University".
     if hangs && l.gap < 1.9 && !whole.bullet && resume.chars.word_count(text) == 1 && resume.kinds.school(text) >= 3 && resume.kinds.school(resume.chars.last_word(above.text())) < 3 && !resume.chars.any(resume.chars.last_word(above.text()), { c => c >= '0' && c <= '9' }) && !said_ends(above) { return .Some(0) }
     // "Groundwater modeling" over "(MODFLOW)".
-    if hangs && l.gap < 1.6 && text.starts_with("(") && text.ends_with(")") && resume.dates.find(text) is .None && !said_ends(above) { return .Some(0) }
-    if above.right + l.size > m.right && resume.wrap.breaks_an_address(above.text(), text) { return .Some(0) }
+    if hangs && l.gap < 1.9 && text.starts_with("(") && text.ends_with(")") && resume.dates.find(text) is .None && !said_ends(above) { return .Some(0) }
+    if (above.right + l.size > m.right || above.text().ends_with("-") && l.gap < 3.0) && resume.wrap.breaks_an_address(above.text(), text) { return .Some(0) }
     if hangs && breaks_a_date(whole.cells[0].text, text) { return .Some(0) }
     // "Selective layers from recycled polyesters." over "Polymer Letters.": no reference is over before its year.
     if within is .Some(.More) && !whole.bullet && hangs && l.gap < 1.6 && resume.wrap.is_sentence(whole.text()) && !has_year(whole.text()) && above.right > (m.right - whole.x) * 0.6 + whole.x && (has_year(text) || resume.wrap.ends_a_sentence(text)) { return .Some(0) }
@@ -1051,6 +1104,7 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     if hangs && resume.wrap.dangles(said) && (!l.bold || above.leads) { return .Some(0) }
     let set_alike = l.bold == above.bold || (above.bold && l.leads)
     // "Leadership: Staff development, Vendor" over "negotiation, Budgeting": items with commas between.
+    if hangs && listing && l.gap < 1.9 && !whole.bullet && said.count(",") >= 2 && !said.ends_with(",") && goes_on_small(text) && !resume.wrap.ends_a_sentence(said) { return .Some(0) }
     if hangs && listing && l.gap < 1.9 && said.contains(",") && !said.ends_with(",") && text.contains(",") && goes_on_small(text) { return .Some(0) }
     if hangs && !whole.bullet && !listing && l.gap < 1.6 && !resume.wrap.ends_a_sentence(said) && resume.chars.starts(said, { c => resume.chars.is_upper(c) }) && goes_on_small(text) { return .Some(0) }
     if !hangs || !set_alike || l.italic != above.italic { return .None }
@@ -1058,6 +1112,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     if l.gap < 1.9 && resume.wrap.is_sentence(said) && !resume.wrap.ends_a_sentence(said) && resume.chars.starts(text, { c => resume.chars.is_lower(c) }) && !resume.chars.starts(whole.text(), { c => resume.chars.is_lower(c) }) { return .Some(0) }
     // A title that begins a line of its own, under a name.
     if !resume.wrap.dangles(said) && resume.chars.word_count(text) == 1 && resume.kinds.title(text) >= 4 && resume.kinds.title(said) == 0 && resume.kinds.employer(said) < 2 && resume.chars.starts(text, { c => resume.chars.is_upper(c) }) && resume.chars.word_count(said) <= 3 { return .None }
+    // "News Intern, Jackson Daily Ledger" after the last sentence about the job before it.
+    if resume.wrap.ends_a_sentence(said) && resume.wrap.is_sentence(said) && text.contains(", ") && resume.kinds.title(resume.chars.trim(text[..text.find(", ") ?? 0])) >= 4 && resume.wrap.is_heading_shaped(text) && !resume.wrap.ends_a_sentence(text) { return .None }
     // Lines without marks, each a sentence of its own.
     let single = whole.y == above.y && whole.page == above.page
     if single && !resume.wrap.dangles(said) && resume.wrap.opens_with_an_act(text) { return .None }

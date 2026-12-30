@@ -407,6 +407,10 @@ priv fn lay_row(mut page: Region, widths: Vec<f64>, cells: Vec<(Region, u64)>) {
     let sum = 0.0
     for w in widths { sum += w }
     let known = sum > 1.0 && widths.len() >= columns
+    if cells.len() == 2 && cells.all({ c => c.0.lines > 5 && (resume.known_heading(c.0.pieces[0].text) || c.0.pieces.count({ p => resume.known_heading(p.text) }) >= 2) }) {
+        for c in cells { page.stack(c.0, 0.0, 6.0) }
+        return
+    }
     let x = 0.0
     let at: u64 = 0
     let most: f64 = 0.0

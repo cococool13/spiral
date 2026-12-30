@@ -661,7 +661,7 @@ test "an employer or a project link stays in its entry" {
     assert doc.contact.links == ["linkedin.com/in/ada"]
     assert doc.experience[0].organization == "Booking.com"
     assert doc.projects.len() == 1
-    assert said(doc.projects[0]) == ["github.com/ada/engine", "Drafted it"]
+    assert doc.projects[0].organization == "github.com/ada/engine" && said(doc.projects[0]) == ["Drafted it"]
 }
 
 test "a word between two dates is not a location" {
@@ -761,7 +761,7 @@ test "headings nobody knows are found by their mark" {
     assert doc.education.len() == 1 && doc.education[0].institution == "University of London"
 }
 
-test "a paragraph taken for the summary by what it holds is marked" {
+test "a paragraph under a heading that says nothing is the summary" {
     let r = resume.read([resume.layout.Sheet { width: 600.0, height: 800.0, pieces: [
         resume.layout.Piece { text: "Ada Lovelace", x0: 40.0, x1: 100.0, y: 40.0, size: 10.0, bold: true }
         resume.layout.Piece { text: "ada@example.com", x0: 40.0, x1: 115.0, y: 54.0, size: 10.0 }
@@ -774,6 +774,36 @@ test "a paragraph taken for the summary by what it holds is marked" {
         resume.layout.Piece { text: "University of London, 2018", x0: 40.0, x1: 170.0, y: 210.0, size: 10.0 }
     ] }])
     std.test.assert_msg(r.doc.summary.starts_with("I have written programs"), r.text)
-    let why: Vec<str> = ["${f.place}: ${f.why}" for f in r.flags]
-    std.test.assert_msg(r.flags.any({ f => f.place == "summary" && f.why.contains("HELLO THERE") }), std.text.join(why, "; "))
+    assert r.doc.extras.is_empty()
+}
+
+test "a heading made of words that name one kind of section opens it" {
+    for (line, title) in [("BOOKS AND CATALOGS", "BOOKS AND CATALOGS"), ("ARTICLES AND ESSAYS", "ARTICLES AND ESSAYS")] {
+        let doc = resume.parse("Ada Lovelace\n\nAWARDS\n- Dean's List, 2012\n\n$line\n- Notes on the Engine. London: Taylor, 1843.\n")
+        std.test.assert_msg(doc.awards.len() == 1 && doc.extras.len() == 1 && doc.extras[0].title == title, line)
+    }
+    assert resume.headings.heading_of("Rail and Road") is .None
+}
+
+test "dates since a day are still running" {
+    let doc = resume.parse("Ada Lovelace\n\nEXPERIENCE\nProgram Coordinator, Harbor Trust\n(Since 2/2021)\n- Ran it\n")
+    assert doc.experience[0].title == "Program Coordinator" && doc.experience[0].start.raw == "2/2021" && doc.experience[0].end.present
+}
+
+test "a title with a comma stays whole under the employer before it" {
+    let doc = resume.parse("Ada Lovelace\n\nEXPERIENCE\nMinistry of Transport, London\nDirector of Buses, 2016 - 2021\n- Wrote the bus strategy\n\nDeputy Director, Rail Franchising, 2010 - 2015\n- Let four franchises\n")
+    let said: Vec<str> = ["${r.title} @ ${r.organization}" for r in doc.experience]
+    std.test.assert_msg(said == ["Director of Buses @ Ministry of Transport", "Deputy Director, Rail Franchising @ Ministry of Transport"], std.text.join(said, "; "))
+}
+
+test "what was done at a school stays with the school" {
+    let doc = resume.parse("Ada Lovelace\n\nEDUCATION\nB.S. in Accounting, Kutztown Hills University\nKutztown, PA, May 2017\nAccounting Club, Treasurer 2015 - 2017\n")
+    assert doc.education.len() == 1
+    assert doc.education[0].notes.any({ n => n.text.contains("Accounting Club") })
+}
+
+test "a place run together with the title after it is a place" {
+    let doc = resume.parse("Ada Lovelace\n\nEXPERIENCE\nCounty of Genesee Falls - Rochester, NY Director of Information Technology\n11/2016 to Present\n- Ran it\n")
+    let r: view resume.Role = doc.experience[0]
+    std.test.assert_msg(r.title == "Director of Information Technology" && r.location == "Rochester, NY" && r.organization == "County of Genesee Falls", "${r.title} / ${r.organization} / ${r.location}")
 }

@@ -124,20 +124,23 @@ priv fn read_pdf(bytes: [u8]) -> Leaves needs { ReadSys, Sys, mac.Cf } fails { U
     out
 }
 
-/// Reads the pages that are pictures the way a photo is read.
-priv fn look_at_pictures(mut pages: Leaves, bytes: [u8]) needs { ReadSys, ScanSys, Sys, mac.Cf, mac.Ns } {
-    if pages.pictures.is_empty() { return }
+/// Reads the pages that are pictures the way a photo is read, side by side.
+priv fn look_at_pictures(mut pages: Leaves, bytes: [u8]) needs { ReadSys, ScanSys, Sys, mac.Cf, mac.Ns, std.tasks.Tasks } {
+    let some = pages.pictures[..std.num.min(pages.pictures.len(), MOST_SCANS)].to_vec()
+    let seen = std.tasks.par_map(some, { at => picture_of(bytes, at.1) })
+    for k in 0..some.len() { if seen[k] is .Some(sheet) && sheet.pieces.len() > 0 { pages.sheets[some[k].0] = sheet.clone() } }
+}
+
+priv fn picture_of(bytes: [u8], n: u64) -> Option<resume.layout.Sheet> needs { ReadSys, ScanSys, Sys, mac.Cf, mac.Ns } {
     let data = mac.Cf.data(.None, bytes)
     defer mac.Cf.release(data)
-    let provider = Sys.provider(data) ?? return
+    let provider = Sys.provider(data) ?? return .None
     defer mac.Cf.release(provider)
-    let doc = ReadSys.document(provider) ?? return
+    let doc = ReadSys.document(provider) ?? return .None
     defer mac.Cf.release(doc)
-    for (at, n) in pages.pictures[..std.num.min(pages.pictures.len(), MOST_SCANS)] {
-        let p = ReadSys.page(doc, n) ?? continue
-        let (_, width, height) = turned(ReadSys.page_box(p, 0), ReadSys.page_turn(p))
-        if scan_page(p, width.max(1.0), height) is .Some(sheet) && sheet.pieces.len() > 0 { pages.sheets[at] = sheet }
-    }
+    let p = ReadSys.page(doc, n) ?? return .None
+    let (_, width, height) = turned(ReadSys.page_box(p, 0), ReadSys.page_turn(p))
+    scan_page(p, width.max(1.0), height)
 }
 
 priv fn has_text(pages: Leaves) -> bool { pages.sheets.any({ s => s.pieces.len() > 0 }) }

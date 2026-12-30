@@ -12,7 +12,7 @@ pub enum Section {
 /// The names people type, lowercase, without accents and with `&` spelled out: English, Spanish,
 /// French, German, Portuguese, Italian and Dutch. In the order of their letters with the spaces left
 /// out, because `section_named` halves the list to find one.
-const HEADINGS: [(str, Section); 1696] = [
+const HEADINGS: [(str, Section); 1700] = [
     ("abilita", .Skills)
     ("abilita e competenze", .Skills)
     ("abilitazione", .More)
@@ -186,6 +186,7 @@ const HEADINGS: [(str, Section); 1696] = [
     ("bio", .Summary)
     ("biography", .Summary)
     ("board and advisory roles", .More)
+    ("board and civic leadership", .More)
     ("board certification", .More)
     ("board certifications", .More)
     ("board memberships", .More)
@@ -193,8 +194,10 @@ const HEADINGS: [(str, Section); 1696] = [
     ("board roles", .More)
     ("boards", .More)
     ("boards and affiliations", .More)
+    ("boards and civic leadership", .More)
     ("boards and commissions", .More)
     ("boards and committees", .More)
+    ("boards and leadership", .More)
     ("board service", .More)
     ("book chapters", .More)
     ("book reviews", .More)
@@ -1367,7 +1370,7 @@ const HEADINGS: [(str, Section); 1696] = [
     ("seminars", .More)
     ("sertifikalar", .More)
     ("service", .More)
-    ("service and leadership", .More)
+    ("service and leadership", .Leadership)
     ("service to the profession", .More)
     ("side projects", .Projects)
     ("significant projects", .Projects)
@@ -1640,6 +1643,7 @@ const HEADINGS: [(str, Section); 1696] = [
     ("where i went to school", .Education)
     ("who i am", .Summary)
     ("wolontariat", .More)
+    ("work", .Experience)
     ("work and experience", .Experience)
     ("work and research experience", .Experience)
     ("work authorization", .More)
@@ -1840,8 +1844,64 @@ priv fn section_named(key: Key) -> Option<Section> {
 /// heading would cut the entry it belongs to in half.
 pub fn heading_of(line: str) -> Option<Section> {
     if resume.lines.is_bullet(line) { return .None }
-    section_named(key_of(line[number_before(line)..]))
+    let key = key_of(line[number_before(line)..])
+    if section_named(key) is .Some(s) { .Some(s) } else { composed(key) }
 }
+
+/// Words that name a kind of section wherever they stand in a heading. Small letters without accents.
+priv const NAMES: [(str, Section); 124] = [
+    ("experience", .Experience), ("employment", .Experience), ("work", .Experience), ("career", .Experience), ("history", .Experience), ("jobs", .Experience), ("positions", .Experience)
+    ("education", .Education), ("schooling", .Education), ("school", .Education), ("schools", .Education), ("schule", .Education), ("ecole", .Education), ("escuela", .Education), ("scuola", .Education), ("skola", .Education), ("academics", .Education), ("studies", .Education), ("degrees", .Education), ("qualifications", .Education), ("ausbildung", .Education), ("studium", .Education), ("formation", .Education), ("etudes", .Education), ("formazione", .Education), ("istruzione", .Education), ("formacion", .Education), ("estudios", .Education), ("opleiding", .Education), ("utbildning", .Education), ("edukacja", .Education), ("wyksztalcenie", .Education)
+    ("projects", .Projects), ("project", .Projects), ("projets", .Projects), ("projekte", .Projects), ("progetti", .Projects), ("proyectos", .Projects), ("projekty", .Projects)
+    ("skills", .Skills), ("competencies", .Skills), ("competences", .Skills), ("expertise", .Skills), ("proficiencies", .Skills), ("capabilities", .Skills), ("abilities", .Skills), ("strengths", .Skills), ("kenntnisse", .Skills), ("competenze", .Skills), ("competencias", .Skills), ("habilidades", .Skills), ("umiejetnosci", .Skills), ("fahigkeiten", .Skills)
+    ("awards", .Awards), ("honors", .Awards), ("honours", .Awards), ("prizes", .Awards), ("distinctions", .Awards), ("accolades", .Awards), ("recognition", .Awards), ("scholarships", .Awards), ("achievements", .Awards), ("auszeichnungen", .Awards), ("nagrody", .Awards), ("premi", .Awards), ("premios", .Awards), ("prix", .Awards)
+    ("interests", .Interests), ("hobbies", .Interests), ("pastimes", .Interests), ("pursuits", .Interests), ("leisure", .Interests), ("loisirs", .Interests), ("interets", .Interests), ("freizeit", .Interests), ("interessen", .Interests), ("hobbys", .Interests), ("interessi", .Interests), ("intereses", .Interests), ("aficiones", .Interests), ("zainteresowania", .Interests), ("pasje", .Interests), ("passions", .Interests)
+    ("leadership", .Leadership), ("extracurriculars", .Leadership), ("extracurricular", .Leadership)
+    ("summary", .Summary), ("profile", .Summary), ("overview", .Summary), ("introduction", .Summary), ("objective", .Summary), ("profil", .Summary), ("objectif", .Summary)
+    ("licenses", .More), ("licences", .More), ("certifications", .More), ("certificates", .More), ("credentials", .More), ("publications", .More), ("patents", .More), ("languages", .More), ("volunteering", .More), ("volunteer", .More), ("presentations", .More), ("exhibitions", .More), ("affiliations", .More), ("memberships", .More), ("training", .More), ("teaching", .More), ("research", .More), ("courses", .More), ("service", .More), ("articles", .More), ("boards", .More), ("books", .More), ("catalogs", .More), ("catalogues", .More), ("essays", .More), ("grants", .More), ("lectures", .More), ("licensure", .More), ("panels", .More), ("talks", .More), ("certification", .More)
+]
+/// Words that say which, and not what.
+priv const WHICH: [str; 58] = [
+    "a", "about", "academic", "additional", "all", "areas", "berufliche", "board", "brief", "clinical", "community", "conference", "core", "current", "de", "dei", "des", "earlier", "fachliche", "further", "in", "invited", "key", "la", "les", "main", "major", "mes", "my", "notable", "of", "or", "other", "outside", "past", "personal", "personales", "personali", "personliche", "personnels", "previous", "prior", "professional", "professionnelle", "professionnelles", "received", "recent", "related", "relevant", "select", "selected", "side", "significant", "special", "specialist", "technical", "the", "vocational"
+]
+
+/// The section of a heading Spiral has no entry for, when it knows every word: "Hobbies and Pastimes",
+/// "Licenses and Board Certifications". Names of two kinds together are left to what they hold.
+priv fn composed(key: Key) -> Option<Section> {
+    if key.too_long || !key.text.contains(" ") { return .None }
+    let whole: Option<Section> = .None
+    let found: Option<Section> = .None
+    let names: u64 = 0
+    let which = false
+    for word in std.text.split("${key.text} and", " ") {
+        if word == "and" || word == "e" || word == "et" || word == "en" || word == "y" || word == "und" || word == "i" || word == "og" || word == "och" {
+            // "Board and Community Service": two words that say which, before what it is.
+            if found is .None && whole is .None && which && names == 0 {
+                which = false
+                continue
+            }
+            // One side of an "and" said what it is.
+            let Option.Some(side) = found else { return .None }
+            if whole is .None || whole == found { whole = .Some(side) } else if (whole == .Some(.Leadership) && side == .More) || (whole == .Some(.More) && side == .Leadership) { whole = .Some(.Leadership) } else { return .None }
+            found = .None
+            continue
+        }
+        let name: Option<Section> = .None
+        for n in NAMES { if n.0 == word { name = .Some(n.1) } }
+        if name is .None {
+            if !resume.chars.listed(WHICH, word) { return .None }
+            which = true
+            continue
+        }
+        names += 1
+        // "Volunteer Experience": the last word says nothing on its own.
+        if found is .None || !["experience", "history", "work", "positions", "jobs"].any({ w => w == word }) { found = name }
+    }
+    if names == 0 { .None } else { whole }
+}
+
+/// Whether a heading is one of the names Spiral has written down, and not only made of words it knows.
+pub fn is_listed(line: str) -> bool { composed(key_of(line)) is .None }
 
 /// Where the name starts in "II. EXPERIENCE", "3. Projects" or "B) Education".
 pub fn number_before(line: str) -> u64 {
@@ -1896,7 +1956,8 @@ pub fn plain(s: str) -> str {
 
 /// Words that say what kind of section a heading of the person's own opens. The first that fits wins,
 /// so the narrow ones come first: "Volunteer Experience" is not a job.
-priv const SIGNS: [(str, Section); 61] = [
+priv const SIGNS: [(str, Section); 73] = [
+    ("hobb", .Interests), ("pastime", .Interests), ("free time", .Interests), ("leisure", .Interests), ("freizeit", .Interests), ("loisir", .Interests), ("tempo libero", .Interests), ("tiempo libre", .Interests), ("czas wolny", .Interests), ("vrije tijd", .Interests), ("tempo livre", .Interests), ("fritid", .Interests)
     ("volunt", .More), ("certif", .More), ("licens", .More), ("licenc", .More), ("publicat", .More), ("patent", .More), ("open source", .More)
     ("language", .More), ("affiliat", .More), ("membership", .More), ("board", .More), ("militar", .More), ("clearance", .More), ("speaking", .More)
     ("presentation", .More), ("talks", .More), ("grant", .More), ("funding", .More), ("fellowship", .More), ("course", .More), ("training", .More)
@@ -1931,10 +1992,22 @@ pub fn kind_of(title: str) -> Section {
     found
 }
 
+/// "Activities and interests", "Activités et loisirs".
+pub fn names_a_pastime(title: str) -> bool {
+    let low = plain(title)
+    low.contains("interest") || low.contains("interes") || SIGNS.any({ s => s.1 == .Interests && low.contains(s.0) })
+}
+
+/// "Contact Details", "Personal Information".
+pub fn says_contact(title: str) -> bool {
+    let words = std.text.split_whitespace(plain(title))
+    words.len() <= 4 && words.all({ w => resume.chars.listed(["contact", "contacts", "personal", "details", "information", "info", "kontakt", "kontaktdaten", "coordonnees", "contatti", "contacto", "address", "me", "in", "touch", "get", "find", "reach"], resume.chars.trim_by(w, { c => !resume.chars.is_alnum(c) })) })
+}
+
 /// Whether any word of a heading says what it holds.
 pub fn says_something(title: str) -> bool {
     let low = plain(title)
-    SIGNS.any({ s => low.contains(s.0) })
+    heading_of(title) is .Some(_) || SIGNS.any({ s => low.contains(s.0) })
 }
 
 /// What a page says that is no one's fact.

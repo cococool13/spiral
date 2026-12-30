@@ -7,7 +7,7 @@ const PRINTED: str = "Ada Lovelace\nSenior Analyst\nada@example.com · (555) 123
 fn words_in(text: str) -> Vec<str> { [std.text.lower(text[from..to]) for (from, to) in resume.chars.split_by(text, { c => !resume.chars.is_alnum(c) }) if from < to] }
 
 test "both files of every style read back as the resume that was printed" {
-    provide { press.Sys, paper.Sys, paper.ReadSys, paper.ScanSys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Host } {
+    provide { press.Sys, paper.Sys, paper.ReadSys, paper.ScanSys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Host, std.tasks.PoolTasks } {
         let p = press.Press.open("press/fonts")?
         let doc = resume.parse(PRINTED)
         let order: Vec<str> = ["contact", "summary", "exp-0", "exp-0-b-0", "exp-0-b-1", "exp-1", "exp-1-b-0", "edu-0", "skills"]

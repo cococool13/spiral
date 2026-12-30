@@ -228,7 +228,7 @@ priv fn with_bars(text: str) -> str {
         if words[i].len() == 5 && words[i].ends_with("1") && words[i - 1] == "-" && resume.dates.split("$before ${words[i][..4]}") is .Some(r) && r.rest == "" {
             words[i] = "${words[i][..4]} |"
             changed = true
-        } else if ["1", "I", "l", "\\", "/", "!"].any({ w => w == words[i] }) && (address || (resume.dates.split(before) is .Some(d) && d.rest == "")) {
+        } else if ["1", "I", "l", "\\", "/", "!"].any({ w => w == words[i] }) && (address || (resume.dates.split(before) is .Some(d) && d.rest == "") || resume.kinds.place(before) >= 4) {
             words[i] = "|"
             changed = true
         }
@@ -256,6 +256,23 @@ priv fn way_of(found: Vec<(Spot, str, bool)>) -> f64 {
     if ways.is_empty() { 0.0 } else { ways[ways.len() / 2] }
 }
 
+/// How much steeper than the page the long lines around this one run. A page that does not lie flat bends
+/// its rows, and the dates across from a name end up on the line above it.
+priv fn bend_at(found: Vec<(Spot, str, bool)>, s: Spot, cos: f64, sin: f64) -> f64 {
+    let at = s.y0 * cos - s.x0 * sin
+    let rise = 0.0
+    let run = 0.0
+    for f in found {
+        let q: view Spot = f.0
+        let from = q.y0 * cos - q.x0 * sin
+        let long = (q.x1 - q.x0) * cos + (q.y1 - q.y0) * sin
+        if (from - at).abs() > s.tall * 12.0 || long < q.tall * 12.0 { continue }
+        rise += (q.y1 * cos - q.x1 * sin - from) * long
+        run += long * long
+    }
+    if run > 0.0 { rise / run } else { 0.0 }
+}
+
 /// The lines turned level, whichever way up the page lay.
 priv fn upright(found: Vec<(Spot, str, bool)>, w: f64, h: f64, turn: f64, rough: bool) -> resume.layout.Sheet {
     let cos = turn.cos()
@@ -279,7 +296,7 @@ priv fn upright(found: Vec<(Spot, str, bool)>, w: f64, h: f64, turn: f64, rough:
     for (s, text, unsure) in found {
         if std.text.trim(text).is_empty() { continue }
         let x = (s.x0 * cos + s.y0 * sin - dx) * k
-        let y = (s.y0 * cos - s.x0 * sin - dy) * k
+        let y = (s.y0 * cos - s.x0 * sin - dy) * k - bend_at(found, s, cos, sin) * (x - 306.0)
         let long = (s.x1 - s.x0).hypot(s.y1 - s.y0) * k
         // A box is a line high; its letters are three quarters of that.
         let whole = resume.layout.Piece { text: text.clone(), x0: x, x1: x + long, y: y - s.tall * k * 0.2, size: (s.tall * k * 0.9).max(4.0), unsure: unsure || rough, heavy: is_heavy(s.heavy, usual) }

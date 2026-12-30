@@ -87,3 +87,17 @@ test "a word one letter from a known one is a slip" {
     for w in ["engincer", "bochelor", "horbour"] { std.test.assert_msg(is_slip(w, page), w) }
     for w in ["engineer", "bachelor", "harbour", "alumno", "tables", "ada", "göteborg", ""] { std.test.assert_msg(!is_slip(w, page), w) }
 }
+
+test "the last two figures of a year are read after their apostrophe" {
+    for (seen, meant) in [("Jul'18 - Apr'22", "Jul '18 - Apr '22"), ("Aug '98 - May 'oo", "Aug '98 - May '00"), ("Jul 'o6", "Jul '06"), ("Jan 'II", "Jan '11")] { std.test.assert_msg(mended(seen) == meant, mended(seen)) }
+    // A letter of two bytes after the apostrophe once stopped the reader.
+    for right in ["Diplôme d'État", "l'été", "d'é", "Rock'n'roll", "O'Il", "St. Colman's", "'", "'é", "a'"] { std.test.assert_msg(mended(right) == right, mended(right)) }
+}
+
+test "a page that does not lie flat has its rows made level" {
+    // Two long lines that climb a pixel in twenty, against a page whose turn is none.
+    let near: Vec<(Spot, str, bool)> = [(Spot { x0: 0.0, y0: 100.0, x1: 800.0, y1: 60.0, tall: 20.0 }, "a", false), (Spot { x0: 0.0, y0: 140.0, x1: 800.0, y1: 100.0, tall: 20.0 }, "b", false)]
+    assert (bend_at(near, near[0].0, 1.0, 0.0) + 0.05).abs() < 0.001
+    let short: Vec<(Spot, str, bool)> = [(Spot { x0: 0.0, y0: 100.0, x1: 50.0, y1: 60.0, tall: 20.0 }, "a", false)]
+    assert bend_at(short, short[0].0, 1.0, 0.0) == 0.0
+}

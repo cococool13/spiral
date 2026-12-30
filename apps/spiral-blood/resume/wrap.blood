@@ -6,10 +6,10 @@ namespace resume.wrap
 const WRAP_LENGTH: u64 = 45
 
 /// Words no sentence ends on.
-const DANGLING: [str; 41] = [
+const DANGLING: [str; 49] = [
     "the", "a", "an", "and", "or", "of", "for", "with", "from", "by", "as", "at", "that", "which", "into", "using",
     "including", "between", "within", "than", "via", "per", "across", "und", "oder", "der", "die", "das", "für", "mit",
-    "von", "et", "le", "la", "les", "des", "du", "de", "el", "con", "para"
+    "von", "di", "della", "dei", "delle", "da", "dos", "das", "zu", "et", "le", "la", "les", "des", "du", "de", "el", "con", "para"
 ]
 
 /// Words a sentence seldom ends on, though "helped customers log in" does.
@@ -75,6 +75,9 @@ pub fn breaks_an_address(line: str, next: str) -> bool {
     if word.contains("@") {
         if word.ends_with(".") || word.ends_with("-") { return true }
         let whole = [".com", ".org", ".net", ".edu"].any({ end => word.ends_with(end) })
+        // "ada@exampl" over "e.org": no address ends before its dot.
+        let domain: view str = word[(word.rfind("@") ?? 0) + 1..]
+        if domain.len() > 0 && !domain.contains(".") && next.contains(".") && next.len() < 30 && !next.contains("/") && !next.contains("@") { return true }
         return !whole && next.len() <= 4 && (!next.contains(".") || next.starts_with("."))
     }
     // "linkedin.com/in/khalvorsenpi" over "ke-example".
@@ -91,6 +94,9 @@ pub fn opens_afresh(line: str, next: str) -> bool {
 /// Long and wordy, the way a heading or an address is not.
 pub fn is_sentence(line: str) -> bool { line.char_count() >= WRAP_LENGTH && !is_heading_shaped(line) }
 
+/// Small words inside a name in the other languages of a resume.
+const INSIDE: [str; 14] = ["en", "e", "y", "i", "do", "na", "w", "im", "am", "zum", "zur", "per", "och", "og"]
+
 /// Every word is capitalised, the way a job title or an employer is.
 pub fn is_heading_shaped(line: str) -> bool {
     let (from, to) = resume.chars.next_word(line, 0)
@@ -100,7 +106,7 @@ pub fn is_heading_shaped(line: str) -> bool {
         let word: view str = line[from..to]
         inside = inside || word.starts_with("(")
         let letters = resume.chars.trim_start_by(word, { c => !resume.chars.is_alnum(c) })
-        if resume.chars.starts(letters, { c => resume.chars.is_lower(c) }) && !inside && !resume.chars.listed(DANGLING, word) && !resume.chars.listed(LEANING, word) { return false }
+        if resume.chars.starts(letters, { c => resume.chars.is_lower(c) }) && !inside && !resume.chars.listed(DANGLING, word) && !resume.chars.listed(LEANING, word) && !resume.chars.listed(INSIDE, word) { return false }
         inside = inside && !word.contains(")")
         let (a, b) = resume.chars.next_word(line, to)
         from = a
@@ -131,10 +137,10 @@ pub fn join(mut first: str, second: str) {
 
 /// Halves of words that keep the hyphen between them. Any other hyphen at the end of a line was put
 /// there to break the word.
-const FIRST_HALVES: [str; 103] = [
-    "above", "after", "air", "all", "anti", "award", "back", "best", "bi", "brand", "build", "built", "client", "co", "coil", "cost", "cross", "customer", "cutting", "data", "day", "decision", "detail", "double", "early", "eight", "employee", "end", "even", "evidence", "ex", "face", "family", "fast", "first", "five", "follow", "four", "front", "full", "future", "goal", "go", "go-to", "half", "hand", "hands", "hard", "heavy", "high", "home", "in", "industry", "just", "large", "late", "lead", "life", "long", "low", "market", "mid", "mission", "multi", "near", "new", "nine", "non", "off", "on", "one", "open", "out", "over", "part", "patient", "peer", "post", "pre", "problem", "product", "re", "real", "results", "risk", "second", "self", "semi", "seven", "short", "single", "six", "small", "state", "store", "sub", "team", "three", "time", "top", "two", "user", "well"
+const FIRST_HALVES: [str; 92] = [
+    "above", "after", "all", "anti", "award", "best", "bi", "brand", "build", "built", "client", "co", "coil", "cost", "cross", "customer", "cutting", "day", "decision", "detail", "double", "early", "eight", "employee", "end", "even", "evidence", "ex", "face", "family", "fast", "first", "five", "follow", "four", "front", "full", "future", "goal", "go", "go-to", "half", "hands", "hard", "heavy", "high", "home", "industry", "just", "large", "late", "lead", "life", "long", "low", "market", "mid", "mission", "multi", "near", "new", "nine", "non", "off", "on", "one", "open", "patient", "peer", "post", "problem", "product", "real", "results", "risk", "second", "self", "semi", "seven", "short", "single", "six", "small", "state", "store", "team", "three", "time", "top", "two", "user", "well"
 ]
-const SECOND_HALVES: [str; 34] = ["based", "born", "building", "bound", "driven", "end", "facing", "focused", "free", "friendly", "house", "in", "led", "level", "making", "month", "of", "off", "on", "oriented", "out", "party", "person", "quality", "ready", "scale", "side", "speaking", "term", "time", "to", "up", "wide", "year"]
+const SECOND_HALVES: [str; 39] = ["borne", "class", "depth", "flight", "store", "based", "born", "building", "bound", "driven", "end", "facing", "focused", "free", "friendly", "house", "in", "led", "level", "making", "month", "of", "off", "on", "oriented", "out", "party", "person", "quality", "ready", "scale", "side", "speaking", "term", "time", "to", "up", "wide", "year"]
 
 priv fn is_compound(first: str, next: str) -> bool {
     let low = std.text.lower(resume.chars.trim_start_by(first, { c => !resume.chars.is_alnum(c) }))
@@ -145,7 +151,9 @@ priv fn is_compound(first: str, next: str) -> bool {
     let word = resume.chars.first_word(next)
     if resume.chars.trim_end_by(word, { c => !resume.chars.is_alnum(c) }).contains(".") { return true }
     // "lead-" over "ership".
-    if ["ership", "ing", "ings", "ment", "ments", "tion", "tions"].any({ end => end == second }) { return false }
+    if ["ership", "ing", "ings", "ment", "ments", "tion", "tions", "ion", "ions", "ity", "ive", "al", "ally", "ed", "er", "ers", "es", "ly", "able", "ary", "ory"].any({ end => end == second }) { return false }
+    // "re-engineered", but "re-search".
+    if low == "re" { return second.starts_with("e") }
     // "quarter-over-quarter".
     if second.contains("-") { return true }
     let last = low[(low.rfind("-") ?? 0)..]
@@ -172,8 +180,10 @@ priv fn is_running(page: Page, above: resume.layout.Line, in_bullet: bool) -> bo
 priv fn continues(page: Page, body: [resume.layout.Line], i: u64, in_bullet: bool, hang: f64) -> bool {
     let above: view resume.layout.Line = body[i - 1]
     let line: view resume.layout.Line = body[i]
+    // "Tschechisch" over "(Grundkenntnisse)".
+    if !line.bullet && page.section is .Some(_) && above.chars >= WRAP_LENGTH && line.said.starts_with("(") && line.said.ends_with(")") && resume.dates.find(line.said) is .None && !above.said.ends_with(")") && !ends_a_sentence(above.said) { return true }
     if line.bullet || !is_running(page, above, in_bullet) { return false }
-    let reached_margin = above.chars >= WRAP_LENGTH && above.chars + 1 + resume.chars.first_word(line.said).char_count() > page.width
+    let reached_margin = line.gap < 1.5 && above.chars >= WRAP_LENGTH && above.chars + 1 + resume.chars.first_word(line.said).char_count() > page.width
     if ends_a_sentence(above.said) { return (in_bullet || page.section is .Some(.Summary) || page.section is .None) && reached_margin && !line.dated() && ends_a_sentence(line.said) }
     if is_dangling(above.said, line.said) { return true }
     // Set in as far as the words of the bullet above it.

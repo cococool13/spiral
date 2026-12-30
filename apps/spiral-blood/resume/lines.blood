@@ -30,7 +30,9 @@ pub fn is_mark(c: std.text.Char) -> bool {
 }
 
 /// A mark only with a space after it: "+1 415" is a number and "»Buch«" a title.
-priv fn needs_space(c: std.text.Char) -> bool { c == '+' || c == '>' || c == '~' || c == '=' || c == 0xB7 || c == 0xBB || c == 0x203A || c == 0x2192 || c == 0x21D2 }
+priv fn needs_space(c: std.text.Char) -> bool { c == '+' || c == '>' || c == '~' || c == '=' || c == 0xB7 || c == 0xBB || c == 0x203A || is_sign(c) }
+/// Arrows, shapes and ornaments, whichever a designer liked.
+priv fn is_sign(c: std.text.Char) -> bool { (c >= 0x2190 && c <= 0x22FF) || (c >= 0x2300 && c <= 0x23FF) || (c >= 0x2500 && c <= 0x27BF) || (c >= 0x27E0 && c <= 0x2BFF) }
 priv fn is_spaced_mark(line: str) -> bool {
     if line.len() < 3 { return false }
     let d = std.text.decode_char(line, 0)
@@ -197,7 +199,8 @@ pub fn number_marker(line: str) -> Option<u64> {
     while at < line.len() && at < digits + 2 && resume.chars.is_digit(line.byte(at)) { at += 1 }
     if at == digits || at >= line.len() || (line.byte(at) != '.' && line.byte(at) != ')') { return .None }
     let end = at + 1 + resume.chars.start_without(line[at + 1..], { c => resume.chars.is_space(c) })
-    if end == at + 1 { .None } else { .Some(end) }
+    // "(31) 5550-0164".
+    if end == at + 1 || !resume.chars.has_text(line[end..]) && resume.contact.phone(line) is .Some(_) { .None } else { .Some(end) }
 }
 
 /// Drops the "__" pairs that mark bold text. They sit on the edges of words; the ones inside
@@ -278,7 +281,7 @@ priv fn unmarkdown_edges(line: str) -> str {
 
 /// What the page printed and nobody wrote: a page number, or a rule drawn out of underscores. A bare
 /// "2019" is a date on a degree, and dropping it would delete a fact.
-pub fn is_furniture(line: str) -> bool { !resume.chars.has_text(line) || is_page_number(line) || resume.headings.is_notice(line) }
+pub fn is_furniture(line: str) -> bool { (!resume.chars.has_text(line) && resume.contact.phone(line) is .None) || is_page_number(line) || resume.headings.is_notice(line) }
 
 priv fn is_dash(c: std.text.Char) -> bool { c == '-' || c == 0x2013 || c == 0x2014 }
 
