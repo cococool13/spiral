@@ -1,11 +1,12 @@
 """Looks at every listed picture once: fetches its small copy, turns it into numbers a search can
-compare, and keeps a smaller copy for judging by eye.
+compare, and keeps a smaller copy of the promising ones for judging by eye.
 
-    look.py IN.jsonl FOLDER [--follow]     FOLDER gets NNNN.npz (ids, vectors) and small/ID.jpg
+    look.py IN.jsonl FOLDER BEAUTY.npz [--follow]     FOLDER gets NNNN.npz (ids, vectors) and small/ID.jpg
 
-Two pictures at a time, as Wikimedia asks. Stop it and start it whenever: it goes on from where it was.
+Two pictures at a time, as Wikimedia asks. Stop it and start it whenever: it goes on from where it was. It
+stops by itself when the disk is nearly full.
 """
-import glob, http.client, io, json, os, queue, sys, threading, time, urllib.parse
+import glob, http.client, io, json, os, queue, shutil, sys, threading, time, urllib.parse
 import numpy as np, torch
 from PIL import Image
 from transformers import AutoImageProcessor, SiglipVisionModel
@@ -32,7 +33,8 @@ def fetch(todo, done):
         done.put((r, image))
     done.put(None)
 
-def main(src, folder, follow):
+def main(src, folder, beauty, follow):
+    taste = np.load(beauty)
     os.makedirs(folder + "/small", exist_ok=True)
     seen = {int(i) for f in glob.glob(folder + "/[0-9]*.npz") for i in np.load(f)["ids"]}
     model = SiglipVisionModel.from_pretrained(MODEL, dtype=torch.float16).to("mps").eval(); prepare = AutoImageProcessor.from_pretrained(MODEL)
@@ -56,7 +58,9 @@ def main(src, folder, follow):
             x = prepare(images=[i for _, i in batch], return_tensors="pt")["pixel_values"].to("mps", torch.float16)
             o = model(pixel_values=x).pooler_output.float(); o = (o / o.norm(dim=-1, keepdim=True)).cpu().numpy()
         vs.append(o.astype(np.float16)); ids.extend(r["id"] for r, _ in batch)
-        for r, i in batch: i.thumbnail((SIDE, SIDE)); i.save(f"{folder}/small/{r['id']}.jpg", quality=72)
+        for (r, i), fair in zip(batch, o @ taste["way"] + taste["off"] >= 1.2):
+            if not fair: continue
+            i.thumbnail((SIDE, SIDE)); i.save(f"{folder}/small/{r['id']}.jpg", quality=72)
         batch.clear()
     def save():
         nonlocal shard
@@ -68,8 +72,10 @@ def main(src, folder, follow):
         if d[1] is None: lost += 1; continue
         batch.append(d); total += 1
         if len(batch) == BATCH: flush()
-        if len(ids) >= SHARD: save()
+        if len(ids) >= SHARD:
+            save()
+            if shutil.disk_usage(folder).free < 4e9: sys.exit("The disk is nearly full; run this again to go on")
         if total % 1000 == 0: print(f"{total} looked at, {lost} lost, {total/(time.time()-start):.1f} a second", flush=True)
     flush(); save(); print(f"{total} looked at, {lost} lost, {total/(time.time()-start):.1f} a second")
 
-main(sys.argv[1], sys.argv[2], "--follow" in sys.argv)
+main(*sys.argv[1:4], "--follow" in sys.argv)

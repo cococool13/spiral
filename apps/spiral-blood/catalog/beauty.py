@@ -25,6 +25,6 @@ def main(folder, out):
         top = np.argsort(-p)[:len(y) // 5]
         print(f"k {k}: agrees {np.corrcoef(p, y)[0, 1]:.2f}; best fifth: {np.mean(y[top] >= 2):.0%} good, {np.mean(y[top] == 0):.0%} junk (of all: {np.mean(y >= 2):.0%}, {np.mean(y == 0):.0%})")
     m, c, w = fit(x, y, 1); b = (v - m) @ w + c
-    np.savez(out, ids=ids, b=np.clip(b / 3, 0, 1)); print(len(b), "scored;", f"{np.mean(b >= 1.6):.1%} at 1.6 or more, {np.mean(b >= 2.2):.1%} at 2.2 or more")
+    np.savez(out, ids=ids, b=np.clip(b / 3, 0, 1), way=w, off=c - m @ w); print(len(b), "scored;", f"{np.mean(b >= 1.6):.1%} at 1.6 or more, {np.mean(b >= 2.2):.1%} at 2.2 or more")
 
 main(*sys.argv[1:3])
