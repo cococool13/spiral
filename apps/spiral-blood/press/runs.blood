@@ -21,6 +21,7 @@ priv struct Look { face: u64 = 0, half: u64 = 0, rgb: u32 = 0, space: i64 = 0, c
 /// `page` and `word` are how long it is on the page and will be in Word, in points. `aside` is a
 /// date sharing the line of its job.
 priv struct Run { text: str, look: Look, link: str = "", page: f64 = 0.0, word: f64 = 0.0, aside: bool = false }
+fn Run.tab(look: Look) -> Run { Run { text: "\t", look, aside: true } }
 
 /// Small capitals stand about this tall beside full ones.
 priv const CAPS: f64 = 0.78

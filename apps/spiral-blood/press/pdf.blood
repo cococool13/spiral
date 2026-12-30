@@ -7,13 +7,14 @@ priv const PARAGRAPH: i32 = 200
 priv const HEADING_1: i32 = 202
 priv const HEADING_2: i32 = 203
 priv const HEADING_3: i32 = 204
-priv const LIST: i32 = 300
+priv const LISTING: i32 = 300
 priv const LIST_ITEM: i32 = 301
+priv const LIST_LABEL: i32 = 302
 priv const LIST_BODY: i32 = 303
 priv const DOCUMENT: i32 = 100
 
 fn Part.element(p: Part) -> i32 {
-    match p { .Name => HEADING_1, .Section => HEADING_2, .Entry => HEADING_3, .Point => LIST_BODY, _ => PARAGRAPH }
+    match p { .Name => HEADING_1, .Section => HEADING_2, .Entry => HEADING_3, .Mark => LIST_LABEL, .Point => LIST_BODY, _ => PARAGRAPH }
 }
 
 /// A dictionary of `values`, which it takes over.
@@ -46,23 +47,27 @@ pub fn Press.pdf(mut p: Press, f: Fitted, doc: resume.Doc) -> Vec<u8> needs { Sy
         let size = cf_dictionary(["MediaBox"], [mac.Cf.data(.None, box)])
         Sys.pdf_begin(c, .Some(size))
         mac.Cf.release(size)
+        for l in f.lines { if l.sheet == sheet { rule(c, l, tall) } }
         Sys.tag(c, DOCUMENT, .Some(spoken))
         let listing = false
+        let marked = false
         for piece in all {
             if piece.sheet != sheet { continue }
             let block: view Block = f.blocks[piece.block]
             let part = part_of(block)
-            if listing != (part == .Point) {
-                if listing { Sys.untag(c) } else { Sys.tag(c, LIST, .None) }
+            let point = part == .Point || part == .Mark
+            if listing != point {
+                if listing { Sys.untag(c) } else { Sys.tag(c, LISTING, .None) }
                 listing = !listing
             }
-            if listing { Sys.tag(c, LIST_ITEM, .None) }
+            if point && !marked { Sys.tag(c, LIST_ITEM, .None) }
             Sys.tag(c, part.element(), .None)
             for i in piece.from..piece.to {
                 p.engrave(c, f.lines[i], tall)
             }
             Sys.untag(c)
-            if listing { Sys.untag(c) }
+            marked = part == .Mark
+            if part == .Point { Sys.untag(c) }
             for s in block.says { if s.leads() is .Some(to) { p.link(c, f, s, to, sheet, tall) } }
         }
         if listing { Sys.untag(c) }
@@ -71,6 +76,16 @@ pub fn Press.pdf(mut p: Press, f: Fitted, doc: resume.Doc) -> Vec<u8> needs { Sy
     }
     Sys.pdf_close(c)
     mac.bytes(data)
+}
+
+/// The line across the page that comes with `l`, left out of the tags because it says nothing.
+priv fn rule(c: mac.Obj, l: Placed, tall: f64) needs { Sys, mac.Cf } {
+    if l.rule <= 0.0 { return }
+    let grey = (RULE & 255).to_f64() / 255.0
+    let color = Sys.color(grey, grey, grey, 1.0)
+    defer mac.Cf.release(color)
+    Sys.fill_color(c, color)
+    Sys.fill(c, mac.rect(l.x + l.rule_x, tall - l.y - l.rule_y - l.rule, l.rule_width, l.rule))
 }
 
 priv fn title_of(doc: resume.Doc) -> str { if doc.contact.name.is_empty() { "Resume" } else { "${doc.contact.name} – Resume" } }

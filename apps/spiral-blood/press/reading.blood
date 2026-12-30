@@ -3,20 +3,23 @@
 namespace press
 
 @derive(Copy, Eq)
-enum Part { Name, Headline, Contact, Section, Entry, When, Point, Prose }
+enum Part { Name, Headline, Contact, Section, Entry, When, Mark, Point, Prose, Line }
 
 priv fn part_of(b: Block) -> Part {
-    if !(b.place is .Body) { return .When }
     match b.id { "name" => return .Name, "headline" => return .Headline, "contact" => return .Contact, _ => {} }
-    match b.name { "title" => .Section, "head" => .Entry, _ => if b.id.contains("-b-") { .Point } else { .Prose } }
+    if b.name == "title" { return .Section }
+    match b.place { .Mark => return .Mark, .Rail | .Edge => return .When, .Body => {} }
+    if b.name == "head" || b.name.starts_with("head-") { return .Entry }
+    if b.id.contains("-b-") || b.indent > 0.0 { .Point } else { .Prose }
 }
 
 /// A block and the lines of it that are on one sheet, as places in `Fitted.lines`.
 @derive(Copy)
 struct Piece { block: u64, sheet: u64, from: u64, to: u64 }
 
-/// Every piece in the order a person reads them, left to right: a date hanging in the margin comes just
-/// before its job, and one at the far edge just after. Going back along a line would run words together.
+/// Every piece in the order a person reads them, along each line and then down: what hangs in the margin
+/// comes just before the text it stands beside, and what is at the far edge just after. Going back along
+/// a line would run words together.
 priv fn pieces(f: Fitted) -> Vec<Piece> {
     let out: Vec<Piece> = []
     let edge: Vec<Piece> = []
@@ -26,10 +29,9 @@ priv fn pieces(f: Fitted) -> Vec<Piece> {
         let to = from + 1
         while to < f.lines.len() && f.lines[to].block == l.block && f.lines[to].sheet == l.sheet { to += 1 }
         let piece = Piece { block: l.block, sheet: l.sheet, from, to }
-        let place = f.blocks[l.block].place
-        let after = place is .Edge || (!(place is .Body) && to < f.lines.len() && f.lines[to].x < l.x)
         from = to
-        if after { edge.push(piece); continue }
+        let place = f.blocks[l.block].place
+        if place is .Edge { edge.push(piece); continue }
         out.push(piece)
         if place is .Body {
             out.append_copy(edge)

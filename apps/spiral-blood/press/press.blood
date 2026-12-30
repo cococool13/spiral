@@ -4,8 +4,42 @@ namespace press
 pub const PAGE_WIDTH: f64 = 612.0
 pub const PAGE_HEIGHT: f64 = 792.0
 
-/// Four to a family, in the order of `Cast`.
-priv const FACES: [str; 4] = ["SourceSerif4-Regular", "SourceSerif4-It", "SourceSerif4-Semibold", "SourceSerif4-SemiboldIt"]
+priv const FACES: [str; 20] = [
+    "SourceSerif4-Regular", "SourceSerif4-It", "SourceSerif4-Semibold", "SourceSerif4Display-Regular"
+    "SchibstedGrotesk-Regular", "SchibstedGrotesk-Italic", "SchibstedGrotesk-SemiBold", "SchibstedGrotesk-Bold"
+    "EBGaramond-Regular", "EBGaramond-Italic", "EBGaramond-SemiBold"
+    "IBMPlexSansCondensed-Regular", "IBMPlexSansCondensed-Italic", "IBMPlexSansCondensed-SemiBold"
+    "SourceSans3-Regular", "SourceSans3-It", "SourceSans3-Semibold"
+    "BricolageGrotesque12pt-Regular", "BricolageGrotesque12pt-SemiBold", "BricolageGrotesque96pt-ExtraBold"
+]
+/// Roman, italic, strong, and the cut for large sizes, by family.
+priv const FAMILIES: [[u64; 4]; 6] = [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 8], [11, 12, 13, 13], [14, 15, 16, 16], [17, 17, 18, 19]]
+/// Families whose figures are old-style, to sit among lowercase.
+priv const OLD_FIGURES: [bool; 6] = [true, false, true, false, false, false]
+/// Families that carry small capitals.
+priv const SMALL_CAPPED: [bool; 6] = [true, false, true, false, true, false]
+/// Families with Greek and Cyrillic of their own. The rest have a stray Π or Ω, which would sit among
+/// letters from another face, so such text is set whole in Source Sans.
+priv const WIDE: [bool; 6] = [true, false, true, false, true, false]
+priv const SANS: u64 = 4
+/// From here up the face drawn for large sizes takes over.
+priv const LARGE: f64 = 1.8
+
+/// The family that can set all of `text`.
+fn family_for(family: u64, text: str) -> u64 {
+    if WIDE[family] { return family }
+    for c in text.chars() {
+        let u: u32 = c
+        if u >= 0x370 && u < 0x530 { return SANS }
+    }
+    family
+}
+
+fn face_of(family: u64, s: Say) -> u64 {
+    if s.scale >= LARGE { return FAMILIES[family][3] }
+    match s.cast { .Roman => FAMILIES[family][0], .Italic => FAMILIES[family][1], .Strong | .StrongItalic => FAMILIES[family][2] }
+}
+
 /// Paragraphs kept before those the last page didn't use are let go.
 priv const KEPT: u64 = 4000
 
@@ -66,15 +100,37 @@ priv fn cf_text(text: str) -> mac.Obj needs { Sys } {
 priv const UTF8: u32 = 0x08000100
 priv const DOUBLE: i64 = 13
 
-fn Press.look(mut p: Press, face: u64, size: f64, track: f64, rgb: u32) -> mac.Obj needs { Sys, mac.Cf } {
-    let key = (size * 20.0).to_u64() << 44 | (track * 1000.0).to_u64() << 32 | face << 24 | rgb.to_u64()
+/// A font feature as Core Text counts them: what kind, and which choice of it.
+priv const SMALL_CAPS: [(f64, f64); 2] = [(37.0, 1.0), (38.0, 1.0)]
+priv const OLD_STYLE: (f64, f64) = (21.0, 0.0)
+
+/// `font` with one more feature on. Takes `font`.
+priv fn featured(font: mac.Obj, feature: (f64, f64)) -> mac.Obj needs { Sys, mac.Cf } {
+    let kind = feature.0
+    let choice = feature.1
+    let k = Sys.number(.None, DOUBLE, mut kind)
+    let c = Sys.number(.None, DOUBLE, mut choice)
+    let was = Sys.describe(font)
+    let now = Sys.describe_with(was, k, c)
+    let out = Sys.font_with(font, 0.0, .None, now)
+    for o in [k, c, was, now, font] { mac.Cf.release(o) }
+    out
+}
+
+/// How `s` is drawn in `family`: its face, size, tracking, features and colour.
+fn Press.look(mut p: Press, family: u64, s: Say, accent: u32) -> mac.Obj needs { Sys, mac.Cf } {
+    let rgb = s.ink.rgb(accent)
+    let size = REF * s.scale
+    let key = (size * 20.0).to_u64() << 48 | ((s.track + 1.0) * 1000.0).round().to_u64() << 36 | (if s.caps { 1 } else { 0 }) << 32 | family << 28 | s.cast.at() << 24 | rgb.to_u64()
     if p.looks.lookup(key) is .Some(l) { return l }
-    let font = Sys.font(p.faces[face], size, .None, .None)
+    let font = Sys.font(p.faces[face_of(family, s)], size, .None, .None)
+    if OLD_FIGURES[family] { font = featured(font, OLD_STYLE) }
+    if s.caps { for f in SMALL_CAPS { font = featured(font, f) } }
     let color = Sys.color((rgb >> 16 & 255).to_f64() / 255.0, (rgb >> 8 & 255).to_f64() / 255.0, (rgb & 255).to_f64() / 255.0, 1.0)
     let keys: Vec<mac.Obj> = [cf_text("NSFont"), cf_text("CTForegroundColor")]
     let values: Vec<mac.Obj> = [font, color]
-    if track > 0.0 {
-        let kern = track * size
+    if s.track != 0.0 {
+        let kern = s.track * size
         keys.push(cf_text("NSKern"))
         values.push(Sys.number(.None, DOUBLE, mut kern))
     }

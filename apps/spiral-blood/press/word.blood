@@ -14,23 +14,31 @@ priv const FONT_KEY: str = "5C1B7E9A-3D42-4F86-A1C7-90E2B46D83F5"
 /// Where a paragraph's text sits across the page.
 @derive(Copy, Eq)
 priv enum Side { Left, Center, Right }
+fn Side.word(s: Side) -> str { match s { .Left => "left", .Center => "center", .Right => "right" } }
 
 /// A paragraph's measures, in twentieths of a point.
 @derive(Copy, Eq)
-priv struct Shape { before: i64 = 0, pitch: i64 = 0, left: i64 = 0, hanging: i64 = 0, right: i64 = 0, side: Side = .Left, keep: bool = false }
+priv struct Measures { before: i64 = 0, pitch: i64 = 0, left: i64 = 0, hanging: i64 = 0, right: i64 = 0, side: Side = .Left, keep: bool = false }
 
-/// A frame holds a date that takes more than one line beside its job.
+/// A frame holds what stands beside a paragraph and is a paragraph itself: a heading in the margin, or a
+/// date that takes more than one line.
 @derive(Copy)
 priv struct Frame { x: i64, width: i64 }
 
 priv struct Paragraph {
     part: Part
     sheet: u64
-    shape: Shape
-    runs: Vec<Run>
-    /// Where a date to the right of the text ends.
-    stop: Option<i64> = .None
+    shape: Measures
+    runs: Vec<Run> = []
+    /// Its first letter is Hebrew or Arabic.
+    rtl: bool = false
+    /// Places text jumps to: a date at the right edge ends at one.
+    stops: Vec<(Side, i64)> = []
     frame: Option<Frame> = .None
+    /// The bullet in front.
+    mark: Option<Run> = .None
+    /// How thick a line it draws, in points, when it is only a line.
+    rule: f64 = 0.0
 }
 
 priv struct Style { part: Part, id: str, name: str, outline: str }
@@ -44,6 +52,7 @@ priv fn styles() -> Vec<Style> {
         Style { part: .When, id: "Date", name: "Date", outline: "" }
         Style { part: .Point, id: "ListParagraph", name: "List Paragraph", outline: "" }
         Style { part: .Prose, id: "BodyText", name: "Body Text", outline: "" }
+        Style { part: .Line, id: "Line", name: "Line", outline: "" }
     ]
 }
 
@@ -59,23 +68,18 @@ priv fn xml(text: str) -> str { let out = ""; push_xml(mut out, text); out }
 /// The top of a line's box. The baseline is the same distance under it on every line of a size.
 fn Placed.top(l: Placed) -> f64 { l.y - l.height * 0.5 - l.type_size * 0.33 }
 
-/// The left edges blocks share. A lone one is only where a centred line happened to start.
-priv fn is_edge(f: Fitted, l: Placed) -> bool {
-    for o in f.lines { if o.block != l.block && (o.x - l.x).abs() < 0.05 { return true } }
-    false
-}
-
 /// Everything the document says, before any of it is written down.
-priv struct Draft { side: f64, paragraphs: Vec<Paragraph>, faces: Vec<Face> }
+priv struct Draft { side: f64, paragraphs: Vec<Paragraph>, faces: Vec<Face>, flipped: bool }
 
-priv fn Press.drafted(p: Press, f: Fitted, dir: str) -> Draft needs { Sys, mac.Cf, std.sys.Fs } {
+priv fn Press.drafted(p: Press, f: Fitted, flipped: bool, dir: str) -> Draft needs { Sys, mac.Cf, std.sys.Fs } {
     let k = keys()
     defer k.free()
     let side = PAGE_WIDTH
     for l in f.lines { side = side.min(l.x) }
-    let out = Draft { side, paragraphs: [], faces: [] }
+    let out = Draft { side, paragraphs: [], faces: [], flipped }
     let beside: Vec<Piece> = []
     let sheet: u64 = 0
+    // How far down the sheet the paragraphs so far reach.
     let done: i64 = 0
     let from: u64 = 0
     while from < f.lines.len() {
@@ -87,59 +91,104 @@ priv fn Press.drafted(p: Press, f: Fitted, dir: str) -> Draft needs { Sys, mac.C
         let block: view Block = f.blocks[l.block]
         if !(block.place is .Body) && to < f.lines.len() { beside.push(piece); continue }
         if l.sheet != sheet { sheet = l.sheet; done = 0 }
-        let start = if done == 0 { l.top() } else { first_top(f, sheet) }
-        let n = (piece.to - piece.from).to_i64()
+        let start = first_top(f, sheet)
+        for b in beside { if f.blocks[b.block].rule is .Over { out.ruled(f.lines[b.from], start, mut done) } }
+        if block.rule is .Over { out.ruled(l, start, mut done) }
         let part = part_of(block)
         let before = std.num.max(twips(l.top() - start) - done, 0)
         // A step too small to see is not worth a setting of its own.
         for q in out.paragraphs { if q.part == part && q.shape.before > 0 && before > 0 && q.shape.before - before <= 8 && before - q.shape.before <= 8 { before = q.shape.before; break } }
-        let shape = Shape { before, pitch: twips(l.height), left: twips(l.x - side), keep: block.keep }
-        done += shape.before + n * shape.pitch
+        let shape = Measures { before, pitch: twips(l.height), keep: block.keep }
+        done += shape.before + (piece.to - piece.from).to_i64() * shape.pitch
         let runs = p.dressed(block, l.para, l.size, dir, k, mut out.faces)
-        if !is_edge(f, l) && l.x > side + 1.0 {
-            if (l.x + l.width / 2.0 - PAGE_WIDTH / 2.0).abs() < 0.5 { shape.side = .Center; shape.left = 0 } else if (l.x + l.width - PAGE_WIDTH + side).abs() < 0.5 { shape.side = .Right; shape.left = 0 }
+        if block.align is .Center {
+            shape.side = .Center
+            shape.left = p.narrowed(f, piece, side, side, runs) / 2
+            shape.right = shape.left
+        } else {
+            // A quote that opens a line stands out to the left of the rest.
+            let left = l.x
+            for i in piece.from..piece.to { left = left.max(f.lines[i].x) }
+            shape.left = twips(left - side)
+            shape.hanging = twips(left - l.x)
+            shape.right = p.narrowed(f, piece, side, left, runs)
         }
-        if shape.side is .Left { shape.right = p.narrowed(f, piece, side, runs) }
-        let paragraph = Paragraph { part, sheet, shape, runs: move runs }
+        let paragraph = Paragraph { part, sheet, shape, runs: move runs, rtl: p.measured[l.para].rtl }
+        if block.rule is .Beside {
+            paragraph.stops = [(.Left, twips(l.x + l.rule_x - side)), (.Right, twips(l.x + l.rule_x + l.rule_width - side))]
+            let look = main_look(paragraph.runs)
+            paragraph.runs.push(Run.tab(look))
+            paragraph.runs.push(Run { text: LINE, look, aside: true })
+        }
         for b in std.mem.take(mut beside) { p.join(f, b, dir, k, mut out, mut paragraph) }
         out.paragraphs.push(move paragraph)
+        if block.rule is .Under { out.ruled(l, start, mut done) }
     }
     out
 }
 
+/// Stands for a tab with a line through it, which draws the line after a heading.
+priv const LINE: str = "\u{b}"
+
+/// The line that comes with `l`, as a paragraph of its own with a border.
+priv fn Draft.ruled(mut d: Draft, l: Placed, start: f64, mut done: i64) {
+    let before = std.num.max(twips(l.y + l.rule_y - start) - done - HAIR, 0)
+    done += before + HAIR + twips(l.rule)
+    d.paragraphs.push(Paragraph { part: .Line, sheet: l.sheet, shape: Measures { before, pitch: HAIR, keep: true }, rule: l.rule })
+}
+/// The least height a paragraph can have.
+priv const HAIR: i64 = 20
+
+/// Where the first thing on a sheet starts.
 priv fn first_top(f: Fitted, sheet: u64) -> f64 {
-    for l in f.lines { if l.sheet == sheet && f.blocks[l.block].place is .Body { return l.top() } }
+    let over = PAGE_HEIGHT
+    for l in f.lines {
+        if l.sheet != sheet { continue }
+        if f.blocks[l.block].rule is .Over { over = over.min(l.y + l.rule_y - 1.0) }
+        if f.blocks[l.block].place is .Body { return over.min(l.top()) }
+    }
     0.0
 }
 
-/// Puts a date beside the job it belongs to: on the same line with a tab, or in a frame of its own when
-/// it needs more room than there is before the text.
+/// Puts what stands beside a paragraph where it belongs: a bullet in front, a date on the same line with a
+/// tab, or a frame when it is a heading or needs more room than there is.
 priv fn Press.join(p: Press, f: Fitted, b: Piece, dir: str, k: Keys, mut d: Draft, mut to: Paragraph) needs { Sys, mac.Cf, std.sys.Fs } {
     let l = f.lines[b.from]
-    let runs = p.dressed(f.blocks[b.block], l.para, l.size, dir, k, mut d.faces)
+    let block: view Block = f.blocks[b.block]
+    let part = part_of(block)
+    let runs = p.dressed(block, l.para, l.size, dir, k, mut d.faces)
     for r in mut runs { r.aside = true }
     let x = twips(l.x - d.side)
+    if part is .Mark && runs.len() > 0 {
+        to.shape.hanging = to.shape.left - x
+        to.mark = .Some(runs[0].clone())
+        return
+    }
     let seams: view Vec<Seam> = p.measured[l.para].seams
     let long = twips((seams[seams.len() - 1].ink + 3.0) * l.size / REF)
-    if x < to.shape.left && x + long <= to.shape.left {
+    let one = b.to - b.from == 1
+    if part != .Section && block.place is .Rail && x + long <= to.shape.left {
         to.shape.hanging = to.shape.left - x
-        runs.push(Run { text: "\t", look: main_look(to.runs), aside: true })
+        runs.push(Run.tab(main_look(to.runs)))
         runs.append_move(std.mem.take(mut to.runs))
         to.runs = move runs
-    } else if x > to.shape.left && b.to - b.from == 1 && to.shape.right <= 0 {
-        to.stop = .Some(twips(l.x + l.width - d.side))
-        to.runs.push(Run { text: "\t", look: main_look(to.runs), aside: true })
+    } else if block.place is .Edge && one && to.shape.right <= 0 {
+        to.stops.push((.Right, twips(l.x + l.width - d.side)))
+        to.runs.push(Run.tab(main_look(to.runs)))
         to.runs.append_move(move runs)
     } else {
         let wide: f64 = 0.0
         for i in b.from..b.to { wide = wide.max(f.lines[i].width) }
-        d.paragraphs.push(Paragraph { part: .When, sheet: b.sheet, shape: Shape { before: to.shape.before, pitch: twips(l.height), keep: true }, runs: move runs, frame: .Some(Frame { x: twips(l.x), width: twips(wide) + 30 }) })
+        let room = twips(wide) + 30
+        let at = if d.flipped { twips(PAGE_WIDTH - l.x) - room } else if block.place is .Edge { twips(l.x) - 30 } else { twips(l.x) }
+        let shape = Measures { before: to.shape.before, pitch: twips(l.height), side: if block.place is .Edge { .Right } else { .Left }, keep: true }
+        d.paragraphs.push(Paragraph { part, sheet: b.sheet, shape, runs: move runs, rtl: p.measured[l.para].rtl, frame: .Some(Frame { x: at, width: room }) })
     }
 }
 
 /// How much to take off the right so that Word, which fills each line before it starts the next, ends
 /// every line where the page does. Zero when it would anyway.
-priv fn Press.narrowed(p: Press, f: Fitted, piece: Piece, side: f64, runs: Vec<Run>) -> i64 needs { Sys } {
+priv fn Press.narrowed(p: Press, f: Fitted, piece: Piece, side: f64, left: f64, runs: Vec<Run>) -> i64 needs { Sys } {
     let first = f.lines[piece.from]
     let page: f64 = 0.0
     let word: f64 = 0.0
@@ -150,11 +199,11 @@ priv fn Press.narrowed(p: Press, f: Fitted, piece: Piece, side: f64, runs: Vec<R
     let most: f64 = std.f64.INFINITY
     for i in piece.from..piece.to {
         let l = f.lines[i]
-        least = least.max(l.width * REF / l.size * k)
+        least = least.max((if f.blocks[l.block].align is .Center { l.width } else { l.x + l.width - left }) * REF / l.size * k)
         if i + 1 == piece.to { continue }
         most = most.min((Sys.offset(p.measured[l.para].whole, next_break(f.blocks[l.block], l.to), .None).abs() - l.start) * k)
     }
-    let room = PAGE_WIDTH - side - first.x
+    let room = PAGE_WIDTH - side - left
     if room > least + 0.5 && room < most - 0.5 { return 0 }
     let want = if most > least { least + ((most - least) / 2.0).min(6.0) } else { least + 0.5 }
     twips(room - want)
@@ -202,16 +251,23 @@ priv fn hex(rgb: u32) -> str {
     out
 }
 
-/// Where a paragraph differs from its style.
-priv fn form(s: Shape, base: Shape) -> str {
+/// The places its tabs go to. After a date in the margin that is where the text starts.
+priv fn tabs(s: Measures, base: Measures, stops: Vec<(Side, i64)>) -> str {
     let out = ""
-    if s.hanging > 0 && s.hanging != base.hanging { out.push("<w:tabs><w:tab w:val=\"left\" w:pos=\"${s.left}\"/></w:tabs>") }
+    if s.hanging > 0 && (stops.len() > 0 || s.hanging != base.hanging || s.left != base.left) { out.push("<w:tab w:val=\"left\" w:pos=\"${s.left}\"/>") }
+    for (side, at) in stops { out.push("<w:tab w:val=\"${side.word()}\" w:pos=\"$at\"/>") }
+    if out.is_empty() { out } else { "<w:tabs>$out</w:tabs>" }
+}
+
+/// Where a paragraph differs from its style.
+priv fn form(s: Measures, base: Measures) -> str {
+    let out = ""
     if s.before != base.before || s.pitch != base.pitch { out.push("<w:spacing w:before=\"${s.before}\" w:after=\"0\" w:line=\"${s.pitch}\" w:lineRule=\"exact\"/>") }
     if s.left != base.left || s.hanging != base.hanging || s.right != base.right {
         out.push("<w:ind w:left=\"${s.left}\" w:right=\"${s.right}\"")
         out.push(" w:hanging=\"${s.hanging}\"/>")
     }
-    if s.side != base.side { out.push("<w:jc w:val=\"${match s.side { .Left => "left", .Center => "center", .Right => "right" }}\"/>") }
+    if s.side != base.side { out.push("<w:jc w:val=\"${s.side.word()}\"/>") }
     out
 }
 
@@ -222,14 +278,14 @@ priv fn look_of(p: Paragraph) -> Look {
 }
 
 /// The commonest shape and look among the paragraphs of a part, which become its style.
-priv fn typical(d: Draft, part: Part) -> Option<(Shape, Look)> {
-    let best: Option<(Shape, Look)> = .None
+priv fn typical(d: Draft, part: Part) -> Option<(Measures, Look)> {
+    let best: Option<(Measures, Look)> = .None
     let most: u64 = 0
     for p in d.paragraphs {
         if p.part != part { continue }
-        let shape = Shape { right: 0, ..p.shape }
+        let shape = Measures { right: 0, ..p.shape }
         let n: u64 = 0
-        for q in d.paragraphs { if q.part == part && (Shape { right: 0, ..q.shape }) == shape { n += 1 } }
+        for q in d.paragraphs { if q.part == part && (Measures { right: 0, ..q.shape }) == shape { n += 1 } }
         if n > most { most = n; best = .Some((shape, look_of(p))) }
     }
     best
@@ -239,13 +295,17 @@ priv fn relationships(items: str) -> str { "$HEAD<Relationships xmlns=\"$PACKED/
 
 /// The Word file. `fonts` is the folder the press was opened on.
 pub fn Press.word(p: Press, f: Fitted, doc: resume.Doc, fonts: str) -> Vec<u8> needs { Sys, mac.Cf, std.sys.Fs } {
-    let d = p.drafted(f, fonts)
+    // Word measures from the side a page is read from, so one that reads from the right is turned around first.
+    let flipped = reads_left(doc.contact.name)
+    let d = if flipped { p.drafted(Fitted { blocks: f.blocks.clone(), lines: [mirrored(l) for l in f.lines], ..f.clone() }, true, fonts) } else { p.drafted(f, false, fonts) }
     let links: Vec<str> = []
     let body = ""
     let sheet: u64 = 0
     let even = sheet_height(f.height, f.sheets - 1) == sheet_height(f.height, 0)
     let set = styles()
-    let base: Vec<Option<(Shape, Look)>> = [typical(d, s.part) for s in set]
+    let bullet: Option<(Run, Measures)> = .None
+    for g in d.paragraphs { if g.mark is .Some(m) { bullet = .Some((m.clone(), g.shape)); break } }
+    let base: Vec<Option<(Measures, Look)>> = [typical(d, s.part) for s in set]
     for i in 0..d.paragraphs.len() {
         let g: view Paragraph = d.paragraphs[i]
         let at: u64 = 0
@@ -256,8 +316,12 @@ pub fn Press.word(p: Press, f: Fitted, doc: resume.Doc, fonts: str) -> Vec<u8> n
         if g.sheet != sheet && even { body.push("<w:pageBreakBefore/>") }
         sheet = g.sheet
         if g.frame is .Some(r) { body.push("<w:framePr w:w=\"${r.width}\" w:wrap=\"around\" w:vAnchor=\"text\" w:hAnchor=\"page\" w:x=\"${r.x}\" w:y=\"1\"/>") }
-        if g.stop is .Some(x) { body.push("<w:tabs><w:tab w:val=\"right\" w:pos=\"$x\"/></w:tabs>") }
-        body.push(form(g.shape, shape))
+        if g.part is .Point && bullet.is_some() && g.mark.is_none() { body.push("<w:numPr><w:numId w:val=\"0\"/></w:numPr>") }
+        if g.rule > 0.0 { body.push("<w:pBdr><w:bottom w:val=\"single\" w:sz=\"${(g.rule * 8.0).round().max(2.0).to_u64()}\" w:space=\"0\" w:color=\"${hex(RULE)}\"/></w:pBdr>") }
+        body.push(tabs(g.shape, shape, g.stops))
+        if g.rtl { body.push("<w:bidi/>") }
+        // Text that runs against the page still starts where the page does.
+        body.push(form(if g.rtl != flipped && g.shape.side is .Left && g.rule == 0.0 { Measures { left: g.shape.right, right: g.shape.left, hanging: 0, side: .Right, ..g.shape } } else { g.shape }, shape))
         // A shorter last page is a section of its own, so the one before has to end here.
         if !even && i + 1 < d.paragraphs.len() && d.paragraphs[i + 1].sheet != sheet { body.push(section(f, d, sheet)) }
         body.push("</w:pPr>")
@@ -267,7 +331,12 @@ pub fn Press.word(p: Press, f: Fitted, doc: resume.Doc, fonts: str) -> Vec<u8> n
                 body.push("<w:hyperlink r:id=\"link${links.find_index({ l => l == r.link }) ?? 0}\">")
             }
             body.push("<w:r>")
+            if r.text == LINE { body.push("<w:rPr><w:strike/><w:color w:val=\"${hex(RULE)}\"/></w:rPr><w:tab/></w:r>"); continue }
             let dressed = dress(r.look, .Some(look), d.faces)
+            if g.rtl {
+                let at = dressed.find("<w14:") ?? dressed.len()
+                dressed = "${dressed[..at]}<w:rtl/>${dressed[at..]}"
+            }
             if !dressed.is_empty() { body.push("<w:rPr>$dressed</w:rPr>") }
             if r.text == "\t" { body.push("<w:tab/>") } else {
                 body.push("<w:t xml:space=\"preserve\">")
@@ -283,7 +352,7 @@ pub fn Press.word(p: Press, f: Fitted, doc: resume.Doc, fonts: str) -> Vec<u8> n
     let tongue = language(f)
     let spoken = if tongue == "en" { "en-US" } else { tongue }
     let sheet_of_styles = "$HEAD<w:styles $MAIN><w:docDefaults><w:rPrDefault><w:rPr>"
-    let prose = typical(d, .Point) ?? typical(d, .Prose) ?? (Shape {}, Look {})
+    let prose = typical(d, .Point) ?? typical(d, .Prose) ?? (Measures {}, Look {})
     let defaults = dress(prose.1, .None, d.faces)
     // The schema has kerning after spacing and before size.
     let cut = defaults.find("<w:sz ") ?? defaults.len()
@@ -292,19 +361,29 @@ pub fn Press.word(p: Press, f: Fitted, doc: resume.Doc, fonts: str) -> Vec<u8> n
     for i in 0..set.len() {
         let .Some((shape, look)) = base[i] else { continue }
         let s: view Style = set[i]
+        let listed = if s.part is .Point && bullet.is_some() { "<w:numPr><w:numId w:val=\"1\"/></w:numPr>" } else { "" }
         let keep = if shape.keep { "<w:keepNext/>" } else { "" }
-        sheet_of_styles.push("<w:style w:type=\"paragraph\"${if s.part is .Contact { " w:customStyle=\"1\"" } else { "" }} w:styleId=\"${s.id}\"><w:name w:val=\"${s.name}\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr>$keep${form(shape, Shape { pitch: -1 })}${s.outline}</w:pPr><w:rPr>${dress(look, .Some(prose.1), d.faces)}</w:rPr></w:style>")
+        sheet_of_styles.push("<w:style w:type=\"paragraph\"${if s.part is .Contact { " w:customStyle=\"1\"" } else { "" }} w:styleId=\"${s.id}\"><w:name w:val=\"${s.name}\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr>$keep$listed${tabs(shape, Measures {}, [])}${form(shape, Measures { pitch: -1 })}${s.outline}</w:pPr><w:rPr>${dress(look, .Some(prose.1), d.faces)}</w:rPr></w:style>")
     }
     sheet_of_styles.push("</w:styles>")
 
     let files: Vec<(str, Vec<u8>)> = []
+    let list = ""
+    if bullet is .Some((mark, shape)) {
+        list = "$HEAD<w:numbering $MAIN><w:abstractNum w:abstractNumId=\"0\"><w:multiLevelType w:val=\"singleLevel\"/><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:pStyle w:val=\"ListParagraph\"/><w:lvlText w:val=\"${xml(mark.text)}\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"${shape.left}\" w:hanging=\"${shape.hanging}\"/></w:pPr><w:rPr>${dress(mark.look, .None, d.faces)}</w:rPr></w:lvl></w:abstractNum><w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num></w:numbering>"
+    }
     let (table, carried, embedded) = font_table(d.faces)
     let name = xml(doc.contact.name)
     let pointers = ""
     for (id, kind, target) in [("styles", "styles", "styles.xml"), ("settings", "settings", "settings.xml"), ("fonts", "fontTable", "fontTable.xml")] { pointers.push("<Relationship Id=\"$id\" Type=\"$LINKED/$kind\" Target=\"$target\"/>") }
+    if !list.is_empty() { pointers.push("<Relationship Id=\"list\" Type=\"$LINKED/numbering\" Target=\"numbering.xml\"/>") }
     for i in 0..links.len() { pointers.push("<Relationship Id=\"link$i\" Type=\"$LINKED/hyperlink\" Target=\"${xml(links[i])}\" TargetMode=\"External\"/>") }
     let parts = "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"odttf\" ContentType=\"application/vnd.openxmlformats-officedocument.obfuscatedFont\"/><Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"$KIND.document.main+xml\"/>"
     for part in ["styles", "settings", "fontTable"] { parts.push("<Override PartName=\"/word/$part.xml\" ContentType=\"$KIND.$part+xml\"/>") }
+    if !list.is_empty() {
+        parts.push("<Override PartName=\"/word/numbering.xml\" ContentType=\"$KIND.numbering+xml\"/>")
+        files.push(("word/numbering.xml", std.bytes.of_str(list)))
+    }
     for (at, text) in [
         ("[Content_Types].xml", "$HEAD<Types xmlns=\"$PACKED/content-types\">$parts</Types>")
         ("_rels/.rels", relationships("<Relationship Id=\"document\" Type=\"$LINKED/officeDocument\" Target=\"word/document.xml\"/><Relationship Id=\"core\" Type=\"$PACKED/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/>"))

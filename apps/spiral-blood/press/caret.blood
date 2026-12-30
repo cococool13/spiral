@@ -24,7 +24,12 @@ priv fn byte_at(s: str, unit: i64) -> u64 {
 
 fn Placed.bar(l: Placed, x: f64, width: f64) -> Bar { Bar { sheet: l.sheet, x, y: l.y - l.type_size * 0.92, width, height: l.type_size * 1.2 } }
 
-fn Press.along(p: Press, l: Placed, unit: i64) -> f64 needs { Sys } { l.x + (Sys.offset(p.measured[l.para].whole, unit, .None) - l.start) * l.size / REF }
+/// Where a letter starts. A paragraph that reads from the right is measured from its right edge.
+fn Press.along(p: Press, l: Placed, unit: i64) -> f64 needs { Sys } {
+    let q: view Para = p.measured[l.para]
+    let x = Sys.offset(q.whole, unit, .None)
+    if q.rtl { l.x + l.width - (q.width - x - l.start) * l.size / REF } else { l.x + (x - l.start) * l.size / REF }
+}
 
 /// The letter nearest a point, on the nearest line that can be typed in.
 pub fn Press.hit(p: Press, f: Fitted, sheet: u64, x: f64, y: f64) -> Option<At> needs { Sys } {
@@ -41,7 +46,8 @@ pub fn Press.hit(p: Press, f: Fitted, sheet: u64, x: f64, y: f64) -> Option<At> 
         if far < near { near = far; best = .Some(i) }
     }
     let l = f.lines[best?]
-    let along = (x - l.x) * REF / l.size + l.start
+    let q: view Para = p.measured[l.para]
+    let along = if q.rtl { q.width - l.start - (l.x + l.width - x) * REF / l.size } else { (x - l.x) * REF / l.size + l.start }
     let unit = std.num.min(std.num.max(Sys.index_at(p.measured[l.para].whole, move mac.Point { x: along, y: 0.0 }), l.from), l.to)
     // A wrapped line ends before its space, or the caret would show on the next one.
     if unit == l.to && l.row + 1 < f.rows_of(l.block) { unit -= 1 }

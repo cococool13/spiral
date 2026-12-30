@@ -1,0 +1,64 @@
+/// The words a page adds itself, in the language the person wrote in.
+namespace press
+
+/// Experience, Projects, Leadership, Education, Skills, Awards, Interests, and the end of a job that goes on.
+priv const WORDS: [[str; 8]; 10] = [
+    ["Experience", "Projects", "Leadership", "Education", "Skills", "Awards", "Interests", "Present"]
+    ["Experiencia", "Proyectos", "Liderazgo", "Formación", "Competencias", "Premios", "Intereses", "Presente"]
+    ["Expérience", "Projets", "Engagements", "Formation", "Compétences", "Distinctions", "Centres d’intérêt", "Aujourd’hui"]
+    ["Berufserfahrung", "Projekte", "Engagement", "Ausbildung", "Kenntnisse", "Auszeichnungen", "Interessen", "heute"]
+    ["Experiência", "Projetos", "Liderança", "Formação", "Competências", "Prêmios", "Interesses", "Presente"]
+    ["Esperienza", "Progetti", "Leadership", "Istruzione", "Competenze", "Premi", "Interessi", "Presente"]
+    ["Εμπειρία", "Έργα", "Ηγεσία", "Εκπαίδευση", "Δεξιότητες", "Διακρίσεις", "Ενδιαφέροντα", "σήμερα"]
+    ["Опыт работы", "Проекты", "Руководство", "Образование", "Навыки", "Награды", "Интересы", "настоящее время"]
+    ["工作经历", "项目经历", "领导经历", "教育背景", "技能", "荣誉", "兴趣", "至今"]
+    ["الخبرة", "المشاريع", "القيادة", "التعليم", "المهارات", "الجوائز", "الاهتمامات", "الآن"]
+]
+/// What parts the items of a list.
+fn comma(words: u64) -> str { if words == CHINESE { "，" } else if words == ARABIC { "، " } else { ", " } }
+
+priv const GREEK: u64 = 6
+priv const CYRILLIC: u64 = 7
+priv const CHINESE: u64 = 8
+priv const ARABIC: u64 = 9
+
+/// Small words that give away the languages written in Latin letters, in the order of `WORDS`.
+priv const SMALL: [[str; 7]; 6] = [
+    [" the ", " and ", " of ", " with ", " for ", " to ", " by "]
+    [" el ", " los ", " con ", " para ", " y ", " las ", " una "]
+    [" les ", " des ", " et ", " pour ", " une ", " du ", " en "]
+    [" und ", " der ", " die ", " mit ", " für ", " von ", " den "]
+    [" os ", " com ", " para ", " um ", " da ", " em ", " do "]
+    [" il ", " di ", " per ", " gli ", " della ", " con ", " nel "]
+]
+/// This much text is enough to tell.
+priv const ENOUGH: u64 = 1500
+
+/// Which of `WORDS` a record is written in. English unless another language is plainly ahead.
+fn tongue(doc: resume.Doc) -> u64 {
+    let text = " ${doc.summary} "
+    for r in doc.experience {
+        for b in r.bullets { if text.len() < ENOUGH { text.push(b.text); text.push(" ") } }
+        if text.len() < ENOUGH { text.push(r.title); text.push(" ") }
+    }
+    let counts: [u64; 4] = [0, 0, 0, 0]
+    let letters: u64 = 0
+    for c in text.chars() {
+        let u: u32 = c
+        if u < 'A' { continue }
+        letters += 1
+        if u >= 0x370 && u < 0x400 { counts[0] += 1 }
+        else if u >= 0x400 && u < 0x530 { counts[1] += 1 }
+        else if u >= 0x4E00 && u < 0xA000 { counts[2] += 1 }
+        else if u >= 0x600 && u < 0x700 { counts[3] += 1 }
+    }
+    for i in 0..4 { if counts[i] * 2 > letters { return GREEK + i } }
+    let best: u64 = 0
+    let most: u64 = 1
+    for i in 0..SMALL.len {
+        let n: u64 = 0
+        for w in SMALL[i] { if text.contains(w) { n += 1 } }
+        if n > most { best = i; most = n }
+    }
+    best
+}

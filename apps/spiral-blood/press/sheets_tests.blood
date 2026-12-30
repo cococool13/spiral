@@ -1,0 +1,85 @@
+/// `SHEETS=<folder of records>`: every record in every style at every height, for looking at.
+namespace press.sheets_tests
+
+const HEIGHTS: [f64; 5] = [116.0, 396.0, 792.0, 1188.0, 1584.0]
+
+/// A record as the page itself ranks it, with the parts it has no opinion on last.
+fn order(d: resume.Doc) -> Vec<str> {
+    let out: Vec<str> = ["contact"]
+    for k in 0..40 {
+        for r in d.experience {
+            if k == 0 { out.push(r.id.clone()) }
+            if k < r.bullets.len() { out.push(r.bullets[k].id.clone()) }
+        }
+        if k == 0 { for s in d.education { out.push(s.id.clone()) } }
+        if k == 1 {
+            out.push("skills"); out.push("summary")
+            for s in d.education { for b in s.notes { out.push(b.id.clone()) } }
+            for e in d.extras {
+                out.push(e.id.clone())
+                for b in e.lines { out.push(b.id.clone()) }
+                for r in e.entries { out.push(r.id.clone()); for b in r.bullets { out.push(b.id.clone()) } }
+            }
+            out.push("awards")
+        }
+        if k == 2 { for r in d.projects { out.push(r.id.clone()); for b in r.bullets { out.push(b.id.clone()) } } }
+        if k == 3 { for r in d.leadership { out.push(r.id.clone()); for b in r.bullets { out.push(b.id.clone()) } } }
+    }
+    out.push("interests")
+    out
+}
+
+fn numbered(mut lines: Vec<resume.Bullet>, section: str, i: u64) { for k in 0..lines.len() { lines[k].id = resume.bullet_id(section, i, k) } }
+fn named(mut roles: Vec<resume.Role>, section: str, from: u64) {
+    for i in 0..roles.len() { roles[i].id = resume.entry_id(section, from + i); numbered(mut roles[i].bullets, section, from + i) }
+}
+
+/// The records come without ids, which reading a file would have given them.
+fn with_ids(mut d: resume.Doc) {
+    named(mut d.experience, "exp", 0)
+    named(mut d.projects, "proj", 0)
+    named(mut d.leadership, "lead", 0)
+    for i in 0..d.education.len() { d.education[i].id = resume.entry_id("edu", i); numbered(mut d.education[i].notes, "edu", i) }
+    let n: u64 = 0
+    for i in 0..d.extras.len() {
+        d.extras[i].id = resume.entry_id("more", n)
+        numbered(mut d.extras[i].lines, "more", n)
+        named(mut d.extras[i].entries, "more", n + 1)
+        n += 1 + d.extras[i].entries.len()
+    }
+}
+
+test "sheets to look at" {
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let from = std.sys.Env.var("SHEETS") ?? ""
+        let drawn: u64 = 0
+        let only = std.sys.Env.var("STYLE") ?? ""
+        let width = std.num.parse_u64(std.sys.Env.var("WIDTH") ?? "1224")?
+        let p = press.Press.open("press/fonts")?
+        for e in if from.is_empty() { [] } else { std.sys.Fs.list(from)? } {
+            if !e.name.ends_with(".json") { continue }
+            let d = std.json.decode<resume.Doc>(std.sys.Fs.read_text(std.path.join(from, e.name))?)?
+            with_ids(mut d)
+            let ids = order(d)
+            for id in press.STYLES {
+                if !only.is_empty() && only != id { continue }
+                for h in HEIGHTS {
+                    if std.sys.Env.var("HEIGHT") is .Some(want) && want != "${h.to_u64()}" { continue }
+                    let f = p.fit(d, ids, press.style(id), press.accent(std.sys.Env.var("ACCENT") ?? "oxblood"), h)
+                    let name = e.name.replace(".json", "")
+                    drawn += 1
+                    for s in 0..f.sheets {
+                        let pic = p.sheet(f, s, width)
+                        let out: Vec<u8> = []
+                        out.push_str("P7\nWIDTH ${pic.width}\nHEIGHT ${pic.height}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n")
+                        out.push_bytes(pic.rgba)
+                        std.sys.Fs.write("build/sheets/$name-$id-${h.to_u64()}-$s.pam", out)?
+                    }
+                    std.sys.Stdio.write_out("$name $id ${h.to_u64()}: ${f.shown}/${ids.len()} sheets ${f.sheets} spare ${f.spare.round()} size ${f.lines[f.lines.len() - 1].size}\n")?
+                }
+            }
+        }
+        std.test.assert_msg(from.is_empty() || drawn > 0, "nothing in $from to draw")
+        p.close()
+    }
+}

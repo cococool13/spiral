@@ -4,8 +4,8 @@ import copy, io, sys, zipfile
 from pathlib import Path
 from lxml import etree
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-P = ["pStyle", "keepNext", "pageBreakBefore", "framePr", "widowControl", "tabs", "spacing", "ind", "jc", "outlineLvl", "sectPr"]
-R = ["rFonts", "b", "bCs", "i", "iCs", "caps", "color", "spacing", "kern", "sz", "szCs", "lang"]
+P = ["pStyle", "keepNext", "pageBreakBefore", "framePr", "widowControl", "numPr", "pBdr", "tabs", "bidi", "spacing", "ind", "jc", "outlineLvl", "sectPr"]
+R = ["rFonts", "b", "bCs", "i", "iCs", "caps", "strike", "color", "spacing", "kern", "sz", "szCs", "lang"]
 
 def merged(order, *levels):
     held = {}
@@ -22,11 +22,17 @@ def flat(data):
     z = zipfile.ZipFile(io.BytesIO(data))
     styles = etree.fromstring(z.read("word/styles.xml")); doc = etree.fromstring(z.read("word/document.xml"))
     d_r, d_p = styles.find(f".//{W}rPrDefault/{W}rPr"), styles.find(f".//{W}pPrDefault/{W}pPr")
+    listed = etree.fromstring(z.read("word/numbering.xml")).find(f".//{W}lvl") if "word/numbering.xml" in z.namelist() else None
     by = {s.get(W + "styleId"): s for s in styles.iter(W + "style")}
     for p in doc.iter(W + "p"):
         pr = p.find(W + "pPr"); s = by[pr.find(W + "pStyle").get(W + "val")]
         new = merged(P, d_p, s.find(W + "pPr"), pr)
         pr[:] = [e for e in new if e.tag != W + "pStyle"]
+        num = pr.find(f"{W}numPr/{W}numId")
+        if num is not None and num.get(W + "val") != "0":
+            for tag, inner in (("tab", None), ("t", listed.find(W + "lvlText").get(W + "val"))):
+                r = etree.Element(W + "r"); r.append(copy.deepcopy(listed.find(W + "rPr"))); e = etree.SubElement(r, W + tag); e.text = inner
+                p.insert(1, r)
         for r in p.iter(W + "r"):
             own = r.find(W + "rPr"); full = merged(R, d_r, s.find(W + "rPr"), own)
             if own is None: own = etree.Element(W + "rPr"); r.insert(0, own)
