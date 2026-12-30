@@ -15,6 +15,8 @@ pub struct Piece {
     pub italic: bool = false
     /// Its first word is bold, whatever the rest is.
     pub leads: bool = false
+    /// Its strokes measure like bold type in a picture, which a short piece can do by chance.
+    pub heavy: bool = false
     /// The recogniser was not sure of these words.
     pub unsure: bool = false
     /// Where the bullet in front of it is, once that is known.
@@ -65,6 +67,8 @@ pub struct Line {
     pub italic: bool = false
     /// Starts in bold type.
     pub leads: bool = false
+    /// Every piece of it measured heavy.
+    pub heavy: bool = false
     /// Stands in the margin where the page keeps the names of its sections.
     pub titled: bool = false
     /// Space above, in line heights: about 1 for the next line of a paragraph.
@@ -686,6 +690,7 @@ priv fn lines_of(s: Sheet, page: u64, row: Vec<u64>, margin: Option<Piece>, labe
         let x = p.x0 + (p.x1 - p.x0) * p.text[..from].char_count().to_f64() / p.text.char_count().to_f64()
         if l.cells.is_empty() {
             l.leads = p.leads || p.bold
+            l.heavy = p.heavy
             if !marked { l.left = p.x0 }
             l.x = x
             l.y = p.y
@@ -693,6 +698,7 @@ priv fn lines_of(s: Sheet, page: u64, row: Vec<u64>, margin: Option<Piece>, labe
         l.size = l.size.max(p.size)
         l.right = l.right.max(p.x1)
         l.unsure = l.unsure || p.unsure
+        l.heavy = l.heavy && p.heavy
         let last = l.cells.len()
         let dates = s.seen && last > 0 && !breaks_a_date(l.cells[last - 1].text, text) && (is_aside(l.cells[last - 1].text) || is_aside(text))
         // "January, 2006 to June," in the margin, close to the job it is across from.

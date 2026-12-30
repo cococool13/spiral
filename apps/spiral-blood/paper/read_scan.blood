@@ -35,6 +35,10 @@ pub shareable extern service ScanSys {
     priv fn picture(c: mac.Obj) -> Option<mac.Obj> = "CGBitmapContextCreateImage"
     priv fn wide(i: mac.Obj) -> u64 = "CGImageGetWidth"
     priv fn high(i: mac.Obj) -> u64 = "CGImageGetHeight"
+    priv fn draw(c: mac.Obj, move r: mac.Rect, i: mac.Obj) = "CGContextDrawImage"
+    priv fn provider_of(i: mac.Obj) -> Option<mac.Obj> = "CGImageGetDataProvider"
+    priv fn copied(p: mac.Obj) -> Option<mac.Obj> = "CGDataProviderCopyData"
+    priv fn row_of(i: mac.Obj) -> u64 = "CGImageGetBytesPerRow"
 }
 
 /// `CGAffineTransform`.
@@ -85,7 +89,7 @@ pub fn wake() needs { ScanSys, Sys, mac.Cf, mac.Ns } {
 }
 
 /// A picture file.
-priv fn read_picture(bytes: [u8]) -> Vec<resume.layout.Sheet> needs { ScanSys, mac.Cf, mac.Ns, mac.PictureSys } fails { Unreadable } {
+priv fn read_picture(bytes: [u8]) -> Vec<resume.layout.Sheet> needs { ScanSys, Sys, mac.Cf, mac.Ns, mac.PictureSys } fails { Unreadable } {
     let image = mac.decoded(bytes, LONGEST_SIDE.to_u64()) catch { mac.NotAPicture {} => fail Unreadable { why: "That picture could not be opened. Take it again, or paste the text instead." } }
     defer mac.Cf.release(image)
     let sheet = seen(image)
@@ -95,10 +99,22 @@ priv fn read_picture(bytes: [u8]) -> Vec<resume.layout.Sheet> needs { ScanSys, m
 
 /// One line the recogniser found, with its corners in pixels from the top left.
 @derive(Copy)
-priv struct Spot { x0: f64, y0: f64, x1: f64, y1: f64, tall: f64 }
+priv struct Spot {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+    tall: f64
+    /// How heavy its strokes are, and those of its first word. Nothing when it could not be told.
+    heavy: f64 = 0.0
+    heavy_first: f64 = 0.0
+    /// How far under it a line is ruled, and how long that is.
+    rule: f64 = 0.0
+    rule_long: f64 = 0.0
+}
 
 /// The text in a picture. Sizes come out as if the page were letter paper.
-priv fn seen(image: mac.Obj) -> resume.layout.Sheet needs { ScanSys, mac.Cf, mac.Ns } {
+priv fn seen(image: mac.Obj) -> resume.layout.Sheet needs { ScanSys, Sys, mac.Cf, mac.Ns } {
     let w = ScanSys.wide(image).to_f64()
     let h = ScanSys.high(image).to_f64()
     let found = recognised(image, 0, true, w, h)
@@ -111,6 +127,18 @@ priv fn seen(image: mac.Obj) -> resume.layout.Sheet needs { ScanSys, mac.Cf, mac
     // It is as sure of its mistakes as of the rest, so it reads the page again without a dictionary: where
     // the two readings differ, one of them is wrong.
     if !rough { compare_readings(mut found, recognised(image, 0, false, w, h)) }
+    if gray_of(image) is .Some(g) {
+        for f in mut found {
+            let s = f.0
+            let word = resume.chars.next_word(f.1, 0)
+            f.0.heavy = weight(g, s, 0.0, 1.0)
+            f.0.heavy_first = weight(g, s, 0.0, word.1.to_f64() / (f.1.len() + 1).to_f64())
+            if ruled_under(g, s) is .Some(r) {
+                f.0.rule = r.0
+                f.0.rule_long = r.1
+            }
+        }
+    }
     resume.layout.Sheet { rough, ..upright(found, w, h, rough) }
 }
 
@@ -198,6 +226,18 @@ priv fn with_bars(text: str) -> str {
     if changed { std.text.join(words, " ") } else { text.clone() }
 }
 
+/// The weight of the running text, which the long lines are set in.
+priv fn usual_weight(found: Vec<(Spot, str, bool)>) -> f64 {
+    let all: Vec<f64> = [f.0.heavy for f in found if f.0.heavy > 0.0 && resume.chars.word_count(f.1) >= 6]
+    if all.len() < 4 { all = [f.0.heavy for f in found if f.0.heavy > 0.0] }
+    if all.is_empty() { return 0.0 }
+    all.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    all[all.len() / 2]
+}
+
+/// Bold type has strokes a third wider than plain type, and a scan blurs that by half at most.
+priv fn is_heavy(weight: f64, usual: f64) -> bool { usual > 0.0 && weight > usual * 1.19 }
+
 /// The lines turned level, whichever way up the page lay.
 priv fn upright(found: Vec<(Spot, str, bool)>, w: f64, h: f64, rough: bool) -> resume.layout.Sheet {
     // The way most long lines run.
@@ -222,13 +262,15 @@ priv fn upright(found: Vec<(Spot, str, bool)>, w: f64, h: f64, rough: bool) -> r
     // A page lying on its side is measured from its own corner again.
     let dx = if left < 0.0 || sideways || cos < 0.0 { left - 20.0 } else { 0.0 }
     let dy = if top < 0.0 || sideways || cos < 0.0 { top - 40.0 } else { 0.0 }
+    let usual = usual_weight(found)
     for (s, text, unsure) in found {
         if std.text.trim(text).is_empty() { continue }
         let x = (s.x0 * cos + s.y0 * sin - dx) * k
         let y = (s.y0 * cos - s.x0 * sin - dy) * k
         let long = (s.x1 - s.x0).hypot(s.y1 - s.y0) * k
         // A box is a line high; its letters are three quarters of that.
-        sheet.pieces.push(resume.layout.Piece { text: text.clone(), x0: x, x1: x + long, y: y - s.tall * k * 0.2, size: (s.tall * k * 0.8).max(4.0), unsure: unsure || rough })
+        sheet.pieces.push(resume.layout.Piece { text: text.clone(), x0: x, x1: x + long, y: y - s.tall * k * 0.2, size: (s.tall * k * 0.8).max(4.0), unsure: unsure || rough, heavy: is_heavy(s.heavy, usual) })
+        if s.rule_long > 0.0 { sheet.rules.push(resume.layout.Rule { x0: x, x1: x + s.rule_long * k, y: y + s.rule * k }) }
     }
     // The boxes around one size of type differ by a letter that hangs or stands tall.
     let sizes: Vec<f64> = [p.size for p in sheet.pieces]
