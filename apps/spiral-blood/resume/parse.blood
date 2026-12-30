@@ -135,7 +135,7 @@ priv fn usual_look(flows: [resume.layout.Flow], body: f64) -> Option<(Look, u64)
 
 /// How a page sets its headings when their type alone does not tell: the type, and the least room above it.
 @derive(Copy)
-priv struct Setting { look: Look, room: f64, many: u64, sure: bool }
+priv struct Setting { look: Look, room: f64, many: u64, sure: bool, clean: bool }
 
 /// A few words on a line of their own that could name a section.
 priv fn could_name(l: resume.layout.Line) -> bool {
@@ -163,18 +163,18 @@ priv fn setting_of(flows: [resume.layout.Flow], dates_first: bool) -> Option<Set
             let settled = false
             for k in 0..rooms.len() {
                 let room = rooms[rooms.len() - 1 - k]
-                let (many, known, against, closer) = weighed(flows, look, room, dates_first)
+                let (many, known, against, closer, stacked) = weighed(flows, look, room, dates_first)
                 if settled || known * 10 < named * 6 { continue }
                 let plain = known == 0
                 // Nothing but the tops of columns: half of them have to be known, and look like headings.
                 if room == TOP * 0.95 && (known * 2 < many || !(look.bold || look.caps || look.ruled) || against + closer > 0) { continue }
                 if !l.placed && (known == 0 || known == 1 && against > 0 || room < 2.0) { continue }
-                if many < (if known > 0 && l.placed && against + closer == 0 && room >= 1.5 && (look.bold || look.caps || look.ruled) { 2 } else { 3 }) || against * 4 > many || known * 4 < many && closer * 2 > many && l.placed || plain && (against + closer > 0 || many > 12) { continue }
+                if many < (if known > 0 && l.placed && against + closer == 0 && room >= 1.5 && (look.bold || look.caps || look.ruled) { 2 } else { 3 }) || against * 4 > many || known * 4 < many && closer * 2 > many && l.placed && stacked < 2 || plain && (against > 0 || closer > 0 && stacked < 2 || many > 12) { continue }
                 settled = true
                 let score = many.to_i64() + known.to_i64() * 2 - against.to_i64() * 3 - closer.to_i64()
                 if best is .None || score > most {
                     most = score
-                    best = .Some(Setting { look, room, many, sure: l.placed && against + closer == 0 })
+                    best = .Some(Setting { look, room, many, sure: l.placed && closer == 0 && (against == 0 || known * 2 >= many && (look.bold || look.caps || look.ruled)), clean: against == 0 })
                 }
             }
         }
@@ -188,7 +188,10 @@ priv const TOP: f64 = 1.8001
 /// one before it.
 priv fn rooms_of(flows: [resume.layout.Flow], look: Look) -> Vec<f64> {
     let gaps: Vec<f64> = []
-    for f in flows { for l in f.lines { if l.gap >= 1.2 && l.gap < 5.0 && could_name(l) && set_alike(look, look_of(l)) { gaps.push(l.gap) } } }
+    for f in flows { for i in 0..f.lines.len() {
+        let l: view resume.layout.Line = f.lines[i]
+        if l.gap >= 1.2 && l.gap < 5.0 && could_name(l) && set_alike(look, look_of(l)) && !(l.placed && i > 0 && is_under(f.lines[i - 1], l, look)) { gaps.push(l.gap) }
+    } }
     // At the top of a column nothing shows how much room there is.
     if gaps.is_empty() { gaps.push(TOP) }
     gaps.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
@@ -199,8 +202,9 @@ priv fn rooms_of(flows: [resume.layout.Flow], look: Look) -> Vec<f64> {
 
 /// How many lines a setting makes headings, how many of them have a name Spiral knows, how many are the
 /// name of an entry, and how many lines of the same type it leaves out.
-priv fn weighed(flows: [resume.layout.Flow], look: Look, room: f64, dates_first: bool) -> (u64, u64, u64, u64) {
+priv fn weighed(flows: [resume.layout.Flow], look: Look, room: f64, dates_first: bool) -> (u64, u64, u64, u64, u64) {
     let many: u64 = 0
+    let stacked: u64 = 0
     let known: u64 = 0
     let against: u64 = 0
     let closer: u64 = 0
@@ -208,6 +212,11 @@ priv fn weighed(flows: [resume.layout.Flow], look: Look, room: f64, dates_first:
         for i in 0..g.lines.len() {
             let q: view resume.layout.Line = g.lines[i]
             if q.bullet || !set_alike(look, look_of(q)) { continue }
+            // The first entry of a section, right under its name.
+            if q.placed && i > 0 && is_under(g.lines[i - 1], q, look) && g.lines[i - 1].gap >= room && names_an_entry(q, g.lines[i + 1..], dates_first) {
+                stacked += 1
+                continue
+            }
             if q.gap < room || q.cells.len() > 1 {
                 closer += 1
                 if q.placed && q.gap >= room && q.gap < 5.0 { against += 1 }
@@ -225,8 +234,11 @@ priv fn weighed(flows: [resume.layout.Flow], look: Look, room: f64, dates_first:
             against += 1
         }
     }
-    (many, known, against, closer)
+    (many, known, against, closer, stacked)
 }
+
+/// "Casting Offices" over "Casting Director", set alike with less room between them than above both.
+priv fn is_under(above: resume.layout.Line, l: resume.layout.Line, look: Look) -> bool { l.gap < above.gap * 0.96 && set_alike(look, look_of(above)) && could_name(above) }
 
 /// Dates right under a line make it the name of an entry, and so do dates a line farther down when it
 /// names a job, an employer, a school or a degree.
@@ -248,11 +260,11 @@ priv fn stands_plain(l: resume.layout.Line, below: [resume.layout.Line]) -> bool
 /// Whether a line is set as the headings of the page are. `first` allows for the one that stands right
 /// under the name and the address.
 priv fn is_set_so(l: resume.layout.Line, s: Setting, first: bool, below: [resume.layout.Line], dates_first: bool) -> bool {
-    if !could_name(l) || !set_alike(s.look, look_of(l)) || below.is_empty() || !s.sure && names_an_entry(l, below, dates_first) { return false }
+    if !could_name(l) || !set_alike(s.look, look_of(l)) || below.is_empty() || (!s.sure || !s.clean && resume.kinds.title(l.said) >= 3) && names_an_entry(l, below, dates_first) { return false }
     // Typed text has nothing but the room above a line to tell a heading by.
     if !l.placed && (!stands_plain(l, below) || l.gap < s.room) { return false }
     let n: view resume.layout.Line = below[0]
-    if l.placed && set_alike(s.look, look_of(n)) && n.cells.len() == 1 && !n.bullet && n.gap >= s.room { return false }
+    if l.placed && set_alike(s.look, look_of(n)) && n.cells.len() == 1 && !n.bullet && n.gap >= s.room && !(is_under(l, n, s.look) && names_an_entry(n, below[1..], dates_first)) { return false }
     l.gap >= s.room || first && resume.kinds.title(l.said) < 3 && resume.kinds.place(l.said) < 2 && !set_alike(s.look, look_of(n))
 }
 
@@ -621,6 +633,8 @@ priv fn understood(flows: [resume.layout.Flow], seen: bool) -> Intake {
         if same is .None { doc.extras.push(Extra { id: entry_id("more", doc.extras.len()), title: part.title.clone() }) }
         let i = same ?? doc.extras.len() - 1
         let id = doc.extras[i].id.clone()
+        // Entries under a name that says nothing, which read as neither jobs nor schools.
+        if resume.headings.heading_of(part.title) is .None && !resume.headings.says_something(part.title) && entries_in(body).2 > 0 { notes.say("extras.$i", "Spiral could not tell what this section is") }
         if resume.entries.holds_entries(body, part.title) { doc.extras[i].entries.append_move(resume.entries.roles_of(body, id, "extras.$i.entries", mut notes)) } else {
             let wide: u64 = 0
             for l in body { if l.gap > 1.8 { wide += 1 } }
@@ -670,7 +684,9 @@ priv fn settle_by_content(mut parts: Vec<Part>) {
             let dated = resume.entries.blocks_of(p.lines).count({ b => b.head.any({ i => resume.dates.find(p.lines[i].said) is .Some(_) }) })
             let sum = schooling_of(p.lines)
             // A degree somebody holds can read like a job, and then the other sections tell.
-            if sum == 0 && schools == blocks && parts.any({ q => q.title != "" && q.title != p.title && entries_in(q.lines).2 > 0 && schooling_of(q.lines) < 0 }) { sum = 1 }
+            let each = sum.to_f64() / std.num.max(blocks, 1).to_f64()
+            let others = [schooling_of(q.lines).to_f64() / std.num.max(entries_in(q.lines).0, 1).to_f64() for q in parts if q.title != "" && q.title != p.title && entries_in(q.lines).2 > 0]
+            if sum <= 0 && dated > 0 && schools * 2 > blocks && others.any({ o => o < 0.0 }) && others.all({ o => o < each }) { sum = 1 }
             if (schools * 2 > blocks || schools * 2 == blocks && dated * 2 >= blocks) && sum > most {
                 most = sum
                 found = .Some(at)

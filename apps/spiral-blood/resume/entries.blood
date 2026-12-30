@@ -156,8 +156,20 @@ pub fn skills_of(given: [resume.layout.Line], mut notes: Notes) -> Vec<resume.Sk
     // "Marketing – SEO, Media buying" over "Tools – WordPress, HubSpot".
     let dashes = [true for l in body if dash_label(l.said) is .Some(pair) && items_of(pair.1).len() >= 2].len()
     let dashed = dashes >= 2 && dashes * 10 >= body.len() * 6
+    let marked = body.count({ l => l.bullet })
+    let single = marked >= 4 && body.count({ l => l.bullet && items_of(l.said).len() > 1 }) * 4 <= marked
+    // Names at the edge, each over a few rows set farther in.
+    let edge = std.f64.INFINITY
+    for l in body { edge = edge.min(l.left) }
+    let under = [l.placed && l.left > edge + l.size * 0.4 for l in body]
+    let rows = under.len() > 3 && !commas && !body.any({ l => l.bullet || l.said.contains(":") }) && !under[0] && under[under.len() - 1] && under.count({ u => !u }) >= 2 && [k for k in 1..under.len()].all({ k => under[k] || under[k - 1] && body[k].cells.len() == 1 })
     for i in 0..body.len() {
         let l: view resume.layout.Line = body[i]
+        if rows && !under[i] {
+            groups.push(resume.SkillGroup { label: l.said.clone() })
+            open = true
+            continue
+        }
         if dashed && dash_label(l.said) is .Some(pair) {
             groups.push(resume.SkillGroup { label: pair.0.clone(), items: items_of(pair.1) })
             open = true
@@ -196,7 +208,8 @@ pub fn skills_of(given: [resume.layout.Line], mut notes: Notes) -> Vec<resume.Sk
             continue
         }
         let items: Vec<str> = []
-        for c in l.cells { items.append_move(items_of(c.text)) }
+        // "AMM, SRM and IPC use", where every other line of the list is one item.
+        if single && l.bullet && l.cells.len() == 1 { items.push(l.said.clone()) } else { for c in l.cells { items.append_move(items_of(c.text)) } }
         if open && groups.len() > 0 {
             let last = groups.len() - 1
             groups[last].items.append_move(items)
@@ -753,6 +766,11 @@ priv fn is_town_shaped(s: str) -> bool {
     resume.chars.word_count(t) <= 2 && resume.kinds.place(t) >= 1 && !t.contains(".") && !resume.chars.starts(t[std.text.decode_char(t, 0).len..], { c => resume.chars.is_upper(c) }) && resume.kinds.title(t) < 1 && resume.kinds.employer(t) < 1 && resume.kinds.school(t) < 1 && resume.kinds.degree(t) < 1
 }
 
+priv fn ends_in_a_town(s: str) -> bool {
+    let at = s.rfind(",") ?? 0
+    at > 0 && is_town_shaped(s[at + 1..])
+}
+
 priv fn take_place(mut h: Head) {
     let best: Option<u64> = .None
     let sure: i64 = 1
@@ -777,7 +795,10 @@ priv fn take_place(mut h: Head) {
             let place = resume.chars.trim_by(text[at..], { c => c == ',' || resume.chars.is_space(c) })
             // "(Miami Beach, FL)", but "Frankfurt (Oder)".
             h.place = (if place.starts_with("(") { resume.chars.trim_by(place, { c => c == '(' || c == ')' }) } else { place }).to_owned()
-            h.atoms[k].text = resume.chars.trim(text[..at]).to_owned()
+            // "Godavari Institute of Technology in Warangal, India".
+            let name: view str = resume.chars.trim(text[..at])
+            for word in [" in", " at"] { if name.ends_with(word) { name = resume.chars.trim(name[..name.len() - word.len()]) } }
+            h.atoms[k].text = name.to_owned()
             h.place_ended = true
             return
         }
@@ -1038,7 +1059,10 @@ priv fn entries_of(kind: Kind, lines: [resume.layout.Line], main: bool) -> Vec<E
         }
         heads.push((h, b.body.clone(), std.text.join([lines[i].said.clone() for i in b.head], ", ")))
     }
-    if main && !manner.labels { settle_together(kind, mut heads) }
+    if main && !manner.labels {
+        keep_whole(mut heads)
+        settle_together(kind, mut heads)
+    }
     for h in mut heads {
         if h.0.place == "" { take_place(mut h.0) }
         if h.0.slot > 0 { slots.insert(h.0.slot, (slots.lookup(h.0.slot) ?? 0) + 1) }
@@ -1047,6 +1071,8 @@ priv fn entries_of(kind: Kind, lines: [resume.layout.Line], main: bool) -> Vec<E
     for h in heads { if (slots.lookup(h.0.slot) ?? 0) > (slots.lookup(usual) ?? 0) { usual = h.0.slot } }
     let heads_count = heads.len()
     let ends = heads.count({ h => h.0.place_ended })
+    // "Clínica San Prudencio, Bilbao": where one ends in a town anybody knows and every other could, all do.
+    if ends > 0 && ends * 4 >= heads_count && heads.all({ h => h.0.place != "" || !h.0.atoms.is_empty() && ends_in_a_town(h.0.atoms[h.0.atoms.len() - 1].text) && lean(kind, h.0.atoms[h.0.atoms.len() - 1].text) <= 0 }) { ends = heads_count }
     for h in mut heads {
         // A project has a client more often than a place.
         if kind != .Project || h.0.atoms.len() > 2 { guess_place(mut h.0, usual, 2, ends * 2 >= heads_count) }
@@ -1100,6 +1126,30 @@ priv fn seatings(n: u64) -> Vec<Seats> {
     out
 }
 
+/// "Contractor — Tower Rescue" where the other entries have one name in that place, and the rest of
+/// what they have too: it is one name with a dash in it.
+priv fn keep_whole(mut heads: Vec<(Head, Vec<u64>, str)>) {
+    for i in 0..std.num.min(heads.len(), 60) {
+        let h = heads[i].0.clone()
+        if h.atoms.len() < 3 || h.atoms.len() > 6 || h.atoms.any({ a => resume.kinds.place(a.text) >= 2 && a.nth > 1000 }) { continue }
+        let slots: Vec<u64> = []
+        for a in h.atoms { if !slots.contains(a.slot) { slots.push(a.slot) } }
+        if slots.len() == h.atoms.len() || slots.len() < 2 { continue }
+        let alike: u64 = 0
+        for o in heads { if o.0.atoms.len() == slots.len() && [k for k in 0..slots.len()].all({ k => o.0.atoms[k].slot == slots[k] }) { alike += 1 } }
+        if alike < 2 || alike * 2 < heads.len() { continue }
+        let atoms: Vec<Atom> = []
+        for a in h.atoms {
+            let last = atoms.len()
+            if last > 0 && atoms[last - 1].slot == a.slot {
+                atoms[last - 1].text.push(a.joint)
+                atoms[last - 1].text.push(a.text)
+            } else { atoms.push(a.clone()) }
+        }
+        heads[i].0.atoms = atoms
+    }
+}
+
 /// The entries of a section are written alike, so their parts are told from all of them together: the
 /// reading that suits every entry best holds for each, and the plain ones settle the others. Where two
 /// readings suit them about as well, nothing is settled here.
@@ -1128,6 +1178,12 @@ priv fn settle_together(kind: Kind, mut heads: Vec<(Head, Vec<u64>, str)>) {
         return
     } }
     if n == 2 { for p in 0..2 { if weights.all({ w => w[p].place >= 1 && w[p].lean.abs() <= 1 }) && best.all({ i => heads[i].0.atoms[1 - p].text.contains(",") }) { return } } }
+    // "Moonbeam, Cloudland" at one end of every entry: two short names and a comma, though nobody knows them.
+    if n >= 3 { for p in [n - 1, 0] {
+        if weights.any({ w => w[p].place >= 2 || w[p].lean.abs() > 3 }) || !best.all({ i => is_pair_of_names(heads[i].0.atoms[p].text) }) || best.any({ i => is_pair_of_names(heads[i].0.atoms[1].text) }) { continue }
+        for w in mut weights { w[p] = Weight { lean: 0, place: 2 } }
+        break
+    } }
     let most: i64 = -1_000_000
     let next: i64 = -1_000_000
     let found = Seats { first: 0, second: 1, place: .None }
@@ -1145,6 +1201,11 @@ priv fn settle_together(kind: Kind, mut heads: Vec<(Head, Vec<u64>, str)>) {
         let contrary = weights[k][found.first].lean - weights[k][found.second].lean <= -4
         take_seats(mut heads[best[k]].0, found, contrary)
     }
+}
+
+priv fn is_pair_of_names(s: str) -> bool {
+    let at = s.find(", ") ?? return false
+    s.count(",") == 1 && resume.chars.word_count(s) <= 5 && resume.chars.starts(s, { c => resume.chars.is_upper(c) }) && resume.chars.starts(s[at + 2..], { c => resume.chars.is_upper(c) }) && resume.kinds.title(s) < 3
 }
 
 priv fn set_out_alike(a: Head, b: Head) -> bool { a.atoms.len() == b.atoms.len() && a.place == b.place && [i for i in 0..a.atoms.len()].all({ i => a.atoms[i].slot == b.atoms[i].slot && a.atoms[i].nth == b.atoms[i].nth }) }
@@ -1184,6 +1245,9 @@ priv fn order_of(all: [Entry]) -> i64 {
     if first >= 2 && last == 0 { 4 } else if last >= 2 && first == 0 { -4 } else { 0 }
 }
 
+/// "Engineer of Record" over "Levee Evaluation, Sutter Basin".
+priv fn names_a_post(e: Entry) -> bool { e.names.second != "" && resume.kinds.title(e.names.first) >= 4 && resume.kinds.title(e.names.second) < 3 && !e.names.by_comma }
+
 /// One role per entry. Experience, projects, leadership and what is kept under its own name have one
 /// shape. `section` starts the ids and `place` the flags.
 pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes: Notes) -> Vec<resume.Role> {
@@ -1193,6 +1257,8 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
     if section == "exp" { notes.order = order_of(all) } else { usual += notes.order }
     let two = [true for e in all if e.names.second != ""].len()
     let out: Vec<resume.Role> = Vec.with_capacity(all.len())
+    let posts = if section == "proj" { all.count({ e => names_a_post(e) }) } else { 0 }
+    if posts < 2 { posts = 0 }
     // The employer several jobs stand under, and its place.
     let over = ""
     let over_place = ""
@@ -1220,7 +1286,8 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
         if n.second != "" { set_apart = e.head.atoms.len() >= 2 && e.head.place != "" }
         if n.second != "" {
             // A project is named first, and then who it was for: "Open source" is no name of one.
-            let who_first = n.sides <= -6 && resume.kinds.title(n.second) < 3
+            // "Engineer of Record" over "Levee Evaluation": what somebody was there, and then the project.
+            let who_first = n.sides <= -6 && resume.kinds.title(n.second) < 3 || posts * 2 > two && names_a_post(e)
             let side = if section == "proj" { if who_first { -4 } else { 6 } } else { n.sides + usual + (if section == "exp" { 0 } else { seat(n.first, n.second) }) }
             let job_first = side >= 0
             role.title = if job_first { n.first.clone() } else { n.second.clone() }

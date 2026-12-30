@@ -289,6 +289,9 @@ priv fn is_dash(c: std.text.Char) -> bool { c == '-' || c == 0x2013 || c == 0x20
 priv fn is_running_foot(line: str) -> bool {
     if line.len() > 80 { return false }
     let low = std.text.lower(line)
+    // "1 of 2 – Priya Nair".
+    let dash = low.find(" – ") ?? low.find(" - ") ?? low.find(" | ") ?? 0
+    if dash > 0 && low[..dash].contains(" of ") && is_page_number(low[..dash].clone()) && resume.chars.word_count(low[dash..]) <= 7 { return true }
     let at = low.rfind("page ") ?? return false
     at > 0 && resume.chars.word_count(low[..at]) <= 6 && low[at..].contains(" of ") && is_page_number(low[at..].clone())
 }
@@ -539,6 +542,8 @@ priv fn line_of(text: str, at: Stand) -> resume.layout.Line {
     let left = at.indent.to_f64() * LETTER
     let l = resume.layout.Line { bullet, left, x: if bullet { left + LETTER * 2.0 } else { left }, size: at.size, bold: at.bold, gap: at.gap }
     let x = l.x
+    // "Managing Editor ........ May 2005 to Dec 2011".
+    while resume.layout.leader(words) is .Some((from, to)) { words = "${words[..from]}\t${words[to..]}" }
     for part in std.text.split(words, "\t") {
         let said = resume.chars.trim(part)
         let x1 = x + said.char_count().to_f64() * LETTER

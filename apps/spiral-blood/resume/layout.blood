@@ -508,7 +508,7 @@ priv fn dates_before(text: str) -> u64 {
 }
 
 /// Where a row of dots starts and ends.
-priv fn leader(text: str) -> Option<(u64, u64)> {
+pub fn leader(text: str) -> Option<(u64, u64)> {
     let from: u64 = 0
     let dots: u64 = 0
     for i in 0..text.len() + 1 {
@@ -637,6 +637,14 @@ priv struct Gutter { x: f64, top: f64, foot: f64, column: bool, weight: u64 }
 /// The white strip that divides the most text into two columns.
 priv fn best_gutter(s: Sheet, some: Vec<u64>) -> Option<Gutter> {
     if some.len() < 4 || some.len() > MOST_PIECES { return .None }
+    // A side column holds no columns of its own: what stands in two there is a list, or a word that wrapped.
+    let left = s.width
+    let right: f64 = 0.0
+    for i in some {
+        left = std.num.min(left, s.pieces[i].x0)
+        right = std.num.max(right, s.pieces[i].x1)
+    }
+    if s.width > 0.0 && right - left < s.width * 0.36 { return .None }
     // A column starts where several lines start.
     let starts: Vec<f64> = [s.pieces[i].x0 for i in some]
     starts.sort_by({ a, b => by(a, b) })
@@ -647,6 +655,11 @@ priv fn best_gutter(s: Sheet, some: Vec<u64>) -> Option<Gutter> {
         while j < starts.len() && starts[j] - starts[i] <= 4.0 { j += 1 }
         if j - i >= 2 && starts[i] > starts[0] + 12.0 { tries.push((starts[i], j - i)) }
         i = j
+    }
+    // A heading level with another starts a column, though its text is set farther in.
+    for k in 1..some.len() {
+        let (a, b) = (s.pieces[some[k - 1]].clone(), s.pieces[some[k]].clone())
+        if a.heads && b.heads && (a.y - b.y).abs() < 1.0 && !tries.any({ t => (t.0 - a.x0.max(b.x0)).abs() <= 4.0 }) { tries.push((a.x0.max(b.x0), 2)) }
     }
     if tries.len() > MOST_GUTTERS {
         tries.sort_by_key({ t => 1_000_000 - t.1 })
@@ -663,6 +676,12 @@ priv fn best_gutter(s: Sheet, some: Vec<u64>) -> Option<Gutter> {
                 if found is .None {
                     // A list set in columns lies inside one section.
                     let a = from
+                    // "Skills" and "Languages" side by side, under the entries of a page with one column.
+                    for h in from + 1..k {
+                        if found is .Some(_) || k - h < 4 || !s.pieces[some[h]].heads || !some[from..k].any({ i => i != some[h] && s.pieces[i].heads && (s.pieces[i].y - s.pieces[some[h]].y).abs() < 1.0 }) { continue }
+                        let run = [i for i in some[h..k]]
+                        if begin_level(s, [i for i in run if s.pieces[i].x0 < t.0 - 0.5], [i for i in run if s.pieces[i].x0 >= t.0 - 0.5]) { found = judged(s, run, t.0) }
+                    }
                     for h in from..k + 1 {
                         if h < k && !names_a_group(s, some, h) { continue }
                         if h - a >= 4 && listed(s, some[a..h], t.0) is .Some(g) && (found is .None || (found is .Some(b) && g.weight > b.weight)) { found = .Some(g) }
@@ -707,6 +726,7 @@ priv fn judged(s: Sheet, run: [u64], x: f64) -> Option<Gutter> {
     }
     let l = side(s, left, right)
     let r = side(s, right, left)
+    if r.headings == 0 && are_ends_of_rows(s, left, right) { return .None }
     // Headings that end together and start anywhere are set against the right edge, over one column.
     if r.named >= 2 && (r.headings * 2 < r.named || ends_together(s, right)) { r.headings = 0 }
     if begin_level(s, left, right) { return .Some(Gutter { x: x - 0.5, top: top_of(s, left, right), foot: s.pieces[run[run.len() - 1]].y, column: true, weight: (left.len() + right.len()) * 4 }) }
@@ -731,8 +751,19 @@ priv fn judged(s: Sheet, run: [u64], x: f64) -> Option<Gutter> {
     .Some(Gutter { x: x - 0.5, top: top_of(s, left, right), foot: s.pieces[run[run.len() - 1]].y, column: true, weight: (left.len() + right.len()) * 4 })
 }
 
+/// Titles or employers set against the right edge, each across from the first line of its entry: they
+/// end together, start anywhere and leave the lines between them alone.
+priv fn are_ends_of_rows(s: Sheet, left: Vec<u64>, right: Vec<u64>) -> bool {
+    if right.len() * 2 > left.len() { return false }
+    let first = s.pieces[right[0]].clone()
+    if right.any({ i => (s.pieces[i].x1 - first.x1).abs() > 1.5 }) { return false }
+    if right.all({ i => (s.pieces[i].x0 - first.x0).abs() < 2.0 }) { return false }
+    right.all({ i => left.any({ k => (s.pieces[k].y - s.pieces[i].y).abs() < s.pieces[i].size * SAME_ROW }) }) && [true for k in 1..right.len() if s.pieces[right[k]].y - s.pieces[right[k - 1]].y > s.pieces[right[k]].size * 1.9].len() * 10 >= (right.len() - 1) * 8
+}
+
 /// Two headings at the top, side by side, each over something of its own.
 priv fn begin_level(s: Sheet, left: Vec<u64>, right: Vec<u64>) -> bool {
+    if left.is_empty() || right.is_empty() { return false }
     let a: view Piece = s.pieces[left[0]]
     let b: view Piece = s.pieces[right[0]]
     if (a.y - b.y).abs() >= 1.0 { return false }
@@ -868,6 +899,7 @@ priv fn goes_on_beside(s: Sheet, blocks: Vec<Block>) -> bool {
 priv fn place(s: Sheet, n: u64, blocks: Vec<Block>, runs_on: bool, mut out: Vec<Flow>) {
     let columns = blocks.any({ b => b.column })
     let before = out.len()
+    let beside = before
     for b in blocks {
         let lines = rows(s, n, b.some)
         if lines.is_empty() { continue }
@@ -883,6 +915,9 @@ priv fn place(s: Sheet, n: u64, blocks: Vec<Block>, runs_on: bool, mut out: Vec<
         }
         let to: Option<u64> = .None
         if b.part && out.len() > before { to = .Some(out.len() - 1) }
+        // The next row of a table with two columns.
+        if !b.column { beside = out.len() + 1 }
+        if to is .None && b.column && !b.part { for i in beside..out.len() { if out[i].column && (out[i].x0 - x0).abs() <= 1.0 && lines[0].y > out[i].lines[out[i].lines.len() - 1].y { to = .Some(i) } } }
         if to is .None && runs_on && b.column && out.len() > 0 && out[out.len() - 1].column { to = .Some(out.len() - 1) }
         if to is .None && n > 0 && b.column { for i in 0..before { if (out[i].x0 - x0).abs() <= 14.0 && (to is .None || (to is .Some(k) && !out[k].column && out[i].column)) { to = .Some(i) } } }
         // A page of one column carries on the widest text of the page before it.
@@ -1308,7 +1343,7 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     // Closer still, two words or more make sure of it.
     if whole.bullet && !near(l.x, whole.x, l.size) && l.x < whole.x && l.gap > 1.1 && !resume.wrap.dangles(above.text()) && resume.chars.word_count(l.cells[0].text) >= 3 && resume.headings.heading_of(l.cells[0].text) is .Some(_) { return .None }
     // "$41 million in" over "revenue": whatever the room between them, only a sentence goes on so.
-    if whole.bullet && l.page == above.page && l.gap < 2.6 && l.x > whole.left - l.size && l.x < whole.x + l.size * 2.0 && !resume.wrap.ends_a_sentence(above.text()) && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) && resume.chars.word_count(above.text()) > 3 { return .Some(whole.cells.len() - 1) }
+    if whole.bullet && l.page == above.page && l.gap < 2.6 && (l.size - above.size).abs() <= l.size * 0.16 && l.x > whole.left - l.size && l.x < whole.x + l.size * 2.0 && !resume.wrap.ends_a_sentence(above.text()) && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) && resume.chars.word_count(above.text()) > 3 { return .Some(whole.cells.len() - 1) }
     if above.text().ends_with("-") && !above.text().contains(" ") && l.gap < 1.9 && resume.chars.first_word(l.cells[0].text).contains("@") { return .Some(whole.cells.len() - 1) }
     // "linkedin.com/in/meilin-abernethy-" over "example".
     if above.cells.len() == whole.cells.len() && (l.page == above.page && l.gap < 3.0) && l.text().char_count() < 40 && above.text().ends_with("-") && resume.wrap.breaks_an_address(above.text(), l.text()) { return .Some(whole.cells.len() - 1) }
@@ -1318,6 +1353,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     if l.page == above.page && (l.gap > MOST_LEADING || l.gap < 0.6) { return .None }
     let text: view str = l.cells[0].text
     let end = whole.cells.len() - 1
+    // "Museum Director and Curator" over "Santa Fe, New Mexico".
+    if !whole.bullet && text.contains(",") && !resume.chars.any(text, { c => c == '(' || c == ')' }) && resume.chars.is_alnum(resume.chars.before(above.cells[0].text, above.cells[0].text.len()).c) && !resume.wrap.dangles(above.cells[0].text) && resume.kinds.place(text) >= 4 && resume.kinds.school(text) < 3 && resume.kinds.place(above.text()) < 2 { return .None }
     if above.cells.len() > 1 || end > 0 {
         // Under one of several parts: the rest of that part, when it was plainly cut short.
         for c in 0..whole.cells.len() {
@@ -1394,6 +1431,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
         }
         // A name can open the second line of a sentence, and no heading is this long and wordy.
         let same = !resume.wrap.ends_a_sentence(said) && resume.wrap.is_sentence(text) && l.bold == above.bold && resume.dates.find(text) is .None
+        // "Risk Analyst / Hidrosur / Córdoba", back under the mark, is the next entry.
+        if !hangs && [" / ", " | ", " · "].any({ m => text.count(m) >= 2 }) { return .None }
         return if (hangs || near(l.x, whole.left, l.size)) && full && (same || !resume.wrap.opens_afresh(said, text)) { .Some(0) } else { .None }
     }
     // The next entry, which has dates of its own.
@@ -1409,7 +1448,7 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     let set_alike = l.bold == above.bold || (above.bold && l.leads) || l.bold && above.cells[above.cells.len() - 1].ends_bold
     // "Leadership: Staff development, Vendor" over "negotiation, Budgeting": items with commas between.
     if hangs && listing && l.gap < 1.9 && !whole.bullet && said.count(",") >= 2 && !said.ends_with(",") && goes_on_small(text) && !resume.wrap.ends_a_sentence(said) { return .Some(0) }
-    if hangs && listing && l.gap < 1.9 && said.contains(",") && !said.ends_with(",") && text.contains(",") && goes_on_small(text) { return .Some(0) }
+    if hangs && listing && l.gap < 1.9 && !said.ends_with(",") && [",", " | ", " · ", " • ", ";"].any({ m => said.contains(m) && text.contains(m) }) && goes_on_small(text) { return .Some(0) }
     if hangs && !whole.bullet && !listing && l.gap < 1.6 && !resume.wrap.ends_a_sentence(said) && resume.chars.starts(said, { c => resume.chars.is_upper(c) }) && goes_on_small(text) { return .Some(0) }
     if !hangs || !set_alike || l.italic != above.italic { return .None }
     // Lines are not always filled: "trained Royal Navy Officers" over "and Harbour Clerks".
