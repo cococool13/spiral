@@ -478,3 +478,67 @@ test "a kept file names its maker, licence and page, and not one pixel changes" 
         }
     }
 }
+
+test "only screens that do not show the pinned picture are set" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let still = lay(root, "live/pinned/5/one.heic")?
+        let link_to = std.path.join(root, "alias.heic")
+        std.sys.Fs.symlink(still, link_to)?
+        provide { Pretend([own("S1", "Book", link_to), own("S1", "Dell", mine(root, "a")?), own("S1", "LG", still)], ["Book", "Dell", "LG"], "none") } {
+            assert visit_space(root, "S1", still, 5) == Pinned { changed: 1 }
+            assert World.at("S1", "Book") == link_to && World.at("S1", "LG") == still && same_file(World.at("S1", "Dell"), still)
+        }
+    }
+}
+
+test "a list that cannot be read half way does not undo the screen that is done" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let (a, b, c) = (mine(root, "a")?, mine(root, "b")?, mine(root, "c")?)
+        provide { Pretend([own("S1", "Book", a), own("S1", "Dell", b), own("S2", "Book", c), own("S2", "Dell", c)], ["Book", "Dell"], "none") } {
+            let still = lay(root, "live/pinned/5/one.heic")?
+            assert visit_space(root, "S2", still, 5).changed == 2
+            World.go("S1")
+            let (one, two) = (lay(root, "wallpapers/7-0/one.heic")?, lay(root, "wallpapers/7-1/one.heic")?)
+            record(root, 7, [Put { was: on("Book", 0, a), next: on("Book", 0, one) }], 0, good_list())?
+            record(root, 8, [Put { was: on("Dell", 1, b), next: on("Dell", 1, two) }], 5, good_list())?
+            World.choose("S1", "Book", one)
+            World.choose("S1", "Dell", two)
+            World.blind()
+            step(root)?
+            assert World.at("S1", "Book") == a && World.at("S1", "Dell") == b
+            // The other Space goes back once it is in front.
+            World.go("S2")
+            step(root)?
+            assert World.at("S2", "Book") == c && World.at("S2", "Dell") == c
+        }
+    }
+}
+
+test "the Space in front goes back though the others cannot" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let (a, b) = (mine(root, "a")?, mine(root, "b")?)
+        provide { Pretend([own("S1", "Studio", a), own("S2", "Studio", b)], ["Studio"], "none") } {
+            assert visit_space(root, "S2", lay(root, "live/pinned/5/one.heic")?, 5).changed == 1
+            World.go("S1")
+            keep(root, "one")?
+            let now = mac.Desktop.capture()
+            let ways: Vec<Way> = []
+            for p in [now[0].path.clone(), World.at("S2", "Studio")] { if way(root, p) is .Some(w) { ways.push(w) } }
+            assert ways.len() == 2
+            let list = send_front(now, ways)?
+            assert list.is_some()
+            // Its list went missing before it was written.
+            assert send_rest(now, ways, .None)? is .None
+            assert World.at("S1", "Studio") == a
+        }
+    }
+}

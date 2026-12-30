@@ -1,13 +1,31 @@
 namespace live
 
-/// Three pretend screens, each showing a path; `stuck` refuses to change.
-priv layer Desk.Memory(move start: Vec<Option<str>>, stuck: Option<u64>): Desk {
-    let now: std.sync.Mutex<Vec<Option<str>>> = std.sync.Mutex.new(move start)
-    fn shown() -> Vec<Option<str>> { now.with({ mut n => n.clone() }) }
-    fn set(screen: u64, still: Still) fails { mac.Refused } {
-        if stuck == .Some(screen) { fail mac.Refused { screen: "LG" } }
-        now.with({ mut n => n[screen] = .Some(still.path.clone()) })
+priv fn screens_of(start: [Option<str>]) -> std.sync.Mutex<Vec<mac.Screen>> {
+    let out: Vec<mac.Screen> = []
+    for i in 0..start.len() { out.push(mac.Screen { name: if i == 1 { "LG" } else { "Screen $i" }, index: i, path: start[i].clone() ?? "/nothing.jpg", scaling: .Some(3), clipping: .Some(true) }) }
+    std.sync.Mutex.new(move out)
+}
+/// Pretend screens, each showing a path; `stuck` refuses to change. macOS's list cannot be read.
+priv layer Desk.Memory(start: Vec<Option<str>>, stuck: Option<u64>): mac.Desktop, stage.Choice {
+    let now: std.sync.Mutex<Vec<mac.Screen>> = screens_of(start)
+    fn capture() -> Vec<mac.Screen> { now.with({ mut n => n.clone() }) }
+    fn set(_path: str, _fit: mac.Fit) -> u64 fails { mac.Refused } { 0 }
+    fn restore(screens: [mac.Screen]) -> u64 fails { mac.Refused } {
+        for i in 0..screens.len() {
+            if screens[i] == now.with({ mut n => n[i].clone() }) { continue }
+            if stuck == .Some(i) { fail mac.Refused { screen: "LG" } }
+            now.with({ mut n => n[i] = screens[i].clone() })
+        }
+        screens.len()
     }
+    fn largest() -> Option<mac.Pixels> { .None }
+    fn read() -> Option<Vec<u8>> { .None }
+    fn write(_bytes: [u8]) fails { std.sys.IoError } {}
+}
+/// True for each screen that shows the picture in the file `path`.
+priv fn showing(path: str) -> Vec<bool> needs { mac.Desktop, std.sys.Fs } fails { std.sys.IoError } {
+    let want = std.sys.Fs.stat(path)?.inode
+    mac.Desktop.capture().map({ s => match (try std.sys.Fs.stat(s.path)).ok() { .Some(f) => f.inode == want, .None => false } })
 }
 
 /// An easel that takes any painting but `torn`.
@@ -23,7 +41,7 @@ priv layer Easel.Memory(move start: Option<str>): Easel {
 }
 
 test "a painting hangs beside a pin, comes back after log-in, and leaves nothing running when it is down" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, stage.Sys, mac.Cf, mac.Ns } {
         let t = std.test.TempDir.with_prefix("live")?
         defer std.test.TempDir.close_quiet(move t)
         let root = t.path()
@@ -37,13 +55,13 @@ test "a painting hangs beside a pin, comes back after log-in, and leaves nothing
             assert std.sys.Fs.list(textures_folder(root))?.map({ f => f.name.clone() }) == ["wheat"]
             assert Easel.hangs() == .Some("wheat") && LoginItem.status() is .Enabled
             // The person's own wallpaper is not touched.
-            assert Desk.shown() == [.Some("/other.jpg")] && m.applied == 0
+            assert mac.Desktop.capture()[0].path == "/other.jpg" && m.applied == 0
             let .Some(s) = read_status(root) else { assert false; return }
             assert s.running && s.painting == .Some("wheat") && s.pinned is .None && s.error is .None
 
             write_job(root, Job.pin(read_job(root), 2, one, .Fill))?
             assert on_change(root, mut m, true) is .None
-            assert Easel.hangs() == .Some("wheat") && Desk.shown() == [.Some(one.clone())]
+            assert Easel.hangs() == .Some("wheat") && showing(one)? == [true]
             // One that cannot be shown leaves the pin and the painting before it.
             write_job(root, Job.hang(read_job(root), 3, .Some("torn")))?
             assert on_change(root, mut m, true) is .None
@@ -69,7 +87,7 @@ test "a painting hangs beside a pin, comes back after log-in, and leaves nothing
 }
 
 test "a painting that cannot be shown ends a helper with nothing else to do" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, stage.Sys, mac.Cf, mac.Ns } {
         let t = std.test.TempDir.with_prefix("live")?
         defer std.test.TempDir.close_quiet(move t)
         write_job(t.path(), Job.hang(.None, 1, .Some("torn")))?
@@ -84,7 +102,7 @@ test "a painting that cannot be shown ends a helper with nothing else to do" {
 }
 
 test "a pin reaches the screens that lack it, a new job moves it, and turning it off stops the helper" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, stage.Sys, mac.Cf, mac.Ns } {
         let t = std.test.TempDir.with_prefix("live")?
         defer std.test.TempDir.close_quiet(move t)
         let root = t.path()
@@ -106,7 +124,8 @@ test "a pin reaches the screens that lack it, a new job moves it, and turning it
 
             write_job(root, Job.pin(.Some(job), 8, two, .Fit))?
             assert on_change(root, mut m, true) is .None
-            assert Desk.shown() == [.Some(two.clone()), .Some(two.clone()), .Some(two.clone())]
+            assert showing(two)? == [true, true, true]
+            assert mac.Desktop.capture()[1].clipping == .Some(false)
 
             write_job(root, Job.off(9))?
             assert on_change(root, mut m, true) == .Some("unpinned")
@@ -123,7 +142,7 @@ test "a pin reaches the screens that lack it, a new job moves it, and turning it
 }
 
 test "a refused screen and a refused login item are reported, and a bare build never asks for one" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, stage.Sys, mac.Cf, mac.Ns } {
         let t = std.test.TempDir.with_prefix("live")?
         defer std.test.TempDir.close_quiet(move t)
         let root = t.path()
@@ -146,7 +165,7 @@ test "a refused screen and a refused login item are reported, and a bare build n
 }
 
 test "a picture that went missing stops the helper but keeps the login item" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, stage.Sys, mac.Cf, mac.Ns } {
         let t = std.test.TempDir.with_prefix("live")?
         defer std.test.TempDir.close_quiet(move t)
         write_job(t.path(), Job.pin(.None, 1, "/nowhere/gone.jpg", .Fill))?
@@ -154,7 +173,7 @@ test "a picture that went missing stops the helper but keeps the login item" {
             let m = Memory {}
             assert on_change(t.path(), mut m, true) == .Some("file_missing")
             assert LoginItem.status() is .Enabled
-            assert Desk.shown() == [.None]
+            assert mac.Desktop.capture()[0].path == "/nothing.jpg"
         }
     }
 }
