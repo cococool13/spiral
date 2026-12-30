@@ -32,7 +32,7 @@ priv const HONOURED: [str; 23] = [
 ]
 
 /// Nothing went wrong, or it went right in spite of something.
-priv const HELD: [str; 6] = ["without", "no", "never", "through", "despite", "none"]
+priv const HELD: [str; 7] = ["without", "no", "zero", "never", "through", "despite", "none"]
 
 /// Openers of a line that says the person was there.
 priv const SMALL: [str; 60] = [
@@ -58,6 +58,25 @@ priv const COMMON: [str; 98] = [
     "ability", "looking", "join", "company", "position", "candidate", "candidates", "required", "requirements", "responsible",
     "responsibilities", "including", "within", "across", "well", "good", "great", "excellent", "opportunity", "benefits", "salary",
     "please", "apply", "ideal"
+]
+
+/// Words that mean one kind of work, so "Zero serious injuries" answers an advert about safety. They only
+/// move the person's own lines and are never printed.
+priv const KINDS: [str; 14] = [
+    "safety safe injury accident incident hazard risk"
+    "compliance audit regulation regulator regulatory policy inspection inspector legal"
+    "sales sell sold revenue quota deal account"
+    "customer client guest complaint service"
+    "budget cost spend saving finance financial profit"
+    "hire hiring recruit recruiting recruitment retention turnover staffing"
+    "training train teach taught mentor coach onboarding induction"
+    "logistics warehouse depot fleet delivery shipping freight supply"
+    "software code engineer engineering developer programming"
+    "patient clinical care ward hospital nursing"
+    "student pupil classroom curriculum school teaching"
+    "marketing campaign brand advertising audience"
+    "data analysis analytics analyst report reporting dashboard"
+    "maintenance repair equipment machinery machine"
 ]
 
 /// What the ranking sees of a line.
@@ -103,6 +122,15 @@ priv fn wants_of(job: str) -> Set<u64> {
         while at < s.len() && is_letter_byte(s[at]) { at += 1 }
         if at - from > 2 && !one_of(s, from, at, COMMON) { out.insert(root(s, from, at)) }
     }
+    let kin: Vec<u64> = []
+    for kind in KINDS {
+        let roots: Vec<u64> = [root(w, 0, w.len()) for w in kind.split(" ")]
+        // The first word names the kind, and only it or two of the others call for the rest.
+        let shared: u64 = if out.contains(roots[0]) { 2 } else { 0 }
+        for r in roots { if out.contains(r) { shared += 1 } }
+        if shared >= 2 { kin.append_move(move roots) }
+    }
+    for r in kin { out.insert(r) }
     out
 }
 
@@ -203,7 +231,9 @@ priv fn Ranking.entry(mut r: Ranking, cut: Cut, id: str, named: str, lines: [Bul
     for i in 0..lines.len() {
         let read = if cut.off.contains(lines[i].id) || !resume.chars.has_nonspace(lines[i].text) { Reading { worth: 0.0, marks: 0, wanted: 0 } } else { read_line(lines[i].text, r.wants) }
         // The person put their best first, more often than not.
-        read.worth = read.worth * (1.0 - 0.06 * std.num.min(i, 10).to_f64()) * (1.0 + 0.3 * std.num.min(read.wanted, 3).to_f64())
+        read.worth = read.worth * (1.0 - 0.06 * std.num.min(i, 10).to_f64()) * (1.0 + 0.6 * std.num.min(read.wanted, 3).to_f64())
+        // What the advert asks for counts for more than when it was done.
+        if read.wanted > 0 { read.worth = read.worth * std.f64.sqrt(1.0 + age * FADE) }
         readings.push(read)
     }
     let title = read_line(named, r.wants)

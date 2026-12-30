@@ -150,7 +150,7 @@ The capsule is placed, not animated, on first paint. After that it springs to th
 **Resume.** The page is the whole tool. A file, a photo or pasted text goes in, and the finished
 page stands in the red room. Click a line to edit it where it is; the words it came from show beside
 it. One red question at a time sits on the page, under the line it is about. Drag the bottom edge
-for any length, from three lines to two pages of Letter or A4, whichever the Mac's region prints on; lines that leave are listed and can come back. Lines
+for any length, from three lines to two pages of Letter or A4, whichever the Mac's region prints on; whatever leaves is listed under its job or section and can come back, and so is every line Spiral reworded. Lines
 the reader was unsure of are marked. Everything can be undone, so nothing asks to confirm.
 
 **Keyboard map.**

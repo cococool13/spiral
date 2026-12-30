@@ -218,3 +218,15 @@ test "a page is called what it is on either paper" {
         assert length_name(at[2] - 8.0, paper) == "Under a page" && length_name(at[2] + 8.0, paper) == "Over a page"
     }
 }
+
+test "what was saved stays said until the page is touched, and other news goes by itself" {
+    let s = opened()
+    settle(.Written { files: ["/tmp/Ada Lovelace Resume.pdf"] }, mut s)
+    assert s.toast is .Some(_) && !s.waits()
+    tell(mut s, .Page { m: .Focus { on: true } })
+    assert s.toast is .Some(_)
+    tell(mut s, .Page { m: .Grab })
+    assert s.toast is .None
+    settle(.Read { read: resume.read_text(MORE), name: "older.pdf" }, mut s)
+    assert s.waits()
+}

@@ -63,6 +63,28 @@ priv fn utf16_len(s: str) -> i64 {
     n
 }
 
+/// What `s` prints, with the quotes and apostrophes a typewriter never had. An address stays as typed, and
+/// so does a mark after a figure, which may be feet or inches. Every letter keeps its place.
+fn curled(s: Say) -> str {
+    let quotes: u64 = 0
+    let any = false
+    for c in s.text.chars() { if c == '"' { quotes += 1; any = true } else if c == '\'' { any = true } }
+    if !any || s.spot == "email" || s.spot.starts_with("link-") { return s.text.clone() }
+    let out = ""
+    let last: u32 = ' '
+    for c in s.text.chars() {
+        let u: u32 = c
+        let figure = last >= '0' && last <= '9'
+        let opens = last == ' ' || last == '(' || last == '-' || last == 0x2013 || last == 0x2014 || last == '/'
+        if c == '\'' && !figure && !opens { out.push("’") }
+        else if c == '"' && quotes % 2 == 0 && opens { out.push("“") }
+        else if c == '"' && quotes % 2 == 0 && !figure { out.push("”") }
+        else { out.push_char(c) }
+        last = u
+    }
+    out
+}
+
 /// The paragraph `says` makes, measured now if it has not been before.
 fn Press.para(mut p: Press, says: Vec<Say>, family: u64, accent: u32) -> u64 needs { Sys, mac.Cf } {
     let key: Vec<u8> = []
@@ -94,7 +116,7 @@ fn Press.measure(mut p: Press, says: Vec<Say>, family: u64, accent: u32) -> Para
         // Source Sans runs small beside the faces it stands in for.
         let look = p.look(own, Say { scale: if own == family { s.scale } else { s.scale * 1.06 }, ..s.clone() }, accent)
         let at = Sys.rich_length(rich)
-        let text = cf_text(s.text)
+        let text = cf_text(curled(s))
         defer mac.Cf.release(text)
         Sys.rich_replace(rich, move mac.Range { at, len: 0 }, text)
         Sys.rich_style(rich, move mac.Range { at, len: Sys.rich_length(rich) - at }, look, true)

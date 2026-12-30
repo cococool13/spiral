@@ -86,7 +86,7 @@ Per module:
   exists. Closing the window quits.
 - Resume never opens a connection and has no AI. Tidying is a short list of
   built-in rules, and every number, name and date on the page traces to the person's file
-  or something they typed. "Fit to a job" puts their own lines that fit first. It never adds
+  or something they typed. "Fit to copied job ad" puts their own lines that fit first. It never adds
   a word from the job.
 
 Out of Resume, recorded so later work does not add them: AI of any kind, cover letters,

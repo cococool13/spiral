@@ -62,10 +62,10 @@ fn ids(d: resume.Doc) -> Vec<str> {
     out
 }
 
-/// Without spaces, and in one case, because small capitals are read back as capitals.
+/// Without spaces or printer's quotes, and in one case, because small capitals are read back as capitals.
 fn squashed(s: str) -> str {
     let out = ""
-    for c in std.text.lower(s).chars() { let u: u32 = c; if u > 32 && u != 0xA0 { out.push_scalar(c) } }
+    for c in std.text.lower(s).chars() { let u: u32 = c; if u == 0x2019 { out.push("'") } else if u == 0x201C || u == 0x201D { out.push("\"") } else if u > 32 && u != 0xA0 { out.push_scalar(c) } }
     out
 }
 

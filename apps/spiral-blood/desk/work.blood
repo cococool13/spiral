@@ -129,7 +129,7 @@ priv const STEP: u64 = 128
 pub fn act(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, ui.desktop.Host, press.Sys, mac.Cf, mac.DesktopSys, std.sys.Clock } {
     let more = s.grant(w)
     if !s.woke { s.woke = true; s.outbox.push(.Wake) }
-    if s.toast is .Some(_) {
+    if s.waits() {
         let now = std.sys.Clock.now()
         if s.toast_until == 0 { s.toast_until = now + TOAST_NS } else if now > s.toast_until { s.toast = .None; more = true }
     }

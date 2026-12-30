@@ -240,7 +240,7 @@ priv fn about_line(r: Role, seen: [str], done: Set<str>, deep: bool) -> Option<Q
         }
         let changed = false
         for w in CHANGES { if starts_with_any(b.text, w) { changed = true } }
-        if changed && !has_before(b.text) { return .Some(Question { id: ask_id("before", b.id), about: b.id.clone(), text: "What was it like before you got there?" }) }
+        if changed && !has_before(b.text) { return .Some(Question { id: ask_id("before", b.id), about: b.id.clone(), text: "What was it like before you changed this?" }) }
         if changed && deep { return .Some(Question { id: ask_id("nearly", b.id), about: b.id.clone(), text: "What nearly went wrong?" }) }
     }
     .None

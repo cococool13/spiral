@@ -88,7 +88,8 @@ priv fn join_lines(mut into: Vec<Bullet>, from: [Bullet]) {
     for b in from { if have.insert(folded_line(b.words())) { into.push(b.clone()) } }
 }
 
-priv fn folded_line(s: str) -> str { std.text.lower(resume.chars.squeeze(resume.chars.trim_end_by(s, { c => c == '.' || resume.chars.is_space(c) }))) }
+/// In one case, with typed quotes: a page Spiral printed has the printer's.
+priv fn folded_line(s: str) -> str { std.text.lower(resume.chars.squeeze(resume.chars.trim_end_by(s, { c => c == '.' || resume.chars.is_space(c) }))).replace("’", "'").replace("‘", "'").replace("“", "\"").replace("”", "\"") }
 
 /// The line as the person said it.
 pub fn Bullet.words(b: Bullet) -> view str { if b.said == "" { b.text } else { b.said } }

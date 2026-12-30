@@ -158,7 +158,8 @@ fn Press.dressed(p: Press, b: Block, para: u64, size: f64, k: Keys, mut faces: V
             let lo = std.num.max(from, r.0)
             let hi = std.num.min(to, r.1)
             if lo >= hi { continue }
-            let text = s.text[byte_at(s.text, lo - from)..byte_at(s.text, hi - from)]
+            let shown = curled(s)
+            let text = shown[byte_at(shown, lo - from)..byte_at(shown, hi - from)]
             let page = (Sys.offset(whole, hi, .None) - Sys.offset(whole, lo, .None)).abs() * size / REF
             let units = (hi - lo).to_f64()
             let wears = r.2

@@ -137,3 +137,12 @@ test "nothing is lost and an empty record ranks nothing" {
     assert resume.rank(resume.Doc {}, resume.Cut {}).is_empty()
     for c in careers()? { assert lines_of(c.doc, resume.Cut {}).len() == c.picks.len() }
 }
+
+test "an advert about safety finds the lines about it, whatever words they use" {
+    let job = "Head of Safety and Compliance. You will own depot safety, audits, incident reporting and driver training, and work with regulators."
+    let doc = resume.parse("Margaret Osei\n\nEXPERIENCE\nChief Operating Officer, Halden Freight\n2017 - Present\n- Led 420 people across 9 depots\n- Won the first contract with a hospital group, worth 11 million a year\n- Moved the whole company off paper manifests in 14 months\n\nShift Supervisor, Port of Rotterdam\n2002 - 2006\n- Supervised 60 dock workers on nights\n- Zero serious injuries in four years on the busiest quay\n")
+    let injuries = "exp-1-b-1"
+    assert place(doc, resume.Cut { job: job.clone() }, injuries) + 1 < place(doc, resume.Cut {}, injuries) || place(doc, resume.Cut { job: job.clone() }, injuries) == 0
+    // An advert for something else does not.
+    assert place(doc, resume.Cut { job: "Pastry chef for a busy hotel kitchen making laminated doughs and desserts." }, injuries) == place(doc, resume.Cut {}, injuries)
+}

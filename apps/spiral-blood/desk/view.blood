@@ -19,11 +19,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         length(s, o, mut v)
                     }
                     v.col("right", ui.Box { pad: ui.Insets { left: 24.0, right: kit.EDGE } }) { mut v =>
-                        if s.panel is .Rest { left_off(o, mut v) } else { note(s, o, mut v) }
+                        match s.panel { .Rest => left_off(o, mut v), .Reworded => reworded(o, mut v), _ => note(s, o, mut v) }
                     }
                 }
             }
-            rail(s, o, mut v)
+            if !o.bare() { rail(s, o, mut v) }
             tools(s, o, mut v)
         } else {
             v.key(.Char { ch: 'v' }, ui.Mods { cmd: true }, .Paste)
@@ -36,7 +36,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 
 /// The main action beside the pill: a resume to open, or the page to save.
 pub fn dome(s: State, mut v: ui.View<Msg>) {
-    if s.now is .Some(_) { kit.dome(mut v, "Save PDF and Word", "arrow.down.to.line", !s.writing, .Save) }
+    if s.now is .Some(_) { kit.named_dome(mut v, "Save", "arrow.down.to.line", !s.writing, .Save) }
     else { kit.dome(mut v, "Open a resume", "plus", s.ready(), .OpenFile) }
 }
 
@@ -86,23 +86,49 @@ priv fn length(s: State, p: page.Page, mut v: ui.View<Msg>) {
         let st = v.style(kit.ink(12.5, ui.FACE_REGULAR, kit.brand.room_mute()))
         v.text("name", length_name(p.cut.height, p.paper), st)
         let n = p.unprinted().len()
-        if n > 0 { kit.link(mut v, "rest", if s.panel is .Rest { "Done" } else if n == 1 { "1 line left off" } else { "$n lines left off" }, .Open { panel: .Rest }) }
+        if n > 0 { kit.link(mut v, "rest", if s.panel is .Rest { "Done" } else { "$n left off" }, .Open { panel: .Rest }) }
+        let m = p.reworded().len()
+        if m > 0 { kit.link(mut v, "reworded", if s.panel is .Reworded { "Done" } else { "$m reworded" }, .Open { panel: .Reworded }) }
     }
 }
 
-/// Every line that did not make the page. Clicking one puts it there.
+/// One line of a list beside the page. Clicking it does `m`.
+priv fn pick_line(mut v: ui.View<Msg>, i: u64, text: str, strong: bool, move m: page.Msg) {
+    v.stack_at("line", i, ui.Box {}) { mut v =>
+        let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(kit.brand.room_panel_2()), radius: 6.0, font: ui.Font.sized(0.0, 0) })
+        v.button_box("put", text, .Fill, .Fill, hit, .Page { m })
+        let words = v.style(ui.Style { font: ui.Font.sized(12.5, if strong { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }), color: .Some(kit.brand.room_paper()), pad: ui.Insets.xy(8.0, 6.0), blocks_input: false })
+        v.text_box("words", text, .Fill, .Hug, words)
+        v.decorative()
+    }
+}
+
+/// What the lines after it belong to.
+priv fn over_lines(mut v: ui.View<Msg>, i: u64, text: str) {
+    v.col_at("under", i, ui.Box { pad: ui.Insets { left: 8.0, top: if i == 0 { 6.0 } else { 14.0 }, right: 8.0, bottom: 2.0 } }) { mut v => kit.para(mut v, "name", text, 12.0, kit.brand.room_mute()) }
+}
+
+/// Everything that did not make the page, under the job or section it is from. Clicking something puts it there.
 priv fn left_off(p: page.Page, mut v: ui.View<Msg>) {
     v.col("rest", ui.Box { w: .Fixed(NOTE + 40.0) }) { mut v =>
         let all = p.unprinted()
+        // A job that is off names itself, so its lines need no heading.
+        let named = ""
         for i in 0..all.len() {
-            v.stack_at("line", i, ui.Box {}) { mut v =>
-                let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(kit.brand.room_panel_2()), radius: 6.0, font: ui.Font.sized(0.0, 0) })
-                v.button_box("put", all[i].text, .Fill, .Fill, hit, .Page { m: .Keep { id: all[i].id.clone() } })
-                let words = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(kit.brand.room_paper()), pad: ui.Insets.xy(8.0, 6.0), blocks_input: false })
-                v.text_box("words", all[i].text, .Fill, .Hug, words)
-                v.decorative()
-            }
+            let whole = all[i].under.is_empty()
+            if !whole && all[i].under != named { over_lines(mut v, i, all[i].under) }
+            named = if whole { all[i].text.clone() } else { all[i].under.clone() }
+            pick_line(mut v, i, all[i].text, whole, .Keep { id: all[i].id.clone() })
         }
+    }
+}
+
+/// What the person wrote where the page says it shorter. Clicking a line puts their words back.
+priv fn reworded(p: page.Page, mut v: ui.View<Msg>) {
+    v.col("reworded", ui.Box { w: .Fixed(NOTE + 40.0) }) { mut v =>
+        over_lines(mut v, 0, "You wrote this. Click a line to use your words.")
+        let all = p.reworded()
+        for i in 0..all.len() { pick_line(mut v, i, all[i].said, false, .Exact { id: all[i].id.clone() }) }
     }
 }
 
@@ -133,9 +159,9 @@ priv fn note(s: State, p: page.Page, mut v: ui.View<Msg>) {
         let .Some(b) = page.line(p.doc, spot) else { return }
         if b.text.is_empty() { return }
         if !b.said.is_empty() && b.said != b.text {
-            for src in p.sources { if src.id == b.from { v.text_box("from", src.name, .Fill, .Hug, quiet) } }
+            v.text_box("from", "You wrote", .Fill, .Hug, quiet)
             v.text_box("said", b.said, .Fill, .Hug, words)
-            plain(mut v, "exact", "Use these words", .Page { m: .Exact { id: spot.clone() } })
+            plain(mut v, "exact", "Use my words", .Page { m: .Exact { id: spot.clone() } })
         }
         if !p.cut.pinned.contains(spot) { plain(mut v, "keep", "Always keep this line", .Page { m: .Keep { id: spot.clone() } }) }
         plain(mut v, "off", "Leave it off", .Page { m: .LeaveOff { id: spot.clone() } })
@@ -196,17 +222,19 @@ priv const NEW: [(page.New, str); 5] = [(.Job, "A job"), (.School, "A school"), 
 /// Fit to a job, and Add.
 priv fn tools(s: State, p: page.Page, mut v: ui.View<Msg>) {
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
-    v.col("tools", ui.Box { style: over, w: .Fixed(210.0 + kit.EDGE), h: .Fill, gap: 8.0, justify: .End, pad: ui.Insets { left: kit.EDGE, bottom: 20.0 } }) { mut v =>
+    v.col("tools", ui.Box { style: over, w: .Fixed(260.0 + kit.EDGE), h: .Fill, gap: 8.0, justify: .End, pad: ui.Insets { left: kit.EDGE, bottom: 20.0 } }) { mut v =>
         if s.panel is .Add {
-            let plate = v.style(ui.Style { bg: .Some(kit.brand.room_panel_2()), radius: 12.0, pad: ui.Insets.all(6.0), shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.5, fade_enter: true })
-            v.col("add", ui.Box { style: plate, w: .Fixed(170.0) }) { mut v =>
-                for i in 0..NEW.len {
+            // Clear of the styles, which stand above the button.
+            v.row("beside", ui.Box { w: .Hug, pad: ui.Insets { left: THUMB + 14.0 } }) { mut v =>
+                let plate = v.style(ui.Style { bg: .Some(kit.brand.room_panel_2()), radius: 12.0, pad: ui.Insets.all(6.0), shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.5, fade_enter: true })
+                v.col("add", ui.Box { style: plate, w: .Fixed(170.0) }) { mut v =>
                     let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(kit.brand.room_paper()), bg: .Some(ui.Color.clear()), hover_bg: .Some(kit.brand.glass_500()), radius: 7.0, pad: ui.Insets.xy(10.0, 7.0) })
-                    v.stack_at("new", i, ui.Box {}) { mut v => v.button_box("put", NEW[i].1, .Fill, .Hug, st, .Page { m: .Add { what: NEW[i].0 } }) }
+                    for i in 0..NEW.len { v.stack_at("new", i, ui.Box {}) { mut v => v.button_box("put", NEW[i].1, .Fill, .Hug, st, .Page { m: .Add { what: NEW[i].0 } }) } }
+                    v.button_box("other", "Another resume", .Fill, .Hug, st, .OpenFile)
                 }
             }
         }
-        if s.wants_ad { kit.para(mut v, "how", "Copy the job ad first, then click Fit to a job.", 12.5, kit.brand.room_paper()); v.describe_live_polite() }
+        if s.wants_ad { kit.para(mut v, "how", "Copy the job ad first, then click again.", 12.5, kit.brand.room_paper()); v.describe_live_polite() }
         if !p.cut.job.is_empty() {
             v.row("job", ui.Box { gap: 2.0, align: .Center }) { mut v =>
                 let st = v.style(kit.ink(12.5, ui.FACE_REGULAR, kit.brand.room_paper()))
@@ -215,7 +243,7 @@ priv fn tools(s: State, p: page.Page, mut v: ui.View<Msg>) {
             }
         }
         v.row("acts", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
-            kit.quiet(mut v, "fit", "Fit to a job", .Fit)
+            if !p.bare() { kit.quiet(mut v, "fit", "Fit to copied job ad", .Fit) }
             kit.quiet(mut v, "add", "Add", .Open { panel: .Add })
         }
     }

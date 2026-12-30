@@ -180,3 +180,58 @@ test "a doubt stands where it belongs, comes back with the save, and ends when t
         h.press.close()
     }
 }
+
+test "whatever is off the page is in the list, by name, and one click puts it back" {
+    provide { std.sys.Host, press.Sys, mac.Cf, ui.WindowHost } {
+        let career = "$CAREER\n\nSKILLS\nLanguages: Dutch, Twi\nLicences: Crane, Forklift\n\nAWARDS\nPort worker of the year 2004\n"
+        let doc = resume.parse(career)
+        doc.summary = "Runs depots that do not stop."
+        let h = Hand { page: open(doc, [], resume.Cut {}, "2026-01-01", press.LETTER), press: press.Press.open("press/fonts")?, window: ui.Window.headless(.Dark) }
+        h.does([.Focus { on: false }])
+        for by in [0.0f64, -300.0, -420.0, -520.0, -640.0] {
+            h.does([.Grab, .Pull { by }, .Drop])
+            let on = resume.plain_text(h.page.printed())
+            let off = h.page.unprinted()
+            // On the page or in the list, and never both.
+            for w in ["Forklift", "Twi", "Port worker of the year 2004", "Runs depots that do not stop."] {
+                std.test.assert_msg(on.contains(w) != off.any({ l => l.text.contains(w) }), "$w at $by")
+            }
+            for r in h.page.doc.experience {
+                std.test.assert_msg(on.contains(r.title) != off.any({ l => l.id == r.id && l.text.contains(r.title) }), "${r.title} at $by")
+                for b in r.bullets { std.test.assert_msg(on.contains(b.text) != off.any({ l => l.id == b.id && l.under.contains(r.organization) }), "${b.text} at $by") }
+            }
+            h.does([.Key { key: .Undo }])
+        }
+        h.does([.Grab, .Pull { by: -420.0 }, .Drop])
+        let off = h.page.unprinted()
+        assert off.len() > 0
+        for l in off {
+            h.does([.Keep { id: l.id.clone() }])
+            std.test.assert_msg(!h.page.unprinted().any({ x => x.id == l.id }), "${l.id} did not come back")
+            h.does([.Key { key: .Undo }])
+        }
+        h.press.close()
+    }
+}
+
+test "a page from nothing leads from the name to the first line, by Return alone" {
+    provide { std.sys.Host, press.Sys, mac.Cf, ui.WindowHost } {
+        let h = Hand { page: open(resume.scratch(), [], resume.Cut {}, "2026-01-01", press.LETTER), press: press.Press.open("press/fonts")?, window: ui.Window.headless(.Dark) }
+        h.goes("name", 0)
+        assert h.page.bare()
+        for words in ["Ada Lovelace", "ada@example.com", "555 123 4567", "London", "Admiralty", "Analyst", "Portsmouth", "2019", "2024", "Checked 400 tables"] { h.does([.Type { text: words.clone() }, .Return]) }
+        let d = h.page.doc.clone()
+        assert d.contact.location == "London" && d.experience[0].organization == "Admiralty" && d.experience[0].title == "Analyst" && d.experience[0].end.raw == "2024"
+        assert d.experience[0].bullets[0].text == "Checked 400 tables" && d.experience[0].bullets.len() == 2 && !h.page.bare()
+        h.press.close()
+    }
+}
+
+test "the line a question is about is marked while it is asked" {
+    provide { std.sys.Host, press.Sys, mac.Cf, ui.WindowHost } {
+        trying({ mut h =>
+            h.does([.Leave])
+            assert h.page.ask is .Some(_) && h.page.marks.len() > 0
+        })?
+    }
+}

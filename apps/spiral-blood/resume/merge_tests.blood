@@ -74,3 +74,13 @@ test "a fact typed over is proven, and the same change without the typing is not
     let proven = resume.Ledger.of(sources).prove(doc)
     assert proven.refused.is_empty() && proven.doc.experience[0].title == "Chief Analyst"
 }
+
+test "a resume Spiral printed comes back as the same one, whatever its quotes" {
+    let typed = "Siobhan O'Brien\nsiobhan@example.com\n\nEXPERIENCE\nCrane Driver, Pilots' Guild\n2019 - 2024\n- Joined the quay's first \"all women\" crew\n- Trained 12 drivers\n\nEDUCATION\nBSc Physics, King's College\n2015 - 2018\n"
+    let printed = typed.replace("'", "’").replace(" \"all", " “all").replace("women\"", "women”")
+    let doc = resume.parse(typed)
+    let sources: Vec<resume.Source> = [resume.Source { id: "file-0", name: "old", text: typed.clone(), read: doc.clone() }]
+    let before = doc.clone()
+    resume.merge(mut doc, mut sources, resume.Source { id: "file-1", name: "printed", text: printed.clone(), read: resume.parse(printed) })
+    std.test.assert_msg(doc == before, resume.plain_text(doc))
+}

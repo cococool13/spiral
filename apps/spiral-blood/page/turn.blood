@@ -66,6 +66,10 @@ pub fn Page.turn(mut p: Page, mut pr: press.Press, w: ui.Window, look: press.Lay
         if p.fitted is .Some(f) {
             let (lo, hi) = p.range()
             p.marks = if lo == hi { [] } else { pr.bars(f, p.at.spot, lo, hi) }
+            // A question about a line is no use to someone who can't see which.
+            if p.at.spot.is_empty() && p.ask is .Some(a) {
+                for spot in [a.about.clone(), "${a.about}.what", "${a.about}.who"] { if p.marks.is_empty() { p.marks = pr.bars(f, spot, 0, (text_at(p.doc, spot) ?? "").len()) } }
+            }
             p.caret = if p.at.spot.is_empty() { .None } else { pr.caret(f, press.At { spot: p.at.spot.clone(), byte: p.at.byte + p.composing.len() }) }
         }
     }
@@ -199,17 +203,57 @@ fn Page.glide(mut p: Page, dt: f64) {
     p.inks.retain { m => !(m.leaving && m.fade <= 0.0) }
 }
 
-/// Lines of the record that are not on the page: too far down the order, or left off by hand.
-pub fn Page.unprinted(p: Page) -> Vec<resume.Bullet> {
+/// Something of the record that is not on the page. `id` puts it there.
+@derive(Eq)
+pub struct Left { pub id: str, pub text: str, pub under: str }
+
+/// What an entry is called in a list: "Dock Worker, Port of Rotterdam".
+priv fn called(what: str, who: str) -> str { if what.is_empty() { who.clone() } else if who.is_empty() { what.clone() } else { "$what, $who" } }
+
+/// Everything of the record that is not on the page: too far down the order, or left off by hand. An
+/// entry that is off comes before its own lines, and each line says what it is under.
+pub fn Page.unprinted(p: Page) -> Vec<Left> {
     let .Some(f) = p.fitted else { return [] }
     let on: Set<str> = Set.new()
     for b in f.blocks { let _ = on.insert(b.id.clone()) }
-    let out: Vec<resume.Bullet> = []
-    for r in p.doc.experience { for b in r.bullets { if !b.text.is_empty() && !on.contains(b.id) { out.push(b.clone()) } } }
-    for r in p.doc.projects { for b in r.bullets { if !b.text.is_empty() && !on.contains(b.id) { out.push(b.clone()) } } }
-    for r in p.doc.leadership { for b in r.bullets { if !b.text.is_empty() && !on.contains(b.id) { out.push(b.clone()) } } }
-    for x in p.doc.extras { for b in x.lines { if !b.text.is_empty() && !on.contains(b.id) { out.push(b.clone()) } } }
+    let out: Vec<Left> = []
+    let d: view resume.Doc = p.doc
+    if !d.summary.is_empty() && !on.contains("summary") { out.push(Left { id: "summary", text: d.summary.clone(), under: "" }) }
+    for r in d.experience { missing(r.id, called(r.title, r.organization), r.bullets, on, mut out) }
+    for r in d.projects { missing(r.id, called(r.title, r.organization), r.bullets, on, mut out) }
+    for r in d.leadership { missing(r.id, called(r.title, r.organization), r.bullets, on, mut out) }
+    for s in d.education { missing(s.id, called(s.credential, s.institution), s.notes, on, mut out) }
+    for x in d.extras {
+        for b in x.lines { if !b.text.is_empty() && !on.contains(b.id) { out.push(Left { id: b.id.clone(), text: b.text.clone(), under: x.title.clone() }) } }
+        for r in x.entries { missing(r.id, called(r.title, r.organization), r.bullets, on, mut out) }
+    }
+    if !on.contains("skills") { for i in 0..d.skills.len() {
+        let items = std.text.join(d.skills[i].items, ", ")
+        if !items.is_empty() { out.push(Left { id: "skills.$i", text: items, under: if d.skills[i].label.is_empty() { "Skills" } else { d.skills[i].label.clone() } }) }
+    } }
+    if !on.contains("awards") { for i in 0..d.awards.len() { if !d.awards[i].is_empty() { out.push(Left { id: "award.$i", text: d.awards[i].clone(), under: "Awards" }) } } }
+    if !on.contains("interests") && d.interests.len() > 0 { out.push(Left { id: "interest.0", text: std.text.join(d.interests, ", "), under: "Interests" }) }
     out
+}
+
+priv fn missing(id: str, name: str, lines: Vec<resume.Bullet>, on: Set<str>, mut out: Vec<Left>) {
+    if !name.is_empty() && !on.contains(id) { out.push(Left { id: id.clone(), text: name.clone(), under: "" }) }
+    for b in lines { if !b.text.is_empty() && !on.contains(b.id) { out.push(Left { id: b.id.clone(), text: b.text.clone(), under: name.clone() }) } }
+}
+
+/// The lines on the page that Spiral worded shorter than the person did.
+pub fn Page.reworded(p: Page) -> Vec<resume.Bullet> {
+    let .Some(f) = p.fitted else { return [] }
+    let out: Vec<resume.Bullet> = []
+    for b in f.blocks { if b.name.is_empty() && line(p.doc, b.id) is .Some(l) && !l.said.is_empty() && l.said != l.text { out.push(l.clone()) } }
+    out
+}
+
+/// Whether there is nothing yet but a name and how to reach its owner.
+pub fn Page.bare(p: Page) -> bool {
+    let d: view resume.Doc = p.doc
+    let empty = d.summary.is_empty() && d.skills.is_empty() && d.awards.is_empty() && d.education.is_empty() && d.projects.is_empty() && d.leadership.is_empty() && d.extras.is_empty()
+    empty && !d.experience.any({ r => !r.title.is_empty() || !r.organization.is_empty() || r.bullets.any({ b => !b.text.is_empty() }) })
 }
 
 /// The lines of sheet `at` as they are this moment.
@@ -302,12 +346,20 @@ fn Page.beyond(p: Page, pr: press.Press, f: press.Fitted, c: press.Bar, x: f64, 
 /// The next or last spot on the page, with its words selected.
 fn Page.tab(mut p: Page, f: press.Fitted, back: bool) {
     let all: Vec<str> = []
+    let bare = p.bare()
     for b in f.blocks {
         let entry = b.name == "head"
         if b.name == "when" { continue }
         if entry { for part in ["who", "what", "place", "start", "end"] { all.push("${b.id}.$part") } }
         else if b.id == "contact" { for c in ["email", "phone", "location"] { all.push(c.clone()) }; for s in b.says { if s.spot.starts_with("link") { all.push(s.spot.clone()) } } }
         else { for s in b.says { if !s.spot.is_empty() { all.push(s.spot.clone()) } } }
+        // An entry with nothing under it yet leads to its first line.
+        if entry && with_entry(mut p.doc, b.id, { mut lines, _entry => if lines.len() == 1 && lines[0].text.is_empty() { lines[0].id.clone() } else { "" } }) is .Some(first) && !first.is_empty() { all.push(first.clone()) }
+    }
+    // A page started from nothing asks for what every page needs, one place at a time.
+    if bare {
+        all = ["name", "email", "phone", "location"]
+        for r in p.doc.experience { for part in ["who", "what", "place", "start", "end"] { all.push("${r.id}.$part") }; for b in r.bullets { all.push(b.id.clone()) } }
     }
     if all.is_empty() { return }
     let now: Option<u64> = .None
@@ -421,7 +473,12 @@ pub fn Page.printed(p: Page) -> resume.Doc {
     d.education.retain { s => on.contains(s.id) }
     for i in 0..d.education.len() { d.education[i].notes.retain { b => on.contains(b.id) } }
     for i in 0..d.extras.len() { d.extras[i].lines.retain { b => on.contains(b.id) } }
+    for i in 0..d.extras.len() { d.extras[i].entries.retain { r => on.contains(r.id) }; for k in 0..d.extras[i].entries.len() { d.extras[i].entries[k].bullets.retain { b => on.contains(b.id) } } }
+    d.extras.retain { x => x.lines.len() > 0 || x.entries.len() > 0 }
     if !on.contains("summary") { d.summary = "" }
+    if !on.contains("skills") { d.skills = [] }
+    if !on.contains("awards") { d.awards = [] }
+    if !on.contains("interests") { d.interests = [] }
     d
 }
 

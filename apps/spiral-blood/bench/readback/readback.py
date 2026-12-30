@@ -17,6 +17,7 @@ pages = {p.stem: json.loads(p.read_text()) for p in sorted(pages_dir.glob("*.jso
 base = pages_dir.parent / "plain"; base.mkdir(exist_ok=True)
 
 def clean(t):
+    t = t.translate({0x2019: "'", 0x201C: "\"", 0x201D: "\""})  # a printed quote is the typed one
     t = re.sub(r"(?<=[-/–])\s*\n\s*", "", t)  # a word broken after its own hyphen is whole
     return re.sub(r"\s+", " ", t).strip()
 def bare(t): return re.sub(r"[\W_]+", "", t).lower()

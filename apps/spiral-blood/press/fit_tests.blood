@@ -286,15 +286,16 @@ test "a second sheet never opens on a job whose employer is named on the first, 
             let h: f64 = 700.0
             while h <= 1584.0 {
                 let f = p.fit(doc, ids, press.style(id), 0, h)
-                let who = false
+                let whos: Set<str> = Set.new()
                 let what = false
                 for l in f.lines {
                     let b: view press.Block = f.blocks[l.block]
                     std.test.assert_msg(b.id != "name" || l.row == 0, "$id at $h breaks the name")
                     if l.sheet == 0 || !b.id.starts_with("exp-") { continue }
-                    for s in b.says { who = who || s.spot.ends_with(".who"); what = what || s.spot.ends_with(".what") }
+                    for s in b.says { if s.spot.ends_with(".who") { whos.insert(b.id.clone()) } }
                 }
-                std.test.assert_msg(who || !what, "$id at $h: a job without its employer")
+                // Every job on it, not only the first.
+                for l in f.lines { let b: view press.Block = f.blocks[l.block]; if l.sheet > 0 && b.id.starts_with("exp-") { for s in b.says { if s.spot.ends_with(".what") { what = true; std.test.assert_msg(whos.contains(b.id), "$id at $h: a job without its employer") } } } }
                 if what { split += 1 }
                 h += 11.0
             }
@@ -376,3 +377,10 @@ test "a word with a hyphen stays whole where the line has another place to end" 
         p.close()
     }
 }
+
+test "quotes and apostrophes are the printer's, and addresses and measures stay as typed" {
+    assert printed_as("", "The quay's \"night shift\" (\"B\")") == "The quay’s “night shift” (“B”)"
+    assert printed_as("", "Fitted 6'2\" doors in the '90s") == "Fitted 6'2\" doors in the '90s"
+    assert printed_as("email", "o'brien@example.com") == "o'brien@example.com" && printed_as("name", "Siobhan O'Brien") == "Siobhan O’Brien"
+}
+priv fn printed_as(spot: str, text: str) -> str { press.curled(press.Say { spot: spot.clone(), text: text.clone() }) }
