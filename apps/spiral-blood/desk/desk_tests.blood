@@ -142,7 +142,7 @@ test "saving writes both files and never touches one that is there" {
         defer std.test.TempDir.close_quiet(move temp)
         let dir = temp.path()
         let doc = resume.parse(ADA)
-        let stem = std.path.join(dir, paper.export_stem(doc))
+        let stem = std.path.join(dir, file_stem(doc))
         put("$stem.docx")?
         let order = page.open(doc.clone(), [], resume.Cut {}, "").printing()
         assert (try write(FONTS, doc, resume.Cut {}, order, dir)) is .Ok(files) && files == ["$stem 2.pdf", "$stem 2.docx"]
@@ -190,3 +190,12 @@ test "a second file from the same person adds to the record, and Undo takes it o
 }
 
 const MORE: str = "Ada Lovelace\nada@old.example.com\n\nEXPERIENCE\nIntern, Difference Works\nJun 2020 - Dec 2020\n- Checked 400 tables of logarithms\n- Found 12 errors in them\n\nTutor, London School\n2015 - 2016\n- Taught 30 pupils algebra\n"
+
+priv fn stem_of(name: str) -> str { file_stem(resume.Doc { contact: resume.Contact { name: name.clone() } }) }
+
+test "the file name is the name and cannot leave the folder" {
+    assert stem_of("  Ada   Lovelace ") == "Ada Lovelace Resume"
+    assert stem_of("Seán O'Brien-Ní") == "Seán O'Brien-Ní Resume"
+    assert stem_of("../../etc/passwd .. \u{7}") == "etcpasswd Resume"
+    assert stem_of(" -- ") == "Resume"
+}

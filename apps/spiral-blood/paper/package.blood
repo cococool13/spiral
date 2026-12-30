@@ -1,4 +1,4 @@
-/// Resumes in and out of files: PDF and Word, read and written.
+/// Resumes out of files: PDF, Word, scans and plain text.
 Package {
     name: "paper"
     test_caps: [.Fs, .Env]

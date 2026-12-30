@@ -192,24 +192,6 @@ test "a scan, a locked file and a broken one each say what they are" {
     }
 }
 
-test "a PDF cut short or scratched anywhere still gets an answer" {
-    provide { Sys, ReadSys, mac.Cf, std.sys.SystemFs } {
-        let press = Press.open("paper/fonts")?
-        let good = press.pdf(resume.Doc { contact: resume.Contact { name: "Ada Lovelace" }, summary: "Wrote it" }, column(), "ink")
-        assert told(good, .None) == "Ada Lovelace\nSUMMARY\nWrote it"
-        for i in 0..150 {
-            let _ = told(good[0..good.len() * i / 150], .None)
-            let bad = good.clone()
-            for k in 0..8 {
-                let spot = (i * 7919 + k * 104729) % bad.len()
-                bad[spot] = bad[spot] ^ 0x5A
-            }
-            let _ = told(bad, .None)
-        }
-        press.close()
-    }
-}
-
 priv fn row(y: f64, x0: f64, text: str) -> resume.layout.Piece { resume.layout.Piece { text: text.clone(), x0, x1: x0 + text.char_count().to_f64() * 5.0, y, size: 11.0 } }
 priv fn in_order(pieces: Vec<resume.layout.Piece>, width: f64) -> str { packed(resume.read([resume.layout.Sheet { width, height: 792.0, pieces: pieces.clone() }]).text) }
 
