@@ -1,0 +1,75 @@
+"""Looks at every listed picture once: fetches its small copy, turns it into numbers a search can
+compare, and keeps a smaller copy for judging by eye.
+
+    look.py IN.jsonl FOLDER [--follow]     FOLDER gets NNNN.npz (ids, vectors) and small/ID.jpg
+
+Two pictures at a time, as Wikimedia asks. Stop it and start it whenever: it goes on from where it was.
+"""
+import glob, http.client, io, json, os, queue, sys, threading, time, urllib.parse
+import numpy as np, torch
+from PIL import Image
+from transformers import AutoImageProcessor, SiglipVisionModel
+sys.path.insert(0, os.path.dirname(__file__))
+from commons import AGENT
+
+MODEL = "google/siglip2-so400m-patch16-256"
+SIDE, BATCH, SHARD = 448, 32, 4096
+hold = [0.0]
+
+def fetch(todo, done):
+    lines = {}
+    while (r := todo.get()) is not None:
+        u = urllib.parse.urlsplit(r["thumb"]); image = None
+        for n in range(6):
+            time.sleep(max(0, hold[0] - time.time()))
+            try:
+                c = lines.get(u.netloc) or lines.setdefault(u.netloc, http.client.HTTPSConnection(u.netloc, timeout=30))
+                c.request("GET", u.path, headers={"User-Agent": AGENT["User-Agent"]}); a = c.getresponse(); b = a.read()
+                if a.status == 200: image = Image.open(io.BytesIO(b)).convert("RGB"); break
+                if a.status not in (429, 500, 502, 503, 504): break
+                wait = a.headers.get("Retry-After", ""); hold[0] = time.time() + (int(wait) if wait.isdigit() else 5 * 2 ** n)
+            except Exception: lines.pop(u.netloc, None); time.sleep(1 + n)
+        done.put((r, image))
+    done.put(None)
+
+def main(src, folder, follow):
+    os.makedirs(folder + "/small", exist_ok=True)
+    seen = {int(i) for f in glob.glob(folder + "/[0-9]*.npz") for i in np.load(f)["ids"]}
+    model = SiglipVisionModel.from_pretrained(MODEL, dtype=torch.float16).to("mps").eval(); prepare = AutoImageProcessor.from_pretrained(MODEL)
+    todo, done = queue.Queue(256), queue.Queue(256)
+    def feed():
+        with open(src) as f:
+            while True:
+                at = f.tell(); l = f.readline()
+                if l.endswith("\n"):
+                    r = json.loads(l)
+                    if r["id"] not in seen and r["thumb"]: seen.add(r["id"]); todo.put(r)
+                elif follow and time.time() - os.path.getmtime(src) < 900: f.seek(at); time.sleep(2)
+                else: break
+        todo.put(None); todo.put(None)
+    for f, a in ((feed, ()), (fetch, (todo, done)), (fetch, (todo, done))): threading.Thread(target=f, args=a, daemon=True).start()
+    ids, vs, batch, ended, start, total, lost = [], [], [], 0, time.time(), 0, 0
+    shard = len(glob.glob(folder + "/[0-9]*.npz"))
+    def flush():
+        if not batch: return
+        with torch.no_grad():
+            x = prepare(images=[i for _, i in batch], return_tensors="pt")["pixel_values"].to("mps", torch.float16)
+            o = model(pixel_values=x).pooler_output.float(); o = (o / o.norm(dim=-1, keepdim=True)).cpu().numpy()
+        vs.append(o.astype(np.float16)); ids.extend(r["id"] for r, _ in batch)
+        for r, i in batch: i.thumbnail((SIDE, SIDE)); i.save(f"{folder}/small/{r['id']}.jpg", quality=80)
+        batch.clear()
+    def save():
+        nonlocal shard
+        if ids: np.savez(f"{folder}/{shard:04d}.npz", ids=np.array(ids), v=np.concatenate(vs)); shard += 1; ids.clear(); vs.clear()
+    while ended < 2:
+        try: d = done.get(timeout=20)
+        except queue.Empty: continue
+        if d is None: ended += 1; continue
+        if d[1] is None: lost += 1; continue
+        batch.append(d); total += 1
+        if len(batch) == BATCH: flush()
+        if len(ids) >= SHARD: save()
+        if total % 1000 == 0: print(f"{total} looked at, {lost} lost, {total/(time.time()-start):.1f} a second", flush=True)
+    flush(); save(); print(f"{total} looked at, {lost} lost, {total/(time.time()-start):.1f} a second")
+
+main(sys.argv[1], sys.argv[2], "--follow" in sys.argv)

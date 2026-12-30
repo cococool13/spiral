@@ -1,0 +1,32 @@
+namespace demo
+
+pub struct Picture {
+    pub n: str, pub name: str, pub by: str, pub licence: str
+    pub aspect: f64, pub fx: f64, pub fy: f64, pub inset: f64
+}
+
+priv fn num(s: str) -> f64 { (try std.num.parse_f64(s)).ok() ?? 0.5 }
+
+pub fn pictures(art: str) -> Vec<Picture> needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(std.path.join(art, "pictures.txt"))).ok() ?? ""
+    let out: Vec<Picture> = []
+    for line in text.lines() {
+        let f = line.split("|")
+        if f.len() < 9 { continue }
+        out.push(Picture { n: f[0].clone(), name: f[1].clone(), by: f[2].clone(), licence: f[3].clone(), aspect: num(f[4]) / num(f[5]), fx: num(f[6]), fy: num(f[7]), inset: num(f[8]) })
+    }
+    out
+}
+
+/// The part of the picture that fills a screen this wide for its height, with what the eye goes to
+/// kept inside and borders cut off. In the layer's own units, where up is more.
+pub fn Picture.window(p: Picture, aspect: f64) -> mac.Rect {
+    let room = 1.0 - p.inset * 2.0
+    let w = if p.aspect >= aspect { room * aspect / p.aspect } else { room }
+    let h = if p.aspect >= aspect { room } else { room * p.aspect / aspect }
+    let x = std.num.clamp(p.fx - w / 2.0, p.inset, p.inset + std.num.max(room - w, 0.0))
+    let y = std.num.clamp(p.fy - h / 2.0, p.inset, p.inset + std.num.max(room - h, 0.0))
+    mac.rect(x, 1.0 - y - h, w, h)
+}
+
+pub fn Picture.credit(p: Picture) -> str { "${p.name}   ${p.by}, ${p.licence}" }
