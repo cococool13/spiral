@@ -75,6 +75,9 @@ pub fn breaks_an_address(line: str, next: str) -> bool {
     if word.contains("@") {
         if word.ends_with(".") || word.ends_with("-") { return true }
         let whole = [".com", ".org", ".net", ".edu"].any({ end => word.ends_with(end) })
+        // "ada@exampl" over "e.org": no address ends before its dot.
+        let domain: view str = word[(word.rfind("@") ?? 0) + 1..]
+        if domain.len() > 0 && !domain.contains(".") && next.contains(".") && next.len() < 30 && !next.contains("/") && !next.contains("@") { return true }
         return !whole && next.len() <= 4 && (!next.contains(".") || next.starts_with("."))
     }
     // "linkedin.com/in/khalvorsenpi" over "ke-example".

@@ -1012,7 +1012,7 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     if hangs && l.gap < 1.9 && !whole.bullet && resume.chars.word_count(text) == 1 && resume.kinds.school(text) >= 3 && resume.kinds.school(resume.chars.last_word(above.text())) < 3 && !resume.chars.any(resume.chars.last_word(above.text()), { c => c >= '0' && c <= '9' }) && !said_ends(above) { return .Some(0) }
     // "Groundwater modeling" over "(MODFLOW)".
     if hangs && l.gap < 1.6 && text.starts_with("(") && text.ends_with(")") && resume.dates.find(text) is .None && !said_ends(above) { return .Some(0) }
-    if above.right + l.size > m.right && resume.wrap.breaks_an_address(above.text(), text) { return .Some(0) }
+    if (above.right + l.size > m.right || above.text().ends_with("-") && l.gap < 3.0) && resume.wrap.breaks_an_address(above.text(), text) { return .Some(0) }
     if hangs && breaks_a_date(whole.cells[0].text, text) { return .Some(0) }
     // "Selective layers from recycled polyesters." over "Polymer Letters.": no reference is over before its year.
     if within is .Some(.More) && !whole.bullet && hangs && l.gap < 1.6 && resume.wrap.is_sentence(whole.text()) && !has_year(whole.text()) && above.right > (m.right - whole.x) * 0.6 + whole.x && (has_year(text) || resume.wrap.ends_a_sentence(text)) { return .Some(0) }
