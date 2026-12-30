@@ -18,6 +18,7 @@ priv struct Visit {
     /// `ONLY=resume` goes straight to the page.
     resume_only: bool = false
     career: str = ""
+    drops: Option<trial.drops.Drops> = .None
 }
 
 priv const PATIENCE_NS: u64 = 30_000_000_000
@@ -55,8 +56,8 @@ priv fn Visit.report(m: Visit, name: str) needs { std.sys.Stdio } {
 
 priv service Verdict { fn code() -> u8 }
 
-priv layer app.Visitor.Script(move folder: str, only: str, career: str): app.Visitor, Verdict needs { ui.WindowHost, mac.Desktop, std.sys.Clock, std.sys.Stdio } {
-    let visit: std.sync.Mutex<Visit> = first_look(folder, only, career)
+priv layer app.Visitor.Script(move folder: str, only: str, career: str, move drops: Option<trial.drops.Drops>): app.Visitor, Verdict needs { std.sys.Fs,  ui.WindowHost, mac.Desktop, std.sys.Clock, std.sys.Stdio } {
+    let visit: std.sync.Mutex<Visit> = first_look(folder, only, career, move drops)
     fn here() -> bool { true }
     fn step(mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>) { visit.with({ mut m => m.step(mut s, mut r) }) }
     fn code() -> u8 { visit.with({ mut m => m.exit }) }
@@ -72,7 +73,7 @@ priv fn press(mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>, move
 
 priv fn touch(mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>, move m: page.Msg) needs { ui.WindowHost } { press(mut s, mut r, .Desk { m: .Page { m } }) }
 
-priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>) needs { ui.WindowHost, mac.Desktop, std.sys.Clock, std.sys.Stdio } {
+priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>) needs { ui.WindowHost, mac.Desktop, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let now = std.sys.Clock.now()
     if m.since == 0 {
         m.since = now
@@ -114,7 +115,12 @@ priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.M
             press(mut s, mut r, .Prefs { m: .Open { tool: .Resume } })
             return
         }
-        4 => {
+        4 => if m.drops is .Some(_) {
+            let .Some(d) = std.mem.replace(mut m.drops, .None) else { return }
+            if d.step(mut s, mut r) { m.exit = 0; r.request_quit() }
+            m.drops = .Some(move d)
+            return
+        } else {
             m.next(now, "resume", mut r)
             s.desk.outbox.push(.Parse { text: m.career.clone() })
             return
@@ -204,7 +210,7 @@ pub fn main() -> u8 {
     provide {
         std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, std.Unsafe
         mac.Cf, mac.Ns, mac.HttpSys, mac.PictureSys, mac.DesktopSys, mac.DropSys, mac.BellSys
-        paper.Sys, paper.ReadSys, press.Sys, guard.BundleSys, live.HelperSys
+        paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys, guard.BundleSys, live.HelperSys
     } {
         let folder = std.sys.Env.var("TRIAL") ?? "build/trial"
         let career = std.bytes.to_str((try std.sys.Fs.read("trial/career.txt")).ok() ?? []) ?? ""
@@ -216,7 +222,7 @@ pub fn main() -> u8 {
         let .Some(bell) = mac.Bell.open() else { return 2 }
         let code: u8 = 1
         provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Memory(.Off, false), guard.Vault.Memory, ui.desktop.Host.Memory, guard.License.Paid } {
-            provide { engine.Net.Live(root.clone()), app.Visitor.Script(folder.clone(), std.sys.Env.var("ONLY") ?? "", career) } {
+            provide { engine.Net.Live(root.clone()), app.Visitor.Script(folder.clone(), std.sys.Env.var("ONLY") ?? "", career, if std.sys.Env.var("DROPS") is .Some(from) { .Some(trial.drops.of(from, folder)) } else { .None }) } {
                 app.run(h, bell)
                 code = Verdict.code()
             }
@@ -226,4 +232,4 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn first_look(folder: str, only: str, career: str) -> std.sync.Mutex<Visit> { std.sync.Mutex.new(Visit { folder: folder.clone(), resume_only: only == "resume", career: career.clone() }) }
+priv fn first_look(folder: str, only: str, career: str, move drops: Option<trial.drops.Drops>) -> std.sync.Mutex<Visit> { std.sync.Mutex.new(Visit { folder: folder.clone(), resume_only: only == "resume", career: career.clone(), drops: move drops }) }

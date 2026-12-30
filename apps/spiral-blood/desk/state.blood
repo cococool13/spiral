@@ -6,6 +6,8 @@ namespace desk
 pub enum Job {
     /// Clears what an earlier version left in the resume folder. Once, at launch.
     Start
+    /// Gets the reader of scans ready, which takes the Mac half a minute the first time.
+    Wake
     Read { path: str }
     Parse { text: str }
     Keep { stored: resume.Stored }
@@ -15,7 +17,7 @@ pub enum Job {
 
 /// A worker's answer.
 pub enum Done {
-    Read { doc: resume.Doc, name: str, text: str }
+    Read { read: resume.Intake, name: str }
     Unread { why: str }
     Kept
     NotKept { why: str }
@@ -92,6 +94,7 @@ pub struct State {
     /// The last edit the timers were set for.
     noted: u64 = 0
     can_save: bool = false
+    woke: bool = false
     saving: bool = false
     asked: Option<resume.Stored> = .None
     to_save: Option<resume.Stored> = .None

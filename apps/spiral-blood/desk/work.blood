@@ -6,22 +6,17 @@ priv const MAX_BYTES: u64 = 20 * 1024 * 1024
 priv const NO_FONTS: str = "Spiral's fonts are missing. Install Spiral again."
 
 /// One job, off the main thread. `root` is the resume data folder and `fonts` the typefaces.
-pub fn work(root: str, fonts: str, move job: Job) -> Option<Done> needs { mac.Cf, paper.Sys, paper.ReadSys, press.Sys, std.sys.Fs, std.sys.Clock } {
+pub fn work(root: str, fonts: str, move job: Job) -> Option<Done> needs { mac.Cf, mac.Ns, mac.PictureSys, paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys, std.sys.Fs, std.sys.Clock } {
     .Some(match move job {
         .Start => {
             let _ = (try std.sys.Fs.remove_tree(std.path.join(root, "cache/build"))).ok()
             return .None
         }
+        .Wake => { paper.wake(); return .None }
         .Read { path } => {
-            try {
-                let text = text_of(path)?
-                .Read { doc: resume.intake(text, path)?, name: std.path.file_name(path) ?? path.clone(), text }
-            } catch {
-                paper.Unreadable { why } => .Unread { why }
-                resume.Unreadable { message } => .Unread { why: message }
-            }
+            try { .Read { read: resume_at(path)?, name: std.path.file_name(path) ?? path } } catch { paper.Unreadable { why } => .Unread { why } }
         }
-        .Parse { text } => .Read { doc: resume.parse(text), name: "Pasted text", text }
+        .Parse { text } => .Read { read: resume.read_text(text), name: "Pasted text" }
         .Keep { stored } => {
             try { write_down(root, stored)?; .Kept } catch { std.sys.IoError { kind, .. } => .NotKept { why: "Could not save the resume: ${kind.message()}." } }
         }
@@ -32,7 +27,7 @@ pub fn work(root: str, fonts: str, move job: Job) -> Option<Done> needs { mac.Cf
 }
 
 /// The words in a file the person chose.
-priv fn text_of(path: str) -> str needs { std.sys.Fs, paper.ReadSys, paper.Sys, mac.Cf } fails { paper.Unreadable } {
+priv fn resume_at(path: str) -> resume.Intake needs { std.sys.Fs, paper.ReadSys, paper.ScanSys, paper.Sys, mac.Cf, mac.Ns, mac.PictureSys } fails { paper.Unreadable } {
     let name = std.path.file_name(path) ?? path
     let real = std.sys.Fs.resolve(path) ?? path
     let stat = std.sys.Fs.stat(real) catch { std.sys.IoError { .. } => fail paper.Unreadable { why: "$name is no longer there. Open it again." } }
@@ -41,7 +36,7 @@ priv fn text_of(path: str) -> str needs { std.sys.Fs, paper.ReadSys, paper.Sys, 
     if !TYPES.any({ t => t == ext }) { fail paper.Unreadable { why: "Spiral can't read $name. Save it as a PDF and drop that." } }
     if stat.len > MAX_BYTES { fail paper.Unreadable { why: "$name is over 20 MB. Save a smaller copy and drop that." } }
     let bytes = std.sys.Fs.read(real) catch { std.sys.IoError { kind, .. } => fail paper.Unreadable { why: "$name would not open: ${kind.message()}." } }
-    paper.read(bytes, .Some(ext))?
+    paper.resume_in(bytes, .Some(ext))?
 }
 
 priv fn write_down(root: str, d: resume.Stored) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
@@ -115,6 +110,7 @@ priv const STEP: u64 = 128
 /// follows the key that changed it in the same frame. Returns whether to draw and turn again.
 pub fn act(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, ui.desktop.Host, press.Sys, mac.Cf, mac.DesktopSys, std.sys.Clock } {
     let more = s.grant(w)
+    if !s.woke { s.woke = true; s.outbox.push(.Wake) }
     if s.toast is .Some(_) {
         let now = std.sys.Clock.now()
         if s.toast_until == 0 { s.toast_until = now + TOAST_NS } else if now > s.toast_until { s.toast = .None; more = true }
@@ -231,10 +227,10 @@ priv fn pick(o: ui.desktop.OpenFileOptions) -> Option<str> needs { ui.desktop.Ho
 /// Takes one worker answer, on the main thread.
 pub fn settle(move answer: Done, mut s: State) {
     match move answer {
-        .Read { doc, name, text } => {
+        .Read { read, name } => {
             s.reading = ""
-            if !has_words(doc) { s.read_error = "Spiral found no words in $name."; return }
-            s.take_file(move doc, name, text)
+            if !has_words(read.doc) { s.read_error = "Spiral found no words in $name."; return }
+            s.take_file(move read, name)
         }
         .Unread { why } => { s.reading = ""; s.read_error = move why }
         .Kept => { s.saving = false; s.save_error = ""; s.pump() }
@@ -266,11 +262,11 @@ pub fn close(root: str, mut s: State) -> bool needs { std.sys.Fs, std.sys.Clock,
 }
 
 /// A file from the same person adds to the record. Anyone else's opens in its place. Undo takes back either.
-fn State.take_file(mut s: State, move doc: resume.Doc, name: str, text: str) {
-    let source = resume.Source { id: "", name: name.clone(), at: s.today.clone(), text: text.clone(), read: doc.clone() }
+fn State.take_file(mut s: State, move read: resume.Intake, name: str) {
+    let source = resume.Source { id: "", name: name.clone(), at: s.today.clone(), text: read.text.clone(), read: read.doc.clone(), flags: read.flags.clone() }
     if s.now is .Some(o) && has_words(o.doc) {
         let next = page.open(o.doc.clone(), o.sources.clone(), o.cut.clone(), s.today)
-        let same = same_person(o.doc.contact.name, doc.contact.name)
+        let same = same_person(o.doc.contact.name, read.doc.contact.name)
         source.id = "file-${o.sources.len()}"
         if same {
             let before = lines_in(next.doc)

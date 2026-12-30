@@ -9,7 +9,7 @@ pub fn merge(mut doc: Doc, mut sources: Vec<Source>, move source: Source) {
         if s.id == source.id { return }
         if !s.is_yours() { files += 1 }
     }
-    let told = tidied(told_by(source, files))
+    let told = told(source, files)
     fill(mut doc.contact.name, told.contact.name)
     fill(mut doc.contact.email, told.contact.email)
     fill(mut doc.contact.phone, told.contact.phone)

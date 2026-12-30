@@ -80,6 +80,9 @@ priv fn stamp(mut lines: Vec<Bullet>, source: str, file: u64) {
     }
 }
 
+/// What a file added to the record, line for line. `file` counts the files before it.
+pub fn told(source: Source, file: u64) -> Doc { tidied(told_by(source, file)) }
+
 /// What a file says, with the ids its lines keep for good and each line traced to it.
 priv fn told_by(source: Source, file: u64) -> Doc {
     let blank = Doc {}

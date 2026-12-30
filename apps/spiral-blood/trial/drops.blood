@@ -1,0 +1,83 @@
+/// `DROPS=<folder>` with `TRIAL=<folder>`: opens every resume in a folder in the real window, one after
+/// another, and says how long each took from the drop to a finished page. What was read lands in the
+/// `TRIAL` folder as the exam's scorer takes it, with a picture of every `SHOTS`th page.
+namespace trial.drops
+
+@derive(std.Json)
+struct Read { doc: resume.Doc, flags: Vec<str> }
+
+pub struct Drops {
+    from: str
+    to: str
+    names: Vec<str>
+    shots: u64
+    at: u64 = 0
+    since: u64 = 0
+    asked: bool = false
+    shown: bool = false
+    ready: u64 = 0
+    all: Vec<u64> = []
+}
+
+pub fn of(from: str, to: str) -> Drops needs { std.sys.Fs, std.sys.Env } {
+    let names: Vec<str> = []
+    let found = std.sys.Fs.list(from) catch { std.sys.IoError { .. } => [] }
+    for e in found { if ["pdf", "docx", "txt", "md", "png", "jpg"].any({ x => x == (std.path.extension(e.name) ?? "") }) { names.push(e.name.clone()) } }
+    names.sort()
+    Drops { from: from.clone(), to: to.clone(), names, shots: (try std.num.parse_u64(std.sys.Env.var("SHOTS") ?? "0")).ok() ?? 0 }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { let _ = (try std.sys.Stdio.write_out("$line\n")).ok() }
+
+/// One turn. Returns true when every file is done.
+pub fn Drops.step(mut d: Drops, mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>) -> bool needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let now = std.sys.Clock.now()
+    if d.at >= d.names.len() {
+        d.all.sort()
+        let n = d.all.len()
+        if n > 0 { say("drops: $n pages, median ${d.all[n / 2] / 1_000_000} ms, p95 ${d.all[n * 95 / 100] / 1_000_000}, worst ${d.all[n - 1] / 1_000_000}") }
+        return true
+    }
+    let name = d.names[d.at].clone()
+    if !d.asked {
+        // Every file starts from an empty page, or one person's would join the last.
+        s.desk.now = .None
+        s.desk.read_error = ""
+        s.desk.toast = .None
+        d.asked = true
+        d.shown = false
+        d.since = now
+        let _ = s.desk.dragged(.Files { paths: [std.path.join(d.from, name)] })
+        r.wake_now()
+        return false
+    }
+    let stem = name[..name.len() - (std.path.extension(name) ?? "").len() - 1].clone()
+    if d.shown {
+        // The window has drawn the page by now.
+        if now - d.ready < 60_000_000 { r.wake_now(); return false }
+        if d.shots > 0 && d.at % d.shots == 0 { let _ = r.with_window(ui.app.MAIN, { mut w => { let _ = w.screenshot(std.path.join(d.to, "$stem.png")) } }) }
+        d.at += 1
+        d.asked = false
+        r.wake_now()
+        return false
+    }
+    if !s.desk.read_error.is_empty() {
+        say("$name REFUSED: ${s.desk.read_error}")
+        d.shown = true
+        d.ready = now
+        return false
+    }
+    let .Some(o) = s.desk.now else { return false }
+    if o.waits() { return false }
+    let took = now - d.since
+    d.all.push(took)
+    d.shown = true
+    d.ready = now
+    say("$name ${took / 1000} us, ${o.flags.len()} doubts")
+    for source in o.sources {
+        if source.is_yours() { continue }
+        let out = Read { doc: source.read.clone(), flags: [f.place.clone() for f in source.flags] }
+        std.sys.Fs.write(std.path.join(d.to, "$stem.json"), std.bytes.of_str(std.json.encode(out))) catch { std.sys.IoError { .. } => say("$name was not written down") }
+    }
+    false
+}

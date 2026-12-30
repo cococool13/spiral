@@ -154,3 +154,29 @@ test "a question is waiting on a page with room for it" {
         })?
     }
 }
+
+test "a doubt stands where it belongs, comes back with the save, and ends when the person says so" {
+    provide { std.sys.Host, press.Sys, mac.Cf, ui.WindowHost } {
+        let doc = resume.parse(CAREER)
+        let flags = [("experience.0.title", "Swapped?"), ("experience.1.bullets.0", "Hard to read"), ("contact.phone", "Hard to read"), ("education", "Hard to read"), ("skills", "Nothing there")]
+        let source = resume.Source { id: "file-0", name: "old.pdf", text: CAREER, read: doc.clone(), flags: [resume.Flag { place: f.0.clone(), why: f.1.clone() } for f in flags] }
+        let p = open(resume.Doc {}, [], resume.Cut {}, "2026-01-01")
+        p.join_file(move source)
+        assert [f.spot.clone() for f in p.flags] == ["exp-0.what", "exp-1-b-0", "phone", "edu-0.what"]
+        let h = Hand { page: move p, press: press.Press.open("press/fonts")?, window: ui.Window.headless(.Dark) }
+        h.does([.Right { spot: "phone" }])
+        // Typing over it settles it, and Undo brings it back.
+        h.goes("exp-0.what", 0)
+        h.does([.Type { text: "x" }])
+        assert h.page.flags.len() == 2
+        h.does([.Key { key: .Undo }])
+        assert [f.spot.clone() for f in h.page.flags] == ["exp-0.what", "exp-1-b-0", "edu-0.what"] && h.page.doubts.len() >= 3
+        let again = open(h.page.doc.clone(), h.page.sources.clone(), resume.Cut {}, "2026-01-02")
+        assert again.flags.len() == 3
+        // A second file has ids of its own, and its doubts follow its lines.
+        let more = CAREER.replace("- Halved staff turnover, from 44% to 21%", "- Won the Lille contract")
+        again.join_file(resume.Source { id: "file-1", name: "new.pdf", text: more.clone(), read: resume.parse(more), flags: [resume.Flag { place: "experience.1.bullets.0", why: "Hard to read" }] })
+        assert again.flags.len() == 4 && (text_at(again.doc, again.flags[3].spot) ?? "") == "Won the Lille contract"
+        h.press.close()
+    }
+}

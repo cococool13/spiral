@@ -144,7 +144,9 @@ priv const AFTER_HONOUR: [str; 4] = ["to", "as", "by", "twice"]
 priv const SINGULAR: [str; 4] = ["first", "only", "youngest", "oldest"]
 
 /// Shortened words whose full stop is part of them.
-priv const SHORT: [str; 18] = ["approx", "assoc", "assn", "blvd", "corp", "dept", "depts", "mdse", "techs", "govt", "incl", "intl", "mgmt", "mins", "misc", "natl", "univ", "bros"]
+priv const SHORT: [str; 103] = [
+    "approx", "assoc", "assn", "blvd", "corp", "dept", "depts", "mdse", "techs", "govt", "incl", "intl", "mgmt", "mins", "misc", "natl", "univ", "bros", "etc", "inc", "ltd", "llc", "co", "jr", "sr", "esq", "est", "avg", "vs", "yr", "yrs", "hr", "hrs", "min", "max", "mo", "mos", "wk", "wks", "st", "ave", "rd", "dr", "mr", "ms", "ft", "sq", "cu", "lb", "lbs", "oz", "kg", "km", "ext", "dist", "mfg", "mgr", "asst", "eng", "cert", "tech", "ops", "al", "ed", "eds", "vol", "pp", "fig", "ref", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", "mon", "tue", "wed", "thu", "fri", "am", "pm", "dir", "exec", "admin", "acct", "reg", "div", "sec", "gen", "lt", "sgt", "capt", "col", "maj", "cpl", "pvt"
+]
 
 /// The line under the pencil: its words, which are cut, and what replaced any of them.
 priv struct Draft {
@@ -404,13 +406,24 @@ priv fn idle_stop(line: str, spans: [(u64, u64)]) -> Option<u64> {
         if end == '.' || end == '!' || end == '?' { return .None }
     }
     let word = (last.0, last.1 - 1)
-    let digits = true
-    for i in word.0..word.1 { digits = digits && (resume.chars.is_digit(line.byte(i)) || line.byte(i) == ',') }
-    if digits { return if line.byte(word.1 - 1) == ',' { .None } else { .Some(word.1) } }
-    for i in word.0..word.1 { if !std.text.is_ascii_alpha(line.byte(i)) { return .None } }
-    let long = word.1 - word.0 >= 5 || (word.1 - word.0 == 4 && is_small(line, word))
+    // "$212,000.", "44%.", "£19M."
+    let number = false
+    let plain = true
+    for i in word.0..word.1 {
+        let c = line.byte(i)
+        number = number || resume.chars.is_digit(c)
+        plain = plain && (std.text.is_ascii_alpha(c) || c == '-')
+    }
+    if number {
+        let from = word.0
+        for sign in ["$", "£", "€"] { if line[from..word.1].starts_with(sign) { from += sign.len() } }
+        for i in from..word.1 { if !(resume.chars.is_digit(line.byte(i)) || (i + 1 == word.1 && (line.byte(i) == '%' || line.byte(i) == 'M' || line.byte(i) == 'K' || line.byte(i) == 'B' || line.byte(i) == 'k')) || (i + 1 < word.1 && line.byte(i) == ',')) { return .None } }
+        return .Some(word.1)
+    }
+    if !plain || word.1 - word.0 < 2 { return .None }
     for known in SHORT { if resume.chars.same(line[word.0..word.1], known) { return .None } }
-    if long { .Some(word.1) } else { .None }
+    // A short word with a capital may be short for something.
+    if is_small(line, word) || word.1 - word.0 >= 5 { .Some(word.1) } else { .None }
 }
 
 /// The words, tidied, and every cut and swap that did it. Tidying twice changes nothing more.
