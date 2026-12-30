@@ -1,0 +1,480 @@
+namespace stage
+
+// A pretend Mac: a wallpaper for every Space on every display, kept in the list macOS keeps.
+
+/// What one display shows on one Space. A moving wallpaper has a `kind` and no file. For a `system` one
+/// macOS names another file than its list does.
+@derive(Eq, Show)
+priv struct Hung { space: str, display: str, file: str, kind: str }
+priv struct Around { space: str, plugged: Vec<str>, hung: Vec<Hung>, restarts: u64, readable: bool }
+
+priv service World {
+    fn go(space: str)
+    fn plug(displays: [str])
+    fn at(space: str, display: str) -> str
+    /// The person's own choice, in System Settings.
+    fn choose(space: str, display: str, file: str)
+    fn restarts() -> u64
+    fn blind()
+}
+
+priv fn around(move hung: Vec<Hung>, plugged: [str]) -> std.sync.Mutex<Around> { std.sync.Mutex.new(Around { space: "S1", plugged: plugged.to_vec(), hung: move hung, restarts: 0, readable: true }) }
+priv fn own(space: str, display: str, file: str) -> Hung { Hung { space: space.clone(), display: display.clone(), file: file.clone(), kind: "image" } }
+priv fn moves(space: str, display: str, kind: str) -> Hung { Hung { space: space.clone(), display: display.clone(), file: "", kind: kind.clone() } }
+
+priv fn Around.spot(a: Around, space: str, display: str) -> u64 { a.hung.find_index({ h => h.space == space && h.display == display }) ?? 0 }
+priv fn Around.list(a: Around) -> Vec<u8> {
+    let spaces = ""
+    let seen: Vec<str> = []
+    for h in a.hung {
+        if seen.contains(h.space) { continue }
+        seen.push(h.space.clone())
+        spaces.push("<key>${h.space}</key><dict><key>Displays</key><dict>")
+        for d in a.hung { if d.space == h.space { spaces.push("<key>${d.display}</key>${spot(d.kind, d.file)}") } }
+        spaces.push("</dict></dict>")
+    }
+    std.bytes.of_str("<plist version=\"1.0\"><dict><key>AllSpacesAndDisplays</key>${spot("aerials", "")}<key>SystemDefault</key>${spot("aerials", "")}<key>Displays</key><dict/><key>Spaces</key><dict>$spaces</dict></dict></plist>")
+}
+
+/// What a list says, with each place's whole address as its Space.
+priv fn read_back(list: [u8]) -> Vec<Hung> needs { mac.Cf, mac.Ns, Sys } {
+    let out: Vec<Hung> = []
+    let .Some(root) = parse(list) else { return out }
+    defer mac.Cf.release(root)
+    for s in spots(root) ?? [] {
+        let .Some(d) = (if get(s.it, "Desktop") is .Some(o) { Option<mac.Obj>.Some(o) } else { get(s.it, "Linked") }) else { continue }
+        let .Some(c) = first_choice(d) else { continue }
+        out.push(Hung { space: s.at.clone(), display: "", file: file_of(d) ?? "", kind: words(get(c, "Provider")) ?? "" })
+    }
+    out
+}
+
+priv fn Around.screens(a: Around) -> Vec<mac.Screen> {
+    let out: Vec<mac.Screen> = []
+    for i in 0..a.plugged.len() {
+        let h = a.spot(a.space, a.plugged[i])
+        out.push(if a.hung[h].kind == "system" { on(a.plugged[i], i, "/assets/still.heic") } else if a.hung[h].file.is_empty() { mac.Screen { name: a.plugged[i].clone(), index: i, path: "/stand-in.heic" } } else { on(a.plugged[i], i, a.hung[h].file) })
+    }
+    out
+}
+
+/// `bad` is a picture macOS refuses, after the displays before it have changed.
+priv layer Pretend(move hung: Vec<Hung>, plugged: Vec<str>, bad: str): mac.Desktop, Choice, World needs { mac.Cf, mac.Ns, Sys } {
+    let now: std.sync.Mutex<Around> = around(move hung, plugged)
+    fn capture() -> Vec<mac.Screen> { now.with({ mut a => a.screens() }) }
+    fn set(_path: str, _fit: mac.Fit) -> u64 fails { mac.Refused } { fail mac.Refused { screen: "unused" } }
+    fn restore(screens: [mac.Screen]) -> u64 fails { mac.Refused } {
+        let refused = now.with({ mut a => {
+            let was = a.screens()
+            let refused = false
+            for i in 0..a.plugged.len() {
+                let .Some(at) = mac.match_screen(screens, a.plugged[i], i) else { continue }
+                if screens[at] == was[i] { continue }
+                if screens[at].path == bad { refused = true; break }
+                let h = a.spot(a.space, a.plugged[i])
+                a.hung[h].file = screens[at].path.clone()
+                a.hung[h].kind = "image"
+            }
+            refused
+        } })
+        if refused { fail mac.Refused { screen: "last" } }
+        screens.len()
+    }
+    fn largest() -> Option<mac.Pixels> { .None }
+    fn read() -> Option<Vec<u8>> { now.with({ mut a => if a.readable { .Some(a.list()) } else { .None } }) }
+    fn write(bytes: [u8]) fails { std.sys.IoError } {
+        let all = read_back(bytes)
+        now.with({ mut a => {
+            a.restarts += 1
+            for i in 0..a.hung.len() {
+                for h in all { if h.space == "Spaces/${a.hung[i].space}/Displays/${a.hung[i].display}" { a.hung[i] = Hung { space: a.hung[i].space.clone(), display: a.hung[i].display.clone(), ..h.clone() } } }
+            }
+        } })
+    }
+    fn go(space: str) { now.with({ mut a => a.space = space.clone() }) }
+    fn plug(displays: [str]) { now.with({ mut a => a.plugged = displays.to_vec() }) }
+    fn at(space: str, display: str) -> str { now.with({ mut a => { let h = a.spot(space, display); if a.hung[h].file.is_empty() { a.hung[h].kind.clone() } else { a.hung[h].file.clone() } } }) }
+    fn choose(space: str, display: str, file: str) { now.with({ mut a => { let h = a.spot(space, display); a.hung[h].file = file.clone(); a.hung[h].kind = "image" } }) }
+    fn restarts() -> u64 { now.with({ mut a => a.restarts }) }
+    fn blind() { now.with({ mut a => a.readable = false }) }
+}
+
+/// The person's folder, a clean slate each time.
+priv fn mine(root: str, n: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { lay(root, "mine/$n.jpg")? }
+
+/// Keeps picture `n` on every display that is plugged in, as a click does.
+priv fn keep(root: str, n: str) needs { Choice, mac.Desktop, mac.Cf, mac.Ns, Sys, std.sys.Fs, std.sys.Clock } fails { Failed, std.sys.IoError } {
+    let next: Vec<mac.Screen> = []
+    for s in mac.Desktop.capture() { next.push(on(s.name, s.index, lay(root, "wallpapers/$n-${s.index}/$n.heic")?)) }
+    change(root, next)?
+}
+
+test "each Space gets its own wallpaper back" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let (a, b) = (lay(root, "mine/a.jpg")?, lay(root, "mine/b.jpg")?)
+        provide { Pretend([own("S1", "Studio", a), own("S2", "Studio", b)], ["Studio"], "none") } {
+            keep(root, "one")?
+            World.go("S2")
+            keep(root, "two")?
+            World.go("S1")
+            let _ = undo(root)?
+            assert World.at("S1", "Studio") == a
+            World.go("S2")
+            let _ = undo(root)?
+            assert World.at("S2", "Studio") == b
+        }
+    }
+}
+
+test "a monitor's own picture comes back after a keep and a put back without it" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let (a, b) = (lay(root, "mine/a.jpg")?, lay(root, "mine/b.jpg")?)
+        provide { Pretend([own("S1", "Book", a), own("S1", "Dell", b)], ["Book", "Dell"], "none") } {
+            keep(root, "one")?
+            World.plug(["Book"])
+            let _ = undo(root)?
+            assert World.at("S1", "Book") == a
+            keep(root, "two")?
+            World.plug(["Book", "Dell"])
+            let _ = undo(root)?
+            assert World.at("S1", "Book") == a && World.at("S1", "Dell") == b
+        }
+    }
+}
+
+priv fn step(root: str) needs { Choice, mac.Desktop, mac.Cf, mac.Ns, Sys, std.sys.Fs, std.sys.Clock } fails { Failed } { let _ = undo(root)? }
+/// What Spiral Live does when a Space comes to the front.
+priv fn visit_space(root: str, space: str, still: str, number: u64) -> Pinned needs { World, Choice, mac.Desktop, mac.Cf, mac.Ns, Sys, std.sys.Fs, std.sys.Clock } {
+    World.go(space)
+    pin(root, still, number, mac.SCALE_PROPORTIONAL, true)
+}
+
+test "a pin saves each Space first, and Put back ends it everywhere at once" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let own_ones = [own("S1", "Book", mine(root, "a")?), own("S1", "Dell", mine(root, "b")?), own("S2", "Book", mine(root, "c")?), moves("S2", "Dell", "sequoia"), own("S3", "Book", mine(root, "d")?), own("S3", "Dell", mine(root, "e")?)]
+        provide { Pretend(own_ones.to_vec(), ["Book", "Dell"], "none") } {
+            keep(root, "one")?
+            let still = lay(root, "live/pinned/5/one.heic")?
+            assert visit_space(root, "S2", still, 5) == Pinned { changed: 2 }
+            assert visit_space(root, "S2", still, 5) == Pinned {}
+            assert visit_space(root, "S3", still, 5) == Pinned { changed: 2 }
+            // The pin moves to another picture. S3 has not been seen since, and still shows the one before.
+            let next = lay(root, "live/pinned/6/two.heic")?
+            assert visit_space(root, "S2", next, 6) == Pinned { changed: 2 }
+            for h in own_ones { assert ours(root, World.at(h.space, h.display)) }
+            step(root)?
+            assert pins_ended(root) > 6
+            // Every Space but the first, which was a click and is not in front.
+            for h in own_ones { if h.space != "S1" { assert World.at(h.space, h.display) == (if h.file.is_empty() { h.kind.clone() } else { h.file.clone() }) } }
+            assert World.restarts() == 1
+            World.go("S1")
+            step(root)?
+            for h in own_ones { assert World.at(h.space, h.display) == (if h.file.is_empty() { h.kind.clone() } else { h.file.clone() }) }
+        }
+    }
+}
+
+test "a pin that ended without its list still goes back Space by Space, and never took a moving wallpaper" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let (a, b) = (mine(root, "a")?, mine(root, "b")?)
+        provide { Pretend([own("S1", "Studio", a), own("S2", "Studio", b), moves("S3", "Studio", "sequoia")], ["Studio"], "none") } {
+            World.blind()
+            let still = lay(root, "live/pinned/5/one.heic")?
+            assert visit_space(root, "S1", still, 5).changed == 1
+            assert visit_space(root, "S2", still, 5).changed == 1
+            assert visit_space(root, "S3", still, 5) == Pinned { refused: .Some("Studio") }
+            assert World.at("S3", "Studio") == "sequoia"
+            World.go("S2")
+            step(root)?
+            assert World.at("S2", "Studio") == b && ours(root, World.at("S1", "Studio"))
+            World.go("S1")
+            step(root)?
+            assert World.at("S1", "Studio") == a
+        }
+    }
+}
+
+test "a pin leaves the click it came from alone, on each screen its own cut" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let (a, b) = (mine(root, "a")?, mine(root, "b")?)
+        provide { Pretend([own("S1", "Book", a), own("S1", "Dell", b)], ["Book", "Dell"], "none") } {
+            let (one, two) = (lay(root, "wallpapers/7-0/one.heic")?, lay(root, "wallpapers/7-1/one.heic")?)
+            change(root, [on("Book", 0, one), on("Dell", 1, two)])?
+            let still = std.path.join(root, "live/pinned/5/one.heic")
+            assert link(one, still)
+            for s in siblings(root, one) { assert s.0 == 1 && link(s.1, std.path.join(root, "live/pinned/5/${sibling_name(s.0, "one.heic")}")) }
+            assert visit_space(root, "S1", still, 5) == Pinned {}
+            step(root)?
+            assert World.at("S1", "Book") == a && World.at("S1", "Dell") == b
+        }
+    }
+}
+
+test "what Spiral 3.0 kept or pinned still goes back, and is never taken for the person's own" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let a = mine(root, "a")?
+        let first = lay(root, "wallpapers/w-first.jpg")?
+        let pinned = lay(root, "live/pinned/5/w-second.jpg")?
+        let was = [core.Screen { name: "Studio", index: 0, path: a.clone(), scaling: .Some(3), clipping: .Some(true) }]
+        let then = [core.Screen { name: "Studio", index: 0, path: first.clone(), scaling: .Some(3), clipping: .Some(true) }]
+        engine.save(root, HISTORY, core.History { original: .Some(was.to_vec()), undo: [was.to_vec(), then.to_vec()] })?
+        provide { Pretend([own("S1", "Studio", pinned)], ["Studio"], "none") } {
+            keep(root, "one")?
+            step(root)?
+            assert World.at("S1", "Studio") == pinned
+            step(root)?
+            assert World.at("S1", "Studio") == first
+            step(root)?
+            assert World.at("S1", "Studio") == a
+            assert (try undo(root)) is .Err(.NothingToUndo)
+            let h = engine.load<core.History>(root, HISTORY) ?? core.History {}
+            assert (h.original ?? [])[0].path == a
+        }
+    }
+}
+
+test "Put back while a picture is being cut cancels it, and it is never set" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, mac.PictureSys, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let a = mine(root, "a")?
+        let full = std.path.join(root, "flag.bmp")
+        std.sys.Fs.write(full, flag())?
+        provide { Pretend([own("S1", "Studio", a)], ["Studio"], "none") } {
+            let s = Stage { root: root.clone() }
+            assert !s.cancel()
+            let jobs: Vec<Job> = []
+            for _i in 0..3 {
+                s.picture = .Some(Picture { preview: "", width: 40, height: 40 })
+                let .Some(job) = s.keep(full) else { assert false; return }
+                job.screens = [Place { index: 0, name: "Studio", x: 0.0, y: 0.0, wide: 64.0, tall: 32.0, width: 128, height: 64 }]
+                jobs.push(move job)
+                // The first is running and the second waits when Put back comes; the third is a new click.
+                if jobs.len() == 2 { s.back()? }
+            }
+            let done = work(jobs[0])
+            assert std.sys.Fs.list(engine.wallpapers(root))?.len() == 1
+            assert (try s.settle(move done)) is .Err(.NothingToUndo)
+            assert (try s.settle(work(jobs[1]))) is .Err(.NothingToUndo)
+            assert World.at("S1", "Studio") == a
+            for d in std.sys.Fs.list(engine.wallpapers(root))? { assert std.sys.Fs.list(std.path.join(engine.wallpapers(root), d.name))?.is_empty() }
+            assert s.keeping is .Cutting
+            s.settle(work(jobs[2]))?
+            assert World.at("S1", "Studio").ends_with("-0/flag.heic")
+            s.back()?
+            assert World.at("S1", "Studio") == a
+        }
+    }
+}
+
+test "a stop at any step leaves the desktop or the way back whole" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let (a, b) = (mine(root, "a")?, mine(root, "b")?)
+        provide { Pretend([own("S1", "Book", a), own("S1", "Dell", b)], ["Book", "Dell"], "none") } {
+            // Recorded, and then nothing: the desktop never changed.
+            let one = lay(root, "wallpapers/1-0/one.heic")?
+            record(root, 1, [Put { was: on("Book", 0, a), next: on("Book", 0, one) }], 0, good_list())?
+            assert (try undo(root)) is .Err(.NothingToUndo)
+            // Only the first screen had changed.
+            World.choose("S1", "Book", one)
+            step(root)?
+            assert World.at("S1", "Book") == a && World.at("S1", "Dell") == b
+            // Put back had only ended the pin.
+            let _ = visit_space(root, "S1", lay(root, "live/pinned/5/one.heic")?, 5)
+            end_pins(root, 5)
+            step(root)?
+            assert World.at("S1", "Book") == a && World.at("S1", "Dell") == b
+            // Put back had done one screen.
+            keep(root, "two")?
+            World.choose("S1", "Book", a)
+            step(root)?
+            assert World.at("S1", "Book") == a && World.at("S1", "Dell") == b
+        }
+    }
+}
+
+test "a file the person deleted or changed since comes back from the copy" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let (a, b) = (mine(root, "a")?, mine(root, "b")?)
+        std.sys.Fs.write(a, [7, 7])?
+        provide { Pretend([own("S1", "Book", a), own("S1", "Dell", b)], ["Book", "Dell"], "none") } {
+            for n in ["one", "two"] { keep(root, n)? }
+            std.sys.Fs.remove(a)?
+            std.sys.Fs.write(b, [1, 2, 3])?
+            step(root)?
+            step(root)?
+            assert std.sys.Fs.read(World.at("S1", "Book"))? == [7, 7] && std.sys.Fs.read(World.at("S1", "Dell"))? == [1]
+            // It is the person's own again, so a keep over it has it to go back to.
+            assert (try undo(root)) is .Err(.NothingToUndo)
+            keep(root, "three")?
+            sweep(root, shown(), ["Book", "Dell"])
+            step(root)?
+            assert std.sys.Fs.read(World.at("S1", "Book"))? == [7, 7]
+        }
+    }
+}
+
+test "a file macOS would ask about is not opened" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        for n in ["Downloads", "Desktop", "Documents"] { assert copied(t.path(), 1, 0, lay(t.path(), "$n/a.jpg")?)?.is_empty() }
+        assert !copied(t.path(), 1, 0, lay(t.path(), "Pictures/a.jpg")?)?.is_empty()
+    }
+}
+
+test "a wallpaper of macOS's own, or one that takes turns, comes back whole and not as one still" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let day = Hung { space: "S1", display: "Dell", file: "/System/Day.madesktop", kind: "system" }
+        let a = mine(root, "a")?
+        provide { Pretend([own("S1", "Book", a), day, moves("S2", "Book", "sequoia"), moves("S2", "Dell", "sonoma")], ["Book", "Dell"], "none") } {
+            keep(root, "one")?
+            World.go("S2")
+            keep(root, "two")?
+            World.go("S1")
+            step(root)?
+            assert World.at("S1", "Book") == a && World.at("S1", "Dell") == "/System/Day.madesktop"
+            // The other Space was not asked for.
+            assert ours(root, World.at("S2", "Book"))
+            World.go("S2")
+            step(root)?
+            assert World.at("S2", "Book") == "sequoia" && World.at("S2", "Dell") == "sonoma"
+        }
+        let list = listing(picture("/own/a.jpg"), [])
+        assert plain(list, "/own/a.jpg") && !plain(list, "/own/b.jpg")
+        let album = std.bytes.of_str(list.to_str()?.replace("</array></dict><key>LastSet</key>", "</array><key>Shuffle</key><dict/></dict><key>LastSet</key>"))
+        assert files_in(album).is_some() && !plain(album, "/own/a.jpg")
+    }
+}
+
+test "a refusal on the last screen brings a moving one back too" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let b = mine(root, "b")?
+        provide { Pretend([moves("S1", "Book", "sequoia"), own("S1", "Dell", b)], ["Book", "Dell"], std.path.join(root, "wallpapers/one-1/one.heic")) } {
+            let kept: Option<()> = try keep(root, "one")
+            assert kept.is_none()
+            assert World.at("S1", "Book") == "sequoia" && World.at("S1", "Dell") == b
+        }
+    }
+}
+
+test "when what was there cannot be saved, nothing changes and nothing is left" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let (a, b) = (mine(root, "a")?, mine(root, "b")?)
+        // A file where the folder of lists goes.
+        let _ = lay(root, "choices")?
+        provide { Pretend([own("S1", "Book", a), own("S1", "Dell", b)], ["Book", "Dell"], "none") } {
+            let kept: Option<()> = try keep(root, "one")
+            assert kept.is_none()
+            assert World.at("S1", "Book") == a && World.at("S1", "Dell") == b
+            assert !there(std.path.join(root, "wallpapers/one-0/one.heic")) && !there(beside(std.path.join(root, "wallpapers/one-0/one.heic")))
+        }
+    }
+}
+
+test "the same picture again is one press, and a long way back still ends at the person's own" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let a = mine(root, "a")?
+        provide { Pretend([own("S1", "Studio", a)], ["Studio"], "none") } {
+            for i in 0..2u64 { change(root, [on("Studio", 0, lay(root, "wallpapers/$i-0/same.heic")?)])? }
+            step(root)?
+            assert World.at("S1", "Studio") == a
+            for i in 0..30u64 {
+                keep(root, "p$i")?
+                sweep(root, shown(), ["Studio"])
+            }
+            assert std.sys.Fs.list(engine.wallpapers(root))?.len() == core.UNDO_DEPTH
+            for _i in 0..core.UNDO_DEPTH { step(root)? }
+            assert World.at("S1", "Studio") == a
+        }
+    }
+}
+
+test "what a monitor showed is kept while it is unplugged, and a new picture is never swept" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let (a, b) = (mine(root, "a")?, mine(root, "b")?)
+        provide { Pretend([own("S1", "Book", a)], ["Book"], "none") } {
+            let gone = lay(root, "wallpapers/3-1/gone.heic")?
+            record(root, 3, [Put { was: on("Dell", 1, b), next: on("Dell", 1, gone) }], 0, .None)?
+            let new = lay(root, "wallpapers/${stamp()}-0/new.heic")?
+            let loose = lay(root, "wallpapers/4-0/loose.heic")?
+            keep(root, "one")?
+            sweep(root, shown(), ["Book"])
+            assert there(gone) && there(beside(gone)) && there(new) && !there(loose)
+            assert there((before_of(root, gone) ?? Before { screen: to_core(on("", 0, "")) }).copy)
+            sweep(root, shown(), ["Book", "Dell"])
+            assert !there(gone)
+        }
+    }
+}
+
+test "a kept file names its maker, licence and page, and not one pixel changes" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, mac.PictureSys, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let full = std.path.join(t.path(), "flag.bmp")
+        std.sys.Fs.write(full, flag())?
+        let bare = Picture { preview: "", width: 40, height: 40 }
+        let page = "https://commons.wikimedia.org/wiki/File:Flag.jpg"
+        let files: Vec<str> = []
+        for p in [bare.clone(), Picture { maker: "Ansel Ådams", licence: "CC BY-SA 4.0", page: page.clone(), ..bare.clone() }] {
+            let cuts = (work(Job { turn: 0, root: t.path(), picture: p.clone(), file: full.clone(), screens: [Place { index: 0, name: "Studio", x: 0.0, y: 0.0, wide: 64.0, tall: 32.0, width: 128, height: 64 }], aim: .Keep }).cuts)?
+            files.push(cuts[0].path.clone())
+            release(cuts)
+        }
+        let (plain_one, signed) = (mac.cover(std.sys.Fs.read(files[0])?, 128, 64)?, mac.cover(std.sys.Fs.read(files[1])?, 128, 64)?)
+        assert plain_one.rgba == signed.rgba
+        mac.with_pool() {
+            let .Some(source) = Sys.source(mac.Ns.file_url_with(mac.Ns.url_class(), mac.string(files[1])), .None) else { assert false; return }
+            defer mac.Cf.release(source)
+            let .Some(facts) = Sys.facts(source, 0, .None) else { assert false; return }
+            defer mac.Cf.release(facts)
+            assert words(get(facts, "ProfileName")) == .Some("Display P3")
+            assert words(get(get(facts, "{TIFF}") ?? facts, "Artist")) == .Some("Ansel Ådams")
+            assert words(get(get(facts, "{TIFF}") ?? facts, "Copyright")) == .Some("CC BY-SA 4.0")
+            assert words(get(get(facts, "{IPTC}") ?? facts, "CopyrightNotice")) == .Some("CC BY-SA 4.0")
+            assert words(get(get(facts, "{IPTC}") ?? facts, "Credit")) == .Some("Ansel Ådams")
+            assert words(get(get(facts, "{IPTC}") ?? facts, "Source")) == .Some(page)
+        }
+    }
+}

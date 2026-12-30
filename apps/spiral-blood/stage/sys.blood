@@ -40,6 +40,7 @@ pub shareable extern service Sys {
 
     @objc("numberWithDouble:") priv fn float(c: mac.Class, n: f64) -> mac.Obj
     priv fn source(u: mac.Obj, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageSourceCreateWithURL"
+    priv fn facts(s: mac.Obj, i: u64, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageSourceCopyPropertiesAtIndex"
     priv fn surface(plan: mac.Obj) -> Option<mac.Obj> = "IOSurfaceCreate"
     priv fn describe(s: mac.Obj, key: mac.Obj, value: mac.Obj) = "IOSurfaceSetValue"
     priv fn lock(s: mac.Obj, how: u32, seed: Option<mac.Obj>) -> i32 = "IOSurfaceLock"

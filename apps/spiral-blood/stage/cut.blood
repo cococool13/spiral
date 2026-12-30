@@ -8,22 +8,22 @@ priv struct Cut { place: Place, surface: mac.Obj, path: str = "" }
 priv enum Aim { Look, Sharpen, Keep }
 
 /// Slow work for a thread that is not the main one.
-pub struct Job { turn: u64, root: str, picture: Picture, file: str, screens: Vec<Place>, aim: Aim }
+pub struct Job { turn: u64, keep: u64 = 0, root: str, picture: Picture, file: str, screens: Vec<Place>, aim: Aim }
 
-pub struct Done { turn: u64, aim: Aim, cuts: Result<Vec<Cut>, Failed> }
+pub struct Done { turn: u64, keep: u64, aim: Aim, cuts: Result<Vec<Cut>, Failed> }
 
 /// Decodes the picture once and cuts it for each screen. A kept one is also written to disk.
-pub fn work(job: Job) -> Done needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs } {
-    Done { turn: job.turn, aim: job.aim, cuts: try cut_all(job) }
+pub fn work(job: Job) -> Done needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock } {
+    Done { turn: job.turn, keep: job.keep, aim: job.aim, cuts: try cut_all(job) }
 }
 
 priv const PREVIEW: u64 = 1920
 
-priv fn cut_all(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs } fails { Failed } {
+priv fn cut_all(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock } fails { Failed } {
     mac.with_pool() { cut_each(job)? }
 }
 
-priv fn cut_each(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs } fails { Failed } {
+priv fn cut_each(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock } fails { Failed } {
     let side: u64 = 1
     for s in job.screens { side = std.num.max(side, job.picture.side(s.width, s.height)) }
     if job.aim is .Look { side = std.num.min(side, PREVIEW) }
@@ -31,13 +31,14 @@ priv fn cut_each(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureS
     defer mac.Cf.release(whole)
     let cuts: Vec<Cut> = []
     errdefer release(cuts)
+    let at = stamp()
     for s in job.screens {
         let c = job.picture.crop(s.width, s.height)
         // A preview is drawn no larger than it is; the window server stretches it for nothing.
         let k = if job.aim is .Look { std.num.min(c.width * mac.PictureSys.image_width(whole).to_f64() / s.width.to_f64(), 1.0) } else { 1.0 }
         let .Some(surface) = draw(whole, c, std.f64.ceil(s.width.to_f64() * k).to_u64(), std.f64.ceil(s.height.to_f64() * k).to_u64()) else { fail .NotAPicture }
         cuts.push(Cut { place: s.clone(), surface })
-        if job.aim is .Keep { cuts[cuts.len() - 1].path = write(job, s, surface)? }
+        if job.aim is .Keep { cuts[cuts.len() - 1].path = write(job, folder_for(job.root, at, s.index), s, surface)? }
     }
     cuts
 }
@@ -98,9 +99,9 @@ priv fn paint(surface: mac.Obj, width: u64, height: u64, f: (mac.Obj) -> () from
 
 priv const QUALITY: f64 = 0.95
 
-/// `wallpapers/3440x1440/<name>.heic`: screens of one size share it, and its name is still the picture's id.
-priv fn write(job: Job, s: Place, surface: mac.Obj) -> str needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs } fails { Failed } {
-    let folder = std.path.join(engine.wallpapers(job.root), "${s.width}x${s.height}")
+/// `wallpapers/<change>-<screen>/<name>.heic`: no two changes or screens share a file, and its name is
+/// still the picture's id.
+priv fn write(job: Job, folder: str, s: Place, surface: mac.Obj) -> str needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs } fails { Failed } {
     let name = std.path.file_name(job.file) ?? "picture"
     let stem = match try std.text.rsplit_once(name, ".") { .Ok(p) => p.before.clone(), .Err(_) => name.clone() }
     let path = std.path.join(folder, "$stem.heic")
@@ -111,6 +112,7 @@ priv fn write(job: Job, s: Place, surface: mac.Obj) -> str needs { Sys, mac.Cf, 
     let options = mac.Ns.new(mac.Ns.dict_class())
     defer mac.Cf.release(options)
     mac.Ns.dict_set(options, Sys.float(Sys.number_class(), QUALITY), mac.string("kCGImageDestinationLossyCompressionQuality"))
+    sign(options, job.picture)
     let _ = paint(surface, s.width, s.height) { page =>
         if Sys.snapshot(page) is .Some(image) {
             Sys.add_image(file, image, options)
@@ -120,6 +122,19 @@ priv fn write(job: Job, s: Place, surface: mac.Obj) -> str needs { Sys, mac.Cf, 
     if !Sys.finalize(file) { fail .Disk }
     std.sys.Fs.rename("$path.part", path) catch { std.sys.IoError { .. } => fail .Disk }
     path
+}
+
+/// Whose picture it is, in the fields other apps read.
+priv fn sign(options: mac.Obj, p: Picture) needs { mac.Cf, mac.Ns } {
+    for part in [
+        ("{TIFF}", [("Artist", p.maker.clone()), ("Copyright", p.licence.clone())].to_vec())
+        ("{IPTC}", [("Byline", p.maker.clone()), ("CopyrightNotice", p.licence.clone()), ("Credit", p.maker.clone()), ("Source", p.page.clone())].to_vec())
+    ] {
+        let fields = mac.Ns.new(mac.Ns.dict_class())
+        defer mac.Cf.release(fields)
+        for f in part.1 { if !f.1.is_empty() { mac.Ns.dict_set(fields, mac.string(f.1), mac.string(f.0)) } }
+        if part.1.any({ f => !f.1.is_empty() }) { mac.Ns.dict_set(options, fields, mac.string(part.0)) }
+    }
 }
 
 /// The picture filling exactly this many pixels, for a layer to show. Give it back with `mac.Cf.release`.

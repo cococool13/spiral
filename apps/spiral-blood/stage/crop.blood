@@ -12,6 +12,11 @@ pub struct Picture {
     pub focus_y: f64 = 0.5
     /// The part of each side to cut off, from 0 to under a half.
     pub border: f64 = 0.0
+    /// Written into the kept file, so it says whose picture it is wherever it goes.
+    pub maker: str = ""
+    pub licence: str = ""
+    /// The picture's own page.
+    pub page: str = ""
 }
 
 /// Part of a picture, from 0 to 1, down from the top.

@@ -24,6 +24,9 @@ pub struct Stage {
     /// Grows with each look, so a late answer for an earlier one is dropped.
     turn: u64 = 0
     keeping: Keeping = .No
+    /// The number of the last keep, and those still being cut.
+    keeps: u64 = 0
+    cutting: Vec<u64> = []
     kept: Vec<str> = []
     /// The picture leaves the glass once macOS draws what is under it.
     leaving: bool = false
@@ -71,6 +74,9 @@ pub fn Stage.sharpen(s: Stage, full: str) -> Option<Job> { .Some(s.job(s.picture
 /// The work that makes the picture looked at the wallpaper. It stays up until macOS draws it.
 pub fn Stage.keep(mut s: Stage, full: str) -> Option<Job> {
     let job = s.job(s.picture.clone()?, full, .Keep)
+    s.keeps += 1
+    job.keep = s.keeps
+    s.cutting.push(job.keep)
     s.keeping = .Cutting
     s.leaving = true
     .Some(move job)
@@ -81,8 +87,27 @@ pub fn Stage.away(mut s: Stage) needs { Sys, mac.Cf, mac.Ns } {
     if s.keeping != .No { s.leaving = true } else { s.clear(LOOK) }
 }
 
+/// Drops every keep that is not on the desktop yet, waiting or being cut, and clears the glass: `settle`
+/// then only deletes what it made. False when there was none.
+pub fn Stage.cancel(mut s: Stage) -> bool needs { Sys, mac.Cf, mac.Ns } {
+    if s.cutting.is_empty() { return false }
+    s.cutting = []
+    s.give_up()
+    true
+}
+
 /// Takes a finished job. A kept picture is set here, and on any failure the old wallpaper is back.
 pub fn Stage.settle(mut s: Stage, move done: Done) needs { Sys, Choice, mac.Cf, mac.Ns, mac.Desktop, std.sys.Fs, std.sys.Clock } fails { Failed } {
+    if done.aim is .Keep {
+        if !s.cutting.contains(done.keep) {
+            if move done.cuts is .Ok(cuts) {
+                drop_pictures(cuts.map({ c => c.path.clone() }))
+                release(cuts)
+            }
+            fail .NothingToUndo
+        }
+        s.cutting = s.cutting.filter({ n => n != done.keep })
+    }
     let current = done.turn == s.turn && s.picture.is_some()
     errdefer if done.aim is .Keep || done.aim is .Look && current { s.give_up() }
     let cuts = (move done.cuts)?
@@ -113,9 +138,10 @@ pub fn Stage.step(mut s: Stage) -> bool needs { Sys, Choice, mac.Cf, mac.Ns, mac
     s.keeping != .No
 }
 
-/// Puts back the wallpaper from before Spiral's last change. Each call goes one change further. A moving
-/// one needs macOS to start its agent again, so what is there now stays on the glass meanwhile.
+/// Puts back the wallpaper from before the picture on each screen now. A keep still being cut is the
+/// change to undo, and is only cancelled. Each call goes one change further. A moving one needs macOS to start its agent again, so what is there now stays on the glass meanwhile.
 pub fn Stage.back(mut s: Stage) needs { Sys, Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, std.sys.Fs, std.sys.Clock } fails { Failed } {
+    if s.cancel() { return }
     s.give_up()
     let root = s.root.clone()
     let restarted = step_back(root) { s.cover() } catch { why => { s.give_up(); fail why } }
@@ -142,10 +168,10 @@ priv fn Stage.wait_for(mut s: Stage, paths: [str]) needs { std.sys.Clock } {
     s.keeping = .Set { at: std.sys.Clock.now() }
 }
 
-priv fn Stage.finish(mut s: Stage) needs { Sys, Choice, mac.Cf, mac.Ns, std.sys.Fs } {
+priv fn Stage.finish(mut s: Stage) needs { Sys, Choice, mac.Cf, mac.Ns, std.sys.Fs, std.sys.Clock } {
     s.keeping = .No
     if s.leaving { s.clear(LOOK) }
-    sweep(s.root, s.kept)
+    sweep(s.root, s.kept, s.panes.map({ p => p.place.name.clone() }))
 }
 
 priv fn Stage.give_up(mut s: Stage) needs { Sys, mac.Cf, mac.Ns } {
@@ -159,7 +185,7 @@ priv fn Stage.cover(mut s: Stage) needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, m
         let cuts: Vec<Cut> = []
         defer release(cuts)
         for d in mac.Desktop.capture() {
-            if !d.path.starts_with("${engine.wallpapers(s.root)}/") { continue }
+            if !ours(s.root, d.path) { continue }
             for p in s.panes {
                 if p.place.index != d.index { continue }
                 let .Some(whole) = decode(d.path, std.num.max(p.place.width, p.place.height)) else { continue }

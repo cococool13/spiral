@@ -238,7 +238,7 @@ priv fn handover(shots: [Shot]) -> bool needs { std.sys.Stdio } {
 }
 
 /// Does the job as the app does: on another thread, with the main loop still turning.
-priv fn aside(job: Job) -> Done needs { CheckSys, Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.tasks.Tasks } {
+priv fn aside(job: Job) -> Done needs { CheckSys, Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let answers: std.sync.Channel<Done> = std.sync.Channel.new(0)
     let done = scope {
         let worker = fork { let _ = answers.send(work(job)) }

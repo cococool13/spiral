@@ -23,6 +23,7 @@ Package {
             "CGImageDestinationAddImage"
             "CGImageDestinationCreateWithURL"
             "CGImageDestinationFinalize"
+            "CGImageSourceCopyPropertiesAtIndex"
             "CGImageSourceCreateWithURL"
             "CGWindowLevelForKey"
             "CGWindowListCopyWindowInfo"
