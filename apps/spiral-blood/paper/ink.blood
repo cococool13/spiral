@@ -223,3 +223,35 @@ priv fn sharpness(points: Vec<(f64, f64)>, a: f64, g: Gray) -> f64 {
     }
     sum
 }
+
+/// Whether a full stop ends a line: a dot on the baseline with nothing above it. The recogniser leaves
+/// some out.
+priv fn stops(g: Gray, s: Spot) -> bool {
+    let long = (s.x1 - s.x0).hypot(s.y1 - s.y0)
+    if long < s.tall * 3.0 || s.tall < 14.0 || s.tall > 200.0 { return false }
+    let ax = (s.x1 - s.x0) / long
+    let ay = (s.y1 - s.y0) / long
+    let rows = (s.tall * 1.1).to_u64()
+    // From a little past the box back to the first ink, and on to the next gap.
+    let wide: u64 = 0
+    let low = rows
+    let high: u64 = 0
+    let clear: u64 = 0
+    let from = long + s.tall * 0.5
+    let most = (s.tall * 0.9).to_u64()
+    for back in 0..most {
+        let d = from - back.to_f64()
+        let dark = false
+        for up in 0..rows {
+            if at(g, s.x0 + ax * d + ay * up.to_f64(), s.y0 + ay * d - ax * up.to_f64()) > 110 { continue }
+            dark = true
+            low = std.num.min(low, up)
+            high = std.num.max(high, up)
+        }
+        if dark { wide += 1 } else if wide > 0 { break } else { clear += 1 }
+    }
+    if wide == 0 { return false }
+    let tall = (high - low + 1).to_f64()
+    let foot = low.to_f64() / s.tall
+    wide.to_f64() < s.tall * 0.2 && tall < s.tall * 0.2 && wide.to_f64() > s.tall * 0.05 && tall > s.tall * 0.05 && foot > 0.1 && foot < 0.34
+}

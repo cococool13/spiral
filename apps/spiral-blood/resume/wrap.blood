@@ -144,6 +144,8 @@ priv fn is_compound(first: str, next: str) -> bool {
     // "achterberg-" over "advisory.example.com".
     let word = resume.chars.first_word(next)
     if resume.chars.trim_end_by(word, { c => !resume.chars.is_alnum(c) }).contains(".") { return true }
+    // "lead-" over "ership".
+    if ["ership", "ing", "ings", "ment", "ments", "tion", "tions"].any({ end => end == second }) { return false }
     // "quarter-over-quarter".
     if second.contains("-") { return true }
     let last = low[(low.rfind("-") ?? 0)..]

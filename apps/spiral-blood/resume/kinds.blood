@@ -492,6 +492,8 @@ const CODES: [str; 93] = [
     "SE", "SK", "SP", "TAS", "TN", "TO", "TX", "UAE", "UK", "US", "USA", "UT", "VA", "VI", "VIC", "VT", "WA", "WI", "WV", "WY", "YT"
 ]
 
+pub fn is_code(s: str) -> bool { s.len() == 2 && listed(CODES, s) }
+
 /// What stands where a place would.
 const MODES: [str; 19] = [
     "a distance", "distance", "distance learning", "fully remote", "home office", "hybrid", "nationwide", "on site", "on-site", "online", "onsite", "remote", "remoto"

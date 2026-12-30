@@ -462,8 +462,7 @@ priv fn head_of(lines: [resume.layout.Line], some: [u64]) -> Head {
         // "Hampton University, Hampton, VA: Bachelor of Science, Physical" over "Therapy".
         let open = h.atoms.len()
         if open > 0 && h.atoms[open - 1].joint == ": " && h.atoms[open - 1].line + 1 == line && lines[line].cells.len() == 1 && resume.chars.word_count(text) <= 5 && !lines[line].dated() {
-            h.atoms[open - 1].text.push(" ")
-            h.atoms[open - 1].text.push(resume.chars.trim(text))
+            resume.wrap.join(mut h.atoms[open - 1].text, resume.chars.trim(text))
             continue
         }
         let bold = lines[line].cells[c].bold
