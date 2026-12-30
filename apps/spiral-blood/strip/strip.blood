@@ -106,8 +106,9 @@ priv const TYPED: f64 = 250.0
 /// rest, so what is only fetched ahead leaves some of them for what is looked at.
 priv const BURST_NS: u64 = 11_000_000_000
 priv const AHEAD_ASKS: u64 = 6
-/// How long the last pictures stay while a search has nothing here to show.
-priv const WAIT: f64 = 700.0
+/// How long the last pictures stay for a search with too few here to fill the band, and with none.
+priv const FEW_WAIT: f64 = 250.0
+priv const NONE_WAIT: f64 = 2800.0
 /// Requests to Commons at once.
 priv const SMALL_ASKS: u64 = 3
 priv const LARGE_ASKS: u64 = 2
@@ -640,10 +641,10 @@ priv fn Strip.swap(mut s: Strip) needs { Sys, stage.Sys, mac.Cf, mac.Ns, std.sys
     let ready = first.all({ at => s.slots.any({ x => x.at == .Some(at) && x.holding is .Picture }) })
     let full = ahead.whole() >= s.band.wide || !s.all.any({ x => x.small.is_empty() })
     let waited = since(s.came_at)
-    let enough = s.band.shots.is_empty() || waited >= WAIT || full && (ready || waited >= SWAP)
+    let enough = s.band.shots.is_empty() || waited >= FEW_WAIT || full && (ready || waited >= SWAP)
     if !enough { s.hold(first); return }
     // Still nothing to show for these words, and more may come: the last pictures stay up.
-    if ahead.shots.is_empty() && !s.all.is_empty() && s.outage.is_empty() && !s.band.shots.is_empty() && waited < WAIT * 4.0 { return }
+    if ahead.shots.is_empty() && !s.all.is_empty() && s.outage.is_empty() && !s.band.shots.is_empty() && waited < NONE_WAIT { return }
     s.coming = false
     let back = ahead.offset
     s.band.fill(ahead.shots.clone())

@@ -3,7 +3,7 @@ app an empty home folder.
 
   measure.py <program> <launches>
 
-window_ms     from posix_spawn to the first on-screen window of at least 400 x 300, asked of the
+window_ms     from posix_spawn to the first on-screen window of at least 400 x 200, asked of the
               window server every millisecond, for each launch after one that only warms the disk
               cache. It says the window is up, not that everything inside it is painted.
 The last launch then idles for 10 s before the rest is read, over the app, its children and the
@@ -45,7 +45,7 @@ def window_of(pid):
         d = cf.CFArrayGetValueAtIndex(windows, i)
         rect = (ctypes.c_double * 4)()
         cg.CGRectMakeWithDictionaryRepresentation(cf.CFDictionaryGetValue(d, BOUNDS), rect)
-        if integer(d, PID) == pid and rect[2] >= 400 and rect[3] >= 300:
+        if integer(d, PID) == pid and rect[2] >= 400 and rect[3] >= 200:
             found = integer(d, NUMBER)
     cf.CFRelease(windows)
     return found

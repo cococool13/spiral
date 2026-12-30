@@ -248,8 +248,8 @@ pub fn mixed(move shots: Vec<Shot>, most: u64) -> Vec<Shot> {
     out
 }
 
-/// What a picture is called, without what only a file needs: its ending, a number in front, and its
-/// maker, who is named beside it.
+/// What a picture is called, without what only a file needs: its ending, a number or a day in front,
+/// and its maker, who is named beside it.
 pub fn Shot.name(s: Shot) -> str {
     let stem = match try std.text.rsplit_once(s.title, ".") { .Ok(p) => p.before.clone(), .Err(_) => s.title.clone() }
     let whole = stem.replace("_", " ").trim().clone()
@@ -258,7 +258,8 @@ pub fn Shot.name(s: Shot) -> str {
     let bare = named.clone()
     if (try named.find(" ")) is .Ok(at) {
         let number: Option<u64> = try std.num.parse_u64(named[..at])
-        if at == 3 && number.is_some() { bare = named[at + 1..].clone() }
+        let day = at == 10 && named[4..5] == "-" && named[7..8] == "-"
+        if at == 3 && number.is_some() || day { bare = named[at + 1..].clone() }
     }
     core.plain_text(if bare.is_empty() { whole } else { bare }, 72)
 }

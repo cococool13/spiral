@@ -97,7 +97,7 @@ pub fn near_enough(way: Vec<f32>, move hits: Vec<find.Hit>) -> Vec<find.Hit> {
         sum += x.to_f64() * x.to_f64()
     }
     let full = std.f64.sqrt(sum) / top * 127.0 * 127.0
-    let bar = std.num.max(full * 0.4, hits[0].score.to_f64() * 0.6)
+    let bar = std.num.max(full * 0.48, hits[0].score.to_f64() * 0.6)
     hits.filter({ h => h.score.to_f64() >= bar })
 }
 

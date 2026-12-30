@@ -125,6 +125,7 @@ test "credit names the picture, its maker, its licence and its page" {
     let s = Shot { title: "Heron_taking off.jpg", ..shot(3, "Ada") }
     assert s.name() == "Heron taking off"
     assert Shot { title: "146 Lilac-breasted roller Photo by Giles Laurent.jpg", ..s.clone() }.name() == "Lilac-breasted roller"
+    assert Shot { title: "2013-08-17 Lago di Fusine.jpg", ..s.clone() }.name() == "Lago di Fusine"
     assert Shot { title: "2012 in Paris.jpg", ..s.clone() }.name() == "2012 in Paris"
     assert s.maker() == "Ada, CC0"
     assert s.credit().page == .Some("https://commons.wikimedia.org/wiki/File:Heron_taking_off.jpg")
@@ -134,7 +135,7 @@ test "a search that matches nothing shows nothing, and a weak tail is left out" 
     let way: Vec<f32> = [1.0, 0.0, 0.0]
     let full = 127 * 127
 
-    assert near_enough(way, hits([full * 3 / 10, full * 2 / 10])).is_empty()
+    assert near_enough(way, hits([full * 45 / 100, full * 2 / 10])).is_empty()
     assert near_enough(way, hits([full * 9 / 10, full * 6 / 10, full * 5 / 10])).len() == 2
 }
 priv fn hits(scores: [i32]) -> Vec<find.Hit> { scores.to_vec().map({ s => find.Hit { at: 0, score: s } }) }

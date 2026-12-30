@@ -112,8 +112,12 @@ class Hand:
     def mine(self):
         """Stops at the first sign of the person."""
         if self.last:
-            p = self.pointer()
-            if max(abs(p[0] - self.last[0]), abs(p[1] - self.last[1])) > 3: raise Back()
+            # A move just sent takes a moment to arrive.
+            for _ in range(20):
+                p = self.pointer(); off = max(abs(a - b) for a, b in zip(p, self.last))
+                if off <= 3: break
+                time.sleep(.005)
+            else: raise Back()
         if self.app.poll() is not None: raise RuntimeError("Spiral ended by itself; see app.log")
         if time.time() - self.began > 58: raise TimeoutError("a minute is up")
 
@@ -241,6 +245,14 @@ def visit(h):
     h.key(Z, CMD)
     same, ms = h.until(lambda: chosen() == h.before, 8)
     h.check(f"Command+Z put the old desktop back after {ms:.0f} ms", same)
+    # Resume sits this far from the glass's right end, with or without its other words.
+    time.sleep(.8); band = h.band()
+    line = pixels(band["x"], band["y"] + 20, band["w"], 1, band["id"])
+    red = [x for x in range(len(line) // 4) if line[4 * x + 2] > 120 and line[4 * x + 1] < 70 and line[4 * x + 3] > 200]
+    if not h.check("the glass is there", red): return
+    h.move(band["x"] + red[-1] - 115, band["y"] + 20, 8); h.click()
+    try: h.check("Resume opened, read a resume, and Settings after it", h.app.wait(20) == 0)
+    except subprocess.TimeoutExpired: h.check("Resume opened", False)
 
 
 def film(h, seconds, *box):
@@ -281,12 +293,13 @@ def motion(h):
         h.key(ESC); time.sleep(.5)
     times = []
     for i in range(6):
-        h.move(mid - 900 + i * 290, y, 6, .004); t = time.time(); w = None
+        h.move(mid - 1300 + i * 430, y, 6, .004); t = time.time(); w = None
         d = next(w for w in windows(h.app.pid) if w["layer"] < 0)
         spot = (d["x"] + 200 + i, d["y"] + 200, 64, 1, d["id"]); was = pixels(*spot)
         while pixels(*spot) == was and time.time() - t < 1: pass
         times.append((time.time() - t) * 1000); time.sleep(.5)
     print("rest to a new desktop, ms:", *(f"{x:.0f}" for x in times))
+    with open(os.path.join(h.folder, "memory.txt"), "w") as f: subprocess.run(["vmmap", "-summary", str(h.app.pid)], stdout=f, stderr=f)
 
 
 def states(h):
@@ -361,6 +374,6 @@ if __name__ == "__main__":
     try: h = Hand(sys.argv[1], sys.argv[2])
     except Back: sys.exit("someone is at this Mac; try again when it has been left alone for two minutes")
     try: globals()[sys.argv[3] if len(sys.argv) > 3 else "visit"](h)
-    except (Back, TimeoutError, RuntimeError) as why: h.check(f"stopped: {why or 'someone is back'}", False)
+    except (Back, TimeoutError, RuntimeError) as why: h.check(f"stopped: {str(why) or 'someone is back'}", False)
     finally: h.end()
     sys.exit(1 if h.wrong else 0)
