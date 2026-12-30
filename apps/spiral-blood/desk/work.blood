@@ -6,7 +6,7 @@ priv const MAX_BYTES: u64 = 20 * 1024 * 1024
 priv const NO_FONTS: str = "Spiral's fonts are missing. Install Spiral again."
 
 /// One job, off the main thread. `root` is the resume data folder and `fonts` the typefaces.
-pub fn work(root: str, fonts: str, move job: Job) -> Option<Done> needs { mac.Cf, mac.Ns, mac.PictureSys, paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys, std.sys.Fs, std.sys.Clock } {
+pub fn work(root: str, fonts: str, move job: Job) -> Option<Done> needs { std.tasks.Tasks, mac.Cf, mac.Ns, mac.PictureSys, paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys, std.sys.Fs, std.sys.Clock } {
     .Some(match move job {
         .Start => {
             let _ = (try std.sys.Fs.remove_tree(std.path.join(root, "cache/build"))).ok()
@@ -27,7 +27,7 @@ pub fn work(root: str, fonts: str, move job: Job) -> Option<Done> needs { mac.Cf
 }
 
 /// The words in a file the person chose.
-priv fn resume_at(path: str) -> resume.Intake needs { std.sys.Fs, paper.ReadSys, paper.ScanSys, paper.Sys, mac.Cf, mac.Ns, mac.PictureSys } fails { paper.Unreadable } {
+priv fn resume_at(path: str) -> resume.Intake needs { std.sys.Fs, paper.ReadSys, paper.ScanSys, paper.Sys, mac.Cf, mac.Ns, mac.PictureSys, std.tasks.Tasks } fails { paper.Unreadable } {
     let name = std.path.file_name(path) ?? path
     let real = std.sys.Fs.resolve(path) ?? path
     let stat = std.sys.Fs.stat(real) catch { std.sys.IoError { .. } => fail paper.Unreadable { why: "$name is no longer there. Open it again." } }

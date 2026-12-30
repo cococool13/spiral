@@ -153,7 +153,7 @@ test "saving writes both files and never touches one that is there" {
 
 /// Earlier versions kept a model, its settings and a reference list beside the resume, and no cuts.
 test "a resume saved by an earlier version opens on its page, and only its build cache goes" {
-    provide { std.sys.Host, mac.Cf, mac.Ns, mac.PictureSys, paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys } {
+    provide { std.tasks.PoolTasks, std.sys.Host, mac.Cf, mac.Ns, mac.PictureSys, paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys } {
         let temp = std.test.TempDir.with_prefix("desk")?
         defer std.test.TempDir.close_quiet(move temp)
         let root = temp.path()

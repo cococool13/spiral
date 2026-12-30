@@ -8,7 +8,7 @@ pub struct Unreadable { pub why: str }
 
 /// A resume out of a file's bytes: the document, the page as plain text, and what to look at again.
 /// `extension` is used to name a file nobody can read.
-pub fn resume_in(bytes: [u8], extension: Option<str>) -> resume.Intake needs { ReadSys, ScanSys, Sys, mac.Cf, mac.Ns, mac.PictureSys } fails { Unreadable } {
+pub fn resume_in(bytes: [u8], extension: Option<str>) -> resume.Intake needs { ReadSys, ScanSys, Sys, mac.Cf, mac.Ns, mac.PictureSys, std.tasks.Tasks } fails { Unreadable } {
     match form_of(bytes) {
         .Picture => resume.read(read_picture(bytes)?)
         .Pdf => {
