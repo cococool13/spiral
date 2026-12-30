@@ -56,7 +56,7 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, mac.DropSys, mac.DesktopSys
         while r.next(
             mut s
             { s, mut sh => {
-                sh.window(ui.app.MAIN, "Spiral", 1280.0, 820.0)
+                sh.window(ui.app.MAIN, "Spiral", 1280.0, 940.0)
                 sh.fd(bell.ends.read, .Rang)
                 if s.wall.waits() || s.desk.waits() { sh.every("wall", std.time.seconds(1), .Tick) }
                 if watched { sh.every("watched", std.time.millis(100), .Tick) }

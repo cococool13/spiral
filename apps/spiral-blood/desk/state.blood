@@ -83,7 +83,7 @@ pub struct State {
     /// The page in each style, small.
     thumbs: Vec<ui.ImageId> = []
     thumbs_left: u64 = 0
-    room: ui.Size = ui.Size { w: 1280.0, h: 820.0 }
+    room: ui.Size = ui.Size { w: 1280.0, h: 940.0 }
     scale: f32 = 2.0
     zoom: f64 = 0.0
     drawn_at: u64 = 0
