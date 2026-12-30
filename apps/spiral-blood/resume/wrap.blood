@@ -77,13 +77,15 @@ pub fn breaks_an_address(line: str, next: str) -> bool {
         let whole = [".com", ".org", ".net", ".edu"].any({ end => word.ends_with(end) })
         return !whole && next.len() <= 4 && (!next.contains(".") || next.starts_with("."))
     }
+    // "linkedin.com/in/khalvorsenpi" over "ke-example".
+    if word.contains("/in/") && next.contains("-") && !next.contains(".") && !next.contains("/") { return true }
     (word.contains("/") && word.contains(".") && (word.ends_with("-") || word.ends_with("/") || word.ends_with("."))) || (word.ends_with("-") && next.contains("@")) || (word.contains("/") && word.contains(".") && next.starts_with("-"))
 }
 
 /// Whether `next` reads as a line of its own under a line that had room left.
 pub fn opens_afresh(line: str, next: str) -> bool {
     if dangles(line) || starts_lower(next) || (next.contains(")") && line.count("(") > line.count(")")) { return false }
-    ends_a_sentence(line) || !resume.chars.starts(next, { c => resume.chars.is_lower(c) || resume.chars.is_numeric(c) || c == '(' })
+    ends_a_sentence(line) && !resume.chars.starts(next, { c => resume.chars.is_numeric(c) }) || !resume.chars.starts(next, { c => resume.chars.is_lower(c) || resume.chars.is_numeric(c) || c == '(' })
 }
 
 /// Long and wordy, the way a heading or an address is not.
@@ -142,6 +144,8 @@ priv fn is_compound(first: str, next: str) -> bool {
     // "achterberg-" over "advisory.example.com".
     let word = resume.chars.first_word(next)
     if resume.chars.trim_end_by(word, { c => !resume.chars.is_alnum(c) }).contains(".") { return true }
+    // "lead-" over "ership".
+    if ["ership", "ing", "ings", "ment", "ments", "tion", "tions"].any({ end => end == second }) { return false }
     // "quarter-over-quarter".
     if second.contains("-") { return true }
     let last = low[(low.rfind("-") ?? 0)..]

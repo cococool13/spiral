@@ -268,6 +268,7 @@ priv fn unmarkdown_edges(line: str) -> str {
     if bare.len() > 4 && bare.starts_with("[") && bare.ends_with("]") && bare.count("[") == 1 { return resume.chars.trim(bare[1..bare.len() - 1]).to_owned() }
     let text = if bare.len() > 2 && paired && bare.byte(1) != ' ' { resume.chars.trim(bare[1..bare.len() - 1]) } else { bare }
     if number_marker(text) is .Some(end) {
+        if resume.headings.heading_of(text[end..]) is .Some(_) { return text[end..].clone() }
         let out = "- "
         out.push(text[end..])
         return out

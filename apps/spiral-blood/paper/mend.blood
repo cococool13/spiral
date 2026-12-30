@@ -1,0 +1,93 @@
+/// Slips of the recogniser that leave only one thing the page can have said.
+namespace paper
+
+/// The text of one line, mended: "Power Bl", "$24,00o", "2015:27(4)" and "Mariposa County. CA".
+priv fn mended(text: str) -> str {
+    let words = std.text.split_whitespace(text)
+    let changed = false
+    for i in 0..words.len() {
+        let w = mended_word(words[i])
+        // "Type ! Systems" is a Roman one.
+        if w == "!" && i > 0 && i + 1 < words.len() { w = "I" }
+        if i > 0 && resume.kinds.is_code(resume.chars.trim_end_by(w, { c => !resume.chars.is_letter(c) })) && resume.chars.starts(words[i - 1], { c => resume.chars.is_upper(c) }) && words[i - 1].len() > 3 && (words[i - 1].ends_with(".") || words[i - 1].ends_with(":") || words[i - 1].ends_with(";")) {
+            words[i - 1] = "${words[i - 1][..words[i - 1].len() - 1]},"
+            changed = true
+        }
+        if w != words[i] {
+            words[i] = w
+            changed = true
+        }
+    }
+    if changed { std.text.join(words, " ") } else { text.clone() }
+}
+
+/// Whether a full stop could be missing at the end: of a sentence, or of "P.E" and "N. L".
+priv fn may_stop(text: str) -> bool {
+    let last = resume.chars.last_word(text)
+    if !resume.chars.ends(text, { c => resume.chars.is_alnum(c) }) || resume.kinds.is_code(last) { return false }
+    resume.chars.word_count(text) >= 4 && last.len() > 1 || last.contains(".") && last.len() <= 6 || last.len() == 1 && text.contains(". ")
+}
+
+priv fn mended_word(w: str) -> str {
+    let n = w.len()
+    let core = resume.chars.trim_by(w, { c => !resume.chars.is_alnum(c) })
+    // "Bl", "Ul" and "Il": two capitals. Al and El are words.
+    if core.len() == 2 && core.byte(1) == 'l' && core.byte(0) >= 'B' && core.byte(0) <= 'Z' && core != "El" {
+        let at = w.find(core) ?? 0
+        return "${w[..at + 1]}I${w[at + 2..]}"
+    }
+    if resume.chars.starts(w, { c => c == 'l' }) && n > 3 && resume.kinds.place(core) < 2 && resume.kinds.place("I${core[1..]}") >= 3 { return "I${w[1..]}" }
+    let out = ""
+    for i in 0..n {
+        let b = w.byte(i)
+        // Part of a letter outside ASCII, put in whole at its first byte.
+        if b >= 0x80 && b < 0xC0 { continue }
+        if b >= 0xC0 {
+            out.push(w[i..i + std.text.decode_char(w, i).len])
+            continue
+        }
+        let before: u8 = if i > 0 { w.byte(i - 1) } else { ' ' }
+        let next: u8 = if i + 1 < n { w.byte(i + 1) } else { ' ' }
+        let digit = resume.chars.is_digit(before)
+        // "$24,00o".
+        if (b == 'o' || b == 'O') && digit && !resume.chars.is_digit(next) && i >= 2 && (resume.chars.is_digit(w.byte(i - 2)) || w.byte(i - 2) == ',') && !(next >= 'a' && next <= 'z') && !(next >= 'A' && next <= 'Z') && next < 0x80 {
+            out.push("0")
+            continue
+        }
+        // "2015:27(4)": a year and the volume of a journal.
+        if b == ':' && i >= 4 && resume.chars.is_digit(next) && (w[i + 1..].contains("(") || w[i + 1..].contains(":")) && is_year(w, i - 4) && (i == 4 || !resume.chars.is_digit(w.byte(i - 5))) {
+            out.push(";")
+            continue
+        }
+        // "12(I):22" and "9(2011)".
+        if b == 'I' && before == '(' && next == ')' && i >= 2 && resume.chars.is_digit(w.byte(i - 2)) {
+            out.push("1")
+            continue
+        }
+        if b == '(' && digit && is_year(w, i + 1) && i + 5 < n && w.byte(i + 5) == ')' { out.push(" ") }
+        out.push(w[i..i + 1])
+    }
+    out
+}
+
+priv fn is_year(w: str, at: u64) -> bool { at + 4 <= w.len() && (w.matches_at(at, "19") || w.matches_at(at, "20")) && resume.chars.is_digit(w.byte(at + 2)) && resume.chars.is_digit(w.byte(at + 3)) }
+
+/// Letters the recogniser takes for each other, whether it looks in its dictionary or not.
+priv const ALIKE: [(u8, str); 6] = [('c', "e"), ('e', "c"), ('o', "a"), ('a', "o"), ('u', "n"), ('n', "u")]
+
+/// Whether a word of a page is most likely another misread by a letter: "Engincer" and "Bochelor". The
+/// other is one Spiral knows, or one the page has twice.
+priv fn is_slip(w: str, page: Map<str, u64>) -> bool {
+    if w.len() < 5 || w.len() > 24 || (page.get(w) ?? 0) > 1 || resume.chars.any(w, { c => c < 'a' || c > 'z' }) || is_known(w) { return false }
+    for i in 0..w.len() {
+        for (seen, meant) in ALIKE {
+            // "alumno" and "alumna" are both words.
+            if w.byte(i) != seen || (i + 1 == w.len() && (seen == 'o' || seen == 'a')) { continue }
+            let other = "${w[..i]}$meant${w[i + 1..]}"
+            if (page.get(other) ?? 0) > 1 || is_known(other) { return true }
+        }
+    }
+    false
+}
+
+priv fn is_known(w: str) -> bool { resume.kinds.title(w) >= 4 || resume.kinds.degree(w) >= 4 || resume.headings.heading_of(w) is .Some(_) }

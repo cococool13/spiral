@@ -315,20 +315,28 @@ test "a document title is not read as the name" {
     assert doc.contact.name == "Ada Lovelace"
 }
 
-test "nothing thrown at the parser makes it panic" {
-    let cases: Vec<str> = [
-        "", "\u{0}\u{0}\u{0}", "\u{feff}Ada Lovelace", "\r\n\r\n\r\n", "«»‹›〈〉《》", "🙂🙂🙂 · 🙂", "אדה לאבלייס\nada@example.com",
-        "エイダ・ラブレス\n東京", ":::::::::", "EXPERIENCE\nEXPERIENCE\nEXPERIENCE", "- - - - - - - -"
-        "x".repeat(200000), "-".repeat(20000), "2021-".repeat(8000), "Analyst, Admiralty\n2021 - 2023\n- Did it\n".repeat(2000)
-        "! ".repeat(50000), "A ".repeat(50000), "aSUMMARYAb".repeat(10000), "a@".repeat(50000), "a.".repeat(50000), "1 2 ".repeat(50000)
-        "Skills: Rust\n".repeat(20000), "- the\nand\n".repeat(20000)
-    ]
+/// Coming back the same from its saved form proves the document is well formed.
+priv fn survives(cases: [str]) -> bool {
     for case in cases {
         let doc = resume.parse(case)
-        // Coming back the same from its saved form proves the document is well formed.
-        assert std.json.decode<resume.Doc>(std.json.encode(doc))? == doc
+        let back: Option<resume.Doc> = try { .Some(std.json.decode<resume.Doc>(std.json.encode(doc))?) } catch { _ => .None }
+        if !(back is .Some(b) && b == doc) { return false }
     }
+    true
 }
+
+test "nothing thrown at the parser makes it panic" {
+    assert survives([
+        "", "\u{0}\u{0}\u{0}", "\u{feff}Ada Lovelace", "\r\n\r\n\r\n", "«»‹›〈〉《》", "🙂🙂🙂 · 🙂", "אדה לאבלייס\nada@example.com",
+        "エイダ・ラブレス\n東京", ":::::::::", "EXPERIENCE\nEXPERIENCE\nEXPERIENCE", "- - - - - - - -"
+        "x".repeat(200000), "-".repeat(20000), "2021-".repeat(8000), "! ".repeat(50000), "A ".repeat(50000), "aSUMMARYAb".repeat(10000)
+        "a@".repeat(50000), "a.".repeat(50000), "1 2 ".repeat(50000)
+    ])
+}
+
+test "tens of thousands of lines make no panic" { assert survives(["Analyst, Admiralty\n2021 - 2023\n- Did it\n".repeat(2000), "Skills: Rust\n".repeat(20000)]) }
+
+test "tens of thousands of bullets that go on make no panic" { assert survives(["- the\nand\n".repeat(20000)]) }
 
 test "page furniture is not content" {
     let doc = resume.parse("Ada Lovelace\n________________________\n\nEXPERIENCE\nAnalyst, Admiralty\n2021 - 2023\n- Wrote it\n-----\nPage 2 of 3\nIntern, Works\n2019 - 2020\n- Checked it\n")
@@ -745,4 +753,27 @@ test "a long import keeps its line, quotes and all" {
     let doc = resume.intake("Ada Lovelace\nada@example.com\n\nEXPERIENCE\nAnalyst, Admiralty\nJan 2021 - Present\n- $line\n", "long.txt")?
     assert doc.contact.name == "Ada Lovelace"
     assert doc.experience[0].bullets[0].text == line
+}
+
+test "headings nobody knows are found by their mark" {
+    let doc = resume.parse("Ada Lovelace\nada@example.com\n\nWHERE THE ENGINES WERE\n\nAnalyst, Admiralty\n2019 - 2021\n- Wrote the first algorithm\n\nROOMS OF STUDY\n\nUniversity of London\nBSc Mathematics, 2018\n\nHANDS AND TOOLS\n\nRust, Python, Git\n")
+    assert doc.experience.len() == 1 && doc.experience[0].organization == "Admiralty"
+    assert doc.education.len() == 1 && doc.education[0].institution == "University of London"
+}
+
+test "a paragraph taken for the summary by what it holds is marked" {
+    let r = resume.read([resume.layout.Sheet { width: 600.0, height: 800.0, pieces: [
+        resume.layout.Piece { text: "Ada Lovelace", x0: 40.0, x1: 100.0, y: 40.0, size: 10.0, bold: true }
+        resume.layout.Piece { text: "ada@example.com", x0: 40.0, x1: 115.0, y: 54.0, size: 10.0 }
+        resume.layout.Piece { text: "HELLO THERE", x0: 40.0, x1: 95.0, y: 80.0, size: 10.0, bold: true }
+        resume.layout.Piece { text: "I have written programs for engines that nobody has built yet, and I enjoy it.", x0: 40.0, x1: 430.0, y: 96.0, size: 10.0 }
+        resume.layout.Piece { text: "EXPERIENCE", x0: 40.0, x1: 90.0, y: 130.0, size: 10.0, bold: true }
+        resume.layout.Piece { text: "Analyst, Admiralty", x0: 40.0, x1: 130.0, y: 146.0, size: 10.0 }
+        resume.layout.Piece { text: "2019 - 2021", x0: 40.0, x1: 95.0, y: 160.0, size: 10.0 }
+        resume.layout.Piece { text: "EDUCATION", x0: 40.0, x1: 85.0, y: 194.0, size: 10.0, bold: true }
+        resume.layout.Piece { text: "University of London, 2018", x0: 40.0, x1: 170.0, y: 210.0, size: 10.0 }
+    ] }])
+    std.test.assert_msg(r.doc.summary.starts_with("I have written programs"), r.text)
+    let why: Vec<str> = ["${f.place}: ${f.why}" for f in r.flags]
+    std.test.assert_msg(r.flags.any({ f => f.place == "summary" && f.why.contains("HELLO THERE") }), std.text.join(why, "; "))
 }

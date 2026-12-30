@@ -14,6 +14,8 @@ pub struct Intake {
     pub doc: Doc = Doc {}
     pub text: str = ""
     pub flags: Vec<Flag> = []
+    /// Some of it was read off a picture by the quick recogniser, which misreads a word in ten.
+    pub rough: bool = false
 }
 
 /// A file nothing could be read out of, in words for the person.
@@ -52,16 +54,19 @@ pub fn read_text(text: str) -> Intake {
 pub fn read(sheets: [resume.layout.Sheet]) -> Intake {
     let flows = resume.layout.flows(sheets)
     let text = as_text(flows)
-    for f in mut flows { f.lines.retain({ l => l.when is .Some(_) || !resume.lines.is_furniture(l.said) }) }
+    for f in mut flows { f.lines.retain({ l => l.when is .Some(_) || !(resume.lines.is_furniture(l.said) || is_folio(l)) }) }
     let r = understood(flows, sheets.any({ s => s.seen }))
-    // The quick reader made this out, and it misreads a word in ten.
-    if sheets.any({ s => s.seen && !s.pieces.is_empty() && !s.pieces.any({ p => !p.unsure }) }) {
+    let rough = sheets.any({ s => s.rough })
+    if rough {
         for place in ["headline", "contact", "summary", "experience", "education", "skills", "projects", "leadership", "awards", "interests", "extras"] {
             r.flags.push(Flag { place: place.clone(), why: "The picture was hard to read" })
         }
     }
-    Intake { text, ..r }
+    Intake { text, rough, ..r }
 }
+
+/// A number alone on its line: the page it stands on.
+priv fn is_folio(l: resume.layout.Line) -> bool { !l.bullet && l.chars <= 2 && !resume.chars.any(l.said, { c => c < '0' || c > '9' }) }
 
 /// The page as plain text, in the order it is read.
 priv fn as_text(flows: [resume.layout.Flow]) -> str {
@@ -81,11 +86,11 @@ priv struct Part { section: resume.headings.Section, title: str, lines: Vec<resu
 
 /// How a heading is set on this page.
 @derive(Copy)
-priv struct Look { size: f64, bold: bool, caps: bool, ruled: bool }
+priv struct Look { size: f64, bold: bool, caps: bool, ruled: bool, colon: bool }
 
-priv fn look_of(l: resume.layout.Line) -> Look { Look { size: l.size, bold: l.bold, caps: is_caps(l.said), ruled: l.ruled } }
+priv fn look_of(l: resume.layout.Line) -> Look { Look { size: l.size, bold: l.bold || l.heavy, caps: is_caps(l.said), ruled: l.ruled, colon: l.said.ends_with(":") } }
 priv fn is_caps(s: str) -> bool { resume.chars.any(s, { c => resume.chars.is_upper(c) }) && !resume.chars.any(s, { c => resume.chars.is_lower(c) }) }
-priv fn alike(a: Look, b: Look) -> bool { a.bold == b.bold && a.caps == b.caps && a.ruled == b.ruled && (a.size - b.size).abs() <= a.size * 0.07 }
+priv fn alike(a: Look, b: Look) -> bool { a.bold == b.bold && a.caps == b.caps && a.ruled == b.ruled && a.colon == b.colon && (a.size - b.size).abs() <= a.size * 0.07 }
 
 /// The looks of the headings with a known name, and how many share each.
 priv fn looks_of(flows: [resume.layout.Flow], known: bool, body: f64) -> Vec<(Look, u64)> {
@@ -122,6 +127,31 @@ priv fn usual_look(flows: [resume.layout.Flow], body: f64) -> Option<(Look, u64)
         }
         if best is .Some(b) && b.1 >= 2 { return best }
     }
+    if best is .None { marked_look(flows) } else { best }
+}
+
+/// The look of the headings on a page that names none of them in a way Spiral knows: at least three short
+/// lines with room above them, in capitals, ruled or with a colon, and set in no other way.
+priv fn marked_look(flows: [resume.layout.Flow]) -> Option<(Look, u64)> {
+    let all: Vec<(Look, u64)> = []
+    for f in flows {
+        for i in 1..f.lines.len() {
+            let l: view resume.layout.Line = f.lines[i]
+            let look = look_of(l)
+            if l.bullet || l.cells.len() != 1 || l.gap < 1.5 || !(look.caps || look.ruled || look.colon) || resume.chars.word_count(l.said) > 5 || l.dated() { continue }
+            if resume.chars.any(l.said, { c => c >= '0' && c <= '9' || c == ',' || c == '@' }) || i + 1 >= f.lines.len() || alike(look, look_of(f.lines[i + 1])) || f.lines[i + 1].only_dates() { continue }
+            if resume.kinds.title(l.said) >= 4 || resume.kinds.employer(l.said) >= 4 || resume.kinds.school(l.said) >= 4 { continue }
+            let found = false
+            for a in mut all {
+                if found || !alike(a.0, look) { continue }
+                a.1 += 1
+                found = true
+            }
+            if !found { all.push((look, 1)) }
+        }
+    }
+    let best: Option<(Look, u64)> = .None
+    for a in all { if a.1 >= 3 && (best is .None || (best is .Some(b) && a.1 > b.1)) { best = .Some(a) } }
     best
 }
 
@@ -150,8 +180,8 @@ priv fn is_set_as_heading(l: resume.layout.Line, usual: Look, many: u64, dates_f
     // Size and weight say enough when they set the headings apart from the text.
     let look = look_of(l)
     if !alike(usual, look) && !(usual.bold && usual.size > body * 1.08 && look.caps && alike(usual, Look { caps: usual.caps, ..look })) { return false }
-    let strong = many >= 2 && (usual.caps || usual.ruled || usual.size > body * 1.08)
-    let apart = usual.caps || usual.ruled || usual.size > body * 1.08 || (usual.bold && l.gap > 1.5)
+    let strong = many >= 2 && (usual.caps || usual.ruled || usual.colon || usual.size > body * 1.08)
+    let apart = usual.caps || usual.ruled || usual.colon || usual.size > body * 1.08 || (usual.bold && l.gap > 1.5)
     if !apart || !resume.chars.has_text(l.said) || resume.chars.any(l.said, { c => c >= '0' && c <= '9' || (c == ',' && !strong) || c == '@' }) { return false }
     if strong { return if next is .Some(n) { dates_first || !n.only_dates() } else { false } }
     if resume.kinds.title(l.said) >= 4 && resume.headings.kind_of(l.said) == .More || resume.kinds.employer(l.said) >= 6 || resume.kinds.place(l.said) >= 3 { return false }
@@ -174,11 +204,54 @@ priv fn names_entries(flows: [resume.layout.Flow], usual: Look) -> bool {
     under >= 2 && under * 3 >= headings
 }
 
+/// The least room the headings with a known name have above them, when that is more than an entry has.
+priv fn room_above(flows: [resume.layout.Flow]) -> f64 {
+    let heads: Vec<f64> = []
+    let entries: Vec<f64> = []
+    for f in flows {
+        for i in 1..f.lines.len() {
+            let l: view resume.layout.Line = f.lines[i]
+            // A page number far down is no entry.
+            if l.gap >= 5.0 || is_folio(l) { continue }
+            if resume.headings.heading_of(l.said) is .Some(_) { heads.push(l.gap) } else if i + 1 < f.lines.len() && resume.headings.heading_of(f.lines[i - 1].said) is .None && !f.lines[i - 1].heavy && !f.lines[i - 1].ruled && (l.dated() || f.lines[i + 1].dated()) { entries.push(l.gap) }
+        }
+    }
+    if heads.len() < 2 { return std.f64.INFINITY }
+    heads.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    // One of them may stand close, or have been measured badly.
+    let least = heads[heads.len() / 4] * 0.9
+    // The widest may stand above a section nobody knows the name of.
+    entries.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    let most = if entries.is_empty() { 0.0 } else { entries[entries.len() * 4 / 5] }
+    if heads[heads.len() / 2] > most * 1.1 { least.max(most * 1.04) } else { std.f64.INFINITY }
+}
+
+/// A few words that name nothing an entry is made of, set in a picture like the headings there.
+priv fn is_seen_as_heading(l: resume.layout.Line, next: resume.layout.Line, dated_soon: bool, usual: (Look, u64), room: f64) -> bool {
+    let u = usual.0
+    let look = look_of(l)
+    if usual.1 < 2 || !(u.bold || u.caps || u.ruled) || look.caps != u.caps || (u.ruled && !look.ruled) || (!u.ruled && u.bold && !look.bold) { return false }
+    if l.cells.len() != 1 || l.gap < 1.4 || l.size < u.size * 0.8 || next.only_dates() || resume.chars.word_count(l.said) > 6 || l.chars > 44 || !resume.wrap.is_heading_shaped(l.said) { return false }
+    if u.ruled { return true }
+    if l.bullet { return false }
+    // As much room above it as the others have, and more than anything in an entry gets.
+    if l.gap >= room && !resume.chars.any(l.said, { c => c >= '0' && c <= '9' || c == ',' || c == ':' || c == '@' }) { return true }
+    // "Work Experience and Accomplishments": words that name a section, though not one of the known names.
+    if resume.headings.kind_of(l.said) != .More && resume.chars.word_count(l.said) <= 6 && l.chars <= 44 && !l.said.contains(",") && !l.said.contains(" at ") { return true }
+    is_plain_name(l) && !next.dated() && !dated_soon
+}
+
+/// Up to six words shaped like a title that are no job, employer, school, degree or place.
+priv fn is_plain_name(l: resume.layout.Line) -> bool {
+    if resume.chars.word_count(l.said) > 6 || l.chars > 44 || !resume.wrap.is_heading_shaped(l.said) { return false }
+    if resume.chars.any(l.said, { c => c >= '0' && c <= '9' || c == ',' || c == ':' || c == '@' || c == '.' }) { return false }
+    resume.kinds.title(l.said) < 3 && resume.kinds.employer(l.said) < 3 && resume.kinds.school(l.said) < 3 && resume.kinds.degree(l.said) < 3 && resume.kinds.place(l.said) < 2
+}
+
 /// A few words with room above them and a list under them that start where the headings of the page start.
 priv fn has_room_above(l: resume.layout.Line, next: resume.layout.Line, edges: [f64]) -> bool {
     if l.bullet || l.cells.len() != 1 || l.gap < 1.8 || next.gap >= l.gap || !next.bullet || resume.chars.word_count(l.said) > 5 || l.chars > 40 { return false }
-    if resume.chars.any(l.said, { c => c >= '0' && c <= '9' || c == ',' || c == ':' || c == '@' || c == '.' }) || !resume.wrap.is_heading_shaped(l.said) { return false }
-    if resume.kinds.title(l.said) >= 3 || resume.kinds.employer(l.said) >= 3 || resume.kinds.school(l.said) >= 3 || resume.kinds.degree(l.said) >= 3 || resume.kinds.place(l.said) >= 2 { return false }
+    if !is_plain_name(l) { return false }
     [x for x in edges if (x - l.x).abs() < l.size * 0.8].len() >= 2
 }
 
@@ -191,6 +264,7 @@ priv fn parts_of(flows: [resume.layout.Flow], seen: bool, mut header: Vec<resume
     let dates_first = flows.any({ f => [i for i in 1..f.lines.len()].count({ i => f.lines[i].only_dates() && resume.headings.heading_of(f.lines[i - 1].said) is .Some(_) }) >= 2 })
     let edges: Vec<f64> = []
     if seen { for f in flows { for l in f.lines { if !l.bullet && l.cells.len() == 1 && l.gap > 1.7 && resume.headings.heading_of(l.said) is .Some(_) { edges.push(l.x) } } } }
+    let room = if seen { room_above(flows) } else { std.f64.INFINITY }
     for n in 0..flows.len() {
         let lines: view Vec<resume.layout.Line> = flows[n].lines
         // Whether entries with dates carry on after a line, before the next heading.
@@ -208,17 +282,23 @@ priv fn parts_of(flows: [resume.layout.Flow], seen: bool, mut header: Vec<resume
             if resume.headings.heading_of(l.said) is .Some(_) { break }
             reachable = n > 0 && (reachable || resume.contact.email(l.said, 0) is .Some(_) || resume.contact.phone(l.said) is .Some(_))
         }
+        // The name, at the top of a column beside the one with the address.
+        let top = n > 0 && !lines.is_empty() && resume.headings.heading_of(lines[0].said) is .None && lines[0].size > body * 1.3 && !flows.any({ f => f.lines.any({ l => l.size > lines[0].size * 1.02 }) }) && !header.any({ l => l.size > lines[0].size * 0.98 })
         // Whether this resume writes "Heading: text". In one that does, the next such line is one too.
         let labelled = false
         let named = false
         let reached = false
         for i in 0..lines.len() {
             let l: view resume.layout.Line = lines[i]
-            let found = opened(l, if i > 0 { .Some(lines[i - 1].clone()) } else { .None }, if i + 1 < lines.len() { .Some(lines[i + 1].clone()) } else { .None }, usual, dates_first, body, named || n > 0 || parts.len() > 0 || reached, if parts.len() > 0 { parts[parts.len() - 1].section } else { .Contact })
+            let known: Option<(Look, u64)> = if seen { .None } else { usual }
+            let found = opened(l, if i > 0 { .Some(lines[i - 1].clone()) } else { .None }, if i + 1 < lines.len() { .Some(lines[i + 1].clone()) } else { .None }, known, dates_first, body, named || n > 0 || parts.len() > 0 || reached, if parts.len() > 0 { parts[parts.len() - 1].section } else { .Contact })
+            // How heavy type is and where a line is ruled are measured in a picture, not known.
+            let under_way = if parts.is_empty() { reached } else { !parts[parts.len() - 1].lines.is_empty() }
+            if seen && found is .None && under_way && i > 0 && i + 1 < lines.len() && usual is .Some(u) && is_seen_as_heading(l, lines[i + 1], (parts.len() > 0 && parts[parts.len() - 1].section == .Skills) || (i + 2 < lines.len() && !lines[i + 1].bullet && lines[i + 2].dated()), u, room) { found = .Some(resume.headings.kind_of(l.said)) }
             // In a picture the room above a heading is all that shows of how it is set.
             if seen && found is .None && parts.len() > 0 && !parts[parts.len() - 1].lines.is_empty() && i + 1 < lines.len() && has_room_above(l, lines[i + 1], edges) { found = .Some(resume.headings.kind_of(l.said)) }
             if found is .Some(section) {
-                parts.push(Part { section, title: resume.chars.trim_end_by(l.said, { c => c == ':' || resume.chars.is_space(c) }).to_owned() })
+                parts.push(Part { section, title: resume.chars.trim_end_by(l.said[resume.headings.number_before(l.said)..], { c => c == ':' || resume.chars.is_space(c) }).to_owned() })
                 open = true
                 named = true
                 labelled = false
@@ -230,8 +310,8 @@ priv fn parts_of(flows: [resume.layout.Flow], seen: bool, mut header: Vec<resume
                     let section = parts[parts.len() - 1].section
                     opens = (labelled && (section != with.0 || section == .More)) || !resume.headings.is_label_in(section, with.0, l.said, entries_follow[i])
                     // Headings with lines of their own leave a line like this to the entry it is in.
-                    if l.placed && usual is .Some(_) && !labelled && section != .Summary { opens = false }
-                } else if with.0 == .Contact || with.0 == .Interests && usual is .Some(_) { opens = false }
+                    if l.placed && known is .Some(_) && !labelled && section != .Summary { opens = false }
+                } else if with.0 == .Contact || with.0 == .Interests && known is .Some(_) { opens = false }
                 if opens {
                     let rest: resume.layout.Line = lines[i].clone()
                     rest.cells = [resume.layout.Cell { text: l.said[with.1..].clone(), x0: l.x, x1: l.right }]
@@ -243,7 +323,7 @@ priv fn parts_of(flows: [resume.layout.Flow], seen: bool, mut header: Vec<resume
                     continue
                 }
             }
-            if !open || parts.is_empty() || (!named && reachable) { header.push(lines[i].clone()) } else {
+            if !open || parts.is_empty() || (!named && (reachable || top)) { header.push(lines[i].clone()) } else {
                 let last = parts.len() - 1
                 parts[last].lines.push(lines[i].clone())
             }
@@ -260,6 +340,8 @@ priv fn opened(l: resume.layout.Line, above: Option<resume.layout.Line>, next: O
     if l.titled { return .Some(resume.headings.kind_of(l.said)) }
     if resume.headings.heading_of(l.said) is .Some(section) {
         if above is .Some(a) && resume.wrap.is_wrapped_word(a, l.said) { return .None }
+        // "Personal Projects" under "Projects", set smaller, is the first of them.
+        if usual is .Some(u) && u.1 >= 2 && section == within && l.size < u.0.size * 0.95 { return .None }
         // One word in the middle of an entry, set like the rest of it.
         if usual is .Some(u) && u.1 >= 3 && !alike(u.0, look_of(l)) {
             let plainer = l.size <= body * 1.05 && !is_caps(l.said) && !l.ruled && (!l.bold || l.gap < 1.4)
@@ -338,6 +420,8 @@ priv fn understood(flows: [resume.layout.Flow], seen: bool) -> Intake {
         }
     }
     let placed = flows.any({ f => f.lines.any({ l => l.placed }) })
+    // An address under a name nobody knows: "Find me", and how to.
+    for p in 0..parts.len() { if !has_details(header) && is_address(parts[p]) { parts[p].section = .Contact } }
     for p in mut parts {
         // "Personal Details" may hold a date of birth and nothing to reach anyone by.
         if p.section == .Contact && has_details(header) && !has_details(p.lines) { p.section = .More }
@@ -346,6 +430,7 @@ priv fn understood(flows: [resume.layout.Flow], seen: bool) -> Intake {
     for p in mut parts {
         if p.section == .More && resume.headings.heading_of(p.title) is .None && are_awards(p.lines) { p.section = .Awards }
     }
+    for p in 0..parts.len() { if by_content(parts, p) is .Some(section) { parts[p].section = section } }
     set_skills_apart(mut parts)
     if !placed { header = resume.wrap.rejoin(header, .None) }
     resume.contact.read(header, seen, mut doc, mut notes)
@@ -368,6 +453,8 @@ priv fn understood(flows: [resume.layout.Flow], seen: bool) -> Intake {
             .Summary => {
                 doc.summary = prose_of(body)
                 if hard { notes.say("summary", resume.entries.UNCLEAR) }
+                // Taken for one by what it holds, and the name it had goes nowhere else.
+                for t in titles { if t != "" && resume.headings.heading_of(t) is .None { notes.say("summary", "It was headed “$t”") } }
             }
             .Skills => { doc.skills = resume.entries.skills_of(body, mut notes) }
             .Experience => { doc.experience.append_move(resume.entries.roles_of(body, "exp", "experience", mut notes)) }
@@ -508,6 +595,50 @@ priv fn has_details(lines: [resume.layout.Line]) -> bool {
     lines.any({ l => resume.contact.email(l.said, 0) is .Some(_) || resume.contact.spelled_email(l.said) is .Some(_) || resume.contact.phone(l.said) is .Some(_) || !resume.contact.links(l.said).is_empty() })
 }
 
+priv fn has(parts: [Part], section: resume.headings.Section) -> bool { parts.any({ q => q.section == section && resume.headings.heading_of(q.title) is .Some(_) }) }
+
+/// What a heading that could stand over several things holds, by the lines under it: "Qualifications",
+/// "Works in Progress", or a name nobody knows.
+priv fn by_content(parts: [Part], at: u64) -> Option<resume.headings.Section> {
+    let p: view Part = parts[at]
+    if resume.headings.plain(p.title).contains("interest") && p.section == .Leadership && p.lines.all({ l => is_list(l) || resume.entries.items_of(l.said).len() >= 2 && !l.dated() }) { return .Some(.Interests) }
+    if resume.headings.plain(p.title) == "qualifications" && !p.lines.is_empty() {
+        if p.lines.all({ l => is_list(l) }) { return .Some(.Skills) }
+        if !p.lines.any({ l => l.dated() || resume.dates.find(l.said) is .Some(_) }) { return .Some(.Summary) }
+    }
+    if resume.headings.heading_of(p.title) is .Some(_) || p.lines.is_empty() || p.title == "" { return .None }
+    let schools: u64 = 0
+    let dated: u64 = 0
+    let blocks = resume.entries.blocks_of(p.lines)
+    for b in blocks {
+        let head = [p.lines[i].clone() for i in b.head]
+        if resume.entries.is_school(head) { schools += 1 }
+        if head.any({ l => l.dated() }) { dated += 1 }
+    }
+    let unknown = !resume.headings.says_something(p.title)
+    if unknown || p.section == .Experience {
+        if schools * 2 > blocks.len() && !has(parts, .Education) { return .Some(.Education) }
+        if dated == 0 && p.section == .Experience { return .Some(.More) }
+        if unknown && dated * 2 > blocks.len() && !has(parts, .Experience) && p.section == .More { return .Some(.Experience) }
+    }
+    // "Hello" over a paragraph about the person, ahead of everything they did.
+    if p.section == .More && !has(parts, .Summary) && !parts[..at].any({ q => q.section != .More && q.section != .Contact && q.section != .Skills }) && is_prose(p.lines) { return .Some(.Summary) }
+    if unknown && p.section == .More && p.lines.all({ l => is_list(l) }) && !has(parts, .Skills) { return .Some(.Skills) }
+    .None
+}
+
+priv fn is_address(p: Part) -> bool { p.section == .More && p.lines.len() <= 8 && resume.headings.heading_of(p.title) is .None && has_details(p.lines) && !p.lines.any({ l => l.dated() || l.chars > 90 }) }
+
+/// One paragraph, and no list of anything.
+priv fn is_prose(lines: [resume.layout.Line]) -> bool {
+    let words: u64 = 0
+    for l in lines {
+        if l.bullet || l.cells.len() != 1 || l.dated() || is_list(l) { return false }
+        words += resume.chars.word_count(l.said)
+    }
+    words >= 12 && lines.len() <= 8 && (lines.len() == 1 || lines[1..].all({ l => l.gap < 1.8 })) && resume.wrap.is_sentence(lines[0].said)
+}
+
 /// Whether the lines under a heading nobody knows are prizes: "Flood Fighter of the Year, 2017".
 priv fn are_awards(lines: [resume.layout.Line]) -> bool {
     let prizes: u64 = 0
@@ -539,8 +670,22 @@ priv fn is_list(l: resume.layout.Line) -> bool {
     items.len() >= 4 && !l.dated() && !items.any({ s => resume.chars.word_count(s) > 5 })
 }
 
+/// "Ada Lovelace 1 / 2".
+priv fn counts_pages(line: str) -> bool {
+    let slash = line.rfind("/") ?? return false
+    let last = resume.chars.trim(line[slash + 1..])
+    let before = resume.chars.last_word(resume.chars.trim(line[..slash]))
+    [last, before].all({ s => s.len() > 0 && s.len() <= 2 && !resume.chars.any(s, { c => c < '0' || c > '9' }) })
+}
+
+/// "Ada Lovelace – Page 1", "Ada Lovelace · 2".
+priv fn is_page_after(line: str, name: str) -> bool {
+    let rest = resume.chars.trim_by(std.text.lower(line.replace(name, "")).replace("page", ""), { c => !resume.chars.is_alnum(c) })
+    rest.len() > 0 && rest.len() <= 2 && !resume.chars.any(rest, { c => c < '0' || c > '9' })
+}
+
 /// A name or an address printed again at the top of a later page or at the foot of one.
 priv fn is_repeated(l: resume.layout.Line, name: str, known: [str]) -> bool {
     if resume.contact.is_known(l.said, known) { return true }
-    l.page > 0 && !l.bullet && name != "" && l.said.contains(name) && l.chars < name.char_count() + 40
+    !l.bullet && name != "" && l.said.contains(name) && l.chars < name.char_count() + 40 && (l.page > 0 || counts_pages(l.said) || is_page_after(l.said, name))
 }

@@ -152,7 +152,9 @@ priv fn part(s: str) -> i64 {
     if words.len() >= 2 {
         let last: view str = words[words.len() - 1]
         let head = std.text.join([words[i].clone() for i in 0..words.len() - 1], " ")
-        if is_postcode(last) && head.len() > 0 { return part(head) }
+        // "London SE3".
+        let district = last.len() >= 2 && last.len() <= 4 && resume.chars.starts(last, { c => resume.chars.is_upper(c) }) && resume.chars.is_digit(last.byte(last.len() - 1)) && !resume.chars.any(last, { c => resume.chars.is_lower(c) || !resume.chars.is_alnum(c) })
+        if (is_postcode(last) || district) && head.len() > 0 { return part(head) }
         if is_postcode(words[0]) && !resume.chars.any(words[0], { c => resume.chars.is_letter(c) }) && words.len() <= 4 { return 2 }
         if resume.chars.same_at(low, 0, "greater ") { return part(t[8..]) }
     }
@@ -216,6 +218,9 @@ pub fn place(s: str) -> i64 {
 
 pub fn is_place(s: str) -> bool { place(s) >= 2 }
 
+/// "University of California", which its campus follows.
+pub fn is_state_university(s: str) -> bool { resume.chars.last_word(s) != "" && resume.headings.plain(s).contains("university of ") && listed(REGIONS, resume.headings.plain(resume.chars.last_word(s))) }
+
 /// Where the place at the end of "Rio Puerco General Hospital, Belen, NM" starts.
 pub fn place_at_end(s: str) -> Option<u64> {
     let commas: Vec<u64> = []
@@ -235,7 +240,7 @@ pub fn place_at_end(s: str) -> Option<u64> {
         if k > 2 && !tail.contains(" and ") { continue }
         let sure = place(tail)
         // "University of California, Berkeley" has its town in its name.
-        if k == 1 && sure == 3 && resume.chars.last_word(s[..at]) != "" && resume.headings.plain(s[..at]).contains("university of ") && listed(REGIONS, resume.headings.plain(resume.chars.last_word(s[..at]))) { continue }
+        if k == 1 && sure == 3 && is_state_university(s[..at]) { continue }
         let alone = k == 1
         if sure >= 4 || (alone && sure >= 3) { return .Some(at) }
     }
@@ -337,27 +342,31 @@ const EMPLOYERS: [str; 404] = [
 ]
 
 /// Words that name a school.
-const SCHOOLS: [str; 60] = [
-    "academy", "berufskolleg", "berufsschule", "caltech", "campus", "cmu", "colegio", "college", "conservatoire", "conservatory", "cuny", "ecole", "epfl", "escola"
-    "escuela", "essec", "eth", "fachhochschule", "faculdade", "facultad", "faculty", "gymnasium", "hec", "hochschule", "insa", "insead", "institut", "institute"
-    "instituto", "istituto", "iut", "liceo", "lse", "lycee", "mit", "nyu", "politecnica", "politecnico", "polytechnic", "polytechnique", "realschule", "risd", "school"
-    "scuola", "seminary", "suny", "ucl", "ucla", "universidad", "universidade", "universita", "universitaet", "universitat", "universite", "universiteit", "university"
-    "usc", "大学", "高校", "高等学校"
+const SCHOOLS: [str; 76] = [
+    "academia", "academie", "academy", "accademia", "akademie", "berufskolleg", "berufsschule", "caltech", "campus", "cmu", "colegio", "college"
+    "conservatoire", "conservatorio", "conservatory", "cuny", "ecole", "epfl", "escola", "escuela", "essec", "eth", "fachhochschule", "faculdade"
+    "facultad", "faculty", "gymnasium", "hec", "hochschule", "hogeschool", "hogskola", "hogskolan", "hogskole", "insa", "insead", "institut"
+    "institute", "instituto", "istituto", "iut", "liceo", "liceu", "lse", "lycee", "mit", "nyu", "politechnika", "politecnica", "politecnico"
+    "polytechnic", "polytechnique", "realschule", "risd", "school", "schule", "scuola", "seminary", "suny", "ucl", "ucla", "universidad", "universidade"
+    "universita", "universitaet", "universitat", "universite", "universiteit", "universitet", "university", "univerzita", "uniwersytet", "usc"
+    "yliopisto", "大学", "高校", "高等学校"
 ]
 
 /// Words that name what a school gives.
-const DEGREES: [str; 158] = [
-    "aa", "aas", "ab", "abitur", "adn", "aos", "apprenticeship", "as", "associate", "associate's", "associate’s", "ausbildung", "ba", "baccalaureat", "bacharel"
-    "bacharelado", "bachelor", "bachelor's", "bachelor-of", "bachelors", "bachelor’s", "bachillerato", "barch", "bas", "bba", "bcom", "bed", "beng", "bfa", "brevet", "bs"
-    "bsc", "bsn", "bsw", "btec", "btech", "bts", "cand.mag", "cdl", "certificado", "certificate", "certification", "civilingenjor", "coursework", "curso", "dds", "degree"
-    "diplom", "diplom-ingenieur", "diploma", "diploma-di", "diplomado", "diplome", "dnp", "do", "doctor", "doctorado", "doctoral", "doctorat", "doctorate", "dottorato"
-    "doutorado", "dphil", "dpt", "dut", "dvm", "edd", "emba", "especializacao", "especializacion", "fachabitur", "fellowship", "ged", "gesellenbrief", "grado"
-    "graduacao", "graduada", "graduado", "graduate", "havo", "hbo", "hnc", "hnd", "hogskoleingenjor", "honours", "ingenieria", "inzynier", "jd", "juris", "kandidat"
-    "kandidatexamen", "laurea", "laurea-magistrale", "licence", "licenciada", "licenciado", "licenciatura", "licencjat", "ll.b", "llb", "llm", "ma", "maestria"
-    "magister", "maitrise", "major", "marc", "master", "master's", "master-of", "masterexamen", "masters", "master’s", "maturita", "mba", "mbbs", "mbo", "md", "mdiv"
-    "med", "meisterbrief", "meng", "mestrado", "mestrado-em", "mestre", "mfa", "minor", "mpa", "mph", "mphil", "mres", "ms", "msc", "msn", "msw", "mtech", "pharmd", "phd"
-    "pos-graduacao", "postgraduate", "program", "programme", "promotion", "propedeuse", "residency", "sb", "scm", "sm", "staatsexamen", "studies", "tecnicatura"
-    "tecnico", "tecnologo", "titulo", "undergraduate", "valedictorian", "vwo", "yrkesexamen", 
+const DEGREES: [str; 163] = [
+    "a-level", "a-levels", "aa", "aas", "ab", "abitur", "adn", "aos", "apprenticeship", "as", "associate", "associate's", "associate’s", "ausbildung"
+    "ba", "baccalaureat", "bacharel", "bacharelado", "bachelor", "bachelor's", "bachelor-of", "bachelors", "bachelor’s", "bachillerato", "barch", "bas"
+    "bba", "bcom", "bed", "beng", "bfa", "brevet", "bs", "bsc", "bsn", "bsw", "btec", "btech", "bts", "cand.mag", "cdl", "certificado", "certificate"
+    "certification", "civilingenjor", "coursework", "curso", "dds", "degree", "diplom", "diplom-ingenieur", "diploma", "diploma-di", "diplomado"
+    "diplome", "dnp", "do", "doctor", "doctorado", "doctoral", "doctorat", "doctorate", "dottorato", "doutorado", "dphil", "dpt", "dut", "dvm", "edd"
+    "emba", "especializacao", "especializacion", "fachabitur", "fellowship", "gcse", "gcses", "ged", "gesellenbrief", "grado", "graduacao", "graduada"
+    "graduado", "graduate", "havo", "hbo", "hnc", "hnd", "hogskoleingenjor", "honours", "ingenieria", "inzynier", "jd", "juris", "kandidat"
+    "kandidatexamen", "laurea", "laurea-magistrale", "licence", "licenciada", "licenciado", "licenciatura", "licencjat", "ll.b", "llb", "llm", "ma"
+    "maestria", "magister", "maitrise", "major", "marc", "master", "master's", "master-of", "masterexamen", "masters", "master’s", "maturita", "mba"
+    "mbbs", "mbo", "md", "mdiv", "med", "meisterbrief", "meng", "mestrado", "mestrado-em", "mestre", "mfa", "minor", "mpa", "mph", "mphil", "mres", "ms"
+    "msc", "msn", "msw", "mtech", "nvq", "pharmd", "phd", "pos-graduacao", "postgraduate", "program", "programme", "promotion", "propedeuse"
+    "residency", "sb", "scm", "sm", "staatsexamen", "studies", "tecnicatura", "tecnico", "tecnologo", "titulo", "undergraduate", "valedictorian", "vwo"
+    "yrkesexamen"
 ]
 /// Cities known without their country. Small letters without accents, in byte order, like every list here.
 const CITIES: [str; 825] = [
@@ -424,42 +433,55 @@ const CITIES: [str; 825] = [
 ]
 
 /// Countries, states and provinces.
-const REGIONS: [str; 463] = [
-    "afghanistan", "afrique du sud", "agypten", "alabama", "alaska", "albania", "alberta", "alemanha", "alemania", "algeria", "algerie", "allemagne", "andalucia"
-    "andorra", "angleterre", "angola", "argelia", "argentina", "arizona", "arkansas", "armenia", "australia", "australie", "australien", "austria", "autriche"
-    "azerbaijan", "baden-wurttemberg", "bahamas", "bahrain", "bangladesh", "barbados", "bavaria", "bayern", "belarus", "belgica", "belgie", "belgien", "belgio"
-    "belgique", "belgium", "belize", "benin", "bermuda", "bhutan", "bolivia", "bolivie", "bosnia and herzegovina", "botswana", "brasil", "brasile", "brasilien", "brazil"
-    "bresil", "bretagne", "british columbia", "brunei", "bulgaria", "burkina faso", "burundi", "cabo verde", "california", "cambodia", "cameroon", "cameroun", "canada"
-    "cape verde", "catalonia", "cataluna", "cdmx", "chad", "chile", "china", "chine", "colombia", "colombie", "colorado", "congo", "connecticut", "corea", "corea del sur"
-    "coree du sud", "costa rica", "cote d'ivoire", "croacia", "croatia", "croatie", "croazia", "cuba", "cyprus", "czech republic", "czechia", "d.f", "danemark"
-    "danimarca", "danmark", "delaware", "democratic republic of the congo", "denemarken", "denmark", "deutschland", "dinamarca", "district of columbia", "djibouti"
-    "dominican republic", "duitsland", "ecosse", "ecuador", "edo. de mexico", "egipto", "egitto", "egypt", "egypte", "el salvador", "england", "equateur", "eritrea"
-    "escocia", "espagne", "espana", "espanha", "estados unidos", "estonia", "eswatini", "etats-unis", "ethiopia", "fiji", "filipinas", "finland", "finlande", "finlandia"
-    "finnland", "florida", "franca", "france", "francia", "frankreich", "frankrijk", "frankrike", "gabon", "gambia", "georgia", "germania", "germany", "ghana", "giappone"
-    "great britain", "grece", "grecia", "greece", "greenland", "grenada", "griechenland", "guam", "guatemala", "guinea", "gujarat", "guyana", "haiti", "hawaii", "hawaiʻi"
-    "hesse", "hessen", "holanda", "honduras", "hong kong", "hongrie", "hungary", "hungria", "iceland", "idaho", "ile-de-france", "illinois", "india", "indiana", "indien"
-    "indonesia", "inghilterra", "inglaterra", "iowa", "iran", "iraq", "ireland", "irland", "irlanda", "irlande", "islanda", "islande", "islandia", "israel", "italia"
-    "italie", "italien", "italy", "ivory coast", "jal", "jamaica", "japan", "japon", "jordan", "kansas", "karnataka", "kazakhstan", "kentucky", "kenya", "kerala", "korea"
-    "kosovo", "kroatien", "kuwait", "kyrgyzstan", "laos", "latvia", "lebanon", "lesotho", "liban", "libano", "libanon", "liberia", "libya", "liechtenstein", "lithuania"
-    "lombardia", "lombardy", "louisiana", "luxembourg", "luxemburg", "macau", "madagascar", "maharashtra", "maine", "malawi", "malaysia", "maldives", "mali", "malta"
-    "manitoba", "maroc", "marocco", "marokko", "marruecos", "maryland", "massachusetts", "mauritania", "mauritius", "messico", "mexico", "mexiko", "mexique", "michigan"
-    "minnesota", "mississippi", "missouri", "mocambique", "moldova", "monaco", "mongolia", "montana", "montenegro", "morocco", "mozambique", "myanmar", "n. l", "n.l"
-    "namibia", "nebraska", "nederland", "nepal", "netherlands", "nevada", "new brunswick", "new hampshire", "new jersey", "new mexico", "new south wales", "new york"
-    "new zealand", "newfoundland and labrador", "nicaragua", "niederlande", "niedersachsen", "niger", "nigeria", "noorwegen", "nordrhein-westfalen", "norge", "normandie"
-    "north carolina", "north dakota", "north korea", "north macedonia", "northern ireland", "noruega", "norvege", "norvegia", "norway", "norwegen", "nouvelle-zelande"
-    "nova scotia", "nueva zelanda", "occitanie", "ohio", "oklahoma", "olanda", "oman", "ontario", "oostenrijk", "oregon", "osterreich", "paesi bassi", "paises bajos"
-    "pakistan", "palestine", "panama", "papua new guinea", "paraguay", "pays-bas", "pennsylvania", "perou", "peru", "philippines", "piemonte", "poland", "polen"
-    "pologne", "polonia", "polska", "portogallo", "portugal", "prince edward island", "puerto rico", "punjab", "qatar", "qro", "quebec", "queensland", "regno unito"
-    "reino unido", "republica dominicana", "rhode island", "romania", "roumanie", "royaume-uni", "rumania", "rumanien", "rusia", "russia", "russie", "russland", "rwanda"
-    "sachsen", "saint lucia", "samoa", "san marino", "saskatchewan", "saudi arabia", "saxony", "schottland", "schweden", "schweiz", "scotland", "scozia", "senegal"
-    "serbia", "sevilla", "seychelles", "sierra leone", "singapore", "slovakia", "slovenia", "solomon islands", "somalia", "south africa", "south carolina", "south dakota"
-    "south korea", "south sudan", "spagna", "spain", "spanien", "spanje", "sri lanka", "stati uniti", "sudafrica", "sudafrika", "sudan", "suecia", "suede", "suica"
-    "suisse", "suiza", "suriname", "sverige", "svezia", "svizzera", "sweden", "switzerland", "syria", "taiwan", "tajikistan", "tamil nadu", "tanzania", "tchequie"
-    "telangana", "tennessee", "texas", "thailand", "the bahamas", "the netherlands", "togo", "tonga", "toscana", "trinidad and tobago", "tschechien", "tunez", "tunisia"
-    "tunisie", "turchia", "turkei", "turkey", "turkiye", "turkmenistan", "turquia", "turquie", "tyskland", "u.k.", "u.s.", "u.s.a.", "uae", "uganda", "uk", "ukraine"
-    "ungarn", "ungheria", "united arab emirates", "united kingdom", "united states", "united states of america", "uruguay", "us", "usa", "utah", "uzbekistan", "vanuatu"
-    "venezuela", "vermont", "victoria", "vietnam", "virginia", "wales", "washington", "west virginia", "wisconsin", "wyoming", "yemen", "yukon", "zambia", "zimbabwe"
-    "zweden", "zwitserland", "한국", "中国", "日本"
+const REGIONS: [str; 550] = [
+    "aberdeenshire", "abruzzo", "afghanistan", "afrique du sud", "agypten", "alabama", "alaska", "albania", "alberta", "alemanha", "alemania", "algeria"
+    "algerie", "allemagne", "andalucia", "andalusia", "andorra", "angleterre", "angola", "argelia", "argentina", "arizona", "arkansas", "armenia"
+    "australia", "australie", "australien", "austria", "autriche", "azerbaijan", "baden-wurttemberg", "bahamas", "bahrain", "bangladesh", "barbados"
+    "bavaria", "bayern", "bedfordshire", "belarus", "belgica", "belgie", "belgien", "belgio", "belgique", "belgium", "belize", "benin", "berkshire"
+    "bermuda", "bhutan", "bolivia", "bolivie", "bosnia and herzegovina", "botswana", "brasil", "brasile", "brasilien", "brazil", "bresil", "bretagne"
+    "british columbia", "brittany", "brunei", "buckinghamshire", "bulgaria", "burkina faso", "burundi", "cabo verde", "california", "cambodia"
+    "cambridgeshire", "cameroon", "cameroun", "campania", "canada", "cape verde", "catalonia", "cataluna", "cdmx", "chad", "cheshire", "chile", "china"
+    "chine", "clwyd", "colombia", "colombie", "colorado", "congo", "connecticut", "corea", "corea del sur", "coree du sud", "cornwall", "costa rica"
+    "cote d'ivoire", "county antrim", "county down", "county durham", "croacia", "croatia", "croatie", "croazia", "cuba", "cumbria", "cyprus"
+    "czech republic", "czechia", "d.f", "danemark", "danimarca", "danmark", "delaware", "democratic republic of the congo", "denemarken", "denmark"
+    "derbyshire", "deutschland", "devon", "dinamarca", "district of columbia", "djibouti", "dominican republic", "donegal", "dorset", "drenthe"
+    "duitsland", "dyfed", "east sussex", "east yorkshire", "ecosse", "ecuador", "edo. de mexico", "egipto", "egitto", "egypt", "egypte", "el salvador"
+    "england", "equateur", "eritrea", "escocia", "espagne", "espana", "espanha", "essex", "estados unidos", "estonia", "eswatini", "etats-unis"
+    "ethiopia", "fife", "fiji", "filipinas", "finland", "finlande", "finlandia", "finnland", "flevoland", "florida", "franca", "france", "francia"
+    "frankreich", "frankrijk", "frankrike", "friesland", "gabon", "galicia", "galway", "gambia", "gelderland", "georgia", "germania", "germany", "ghana"
+    "giappone", "gloucestershire", "great britain", "greater manchester", "grece", "grecia", "greece", "greenland", "grenada", "griechenland", "guam"
+    "guatemala", "guinea", "gujarat", "guyana", "gwynedd", "haiti", "hampshire", "hawaii", "hawaiʻi", "herefordshire", "hertfordshire", "hesse"
+    "hessen", "highland", "holanda", "honduras", "hong kong", "hongrie", "hungary", "hungria", "iceland", "idaho", "ile-de-france", "illinois", "india"
+    "indiana", "indien", "indonesia", "inghilterra", "inglaterra", "iowa", "iran", "iraq", "ireland", "irland", "irlanda", "irlande", "islanda"
+    "islande", "islandia", "isle of wight", "israel", "italia", "italie", "italien", "italy", "ivory coast", "jal", "jamaica", "japan", "japon"
+    "jordan", "kansas", "karnataka", "kazakhstan", "kent", "kentucky", "kenya", "kerala", "kerry", "korea", "kosovo", "kroatien", "kuwait", "kyrgyzstan"
+    "lancashire", "laos", "latvia", "lebanon", "leicestershire", "lesotho", "liban", "libano", "libanon", "liberia", "libya", "liechtenstein"
+    "lincolnshire", "lithuania", "lombardia", "lombardy", "louisiana", "luxembourg", "luxemburg", "macau", "madagascar", "maharashtra", "maine"
+    "malawi", "malaysia", "maldives", "mali", "malta", "manitoba", "maroc", "marocco", "marokko", "marruecos", "maryland", "massachusetts", "mauritania"
+    "mauritius", "mayo", "merseyside", "messico", "mexico", "mexiko", "mexique", "michigan", "middlesex", "minnesota", "mississippi", "missouri"
+    "mocambique", "moldova", "monaco", "mongolia", "montana", "montenegro", "morocco", "mozambique", "myanmar", "n. l", "n.l", "namibia", "nebraska"
+    "nederland", "nepal", "netherlands", "nevada", "new brunswick", "new hampshire", "new jersey", "new mexico", "new south wales", "new york"
+    "new zealand", "newfoundland and labrador", "nicaragua", "niederlande", "niedersachsen", "niger", "nigeria", "noord-brabant", "noord-holland"
+    "noorwegen", "nordrhein-westfalen", "norfolk", "norge", "normandie", "normandy", "north carolina", "north dakota", "north korea", "north macedonia"
+    "north yorkshire", "northamptonshire", "northern ireland", "northumberland", "noruega", "norvege", "norvegia", "norway", "norwegen"
+    "nottinghamshire", "nouvelle-aquitaine", "nouvelle-zelande", "nova scotia", "nueva zelanda", "occitanie", "ohio", "oklahoma", "olanda", "oman"
+    "ontario", "oostenrijk", "oregon", "osterreich", "overijssel", "oxfordshire", "paesi bassi", "pais vasco", "paises bajos", "pakistan", "palestine"
+    "panama", "papua new guinea", "paraguay", "pays-bas", "pennsylvania", "perou", "peru", "philippines", "piemonte", "poland", "polen", "pologne"
+    "polonia", "polska", "portogallo", "portugal", "powys", "prince edward island", "provence", "puerto rico", "puglia", "punjab", "qatar", "qro"
+    "quebec", "queensland", "regno unito", "reino unido", "republica dominicana", "rheinland-pfalz", "rhode island", "romania", "roumanie"
+    "royaume-uni", "rumania", "rumanien", "rusia", "russia", "russie", "russland", "rwanda", "sachsen", "saint lucia", "samoa", "san marino"
+    "saskatchewan", "saudi arabia", "saxony", "schleswig-holstein", "schottland", "schweden", "schweiz", "scotland", "scozia", "senegal", "serbia"
+    "sevilla", "seychelles", "shropshire", "sicilia", "sicily", "sierra leone", "singapore", "slovakia", "slovenia", "solomon islands", "somalia"
+    "somerset", "south africa", "south carolina", "south dakota", "south korea", "south sudan", "south yorkshire", "spagna", "spain", "spanien"
+    "spanje", "sri lanka", "staffordshire", "stati uniti", "sudafrica", "sudafrika", "sudan", "suecia", "suede", "suffolk", "suica", "suisse", "suiza"
+    "suriname", "surrey", "sussex", "sverige", "svezia", "svizzera", "sweden", "switzerland", "syria", "taiwan", "tajikistan", "tamil nadu", "tanzania"
+    "tchequie", "telangana", "tennessee", "texas", "thailand", "the bahamas", "the netherlands", "thuringen", "togo", "tonga", "toscana"
+    "trinidad and tobago", "tschechien", "tunez", "tunisia", "tunisie", "turchia", "turkei", "turkey", "turkiye", "turkmenistan", "turquia", "turquie"
+    "tuscany", "tyne and wear", "tyskland", "u.k.", "u.s.", "u.s.a.", "uae", "uganda", "uk", "ukraine", "ungarn", "ungheria", "united arab emirates"
+    "united kingdom", "united states", "united states of america", "uruguay", "us", "usa", "utah", "utrecht", "uzbekistan", "vanuatu", "veneto"
+    "venezuela", "vermont", "victoria", "vietnam", "virginia", "wales", "warwickshire", "washington", "west midlands", "west sussex", "west virginia"
+    "west yorkshire", "wiltshire", "wisconsin", "worcestershire", "wyoming", "yemen", "yorkshire", "yukon", "zambia", "zeeland", "zimbabwe"
+    "zuid-holland", "zweden", "zwitserland", "한국", "中国", "日本"
 ]
 
 /// States and provinces in capitals.
@@ -469,6 +491,8 @@ const CODES: [str; 93] = [
     "NS", "NSW", "NT", "NU", "NV", "NY", "OH", "OK", "ON", "OR", "PA", "PB", "PE", "PR", "QC", "QLD", "RI", "RJ", "RN", "RO", "RR", "RS", "SC", "SD"
     "SE", "SK", "SP", "TAS", "TN", "TO", "TX", "UAE", "UK", "US", "USA", "UT", "VA", "VI", "VIC", "VT", "WA", "WI", "WV", "WY", "YT"
 ]
+
+pub fn is_code(s: str) -> bool { s.len() == 2 && listed(CODES, s) }
 
 /// What stands where a place would.
 const MODES: [str; 19] = [

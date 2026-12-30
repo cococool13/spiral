@@ -39,7 +39,7 @@ const OPEN: [str; 37] = [
     "aktuell", "jetzt", "laufend", "derzeit", "vigente", "attualmente", "corrente", "actuelle", "teraz", "huidig", "momentan"
 ]
 /// Several words that say the same.
-const OPEN_PHRASES: [str; 14] = ["à ce jour", "ce jour", "pågående", "nåværende", "nuværende", "i dag", "idag", "to date", "this day", "dias atuais", "dzisiaj", "teraz", "halen", "nykyinen"]
+const OPEN_PHRASES: [str; 19] = ["in corso", "en cours", "en curso", "bis heute", "em curso", "à ce jour", "ce jour", "pågående", "nåværende", "nuværende", "i dag", "idag", "to date", "this day", "dias atuais", "dzisiaj", "teraz", "halen", "nykyinen"]
 const OPEN_CJK: [str; 6] = ["現在", "现在", "至今", "今", "현재", "目前"]
 
 /// Words that divide two dates.
@@ -72,7 +72,7 @@ pub fn month_number(word: str) -> Option<u64> {
     let w = resume.headings.plain(word)
     if w.len() < 3 { return .None }
     for i in 0..12 { for name in MONTHS[i] { if name.starts_with(w) { return .Some(i + 1) } } }
-    if w == "sept" { .Some(9) } else { .None }
+    if w == "sept" { .Some(9) } else if w == "mrt" { .Some(3) } else { .None }
 }
 
 priv fn digit_at(s: str, at: u64) -> bool { at < s.len() && resume.chars.is_digit(s.byte(at)) }

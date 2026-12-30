@@ -219,7 +219,7 @@ pub fn is_known(line: str, known: [str]) -> bool {
 
 /// Contact lines arrive wrapped in the separators that divided them.
 priv fn is_separator(c: std.text.Char) -> bool {
-    c == 0xB7 || c == '|' || c == ',' || c == '-' || c == 0x2013 || c == 0x2014 || c == 0x2022 || (c >= 0x2190 && c < 0x2C00) || c == 0xFE0F || resume.chars.is_space(c)
+    c == 0xB7 || c == '|' || c == '*' || c == ',' || c == '-' || c == 0x2013 || c == 0x2014 || c == 0x2022 || (c >= 0x2190 && c < 0x2C00) || c == 0xFE0F || resume.chars.is_space(c)
 }
 
 priv fn without_separators(s: str) -> view str { resume.chars.trim_by(s, { c => is_separator(c) }) }
@@ -403,7 +403,7 @@ pub fn read(header: [resume.layout.Line], seen: bool, mut doc: resume.Doc, mut n
                 doc.contact.links.push(left[e.from..e.to].clone())
                 left = without(left, e.from, e.to)
             }
-            for (from, to) in resume.chars.split_by(left, { c => c == '|' || c == 0xB7 || c == 0x2022 || c == 0x25CF || c == 0x25C6 || c == 0x2666 || c == '\t' }) {
+            for (from, to) in resume.chars.split_by(left, { c => c == '|' || c == '*' || c == 0xB7 || c == 0x2022 || c == 0x25CF || c == 0x25C6 || c == 0x2666 || c == '\t' }) {
                 let text = without_label(if seen { without_icons(left[from..to]) } else { without_separators(left[from..to]).to_owned() })
                 // The words of a link whose address the page does not show.
                 if ["LinkedIn", "GitHub", "Portfolio", "Website"].any({ w => w == text }) {
@@ -459,7 +459,7 @@ pub fn read(header: [resume.layout.Line], seen: bool, mut doc: resume.Doc, mut n
         parts = without_part(parts, at)
         // "Engineer | Writer" on one line is one headline.
         while at < parts.len() && parts[at].line == line {
-            doc.headline.push(" | ")
+            doc.headline.push(if header[line].said.contains("${doc.headline} / ${parts[at].text}") { " / " } else { " | " })
             doc.headline.push(parts[at].text)
             parts = without_part(parts, at)
         }
