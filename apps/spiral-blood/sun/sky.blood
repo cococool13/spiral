@@ -1,0 +1,82 @@
+namespace sun
+
+priv const TURN: f64 = 6.283185307179586
+
+@derive(Copy, Show)
+pub struct Place { pub lat: f64, pub lon: f64 }
+
+/// The sun over a place, in radians: height over the horizon and bearing east of north.
+@derive(Copy)
+pub struct Sky { pub height: f64, pub bearing: f64 }
+
+/// Good to a twentieth of a degree this century.
+pub fn sky(unix: f64, at: Place) -> Sky {
+    let d = unix / 86400.0 - 10957.5
+    let g = (357.529 + 0.98560028 * d) / 360.0 * TURN
+    let l = (280.459 + 0.98564736 * d + 1.915 * std.f64.sin(g) + 0.02 * std.f64.sin(g * 2.0)) / 360.0 * TURN
+    let e = 23.439 / 360.0 * TURN
+    let ra = std.f64.atan2(std.f64.cos(e) * std.f64.sin(l), std.f64.cos(l))
+    let decl = std.f64.asin(std.f64.sin(e) * std.f64.sin(l))
+    let turned = (18.697374558 + 24.06570982441908 * d) / 24.0 * TURN + at.lon / 360.0 * TURN - ra
+    let p = at.lat / 360.0 * TURN
+    let height = std.f64.asin(std.num.clamp(std.f64.sin(p) * std.f64.sin(decl) + std.f64.cos(p) * std.f64.cos(decl) * std.f64.cos(turned), -1.0, 1.0))
+    let bearing = std.f64.atan2(-std.f64.sin(turned) * std.f64.cos(decl), std.f64.sin(decl) * std.f64.cos(p) - std.f64.cos(decl) * std.f64.sin(p) * std.f64.cos(turned))
+    Sky { height, bearing }
+}
+
+/// The light on the painting: where it comes from (right, down, out of the wall), its colour, and
+/// how much light there is from everywhere.
+@derive(Copy)
+@repr(C)
+pub struct Light { pub x: f32, pub y: f32, pub z: f32, pub fill: f32, pub r: f32, pub g: f32, pub b: f32 }
+
+priv fn mix(a: f64, b: f64, t: f64) -> f64 { a + (b - a) * std.num.clamp(t, 0.0, 1.0) }
+
+/// From the left while the sun is in the east, from high up at noon, from the right while it is in
+/// the west, on both halves of the world. Below the horizon a dim moon takes over, always from the
+/// upper right.
+pub fn light(at: Sky) -> Light {
+    let up = at.height * 360.0 / TURN
+    let day = (up + 2.0) / 8.0
+    let high = std.num.clamp(up / 32.0, 0.0, 1.0)
+    let warm = 1.0 - std.num.clamp((up - 1.0) / 20.0, 0.0, 1.0)
+    let x = mix(0.62, -std.f64.sin(at.bearing), day)
+    let y = mix(-0.5, -0.18 - 0.5 * high, day)
+    let z = mix(0.45, 0.2 + 1.15 * high, day)
+    let n = std.f64.sqrt(x * x + y * y + z * z)
+    Light {
+        x: (x / n).to_f32(), y: (y / n).to_f32(), z: (z / n).to_f32()
+        fill: mix(0.03, mix(0.14, 0.24, high), day).to_f32()
+        r: mix(0.045, mix(0.86, 1.0, warm), day).to_f32()
+        g: mix(0.062, mix(0.85, 0.60, warm), day).to_f32()
+        b: mix(0.115, mix(0.80, 0.27, warm), day).to_f32()
+    }
+}
+
+/// How bright white paint looks, in the 255 levels of a screen.
+priv fn level(fill: f64, colour: f32) -> f64 { 255.0 * std.f64.pow(fill + colour.to_f64(), 1.0 / 2.2) }
+
+/// How far apart two lights look, in screen levels, on the hundredth of the paint that shows it
+/// most. A turn of the light counts for more the lower it is. Fitted to renders of three paintings.
+pub fn apart(a: Light, b: Light) -> f64 {
+    let fill = (a.fill.to_f64(), b.fill.to_f64())
+    let red = std.f64.abs(level(fill.0 * 0.8, a.r) - level(fill.1 * 0.8, b.r))
+    let green = std.f64.abs(level(fill.0 * 0.9, a.g) - level(fill.1 * 0.9, b.g))
+    let blue = std.f64.abs(level(fill.0 * 1.1, a.b) - level(fill.1 * 1.1, b.b))
+    let (x, y, z) = ((a.x - b.x).to_f64(), (a.y - b.y).to_f64(), (a.z - b.z).to_f64())
+    let turn = std.f64.sqrt(x * x + y * y + z * z) / std.num.max(a.z.to_f64(), 0.18)
+    let bright = level(fill.0 * 0.8, a.r) / 255.0
+    std.num.max(red, std.num.max(green, blue)) + 60.0 * turn * bright
+}
+
+/// The least change worth drawing. Nobody sees two levels go by.
+pub const SEEN: f64 = 2.0
+/// The longest the light goes unlooked at, so a clock that drifts is caught.
+priv const LOOK: f64 = 1800.0
+
+/// Seconds from `unix` until the light over `at` will look different from `now`.
+pub fn until(unix: f64, at: Place, now: Light) -> f64 {
+    let s = 5.0
+    while s < LOOK && apart(now, light(sky(unix + s, at))) < SEEN { s += 5.0 }
+    s
+}
