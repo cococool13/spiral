@@ -1,6 +1,8 @@
 # Reading bench
 
 `score.py ANSWERS OUTPUTS` marks what the app read out of a resume. `test_score.py` breaks outputs on purpose and checks the marks.
+
+`read_folder IN OUT` makes the outputs: from `apps/spiral-blood`, `blood build bench/read -o /tmp/reader`, then `/tmp/reader ANSWERS OUTPUTS`. The first scan a new build reads waits about half a minute while the Mac prepares its text model. Run one at a time when there are scans: the model refuses when it is busy.
 The corpus is not in git: `~/.t3/scratch/spiral-resume-corpus/open` (400 to work with) and `hidden` (100, never opened by whoever builds the reader).
 
 What the answers hold, where a page could be read two ways:
