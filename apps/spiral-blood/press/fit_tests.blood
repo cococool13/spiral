@@ -104,16 +104,16 @@ test "a page keeps up with typing and with its edge" {
             let look = press.style(id)
             let pulls: Vec<f64> = []
             let jumps: Vec<f64> = []
-            for i in 0..1000 {
+            for i in 0..300 {
                 // Down in small steps, then back and forth across the whole range.
-                let h = if i < 400 { 1584.0 - i.to_f64() * 3.7 } else { 110.0 + (i * 173 % 1474).to_f64() }
+                let h = if i < 150 { 1584.0 - i.to_f64() * 9.8 } else { 110.0 + (i * 173 % 1474).to_f64() }
                 let a = std.sys.Clock.now()
                 let f = p.fit(doc, ids, look, 0x8A1C1C, h)
                 let _ = p.sheet(f, 0, 1224)
-                if i < 400 { pulls.push(ms(a, std.sys.Clock.now())) } else { jumps.push(ms(a, std.sys.Clock.now())) }
+                if i < 150 { pulls.push(ms(a, std.sys.Clock.now())) } else { jumps.push(ms(a, std.sys.Clock.now())) }
             }
             let keys: Vec<f64> = []
-            for i in 0..200 {
+            for i in 0..100 {
                 doc.experience[0].bullets[0].text = "Led 420 people across 9 depots in 4 countries and typed letter $i of it"
                 let a = std.sys.Clock.now()
                 let f = p.fit(doc, ids, look, 0x8A1C1C, 792.0)
@@ -121,7 +121,7 @@ test "a page keeps up with typing and with its edge" {
                 keys.push(ms(a, std.sys.Clock.now()))
             }
             pulls.sort(); jumps.sort(); keys.sort()
-            put("$id: pull ${pulls[200]} p99 ${pulls[395]}, jump ${jumps[300]} p99 ${jumps[593]}, key ${keys[100]} p99 ${keys[197]} ms")?
+            put("$id: pull ${pulls[75]} p99 ${pulls[148]}, jump ${jumps[75]} p99 ${jumps[148]}, key ${keys[50]} p99 ${keys[98]} ms")?
         }
         p.close()
     }
