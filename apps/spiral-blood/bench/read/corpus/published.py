@@ -235,7 +235,7 @@ def main():
             continue
         path = root / meta[0]
         doc = career.truth(c)
-        text, pages, _ = check.pdf_text(path) if path.suffix == ".pdf" else (check.docx_text(path) if path.suffix == ".docx" else path.read_text(), 0, 0)
+        text = check.pdf_text(path)[0] if path.suffix == ".pdf" else check.docx_text(path) if path.suffix == ".docx" else path.read_text()
         for fault in check.missing(doc, text):
             print("  missing", name, fault)
         known = set(w for _, s in check.leaves(doc) for w in re.findall(r"\w+", check.unicodedata.normalize("NFKC", s).lower()))
@@ -244,7 +244,7 @@ def main():
         shutil.copy(path, out / (name + path.suffix.lower()))
         (out / f"{name}.json").write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n")
         rows.append(dict(name=name, file=name + path.suffix.lower(), origin="published template sample", licence=meta[2], url=meta[1], layout_kind=meta[3], layout=name, producer=meta[4], career=name,
-                         career_kind=c["kind"], language=c["lang"], pages=pages))
+                         career_kind=c["kind"], language=c["lang"]))
     (out / "rows.json").write_text(json.dumps(rows, indent=1))
     print(len(rows), "made")
 
