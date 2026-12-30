@@ -522,6 +522,11 @@ priv fn has(parts: [Part], section: resume.headings.Section) -> bool { parts.any
 /// "Works in Progress", or a name nobody knows.
 priv fn by_content(parts: [Part], at: u64) -> Option<resume.headings.Section> {
     let p: view Part = parts[at]
+    if resume.headings.plain(p.title).contains("interest") && p.section == .Leadership && p.lines.all({ l => is_list(l) || resume.entries.items_of(l.said).len() >= 2 && !l.dated() }) { return .Some(.Interests) }
+    if resume.headings.plain(p.title) == "qualifications" && !p.lines.is_empty() {
+        if p.lines.all({ l => is_list(l) }) { return .Some(.Skills) }
+        if !p.lines.any({ l => l.dated() || resume.dates.find(l.said) is .Some(_) }) { return .Some(.Summary) }
+    }
     if resume.headings.heading_of(p.title) is .Some(_) || p.lines.is_empty() || p.title == "" { return .None }
     let schools: u64 = 0
     let dated: u64 = 0

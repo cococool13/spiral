@@ -12,7 +12,7 @@ pub enum Section {
 /// The names people type, lowercase, without accents and with `&` spelled out: English, Spanish,
 /// French, German, Portuguese, Italian and Dutch. In the order of their letters with the spaces left
 /// out, because `section_named` halves the list to find one.
-const HEADINGS: [(str, Section); 1695] = [
+const HEADINGS: [(str, Section); 1696] = [
     ("abilita", .Skills)
     ("abilita e competenze", .Skills)
     ("abilitazione", .More)
@@ -296,7 +296,7 @@ const HEADINGS: [(str, Section); 1695] = [
     ("community and volunteering", .More)
     ("community and volunteer work", .More)
     ("community engagement", .More)
-    ("community involvement", .Leadership)
+    ("community involvement", .More)
     ("community leadership", .More)
     ("community service", .More)
     ("community work", .More)
@@ -1238,6 +1238,7 @@ const HEADINGS: [(str, Section); 1695] = [
     ("publikationen", .More)
     ("publikationer", .More)
     ("qualificacoes", .Skills)
+    ("qualifications", .Education)
     ("qualifications and skills", .Skills)
     ("qualifications highlights", .Skills)
     ("qualifications profile", .Summary)
@@ -1913,6 +1914,7 @@ priv const SIGNS: [(str, Section); 61] = [
 pub fn kind_of(title: str) -> Section {
     if heading_of(title) is .Some(s) { return s }
     let low = plain(title)
+    if low == "qualifications" { return .Education }
     // The first word that says something leads: "Skills & Certifications", "Volunteer Experience".
     let first = low.len()
     let found: Section = .More
@@ -1923,6 +1925,7 @@ pub fn kind_of(title: str) -> Section {
         found = sign.1
     }
     // "Leadership & Part-Time Work" is both, and neither.
+    if resume.chars.last_word(low) == "leadership" && !low.contains(" and ") && !low.contains("&") { return .Leadership }
     let leads = low.contains("leadership") || low.contains("activit")
     if leads && (low.contains("work") || low.contains("employment") || low.contains("project")) { return .More }
     found

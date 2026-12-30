@@ -140,6 +140,13 @@ pub fn flows(sheets: [Sheet]) -> Vec<Flow> {
         all.sort_by({ a, b => by(s.pieces[a].y, s.pieces[b].y) })
         let blocks: Vec<Block> = []
         let own = best_gutter(s, all)
+        if own is .Some(g) && g.column && with_rail(s, all, g) is .Some(whole) {
+            s = whole
+            all = [i for i in 0..s.pieces.len()]
+            all.sort_by({ a, b => by(s.pieces[a].y, s.pieces[b].y) })
+            own = .None
+            prior = .None
+        }
         if own is .Some(g) && g.column { prior = .Some(g.x) } else if prior is .Some(x) && carried_gutter(s, all, x) is .Some(g) { own = .Some(g) }
         cut_at(s, all, own, 0, mut blocks)
         if n == 0 { runs_on = goes_on_beside(s, blocks) }
@@ -288,6 +295,52 @@ priv struct Block { some: Vec<u64>, column: bool, part: bool = false }
 
 priv fn cut(s: Sheet, some: Vec<u64>, deep: u64, mut out: Vec<Block>) {
     cut_at(s, some, if deep < DEEPEST { best_gutter(s, some) } else { .None }, deep, mut out)
+}
+
+/// A rail of titles and dates, each set beside the job it belongs to: "Analyst" over "2019 to 2021" on
+/// the left, the employer and what was done on the right. What sets it apart from a column of its own is
+/// that every group in it has a line on the baseline where the text across from it starts. What is under that
+/// line in the group is moved up onto it, ahead of the text.
+priv fn with_rail(s: Sheet, some: Vec<u64>, g: Gutter) -> Option<Sheet> {
+    let left: Vec<u64> = []
+    let right: Vec<u64> = []
+    for i in some {
+        let p: view Piece = s.pieces[i]
+        if p.y < g.top || p.y > g.foot { continue }
+        if p.x0 < g.x { left.push(i) } else if resume.headings.heading_of(p.text) is .Some(_) { return .None } else { right.push(i) }
+    }
+    let edge = std.f64.INFINITY
+    for i in right { edge = edge.min(s.pieces[i].x0) }
+    let out = s.clone()
+    let groups: u64 = 0
+    let dated: u64 = 0
+    let k: u64 = 0
+    while k < left.len() {
+        let first: view Piece = s.pieces[left[k]]
+        if resume.headings.heading_of(first.text) is .Some(_) {
+            k += 1
+            continue
+        }
+        let to = k + 1
+        while to < left.len() && s.pieces[left[to]].y - s.pieces[left[to - 1]].y < first.size * 1.8 && resume.headings.heading_of(s.pieces[left[to]].text) is .None { to += 1 }
+        // The line of the group that the text beside it starts on.
+        let level = k
+        while level < to && !right.any({ i => (s.pieces[i].y - s.pieces[left[level]].y).abs() < 0.6 && s.pieces[i].mark is .None && s.pieces[i].x0 - edge < s.pieces[i].size * 0.5 }) { level += 1 }
+        if level == to || right.any({ i => s.pieces[i].y > first.y - 0.6 && s.pieces[i].y < s.pieces[left[level]].y - 0.6 }) { return .None }
+        let has = false
+        for j in k..to { has = has || is_dates(s.pieces[left[j]].text) }
+        let wide = (g.x - first.x0) / (to - level).to_f64()
+        for j in level..to {
+            let x0 = first.x0 + wide * (j - level).to_f64()
+            out.pieces[left[j]].y = s.pieces[left[level]].y
+            out.pieces[left[j]].x0 = x0
+            out.pieces[left[j]].x1 = x0 + 1.0
+        }
+        groups += 1
+        if has { dated += 1 }
+        k = to
+    }
+    if groups >= 2 && dated * 2 >= groups { .Some(out) } else { .None }
 }
 
 /// The gutter of the page before, when this page keeps clear of it from the top.
@@ -563,7 +616,8 @@ priv fn place(s: Sheet, n: u64, blocks: Vec<Block>, runs_on: bool, mut out: Vec<
             for i in 0..before { if (out[i].x0 - x0).abs() <= 14.0 && (out[widest].x0 - x0).abs() > 14.0 { to = .Some(i) } }
         }
         if to is .None && !b.column && out.len() > before && !columns { to = .Some(out.len() - 1) }
-        if to is .None && !b.column && out.len() > before && resume.headings.heading_of(lines[0].text()) is .None { to = .Some(out.len() - 1) }
+        let largest = !out.any({ f => f.lines.any({ q => q.size > lines[0].size * 0.9 }) })
+        if to is .None && !b.column && out.len() > before && !largest && resume.headings.heading_of(lines[0].text()) is .None { to = .Some(out.len() - 1) }
         if to is .Some(i) {
             out[i].lines.append_move(move lines)
             out[i].letters += letters
@@ -823,7 +877,7 @@ priv fn wrapped(move lines: Vec<Line>) -> Vec<Line> {
             above = l
             continue
         }
-        if last > 0 && !(within is .Some(.Skills) && is_next_item(above, l)) && carries_on(out[last - 1], above, l, above.measure, within is .Some(.Skills)) is .Some(cell) {
+        if last > 0 && !(within is .Some(.Skills) && is_next_item(above, l)) && carries_on(out[last - 1], above, l, above.measure, within) is .Some(cell) {
             let text = l.cells[0].text.clone()
             let x1 = l.cells[0].x1
             above = l
@@ -873,7 +927,7 @@ priv fn breaks_a_place(first: str, second: str) -> bool {
 priv fn is_next_item(above: Line, l: Line) -> bool {
     let a = above.text()
     let b = l.text()
-    !a.contains(",") && !b.contains(",") && !a.contains(":") && !resume.wrap.dangles(a) && resume.chars.any(resume.chars.first_word(b), { c => resume.chars.is_upper(c) }) && resume.chars.word_count(b) <= 4
+    !a.contains(",") && !b.contains(",") && !a.contains(";") && !b.contains(";") && !a.contains(":") && !resume.wrap.dangles(a) && resume.chars.any(resume.chars.first_word(b), { c => resume.chars.is_upper(c) }) && resume.chars.word_count(b) <= 4
 }
 
 /// A school over a degree, or a job over an employer: two names, however little room there was.
@@ -888,11 +942,17 @@ priv fn are_two_names(a: str, whole: str) -> bool {
     (school >= 3 && other <= -3) || (school <= -3 && other >= 3) || (job >= 3 && next <= -3) || (job <= -3 && next >= 3)
 }
 
+priv fn has_year(text: str) -> bool {
+    for i in 0..text.len() { if i + 4 <= text.len() && (text.matches_at(i, "19") || text.matches_at(i, "20")) && resume.chars.is_digit(text.byte(i + 2)) && resume.chars.is_digit(text.byte(i + 3)) && (i + 4 == text.len() || !resume.chars.is_digit(text.byte(i + 4))) && (i == 0 || !resume.chars.is_digit(text.byte(i - 1))) { return true } }
+    false
+}
+
 priv fn said_ends(l: Line) -> bool { resume.wrap.ends_a_sentence(l.text()) || l.text().ends_with(")") }
 
 /// Which part of `whole` the line `l` is the rest of, if of any. `above` is the last line of `whole` on
 /// the page.
-priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, listing: bool) -> Option<u64> {
+priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option<resume.headings.Section>) -> Option<u64> {
+    let listing = within is .Some(.Skills)
     if l.whole || l.bullet || l.cells.len() != 1 || above.ruled || above.cells.is_empty() { return .None }
     // "1983 — 1988 · Groningen," over "Netherlands".
     if l.gap < 1.6 && near(l.x, above.x, l.size) && above.text().ends_with(",") && above.cells.len() == whole.cells.len() && resume.kinds.place(l.cells[0].text) >= 3 { return .Some(whole.cells.len() - 1) }
@@ -938,6 +998,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, listing: bool)
     if hangs && l.gap < 1.6 && text.starts_with("(") && text.ends_with(")") && resume.dates.find(text) is .None && !said_ends(above) { return .Some(0) }
     if above.right + l.size > m.right && resume.wrap.breaks_an_address(above.text(), text) { return .Some(0) }
     if hangs && breaks_a_date(whole.cells[0].text, text) { return .Some(0) }
+    // "Selective layers from recycled polyesters." over "Polymer Letters.": no reference is over before its year.
+    if within is .Some(.More) && !whole.bullet && hangs && l.gap < 1.6 && resume.wrap.is_sentence(whole.text()) && !has_year(whole.text()) && above.right > (m.right - whole.x) * 0.6 + whole.x && (has_year(text) || resume.wrap.ends_a_sentence(text)) { return .Some(0) }
     // Dates, alone or beside a place, are a line of their own.
     let ran_out = above.right + (l.right - l.x) * resume.chars.first_word(text).char_count().to_f64() / std.num.max(text.char_count(), 1).to_f64() > m.right - l.size * 0.35
     let named = resume.dates.find(text) is .Some(d) && resume.chars.trim(d.rest) != "" && !(resume.dates.split(text) is .Some(r) && r.rest == "") && resume.kinds.place(resume.chars.trim_by(d.rest, { c => !resume.chars.is_alnum(c) })) < 2 && !starts_with_a_date(text)
@@ -987,7 +1049,7 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, listing: bool)
     if resume.wrap.ends_a_sentence(said) && above.right > m.right - 1.0 && m.next < m.right - l.size * 2.0 && resume.chars.starts(text, { c => resume.chars.is_upper(c) }) { return .None }
     // A column too narrow for a sentence breaks names and headings as well.
     // Too narrow for any but the largest type, it is a list of short names.
-    let narrow = (l.size > 14.0 || m.right - whole.x > l.size * 6.0) && m.right - whole.x < l.size * 26.0 && above.right - whole.x > (m.right - whole.x) * 0.6
+    let narrow = (l.size > 14.0 || m.right - whole.x > l.size * 6.0) && m.right - whole.x < l.size * 26.0 && above.right - whole.x > (m.right - whole.x) * 0.45
     // The longest line of all says nothing about where the margin is.
     let reached = above.right < m.right - 1.0 || m.next > m.right - l.size * 2.0
     let details = resume.contact.is_only_details(text) || resume.contact.is_only_details(said)

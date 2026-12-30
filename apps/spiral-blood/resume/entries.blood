@@ -59,6 +59,13 @@ pub fn labelled(line: str) -> Option<(str, str)> {
     .Some((label.to_owned(), resume.chars.trim(text[colon + 1..]).to_owned()))
 }
 
+/// "Software (MATLAB, ANSYS, Python)".
+priv fn bracketed(line: str) -> Option<(str, str)> {
+    let at = line.find("(") ?? return .None
+    if at == 0 || !line.ends_with(")") || line.count("(") != 1 || resume.chars.word_count(line[..at]) > 4 || line[..at].contains(",") || line[at..].count(",") < 2 { return .None }
+    .Some((resume.chars.trim(line[..at]).to_owned(), line[at + 1..line.len() - 1].clone()))
+}
+
 /// "Languages: Go, Python · Tools: Docker, Git" holds two groups.
 priv fn groups_on(line: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
@@ -89,6 +96,11 @@ pub fn skills_of(body: [resume.layout.Line], mut notes: Notes) -> Vec<resume.Ski
         let l: view resume.layout.Line = body[i]
         let place = "skills.${groups.len()}"
         if l.unsure { notes.say("skills", UNCLEAR) }
+        if !l.bullet && bracketed(l.said) is .Some(pair) {
+            groups.push(resume.SkillGroup { label: pair.0.clone(), items: items_of(pair.1) })
+            open = false
+            continue
+        }
         let several = groups_on(l.said)
         if several.len() >= 2 {
             for pair in several { groups.push(resume.SkillGroup { label: pair.0.clone(), items: items_of(pair.1) }) }
@@ -447,6 +459,13 @@ priv fn head_of(lines: [resume.layout.Line], some: [u64]) -> Head {
         }
     }
     for (text, line, c) in cells {
+        // "Hampton University, Hampton, VA: Bachelor of Science, Physical" over "Therapy".
+        let open = h.atoms.len()
+        if open > 0 && h.atoms[open - 1].joint == ": " && h.atoms[open - 1].line + 1 == line && lines[line].cells.len() == 1 && resume.chars.word_count(text) <= 5 && !lines[line].dated() {
+            h.atoms[open - 1].text.push(" ")
+            h.atoms[open - 1].text.push(resume.chars.trim(text))
+            continue
+        }
         let bold = lines[line].cells[c].bold
         let italic = lines[line].cells[c].italic
         let nth: u64 = 0
@@ -602,12 +621,16 @@ priv fn guess_place(mut h: Head, usual: u64, needs: u64, ends: bool) {
         k -= 1
         let text = h.atoms[k].text.clone()
         let at = text.rfind(",") ?? continue
-        if !is_town_shaped(text[at + 1..]) || text[..at].count(",") > 1 || text[..at].contains(",") && !is_town_shaped(text[(text[..at].rfind(",") ?? 0) + 1..at]) || text[..at].contains(",") && std.num.max(resume.kinds.employer(text[..at]), resume.kinds.school(text[..at])) < 4 { continue }
+        if !is_town_shaped(text[at + 1..]) { continue }
+        // "Kingsferry Borough Council, Kingsferry, Kent".
         let above = text[..at].rfind(",") ?? 0
-        if above > 0 && is_town_shaped(text[above + 1..at]) { at = above }
-        if resume.kinds.is_state_university(text[..at]) || text[..at].count(",") > 1 { continue }
-        let first = resume.chars.first_word(text[..at])
-        if std.num.max(resume.kinds.employer(text[..at]), resume.kinds.school(text[..at])) < 4 || resume.kinds.title(text[..at]) >= 3 || resume.kinds.degree(text[..at]) >= 3 || first == "" { continue }
+        if above > 0 && is_town_shaped(text[above + 1..at]) {
+            at = above
+            above = text[..at].rfind(",") ?? 0
+        }
+        let name = resume.chars.trim(text[if above > 0 { above + 1 } else { 0 }..at])
+        let plain = std.num.max(resume.kinds.employer(name), resume.kinds.school(name)) >= 4 || (ends && above == 0 && h.atoms.len() >= 2)
+        if !plain || resume.kinds.title(name) >= 3 || resume.kinds.degree(name) >= 3 || resume.kinds.is_state_university(name) { continue }
         h.place = resume.chars.trim(text[at + 1..]).to_owned()
         h.atoms[k].text = resume.chars.trim(text[..at]).to_owned()
         h.place_guessed = true
@@ -991,7 +1014,7 @@ pub fn holds_entries(lines: [resume.layout.Line], title: str) -> bool {
     } }) })
     let low = resume.headings.plain(title)
     if apart > 0 && apart * 3 >= blocks.len() * 2 && !["publica", "patent", "talk", "present", "langu"].any({ w => low.contains(w) }) { return true }
-    for word in ["certif", "licen", "publica", "patent", "langu", "idiom", "sprach", "lingu", "talk", "grant", "member", "clip", "record", "present", "zertif", "admission", "break", "referenc", "clearance"] { if low.contains(word) { return false } }
+    for word in ["certif", "licen", "publica", "patent", "langu", "idiom", "sprach", "lingu", "talk", "grant", "member", "clip", "record", "present", "zertif", "admission", "break", "referenc", "clearance", "student", "mentee", "supervis", "advisee"] { if low.contains(word) { return false } }
     let named: u64 = 0
     for b in blocks {
         if b.head.is_empty() { continue }
