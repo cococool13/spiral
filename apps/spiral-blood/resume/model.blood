@@ -72,7 +72,7 @@ pub struct Extra {
 @derive(Eq, Show, std.Json)
 pub struct Doc {
     pub contact: Contact = Contact {}
-    /// Never parsed: a headline is a claim, and Spiral does not invent claims.
+    /// What the page says under the name, word for word: a headline is a claim, and Spiral never writes one.
     pub headline: str = ""
     pub summary: str = ""
     pub experience: Vec<Role> = []

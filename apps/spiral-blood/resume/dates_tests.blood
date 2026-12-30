@@ -66,7 +66,7 @@ test "taking the dates out keeps the punctuation of the text" {
         ("2021 - 2023 | Analyst", "Analyst")
         ("Analyst 2021 - 2023 | London", "Analyst | London")
         ("Analyst, Acme, 2021 - 2023, London", "Analyst, Acme, London")
-        ("Analyste, Acme janvier 2020 - mars 2021", "Analyste, Acme janvier mars")
+        ("Analyste, Acme janvier 2020 - mars 2021", "Analyste, Acme")
     ]
     for c in cases { assert range(c.0)?.rest == c.1 }
 }

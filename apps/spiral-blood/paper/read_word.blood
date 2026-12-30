@@ -1,46 +1,42 @@
-/// Word files in, as lines of text. Two things the parser needs are not characters in a Word file
-/// and are put back: a paragraph is a line, and a bullet Word draws itself becomes a "- ".
+/// Word files in. A Word file says what its text is and leaves the page to Word, so the page is laid out
+/// here roughly: a line under a line, a cell beside a cell. The parser then reads it like any other.
 namespace paper
 
 priv const DAMAGED_WORD: str = "That Word file could not be read: it is damaged. Try saving it again."
 
-priv fn read_word(bytes: [u8]) -> str fails { Unreadable } {
+priv fn read_word(bytes: [u8]) -> Vec<resume.layout.Sheet> fails { Unreadable } {
     let entries = zip_entries(bytes) catch { BadZip {} => fail Unreadable { why: "That file is not a Word document. Choose a .docx file." } }
     let main: Option<u64> = .None
     let margins: Vec<(str, u64)> = []
+    let looks = Looks {}
     for i in 0..entries.len() {
         let name: view str = entries[i].name
         if name == "word/document.xml" { main = .Some(i) }
+        // A file whose looks are damaged still has its words.
+        if name == "word/styles.xml" && (try part_text(bytes, entries[i])).ok() is .Some(xml) { looks = looks_in(xml) }
         if (name.starts_with("word/header") || name.starts_with("word/footer")) && name.ends_with(".xml") { margins.push((name.to_owned(), i)) }
     }
     let .Some(at) = main else { fail Unreadable { why: other_zip(entries) } }
-    let body = std.text.lines(std.text.join(word_lines(part_text(bytes, entries[at])?, false), "\n"))
+    let body = word_page(part_text(bytes, entries[at])?, looks, false)
 
-    // Many templates keep the name or the contact details in the page header or footer.
+    // Many templates keep the name or the contact details in the page header or footer. A footer goes
+    // at the foot of the contact block, not after the last job.
     margins.sort()
-    let above: Vec<str> = []
-    let below: Vec<str> = []
-    let seen = letters_of(std.text.join(body, ""))
-    for m in margins {
-        for line in word_lines(part_text(bytes, entries[m.1])?, true) {
+    let out = Region {}
+    let seen = ""
+    for p in body.pieces { seen.push(letters_of(p.text)) }
+    for first in ["word/header", "word/footer"] {
+        for m in margins {
+            if !m.0.starts_with(first) { continue }
+            let margin = word_page(part_text(bytes, entries[m.1])?, looks, true)
             // The same name on every page is not a second name.
-            if !says_more(line, seen) { continue }
-            seen.push(letters_of(line))
-            if m.0.starts_with("word/header") { above.push(line.clone()) } else { below.push(line.clone()) }
+            margin.pieces.retain({ p => says_more(p.text, seen) })
+            for p in margin.pieces { seen.push(letters_of(p.text)) }
+            if !margin.pieces.is_empty() { out.stack(margin, 0.0, 0.0) }
         }
     }
-    // A footer goes at the foot of the contact block, not after the last job.
-    let out = move above
-    let placed = false
-    for line in body {
-        if !placed && resume.known_heading(line) {
-            for l in below { out.push(l.clone()) }
-            placed = true
-        }
-        out.push(line.clone())
-    }
-    if !placed { for l in below { out.push(l.clone()) } }
-    std.text.join(out, "\n")
+    out.stack(body, 0.0, 0.0)
+    [resume.layout.Sheet { width: TEXT_WIDTH, height: out.y, pieces: move out.pieces, rules: move out.rules, whole: true }]
 }
 
 priv fn part_text(bytes: [u8], e: Entry) -> str fails { Unreadable } {
@@ -79,38 +75,248 @@ priv fn other_zip(entries: Vec<Entry>) -> str {
     "That Word file has no document inside it. Open it in Word, save it again, and retry."
 }
 
-/// A table being read: the lines of each cell of each row.
-priv struct Grid {
-    rows: Vec<Vec<Vec<str>>> = []
-    /// Where the lines go: into the open cell, or nowhere.
-    cell: bool = false
+/// How a paragraph or a run of text looks, as far as anybody said.
+@derive(Copy)
+priv struct Manner {
+    bold: bool = false
+    italic: bool = false
+    caps: bool = false
+    /// In points.
+    size: f64 = 0.0
+    before: f64 = 0.0
+    after: f64 = 0.0
+    indent: f64 = 0.0
+    listed: bool = false
+    ruled: bool = false
 }
 
-/// The paragraphs and tables of a part, in reading order. `margin` drops the page numbers Word fills
-/// in for a header or footer.
-priv fn word_lines(xml: str, margin: bool) -> Vec<str> {
+/// The named styles of a document.
+priv struct Looks { base: Manner = Manner { size: 11.0 }, by_name: Map<str, Manner> = Map.new() }
+
+priv const TEXT_WIDTH: f64 = 500.0
+/// The width of a letter, and the height of a line, in letter sizes.
+priv const LETTER: f64 = 0.5
+priv const LINE: f64 = 1.2
+priv const MOST_WORD_PIECES: u64 = 20_000
+priv const DEEPEST_TABLE: u64 = 12
+
+/// A part of the page being filled from the top.
+@derive(Default)
+priv struct Region {
+    pieces: Vec<resume.layout.Piece> = []
+    rules: Vec<resume.layout.Rule> = []
+    y: f64 = 0.0
+    lines: u64 = 0
+    /// How wide a table in it is set.
+    set: f64 = 0.0
+}
+
+/// Puts `r` at `x`, `down` below where this one has got to, and goes on under it.
+priv fn Region.stack(mut to: Region, r: Region, x: f64, down: f64) {
+    let y = to.y + down
+    to.lay(r, x, y, 1.0e9)
+    to.y = y + r.y
+    to.lines += r.lines
+}
+priv fn Region.lay(mut to: Region, r: Region, x: f64, y: f64, width: f64) {
+    // A table in a cell is as wide as the cell.
+    let by = if r.set > width { width / r.set } else { 1.0 }
+    for p in r.pieces {
+        if to.pieces.len() >= MOST_WORD_PIECES { return }
+        let x0 = x + (p.x0 * by).min(width - 10.0)
+        to.pieces.push(resume.layout.Piece { x0, x1: (x + (p.x1 * by).min(width - 8.0)).max(x0 + 1.0), y: y + p.y, ..p.clone() })
+    }
+    for l in r.rules { to.rules.push(resume.layout.Rule { x0: x + l.x0, x1: x + l.x1.min(width), y: y + l.y }) }
+}
+
+/// A table being read, a row at a time.
+priv struct Grid { widths: Vec<f64> = [], cells: Vec<(Region, u64)> = [] }
+
+/// What the reader is inside of: the page, a cell or a text box.
+priv struct Inside { page: Region = Region {}, grid: Grid = Grid {}, table: bool = false, span: u64 = 1, box: bool = false, kept: Option<Para> = .None }
+
+/// The text of a paragraph between two tabs, and how it looks.
+priv struct Para {
+    look: Manner
+    run: Manner
+    /// Each stretch of text: the line it is on, the tabs before it, and its look.
+    parts: Vec<(str, u64, u64, Manner)> = []
+    line: u64 = 0
+    tabs: u64 = 0
+    hidden: bool = false
+    in_run: bool = false
+}
+
+priv fn attribute(b: [u8], open: u64, close: u64, name: str) -> str {
+    let at = find_bytes(b[open..close], name, 0) ?? return ""
+    let from = open + at + name.len()
+    let end = find_bytes(b[0..close], "\"", from) ?? return ""
+    let out = ""
+    push_unescaped(mut out, b[from..end])
+    out
+}
+priv fn is_on(b: [u8], open: u64, close: u64) -> bool {
+    let v = attribute(b, open, close, "w:val=\"")
+    v != "0" && v != "false" && v != "off" && v != "none" && v != "nil"
+}
+/// A length in twentieths of a point, or a size in halves of one, as points. Files can say anything.
+priv fn length(s: str, part: f64) -> f64 { (decimal(s) / part).max(0.0).min(2_000.0) }
+
+/// Reads one property of a paragraph or a run into `l`.
+priv fn look_at(mut l: Manner, b: [u8], open: u64, close: u64, name: str) {
+    match name {
+        "w:b" => l.bold = is_on(b, open, close)
+        "w:i" => l.italic = is_on(b, open, close)
+        "w:caps" => l.caps = is_on(b, open, close)
+        "w:sz" => l.size = length(attribute(b, open, close, "w:val=\""), 2.0).max(4.0).min(96.0)
+        "w:spacing" => {
+            let before = attribute(b, open, close, "w:before=\"")
+            let after = attribute(b, open, close, "w:after=\"")
+            if before != "" { l.before = length(before, 20.0).min(60.0) }
+            if after != "" { l.after = length(after, 20.0).min(60.0) }
+        }
+        "w:ind" => {
+            let left = attribute(b, open, close, "w:left=\"")
+            if left == "" { left = attribute(b, open, close, "w:start=\"") }
+            if left != "" { l.indent = length(left, 20.0).min(200.0) }
+        }
+        "w:bottom" => l.ruled = is_on(b, open, close)
+        _ => {}
+    }
+}
+
+/// The styles a document names, each with what it takes from the one it is based on.
+priv fn looks_in(xml: str) -> Looks {
     let b: [u8] = xml
-    let lines: Vec<str> = []
-    let grids: Vec<Grid> = []
-    let inside = false
-    let text = ""
-    let bullet = false
+    let out = Looks {}
+    let below: Map<str, str> = Map.new()
+    let names: Vec<str> = []
     let i: u64 = 0
-    while next_tag(b, i) is .Some(t) {
-        let (open, close) = t
+    let id = ""
+    let look = Manner {}
+    let border = false
+    while next_tag(b, i) is .Some((open, close)) {
+        i = close + 1
+        let name = tag_name(b, open)
+        match name {
+            "w:style" => {
+                id = attribute(b, open, close, "w:styleId=\"")
+                look = Manner { size: 0.0 }
+            }
+            "w:basedOn" => { let _ = below.insert(id.clone(), attribute(b, open, close, "w:val=\"")) }
+            "/w:style" => if names.len() < 2_000 {
+                let _ = out.by_name.insert(id.clone(), look)
+                names.push(id.clone())
+                id = ""
+            }
+            "w:pBdr" => border = true
+            "/w:pBdr" => border = false
+            "/w:docDefaults" => {
+                out.base = Manner { size: if look.size > 0.0 { look.size } else { 11.0 }, ..look }
+                look = Manner {}
+            }
+            "w:numPr" => look.listed = true
+            "w:numId" => look.listed = attribute(b, open, close, "w:val=\"") != "0"
+            _ => if name != "w:bottom" || border { look_at(mut look, b, open, close, name) }
+        }
+    }
+    // Styles stand on each other; ten deep is more than Word itself writes.
+    let own = out.by_name.clone()
+    for name in names {
+        let look = own.lookup(name) ?? continue
+        let at = name.clone()
+        for _ in 0..10 {
+            at = (below.lookup(at) ?? break).clone()
+            let under = own.lookup(at) ?? break
+            look.bold = look.bold || under.bold
+            look.italic = look.italic || under.italic
+            look.caps = look.caps || under.caps
+            look.listed = look.listed || under.listed
+            look.ruled = look.ruled || under.ruled
+            if look.size == 0.0 { look.size = under.size }
+            if look.before == 0.0 { look.before = under.before }
+            if look.after == 0.0 { look.after = under.after }
+            if look.indent == 0.0 { look.indent = under.indent }
+        }
+        if look.size == 0.0 { look.size = out.base.size }
+        let _ = out.by_name.insert(name.clone(), look)
+    }
+    out
+}
+
+/// The paragraphs and tables of a part, laid out. `margin` drops the page numbers Word fills in for a
+/// header or footer.
+priv fn word_page(xml: str, looks: Looks, margin: bool) -> Region {
+    let b: [u8] = xml
+    let frames: Vec<Inside> = [Inside {}]
+    let now: Option<Para> = .None
+    let border = false
+    // Tables inside tables past the deepest are read as plain paragraphs.
+    let skipped: u64 = 0
+    let i: u64 = 0
+    while next_tag(b, i) is .Some((open, close)) {
         i = close + 1
         let empty = b[close - 1] == '/'
         let name = tag_name(b, open)
-        if inside {
+        let f = frames.len() - 1
+        if name == "mc:Fallback" && !empty {
+            // The same text box again, for a Word too old to draw the first.
+            if find_bytes(b, "</mc:Fallback>", i) is .Some(end) { i = end }
+            continue
+        }
+        if name == "w:txbxContent" && !empty && frames.len() <= DEEPEST_TABLE * 2 {
+            frames.push(Inside { box: true, kept: std.mem.take(mut now) })
+            continue
+        }
+        if name == "/w:txbxContent" && frames.len() > 1 && frames.any({ x => x.box }) {
+            while frames.len() > 1 {
+                let done = frames.pop() ?? break
+                let box = done.box
+                if box { now = std.mem.take(mut done.kept) }
+                let page = closed(move done)
+                let to = frames.len() - 1
+                if box {
+                    beside(mut frames[to].page, page)
+                    break
+                }
+                frames[to].page.stack(page, 0.0, 0.0)
+            }
+            continue
+        }
+        if now is .Some(_) {
+            let p = std.mem.take(mut now) ?? Para { look: looks.base, run: looks.base }
+            let done = false
             match name {
                 "w:t" => if !empty {
                     let end = find_bytes(b, "</w:t>", i) ?? break
+                    let text = ""
                     push_unescaped(mut text, b[i..end])
+                    if !p.hidden { p.say(text) }
                     i = end + 6
                 }
-                "w:tab" => if b[open + 6] == '/' || (empty && std.text.trim(std.text.from_utf8_lossy(b[open + 6..close - 1])).is_empty()) { text.push(" ") }
-                "w:br" => text.push("\n")
-                "w:numPr" => bullet = true
+                "w:tab" => if p.in_run { p.tabs += 1 }
+                "w:br" | "w:cr" => {
+                    p.line += 1
+                    p.tabs = 0
+                }
+                "w:noBreakHyphen" => p.say("-")
+                "w:sym" => p.say("•")
+                "w:r" => {
+                    p.run = p.look
+                    p.in_run = !empty
+                    p.hidden = false
+                }
+                "/w:r" => p.in_run = false
+                "w:vanish" => p.hidden = p.in_run && is_on(b, open, close)
+                "w:pStyle" => {
+                    let style = looks.by_name.lookup(attribute(b, open, close, "w:val=\""))
+                    if style is .Some(l) { p.look = l }
+                    p.run = p.look
+                }
+                "w:numPr" => p.look.listed = true
+                "w:numId" => p.look.listed = attribute(b, open, close, "w:val=\"") != "0"
+                "w:pBdr" => border = true
+                "/w:pBdr" => border = false
                 "w:fldSimple" => if margin && !empty && find_bytes(b[open..close], "PAGE", 0) is .Some(_) {
                     if find_bytes(b, "</w:fldSimple>", i) is .Some(end) { i = end }
                 }
@@ -119,48 +325,169 @@ priv fn word_lines(xml: str, margin: bool) -> Vec<str> {
                     if find_bytes(b[i..stop], "PAGE", 0) is .Some(_) && find_bytes(b, "w:fldCharType=\"end\"", stop) is .Some(end) { i = end }
                 }
                 "/w:p" => {
-                    inside = false
-                    keep_line(mut lines, mut grids, finished(text, bullet, margin))
+                    finish(mut frames[f].page, p, margin)
+                    done = true
                 }
-                _ => {}
+                _ => if p.in_run { look_at(mut p.run, b, open, close, name) } else if name != "w:bottom" || border {
+                    // What a paragraph says of its own mark is not said of its words.
+                    let mark = p.look
+                    look_at(mut p.look, b, open, close, name)
+                    p.look.bold = mark.bold
+                    p.look.italic = mark.italic
+                    p.look.size = mark.size
+                    p.look.caps = mark.caps
+                }
             }
+            if !done { now = .Some(p) }
             continue
         }
-        let table = grids.len()
+        let table = frames[f].table
         match name {
-            "w:p" => if !empty && (table == 0 || grids[table - 1].cell) {
-                inside = true
-                text = ""
-                bullet = false
+            "w:p" => if empty { frames[f].page.y += looks.base.size * LINE * 0.8 } else if !table {
+                let look = looks.by_name.lookup("Normal") ?? looks.base
+                now = .Some(Para { look, run: look })
             }
-            "w:tbl" => if !empty && (table == 0 || grids[table - 1].cell) { grids.push(Grid {}) }
-            "w:tr" => if table > 0 && !empty && !grids[table - 1].cell { grids[table - 1].rows.push([]) }
-            "w:tc" => if table > 0 && !empty && !grids[table - 1].cell && grids[table - 1].rows.len() > 0 {
-                let row = grids[table - 1].rows.len() - 1
-                grids[table - 1].rows[row].push([])
-                grids[table - 1].cell = true
+            "w:tbl" => if !empty && !table { if frames.len() > DEEPEST_TABLE { skipped += 1 } else {
+                frames[f].grid = Grid {}
+                frames[f].table = true
+            } }
+            "w:gridCol" => if table && frames[f].grid.widths.len() < 64 { frames[f].grid.widths.push(length(attribute(b, open, close, "w:w=\""), 20.0)) }
+            "w:tc" => if table && !empty { frames.push(Inside {}) }
+            "w:gridSpan" => if !frames[f].box { frames[f].span = decimal(attribute(b, open, close, "w:val=\"")).max(1.0).min(64.0).to_u64() }
+            "/w:tc" => if f > 0 && !frames[f].box && frames[f - 1].table {
+                let span = frames[f].span
+                let cell = closed(frames.pop() ?? Inside {})
+                if frames[f - 1].grid.cells.len() < 64 { frames[f - 1].grid.cells.push((cell, span)) }
             }
-            "/w:tc" => if table > 0 { grids[table - 1].cell = false }
-            "/w:tbl" => if grids.try_pop() is .Some(g) { keep_line(mut lines, mut grids, table_lines(g)) }
+            "/w:tr" => if table { end_row(mut frames[f]) }
+            "/w:tbl" => if skipped > 0 { skipped -= 1 } else if table {
+                end_row(mut frames[f])
+                frames[f].table = false
+            }
             _ => {}
         }
     }
-    if inside { keep_line(mut lines, mut grids, finished(text, bullet, margin)) }
-    while grids.try_pop() is .Some(g) { keep_line(mut lines, mut grids, table_lines(g)) }
-    lines
+    if now is .Some(p) { finish(mut frames[frames.len() - 1].page, p, margin) }
+    while frames.len() > 1 {
+        let done = closed(frames.pop() ?? Inside {})
+        let to = frames.len() - 1
+        frames[to].page.stack(done, 0.0, 0.0)
+    }
+    closed(frames.pop() ?? Inside {})
 }
 
-/// Adds lines to the innermost open cell, or to the page.
-priv fn keep_line(mut lines: Vec<str>, mut grids: Vec<Grid>, move more: Vec<str>) {
-    if grids.is_empty() {
-        lines.append_move(move more)
-        return
+/// The page of a frame, with what a table cut short still held.
+priv fn closed(move f: Inside) -> Region {
+    end_row(mut f)
+    std.mem.take(mut f.page)
+}
+
+priv fn end_row(mut f: Inside) {
+    let cells = std.mem.take(mut f.grid.cells)
+    if !cells.is_empty() { lay_row(mut f.page, f.grid.widths, cells) }
+}
+
+/// A text box. A long one with headings of its own is a column beside the page.
+priv fn beside(mut page: Region, box: Region) {
+    let headed = box.pieces.any({ p => resume.known_heading(p.text) })
+    if headed && box.lines > 5 {
+        page.lay(box, TEXT_WIDTH + 40.0, page.y + 6.0, 1.0e9)
+    } else { page.stack(box, 0.0, 0.0) }
+}
+
+/// The cells of a row beside each other. Cells of several lines are columns, whose lines have nothing
+/// to do with the ones across from them.
+priv fn lay_row(mut page: Region, widths: Vec<f64>, cells: Vec<(Region, u64)>) {
+    let long: u64 = 0
+    let columns: u64 = 0
+    for c in cells {
+        if c.0.lines > 2 { long += 1 }
+        columns += c.1
     }
-    let g = grids.len() - 1
-    let row = grids[g].rows.len()
-    if row == 0 || grids[g].rows[row - 1].is_empty() { return }
-    let cell = grids[g].rows[row - 1].len() - 1
-    grids[g].rows[row - 1][cell].append_move(move more)
+    let sum = 0.0
+    for w in widths { sum += w }
+    let known = sum > 1.0 && widths.len() >= columns
+    let x = 0.0
+    let at: u64 = 0
+    let most: f64 = 0.0
+    for k in 0..cells.len() {
+        let c: view (Region, u64) = cells[k]
+        let width = 0.0
+        for n in at..at + c.1 { width += if known { widths[n] / sum * TEXT_WIDTH } else { TEXT_WIDTH / std.num.max(columns, 1).to_f64() } }
+        at += c.1
+        page.lay(c.0, x, page.y + (if long >= 2 { std.num.min(k, 3).to_f64() * 4.5 } else { 0.0 }), width.max(20.0))
+        most = most.max(c.0.y)
+        page.lines += c.0.lines
+        x += width
+    }
+    page.y += most + 1.0
+    page.set = TEXT_WIDTH
+}
+
+priv fn Para.say(mut p: Para, text: str) {
+    let look = p.run
+    let said = if look.caps { std.text.upper(text) } else { text.clone() }
+    let first = true
+    for line in std.text.split(said, "\t") {
+        if !first { p.tabs += 1 }
+        first = false
+        let whole = line.replace("\n", " ").replace("\r", " ")
+        let last = p.parts.len()
+        if last > 0 && p.parts[last - 1].1 == p.line && p.tabs == 0 {
+            // Spaces typed until something lined up are a tab.
+            p.parts[last - 1].0.push(whole)
+            if resume.chars.has_text(whole) {
+                p.parts[last - 1].3.bold = p.parts[last - 1].3.bold && look.bold
+                p.parts[last - 1].3.italic = p.parts[last - 1].3.italic && look.italic
+                p.parts[last - 1].3.size = p.parts[last - 1].3.size.max(look.size)
+            }
+        } else if p.parts.len() < MOST_WORD_PIECES {
+            p.parts.push((whole, p.line, p.tabs, look))
+            p.tabs = 0
+        }
+    }
+}
+
+/// Sets a finished paragraph under what the region holds.
+priv fn finish(mut page: Region, p: Para, margin: bool) {
+    let last: Option<u64> = .None
+    let x = p.look.indent
+    let size = p.look.size
+    page.y += p.look.before
+    if p.parts.is_empty() { page.y += size * LINE }
+    for (text, line, tabs, look) in p.parts {
+        for (text, wide) in at_gaps(text) {
+            let said = if margin { without_page(text) } else { std.text.trim(text) }
+            if last != .Some(line) {
+                size = look.size.max(4.0)
+                page.y += size * LINE
+                page.lines += 1
+                x = p.look.indent + std.num.min(tabs, 6).to_f64() * 24.0
+                if p.look.listed && last is .None && said != "" && !resume.lines.is_bullet(said) { page.pieces.push(resume.layout.Piece { text: "•", x0: (x - 12.0).max(0.0), x1: (x - 12.0).max(0.0) + 5.0, y: page.y, size }) }
+                if p.look.listed && x < 12.0 { x = 12.0 }
+                last = .Some(line)
+            } else if tabs > 0 || wide { x += size * 2.5 }
+            if said == "" || page.pieces.len() >= MOST_WORD_PIECES { continue }
+            let long = said.char_count().to_f64() * size * LETTER
+            page.pieces.push(resume.layout.Piece { text: said, x0: x, x1: (x + long).min(TEXT_WIDTH.max(x + 20.0)), y: page.y, size: look.size.max(4.0), bold: look.bold, italic: look.italic })
+            x += long
+        }
+    }
+    if p.look.ruled { page.rules.push(resume.layout.Rule { x0: 0.0, x1: TEXT_WIDTH, y: page.y + 3.0 }) }
+    page.y += p.look.after
+}
+
+/// A text cut where four spaces or more push the rest across the line.
+priv fn at_gaps(s: str) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    let from: u64 = 0
+    while find_bytes(std.bytes.of_str(s), "    ", from) is .Some(at) {
+        if std.text.trim(s[from..at]) != "" || !out.is_empty() { out.push((s[from..at].clone(), !out.is_empty())) }
+        from = at
+        while from < s.len() && s.byte(from) == ' ' { from += 1 }
+    }
+    out.push((s[from..].clone(), !out.is_empty()))
+    out
 }
 
 /// Where the next tag starts and its `>`.
@@ -180,21 +507,6 @@ priv fn tag_name(b: [u8], open: u64) -> str {
     if end < b.len() && b[end] == '/' { end += 1 }
     while end < b.len() && b[end] != '>' && b[end] != '/' && b[end] > ' ' { end += 1 }
     std.text.from_utf8_lossy(b[open + 1..end])
-}
-
-/// The lines of a finished paragraph; none when it says nothing.
-priv fn finished(text: str, bullet: bool, margin: bool) -> Vec<str> {
-    let whole = std.text.trim(text)
-    if margin { 
-        let out: Vec<str> = []
-        for l in whole.lines() {
-            let kept = without_page(l)
-            if !kept.is_empty() { out.push(move kept) }
-        }
-        return out
-     }
-    if whole.is_empty() { return [] }
-    if bullet && !resume.looks_bulleted(whole) { [std.text.concat("- ", whole)] } else { [move whole] }
 }
 
 /// A margin line without the "Page" or "Page of" its number left behind.
@@ -219,40 +531,6 @@ priv fn without_page(line: str) -> str {
 /// A mark that only stood between the text and its page number.
 priv fn joins(c: std.text.Char) -> bool {
     std.text.is_whitespace(c) || c == '|' || c == ',' || c == '-' || c == 0xB7 || c == 0x2022 || c == 0x2013 || c == 0x2014
-}
-
-/// Two columns of a page are read one after the other; dates beside headings stay on their rows.
-priv fn table_lines(g: Grid) -> Vec<str> {
-    let columns: u64 = 0
-    for r in g.rows { if r.len() > columns { columns = r.len() } }
-    let out: Vec<str> = []
-    if columns >= 2 && g.rows.len() >= 2 && !dates_on_the_right(g) {
-        for c in 0..columns {
-            for r in g.rows { if c < r.len() { for l in r[c] { out.push(l.clone()) } } }
-        }
-        return out
-    }
-    for r in g.rows { for c in r { for l in c { out.push(l.clone()) } } }
-    out
-}
-
-priv fn dates_on_the_right(g: Grid) -> bool {
-    let cells: u64 = 0
-    let dates: u64 = 0
-    for r in g.rows {
-        if r.len() < 2 { continue }
-        let text = std.text.trim(std.text.join(r[1], " "))
-        if text.is_empty() { continue }
-        cells += 1
-        let digits: u64 = 0
-        let long: u64 = 0
-        for c in text.chars() {
-            long += 1
-            if c >= '0' && c <= '9' { digits += 1 }
-        }
-        if long <= 36 && digits >= 2 { dates += 1 }
-    }
-    dates * 2 >= cells
 }
 
 /// XML text with its five names and its numbered characters read once. Anything else stays as written.

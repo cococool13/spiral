@@ -3,8 +3,13 @@ Package {
     name: "paper"
     test_caps: [.Fs, .Env]
     ffi: Ffi {
-        symbols: ["CF*", "CG*", "CT*", "kCF*"]
-        macos: Link { frameworks: ["CoreFoundation", "CoreGraphics", "CoreText"] }
+        symbols: [
+            "CF*", "CG*", "CT*", "kCF*"
+            "NSArray", "NSDictionary", "VNImageRequestHandler", "VNRecognizeTextRequest"
+            "alloc", "arrayWithObject:", "bottomLeft", "bottomRight", "confidence", "count", "dictionary", "initWithCGImage:options:", "new", "objectAtIndex:"
+            "performRequests:error:", "results", "setAutomaticallyDetectsLanguage:", "setRecognitionLevel:", "setUsesLanguageCorrection:", "string", "topCandidates:", "topLeft"
+        ]
+        macos: Link { frameworks: ["CoreFoundation", "CoreGraphics", "CoreText", "Foundation", "Vision"] }
     }
     deps: [
         Dep { name: "resume" }

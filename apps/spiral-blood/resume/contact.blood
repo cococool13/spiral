@@ -219,7 +219,7 @@ pub fn is_known(line: str, known: [str]) -> bool {
 
 /// Contact lines arrive wrapped in the separators that divided them.
 priv fn is_separator(c: std.text.Char) -> bool {
-    c == 0xB7 || c == '|' || c == ',' || c == '-' || c == 0x2013 || c == 0x2014 || c == 0x2022 || resume.chars.is_space(c)
+    c == 0xB7 || c == '|' || c == ',' || c == '-' || c == 0x2013 || c == 0x2014 || c == 0x2022 || (c >= 0x2190 && c < 0x2C00) || c == 0xFE0F || resume.chars.is_space(c)
 }
 
 priv fn without_separators(s: str) -> view str { resume.chars.trim_by(s, { c => is_separator(c) }) }
@@ -248,6 +248,9 @@ priv fn lift_details(line: str, mut contact: resume.Contact) -> str {
         if contact.email == "" { contact.email = address.to_owned() }
         let at = left.find(address) ?? left.len()
         if contact.email == address && at < left.len() { left = without(left, at, at + address.len()) }
+    } else if spelled_email(left) is .Some(found) {
+        if contact.email == "" { contact.email = found.1.clone() }
+        left = without(left, found.0.from, found.0.to)
     }
     if phone(left) is .Some(p) {
         let number = left[p.from..p.to].clone()
@@ -274,62 +277,269 @@ priv fn lift_details(line: str, mut contact: resume.Contact) -> str {
     left
 }
 
-/// What sat above the first heading: the contact details, and any prose too long to be one, which is
-/// nearly always a summary nobody labelled.
-pub fn read(header: [resume.lines.Line]) -> (resume.Contact, str) {
-    let contact = resume.Contact {}
-    let prose = ""
-    for i in 0..header.len() {
-        let line = header[i].text.clone()
-        // "RESUME" over the top of the page is a label, not a person.
-        if i == 0 && resume.headings.is_document_title(line) { continue }
-        let left = lift_details(line, mut contact)
-        let rest = without_separators(left)
-        if !resume.chars.has_text(rest) { continue }
-        if contact.name == "" {
-            // Many templates put everything on line one: what is left before the first separator is
-            // the name, and what follows is still text the person typed.
-            let cut = rest.len()
-            for separator in ["·", "|", "•", " - ", " — "] {
-                let at = rest.find(separator) ?? cut
-                if at < cut { cut = at }
-            }
-            contact.name = resume.chars.trim(rest[..cut]).to_owned()
-            contact.location = parts(rest[cut..])
-            continue
-        }
-        if is_prose(rest) || rest.char_count() > 80 {
-            if prose.len() > 0 { prose.push(" ") }
-            prose.push(rest)
-        } else {
-            if contact.location.len() > 0 { contact.location.push(" · ") }
-            contact.location.push(rest)
-        }
+/// "ada (at) example (dot) com", written so that no robot reads it.
+pub fn spelled_email(s: str) -> Option<(Span, str)> {
+    let words: Vec<(u64, u64)> = []
+    let (from, to) = resume.chars.next_word(s, 0)
+    while from < to {
+        words.push((from, to))
+        let (a, b) = resume.chars.next_word(s, to)
+        from = a
+        to = b
     }
-    (contact, prose)
+    for i in 1..words.len() {
+        if !says(s[words[i].0..words[i].1], "at") { continue }
+        let name: view str = s[words[i - 1].0..words[i - 1].1]
+        if resume.chars.any(name, { c => c != '+' && c != '_' && !in_address(c) }) { continue }
+        let out = "$name@"
+        let k = i + 1
+        let dots: u64 = 0
+        let end = k
+        while k < words.len() {
+            let word: view str = s[words[k].0..words[k].1]
+            if resume.chars.any(word, { c => !in_address(c) }) { break }
+            out.push(word)
+            end = k
+            if k + 2 >= words.len() || !says(s[words[k + 1].0..words[k + 1].1], "dot") { break }
+            out.push(".")
+            dots += 1
+            k += 2
+        }
+        let start = i - 1
+        // "ada dot lovelace at ..."
+        while start >= 2 && says(s[words[start - 1].0..words[start - 1].1], "dot") {
+            out = "${s[words[start - 2].0..words[start - 2].1]}.$out"
+            start -= 2
+        }
+        if (dots > 0 || out.contains(".") && !resume.chars.same(s[words[i].0..words[i].1], "at")) && end > i { return .Some((Span { from: words[start].0, to: words[end].1 }, out)) }
+    }
+    .None
 }
 
-priv fn parts(s: str) -> str {
-    let out = ""
-    for (from, to) in resume.chars.split_by(s, { c => c == '|' || c == 0xB7 || c == 0x2022 }) {
-        let part = without_separators(s[from..to])
-        if part.len() == 0 { continue }
-        if out.len() > 0 { out.push(" · ") }
-        out.push(part)
+priv fn says(word: str, small: str) -> bool { resume.chars.same(resume.chars.trim_by(word, { c => c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' || c == '<' || c == '>' }), small) }
+
+const LABELS: [str; 44] = [
+    "address", "adresse", "adres", "based in", "birthday", "cell", "cellulare", "celular", "city", "contact", "correo", "correo electronico", "date of birth", "dirección", "direccion", "e", "e-mail", "email", "endereço", "endereco", "fax", "github", "gitlab", "home", "indirizzo", "linkedin", "location", "m", "mail", "mobil", "mobile", "mobile phone", "ort", "p", "phone", "phone number", "portable", "portfolio", "t", "tel", "telefon", "telefone", "telefono", "website"
+]
+const MORE_LABELS: [str; 14] = ["web", "site", "blog", "url", "twitter", "telephone", "téléphone", "teléfono", "ubicación", "ubicacion", "localisation", "lieu", "wohnort", "w"]
+
+/// The text without the "Phone:" in front of it. A label left with nothing after it goes too.
+priv fn without_label(s: str) -> str {
+    let t = resume.chars.trim(s)
+    let colon = t.find(":") ?? t.len()
+    let head = std.text.lower(resume.chars.trim(t[..colon]))
+    if colon < t.len() && (resume.chars.listed(LABELS, head) || resume.chars.listed(MORE_LABELS, head)) { return resume.chars.trim(t[colon + 1..]).to_owned() }
+    if colon == t.len() && (resume.chars.listed(LABELS, resume.chars.trim_end_by(head, { c => c == '.' })) || resume.chars.listed(MORE_LABELS, head)) { return "" }
+    // "Address Casper, WY", with the name of the detail in the margin.
+    let word = std.text.lower(resume.chars.first_word(t))
+    let rest = resume.chars.trim(t[resume.chars.first_word(t).len()..])
+    if word.len() >= 4 && resume.chars.listed(LABELS, word) && resume.kinds.place(rest) >= 2 { return rest.to_owned() }
+    if word.len() >= 4 && resume.chars.listed(LABELS, word) && rest == "" { return "" }
+    t.to_owned()
+}
+
+/// The line with a tab where " / " or the next "Phone:" divides it.
+priv fn divided(s: str) -> str {
+    let out = std.text.with_capacity(s.len() + 8)
+    let (from, to) = resume.chars.next_word(s, 0)
+    let at: u64 = 0
+    while from < to {
+        let word: view str = s[from..to]
+        let bare = std.text.lower(resume.chars.trim_end_by(word, { c => c == ':' }))
+        if word == "/" || (word.ends_with(":") && (resume.chars.listed(LABELS, bare) || resume.chars.listed(MORE_LABELS, bare))) {
+            out.push(s[at..from])
+            out.push("\t")
+            at = if word == "/" { to } else { from }
+        }
+        let (a, b) = resume.chars.next_word(s, to)
+        from = a
+        to = b
     }
+    out.push(s[at..])
     out
 }
+
+/// What an icon turns into when a picture is read: "© Chicago, IL &".
+priv fn without_icons(s: str) -> str {
+    let t = resume.chars.trim_by(s, { c => !resume.chars.is_alnum(c) && c != '"' && c != '(' && c != ')' }).to_owned()
+    while t.len() > 0 {
+        let first = resume.chars.first_word(t).to_owned()
+        if first.char_count() > 1 || first.len() == t.len() { break }
+        t = resume.chars.trim_start_by(t[first.len()..], { c => !resume.chars.is_alnum(c) && c != '"' }).to_owned()
+    }
+    while t.len() > 0 {
+        let last = resume.chars.last_word(t).to_owned()
+        if last.char_count() > 1 || last.len() == t.len() { break }
+        t = resume.chars.trim_end_by(t[..t.len() - last.len()], { c => !resume.chars.is_alnum(c) && c != '"' && c != '.' }).to_owned()
+    }
+    t
+}
+
+/// One thing said in the header.
+priv struct Said { text: str, line: u64, size: f64, bold: bool, page_first: bool }
+
+priv fn without_part(parts: Vec<Said>, at: u64) -> Vec<Said> { [parts[k].clone() for k in 0..parts.len() if k != at] }
+
+/// What sat above the first heading and under "Contact": the details, the name, the line under it, and
+/// any prose, which is nearly always a summary nobody labelled.
+pub fn read(header: [resume.layout.Line], seen: bool, mut doc: resume.Doc, mut notes: resume.entries.Notes) {
+    let parts: Vec<Said> = []
+    let prose = ""
+    for i in 0..header.len() {
+        let l: view resume.layout.Line = header[i]
+        // "RESUME" over the top of the page is a label, not a person.
+        if resume.headings.is_document_title(l.said) && header.len() > 1 { continue }
+        if l.unsure { notes.say("contact", resume.entries.UNCLEAR) }
+        if l.cells.len() == 1 && ((l.bullet && resume.chars.word_count(l.said) > 5) || is_paragraph(l.said)) && email(l.said, 0) is .None && phone(l.said) is .None {
+            if prose.len() > 0 { prose.push(" ") }
+            prose.push(l.said)
+            continue
+        }
+        for c in l.cells {
+            let left = divided(lift_details(c.text, mut doc.contact))
+            while email(left, 0) is .Some(e) {
+                // One address is the first; another is kept with the links.
+                notes.say("contact.links.${doc.contact.links.len()}", "A second email address")
+                doc.contact.links.push(left[e.from..e.to].clone())
+                left = without(left, e.from, e.to)
+            }
+            for (from, to) in resume.chars.split_by(left, { c => c == '|' || c == 0xB7 || c == 0x2022 || c == 0x25CF || c == 0x25C6 || c == 0x2666 || c == '\t' }) {
+                let text = without_label(if seen { without_icons(left[from..to]) } else { without_separators(left[from..to]).to_owned() })
+                // The words of a link whose address the page does not show.
+                if ["LinkedIn", "GitHub", "Portfolio", "Website"].any({ w => w == text }) {
+                    notes.say("contact.links.${doc.contact.links.len()}", "Only the name of a link is on the page")
+                    doc.contact.links.push(text)
+                    continue
+                }
+                if text.starts_with("ORCID") {
+                    doc.contact.links.push(text)
+                    continue
+                }
+                if resume.chars.has_text(text) { parts.push(Said { text, line: i, size: l.size, bold: c.bold, page_first: l.placed }) }
+            }
+        }
+    }
+    let _ = take_name(mut parts, mut doc.contact)
+    // The place: the surest of what is left.
+    let best: Option<u64> = .None
+    let sure: i64 = 1
+    for i in 0..parts.len() {
+        let p = resume.kinds.place(parts[i].text)
+        if p > sure && resume.kinds.title(parts[i].text) < 3 {
+            sure = p
+            best = .Some(i)
+        }
+    }
+    if best is .Some(i) {
+        doc.contact.location = parts[i].text.clone()
+        parts = without_part(parts, i)
+        // "London" and "United Kingdom" set apart are one place.
+        if i < parts.len() && !doc.contact.location.contains(",") && resume.kinds.place(parts[i].text) == 3 && i > 0 {
+            doc.contact.location.push(", ")
+            doc.contact.location.push(parts[i].text)
+            parts = without_part(parts, i)
+        }
+    } else {
+        for i in 0..parts.len() {
+            let text = parts[i].text.clone()
+            let end = resume.kinds.place_at_end(text)
+            let street = resume.chars.any(text, { c => c >= '0' && c <= '9' }) && text.contains(",")
+            if !(end is .Some(_)) && !street { continue }
+            doc.contact.location = text
+            parts = without_part(parts, i)
+            break
+        }
+    }
+    // What the person calls themselves stands next to the name.
+    if parts.len() > 0 {
+        let at: u64 = 0
+        for i in 0..parts.len() { if resume.kinds.title(parts[i].text) > resume.kinds.title(parts[at].text) { at = i } }
+        doc.headline = parts[at].text.clone()
+        let line = parts[at].line
+        parts = without_part(parts, at)
+        // "Engineer | Writer" on one line is one headline.
+        while at < parts.len() && parts[at].line == line {
+            doc.headline.push(" | ")
+            doc.headline.push(parts[at].text)
+            parts = without_part(parts, at)
+        }
+        if resume.kinds.title(doc.headline) < 2 { notes.say("headline", "This stood under the name and may be something else") }
+    }
+    if doc.contact.location == "" && parts.len() > 0 {
+        for i in 0..parts.len() {
+            if resume.kinds.place(parts[i].text) < 1 { continue }
+            doc.contact.location = parts[i].text.clone()
+            notes.say("contact.location", "“${doc.contact.location}” may not be a place")
+            parts = without_part(parts, i)
+            break
+        }
+    }
+    for p in parts { notes.say("contact", "“${p.text}” was not placed") }
+    if doc.contact.name == "" { notes.say("contact.name", "No name was found") }
+    if prose != "" {
+        doc.summary = prose
+        notes.say("summary", "These lines had no heading")
+    }
+}
+
+/// A sentence, or several.
+priv fn is_paragraph(s: str) -> bool {
+    let words = resume.chars.word_count(s)
+    (words >= 6 && resume.wrap.ends_a_sentence(s)) || (words >= 9 && !s.contains("|") && !s.contains("·"))
+}
+
+/// The name: what the page sets largest, or else what comes first.
+priv fn take_name(mut parts: Vec<Said>, mut contact: resume.Contact) -> bool {
+    let best: Option<u64> = .None
+    for i in 0..parts.len() {
+        if !could_be_name(parts[i].text) { continue }
+        if best is .Some(b) && parts[i].size <= parts[b].size * 1.12 { continue }
+        best = .Some(i)
+    }
+    let i = best ?? return false
+    let name = parts[i].text.clone()
+    let size = parts[i].size
+    let line = parts[i].line
+    parts = without_part(parts, i)
+    // "Ada" over "Lovelace", both large.
+    let words = resume.chars.word_count(name)
+    // The address may stand beside it, between the two.
+    let next = i
+    if parts.any({ p => p.size < size * 0.8 }) { while next < parts.len() && parts[next].size < size * 0.8 { next += 1 } }
+    if next > i && next < parts.len() && next - i <= 4 && words <= 2 {
+        i = next
+        line = parts[i].line - 1
+    }
+    if words <= 2 && i < parts.len() && parts[i].line == line + 1 && (parts[i].size - size).abs() <= size * 0.06 && could_be_name(parts[i].text) && resume.chars.word_count(parts[i].text) <= 2 && resume.kinds.title(parts[i].text) == 0 && resume.kinds.place(parts[i].text) < 2 && (words == 1 || parts.any({ p => p.size < size * 0.8 })) {
+        name.push(" ")
+        name.push(parts[i].text)
+        parts = without_part(parts, i)
+    }
+    // "Ada Lovelace - Analyst" on one line.
+    for divider in [" - ", " — ", " – "] {
+        let at = name.find(divider) ?? continue
+        let after: Vec<Said> = [Said { text: resume.chars.trim(name[at + divider.len()..]).to_owned(), line, size: size * 0.5, bold: false, page_first: false }]
+        for p in parts { after.push(p.clone()) }
+        parts = after
+        name = name[..at].clone()
+        break
+    }
+    contact.name = name
+    true
+}
+
+priv fn could_be_name(s: str) -> bool { resume.chars.word_count(s) <= 7 && s.char_count() <= 60 && !resume.chars.any(s, { c => c == ':' || c == '@' || (c >= '0' && c <= '9') }) }
 
 /// An email address or a phone number is worth finding wherever it was put: several templates set the
 /// contact block in the footer. A link below the header may be a project's or an employer's, so it is
 /// only taken from a contact block, or when it is a LinkedIn profile.
-pub fn fill_missing(lines: [resume.lines.Line], mut contact: resume.Contact) {
+pub fn fill_missing(lines: [resume.layout.Line], mut contact: resume.Contact) {
     let seen: Set<str> = Set.new()
     for link in contact.links { let _ = seen.insert(link.clone()) }
     let waiting: Vec<str> = []
     let is_block = false
     for l in lines {
-        let line: view str = l.text
+        let line: view str = l.said
         let mail = email(line, 0)
         let number = phone(line)
         if contact.email == "" && mail is .Some(m) { contact.email = line[m.from..m.to].clone() }

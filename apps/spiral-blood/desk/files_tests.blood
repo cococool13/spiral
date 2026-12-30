@@ -80,9 +80,9 @@ test "every block on the page is in both files" {
                 let f = p.fit(doc, order, press.style(id), press.accent("navy"), h)
                 let files = [("PDF", squashed(paper.read(p.pdf(f, doc), .None)?)), ("Word", squashed(paper.read(p.word(f, doc), .None)?))]
                 for b in f.blocks {
-                    // Word's bullets belong to its lists, not to the text.
+                    // The reader writes every mark as a bullet, whatever the page draws.
                     for s in b.says {
-                        for (kind, text) in files { std.test.assert_msg(text.contains(squashed(s.text)) || (kind == "Word" && b.place is .Mark), "$id at $h: ${b.id} \"${s.text}\" is not in the $kind") }
+                        for (kind, text) in files { std.test.assert_msg(text.contains(squashed(s.text)) || (b.place is .Mark && text.contains("•")), "$id at $h: ${b.id} \"${s.text}\" is not in the $kind") }
                     }
                     let _ = seen.insert(b.id.clone())
                 }
