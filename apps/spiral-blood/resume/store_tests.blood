@@ -117,3 +117,24 @@ test "a resume over 64 KiB saves and loads" {
         assert resume.load("/r")? == .Some(stored)
     }
 }
+
+test "the record, its sources and its pages come back" {
+    provide { std.sys.MemFs } {
+        let full = resume.Stored {
+            doc: resume.Doc {
+                experience: [resume.Role { id: "exp-0", bullets: [resume.Bullet { id: "exp-0-b-0", text: "Led 420 people", said: "I was leading 420 people", from: "s1" }] }]
+                extras: [resume.Extra { id: "more-0", title: "Patents", lines: [resume.Bullet { id: "more-0-b-0", text: "US 9,000,001" }], entries: [resume.Role { title: "Coach" }] }]
+            }
+            sources: [resume.Source { id: "s1", name: "old.pdf", at: "2026-12-29T10:00:00Z", text: "I was leading 420 people" }]
+            cuts: [resume.Cut { height: 396.5, style: "folio", accent: "ink", job: "Plant manager", pinned: ["exp-0-b-0"], off: ["more-0-b-0"] }]
+        }
+        resume.save("/r", full)?
+        assert resume.load("/r")? == .Some(full)
+    }
+}
+
+test "a height nobody could drag to is a full page" {
+    let odd = resume.read_stored(std.bytes.of_str("{\"cuts\":[{\"height\":-4},{\"height\":\"x\"},{\"height\":1e300}]}"), AT)?
+    for c in odd.cuts { assert c.height == 792.0 }
+    assert odd.cuts.len() == 3
+}

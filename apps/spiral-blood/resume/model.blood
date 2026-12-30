@@ -1,5 +1,5 @@
-/// The document every screen edits and every file renders. Ids are stable, so a rewritten bullet
-/// finds its source. Facts (organization, title, dates, institution) are never re-emitted by a model.
+/// The career record every screen edits and every file is cut from. Ids are stable, so a page finds the
+/// line it pinned and a line finds the words it came from.
 namespace resume
 
 @derive(Eq, Show, std.Json)
@@ -24,6 +24,10 @@ pub struct DateMark {
 pub struct Bullet {
     pub id: str = ""
     pub text: str = ""
+    /// The person's own words when `text` is an edit of them. Empty when `text` is already exact.
+    pub said: str = ""
+    /// The `Source` the words are in. Empty in a save older than sources.
+    pub from: str = ""
 }
 
 @derive(Eq, Show, std.Json)
@@ -55,6 +59,16 @@ pub struct SkillGroup {
     pub items: Vec<str> = []
 }
 
+/// A section with no place of its own (certifications, publications, patents, volunteering, languages,
+/// grants), kept under the heading the person gave it. Lines without an entry come first.
+@derive(Eq, Show, std.Json)
+pub struct Extra {
+    pub id: str = ""
+    pub title: str = ""
+    pub lines: Vec<Bullet> = []
+    pub entries: Vec<Role> = []
+}
+
 @derive(Eq, Show, std.Json)
 pub struct Doc {
     pub contact: Contact = Contact {}
@@ -68,12 +82,40 @@ pub struct Doc {
     pub awards: Vec<str> = []
     pub interests: Vec<str> = []
     pub skills: Vec<SkillGroup> = []
+    pub extras: Vec<Extra> = []
+}
+
+/// Something the person gave Spiral, kept whole: a file as it read, or an answer as typed. Every fact
+/// on a page can be found in one of these.
+@derive(Eq, Show, std.Json)
+pub struct Source {
+    pub id: str = ""
+    /// The file's name, or the question that was answered.
+    pub name: str = ""
+    pub at: str = ""
+    pub text: str = ""
+}
+
+/// One page cut from the record. `height` is in points: 792 is a full page, 1584 is two.
+@derive(Eq, Show, std.Json)
+pub struct Cut {
+    pub height: f64 = 792.0
+    pub style: str = ""
+    pub accent: str = ""
+    /// The job it is fitted to, as pasted. It orders the person's lines and is never printed.
+    pub job: str = ""
+    /// Ids of lines that always stay, and of lines left off.
+    pub pinned: Vec<str> = []
+    pub off: Vec<str> = []
 }
 
 /// What `resume/resume.json` holds.
 @derive(Eq, Show, std.Json)
 pub struct Stored {
     pub doc: Doc = Doc {}
+    pub sources: Vec<Source> = []
+    /// The page in use comes first.
+    pub cuts: Vec<Cut> = []
     @std.Json(rename: "savedAt") pub saved_at: str = ""
     pub template: str = ""
     pub format: str = ""
@@ -81,6 +123,6 @@ pub struct Stored {
     pub tighten: bool = false
 }
 
-/// The one place ids are made. `section` is `exp`, `proj`, `lead` or `edu`.
+/// The one place ids are made. `section` is `exp`, `proj`, `lead`, `edu` or `more`.
 pub fn entry_id(section: str, entry: u64) -> str { "$section-$entry" }
 pub fn bullet_id(section: str, entry: u64, index: u64) -> str { "$section-$entry-b-$index" }
