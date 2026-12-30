@@ -18,6 +18,8 @@ pub struct Shot {
     /// Where its subject is, from 0 to 1.
     pub focus_x: f64 = 0.5
     pub focus_y: f64 = 0.5
+    /// The file on our own host its small copy is in, or empty.
+    pub group: str = ""
     /// Files on disk, or empty.
     pub small: str = ""
     pub large: str = ""

@@ -913,3 +913,112 @@ test "a source in trouble is not mistaken for a picture that is no good" {
         }
     }
 }
+
+priv const OURS: str = "https://pictures.test/g"
+priv fn put(mut b: Vec<u8>, x: u64) { for i in 0u64..4 { b.push((x >> i * 8 & 255).to_u8()) } }
+/// A group file as `catalog/groups.py` writes it, and its name.
+priv fn grouped(ids: [u64]) -> (str, Vec<u8>) {
+    let b = std.bytes.of_str("SPGROUP1")
+    put(mut b, ids.len())
+    put(mut b, 6)
+    for id in ids { put(mut b, id); put(mut b, 8) }
+    for c in std.bytes.of_str("credit") { b.push(c) }
+    for _id in ids { for x in [0xFFu8, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0] { b.push(x) } }
+    (std.enc.hex_str(std.crypto.sha256(b)[..16]), b)
+}
+priv fn bring_code(name: str, base: str = OURS) -> str needs { engine.Net } { try { engine.Net.group(base, name)?; "ok" } catch { core.UserError { code, .. } => code } }
+
+test "a group puts its pictures with the others, counted, and asks for nothing but its name" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("spiral")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let (name, bytes) = grouped([7, 8])
+        provide { mac.Http.Table([(OURS, mac.Response { status: 200, body: bytes })]) } {
+            provide { engine.Net.Live(root.clone()) } {
+                assert bring_code(name) == "ok"
+                assert engine.find(engine.thumbs(root), "c-7.lg").is_some() && engine.find(engine.thumbs(root), "c-8.lg").is_some()
+                assert engine.Net.thumbs_size() == 16
+            }
+            assert Asked.urls() == ["$OURS/$name"]
+        }
+        assert !std.sys.Fs.read_text(std.path.join(root, "activity.jsonl"))?.contains("c-7")
+    }
+}
+
+test "a damaged group, or another one, is refused whole and not asked for again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (name, bytes) = grouped([7, 8])
+        let bent = bytes.clone()
+        bent[bent.len() - 1] = 1
+        let (other, _) = grouped([9])
+        for wrong in [(name.clone(), bent), (name.clone(), bytes.view_of()[..bytes.len() - 1].to_vec()), (other, bytes.clone()), (name.clone(), [])] {
+            let t = std.test.TempDir.with_prefix("spiral")?
+            defer std.test.TempDir.close_quiet(move t)
+            let root = t.path()
+            provide { mac.Http.Table([(OURS, mac.Response { status: 200, body: wrong.1.clone() })]) } {
+                provide { engine.Net.Live(root.clone()) } {
+                    assert bring_code(wrong.0) == "bad_group"
+                    assert bring_code(wrong.0) == "unavailable"
+                    assert engine.Net.thumbs_size() == 0
+                }
+                assert Asked.urls().len() == 1
+            }
+        }
+    }
+}
+
+test "a file that says it is ours but does not add up is not read past its end" {
+    let (_, bytes) = grouped([7])
+    for bad in [(8u64, 200u8), (12, 200), (20, 200)] {
+        let b = bytes.clone()
+        b[bad.0] = bad.1
+        assert copies(std.enc.hex_str(std.crypto.sha256(b)[..16]), b).is_none()
+    }
+}
+
+test "a host that is dead, or not there yet, is not asked again for every picture" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("spiral")?
+        defer std.test.TempDir.close_quiet(move t)
+        for host in [("", 0u64), ("https://dead.test", 1), ("https://ill.test", 1)] {
+            provide { mac.Http.Table([("https://ill.test", answer(503, ""))]) } {
+                provide { engine.Net.Live(t.path().clone()) } { for n in ["a", "b", "c"] { assert bring_code(n, host.0) != "ok" } }
+                assert Asked.urls().len() == host.1
+            }
+        }
+    }
+}
+
+test "one missing group says nothing about the others" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("spiral")?
+        defer std.test.TempDir.close_quiet(move t)
+        let (name, bytes) = grouped([7])
+        provide { mac.Http.Table([("$OURS/$name", mac.Response { status: 200, body: bytes }), (OURS, answer(404, ""))]) } {
+            provide { engine.Net.Live(t.path().clone()) } {
+                assert bring_code("gone") == "missing"
+                assert bring_code(name) == "ok"
+            }
+        }
+    }
+}
+
+test "groups share the previews' room: what was used longest ago goes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("spiral")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        std.sys.Fs.make_dir_all(engine.thumbs(root))?
+        let old = std.path.join(engine.thumbs(root), "c-1.lg.jpg")
+        std.sys.Fs.write(old, [1])?
+        std.sys.Fs.write(std.path.join(engine.thumbs(root), "ledger.json"), std.bytes.of_str("{\"files\":{\"c-1.lg.jpg\":{\"bytes\":209715200,\"touched\":1}}}"))?
+        let (name, bytes) = grouped([7, 8])
+        provide { mac.Http.Table([(OURS, mac.Response { status: 200, body: bytes })]), engine.Net.Live(root.clone()) } {
+            assert bring_code(name) == "ok"
+            assert engine.Net.thumbs_size() == 16
+        }
+        assert !std.sys.Fs.exists(old)?
+        assert engine.find(engine.thumbs(root), "c-8.lg").is_some()
+    }
+}

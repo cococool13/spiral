@@ -95,6 +95,17 @@ function painting(name, to) {
   cpSync(made, to, { recursive: true });
 }
 
+/** The search model, the shelf and the first pictures, as `catalog/pack.py` left them in build/catalog. A
+ *  newer shelf in the person's data folder wins over these. */
+function catalog(to) {
+  mkdirSync(to);
+  for (const name of ["words.bin", "shelf.bin", "first"]) {
+    const made = join(build, "catalog", name);
+    if (!existsSync(made)) throw new Error(`${made} is missing. catalog/words.py and catalog/pack.py make it.`);
+    cpSync(made, join(to, name), { recursive: true });
+  }
+}
+
 function plist(at, values) {
   writeFileSync(at, JSON.stringify(values));
   run("plutil", ["-convert", "xml1", at]);
@@ -129,6 +140,7 @@ function assemble() {
   cpSync(join(root, "paper/fonts"), join(resources, "fonts"), { recursive: true });
   cpSync(join(root, "prefs/art"), join(resources, "art"), { recursive: true });
   painting("wheat-field", join(resources, "paintings/wheat-field"));
+  catalog(join(resources, "catalog"));
   mkdirSync(join(resources, "licenses"));
   llamaServer(join(app, "Contents/MacOS/llama-server"), join(resources, "licenses/llama.cpp.txt"));
 

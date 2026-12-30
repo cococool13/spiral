@@ -34,6 +34,10 @@ pub shareable service Net {
     /// A picture file, never cached here. Asking twice at once downloads it once.
     fn asset(url: str, action: str, item: str) -> Vec<u8> fails { core.UserError }
 
+    /// Brings the pictures of the group `name`, a file in the folder `base`, into `thumbs/`. Asking twice at
+    /// once brings it once.
+    fn group(base: str, name: str) fails { core.UserError }
+
     fn note(move entry: Activity)
     fn clear_log()
 
@@ -55,7 +59,7 @@ priv struct Bucket { tokens: f64, last: u64 }
 priv struct Budget {
     /// By API host.
     buckets: Map<str, Bucket> = Map.new()
-    /// Until when a host asked to be left alone.
+    /// Until when a host, or one group, is left alone.
     paused: Map<str, u64> = Map.new()
     /// Old answers are cleared before the first request, not while the window opens.
     swept: bool = false
@@ -70,7 +74,9 @@ pub layer Net.Live(move root: str): Net needs { mac.Http, std.sys.Fs, std.sys.Cl
     let ledger: std.sync.Mutex<Ledger> = std.sync.Mutex.new(Ledger {})
     let key: std.sync.Mutex<Option<str>> = held_key(root)
     let flights: std.sync.SingleFlight<str, Vec<u8>, core.UserError> = std.sync.SingleFlight.new()
+    let bringing: std.sync.SingleFlight<str, u64, core.UserError> = std.sync.SingleFlight.new()
     defer end_flights(move flights)
+    defer end_bringing(move bringing)
     defer close_ledger(root, ledger)
 
     fn kept(url: str) -> Option<Vec<u8>> {
@@ -136,6 +142,23 @@ pub layer Net.Live(move root: str): Net needs { mac.Http, std.sys.Fs, std.sys.Cl
         bytes
     }
 
+    fn group(base: str, name: str) fails { core.UserError } {
+        let host = host_of(base)
+        let now = std.sys.Clock.now()
+        let resting = budget.with({ mut b => now < std.num.max(b.paused.lookup_str(host) ?? 0, b.paused.lookup_str(name) ?? 0) })
+        if base.is_empty() || resting { fail core.UserError { code: "unavailable" } }
+        let landed = std.sync.SingleFlight.run_cloned(bringing, name.clone(), { => {
+            let got = try bring(root, base, name)
+            if got is .Err(e) && rest(e) is .Some(r) { budget.with({ mut b => { b.paused.insert(if r.1 { host.clone() } else { name.clone() }, std.sys.Clock.now() + r.0) } }) }
+            let result: Result<u64, str> = match got { .Ok(g) => .Ok(g.bytes), .Err(e) => .Err(e.code.clone()) }
+            let entry = request("thumb", "spiral", host, .None, result)
+            log.with({ mut _n => append(root, entry) })
+            if got is .Ok(g) { ledger.with({ mut l => count(root, mut l, g.files) }) }
+            match move got { .Ok(g) => .Ok(g.bytes), .Err(e) => .Err(e) }
+        } }) catch { std.tasks.Cancelled { .. } => fail core.UserError { code: "download" } }
+        if move landed is .Err(e) { fail e }
+    }
+
     fn note(move entry: Activity) { log.with({ mut _n => append(root, entry) }) }
 
     fn clear_log() {
@@ -145,13 +168,7 @@ pub layer Net.Live(move root: str): Net needs { mac.Http, std.sys.Fs, std.sys.Cl
     }
 
     fn touch(name: str, bytes: u64) {
-        let now = std.sys.Clock.wall().ns / 1_000_000
-        ledger.with({ mut l => {
-            Ledger.open(mut l, thumbs(root))
-            Ledger.touch(mut l, name, bytes, now.to_u64())
-            for gone in Ledger.evict(mut l, THUMB_CAP) { discard(std.path.join(thumbs(root), gone)) }
-            if Ledger.due(l, now.to_u64()) { Ledger.save(mut l, thumbs(root), now.to_u64()) }
-        } })
+        ledger.with({ mut l => count(root, mut l, [(name.clone(), bytes)]) })
     }
 
     fn thumbs_size() -> u64 {
@@ -190,9 +207,20 @@ priv fn held_key(root: str) -> std.sync.Mutex<Option<str>> needs { std.sys.Fs } 
 
 priv fn end_flights(move f: std.sync.SingleFlight<str, Vec<u8>, core.UserError>) { std.sync.SingleFlight.release(move f) }
 
+priv fn end_bringing(move f: std.sync.SingleFlight<str, u64, core.UserError>) { std.sync.SingleFlight.release(move f) }
+
 priv fn close_ledger(root: str, ledger: std.sync.Mutex<Ledger>) needs { std.sys.Fs, std.sys.Clock } {
     let now = std.sys.Clock.wall().ns / 1_000_000
     ledger.with({ mut l => { if l.unsaved > 0 { Ledger.save(mut l, thumbs(root), now.to_u64()) } } })
+}
+
+/// Files just used, and the room they need made.
+priv fn count(root: str, mut l: Ledger, files: [(str, u64)]) needs { std.sys.Fs, std.sys.Clock } {
+    let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    Ledger.open(mut l, thumbs(root))
+    for f in files { Ledger.touch(mut l, f.0, f.1, now) }
+    for gone in Ledger.evict(mut l, THUMB_CAP) { discard(std.path.join(thumbs(root), gone)) }
+    if Ledger.due(l, now) { Ledger.save(mut l, thumbs(root), now) }
 }
 
 /// Asks `call`, unless the last day's answer still reads. `parse` decides whether an answer is any

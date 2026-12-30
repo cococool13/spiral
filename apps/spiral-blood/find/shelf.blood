@@ -6,6 +6,7 @@ pub linear struct Shelf {
     map: std.ReadMap
     pub count: u64
     pub dims: u64
+    groups: u64
 }
 
 /// What is known of one picture. `source` and `id` say where it is; the rest is its credit.
@@ -17,23 +18,28 @@ pub struct Entry {
     pub name: str
     /// Where its subject is, from 0 to 1.
     pub focus_x: f64, pub focus_y: f64
+    /// The file on our own host that holds its small copy, or empty when it is in none yet.
+    pub group: str
 }
 
 @derive(Copy, Eq, Show)
 pub struct Hit { pub at: u64, pub score: i32 }
 
-priv const SHELF: str = "SPSHELF2"
+priv const SHELF: str = "SPSHELF3"
 /// How much a picture's beauty can move it in an answer: its whole range is worth this much of a
 /// full match.
 priv const BEAUTY: i32 = 24
 priv const PIECES: u64 = 8
+/// The bytes of a group's name.
+priv const NAME: u64 = 16
 
 pub fn Shelf.open(move map: std.ReadMap) -> Shelf fails { std.Malformed } {
     let b = map.view_of()
     let good = map.len() >= HEAD && begins(b, SHELF)
     let count = if good { u32_at(b, 8).to_u64() } else { 0 }
     let dims = if good { u32_at(b, 12).to_u64() } else { 0 }
-    let s = Shelf { map: move map, count, dims }
+    let groups = if good { u32_at(b, 16).to_u64() } else { 0 }
+    let s = Shelf { map: move map, count, dims, groups }
     if !good || dims % 16 != 0 || s.map.len() < s.lines(0) || s.map.len() != s.lines(s.line(count)) {
         s.close()
         fail std.Malformed { at: 0 }
@@ -48,7 +54,16 @@ pub fn Shelf.close(move s: Shelf) {
 
 priv fn Shelf.offsets(s: Shelf) -> u64 { HEAD + (s.count * (s.dims + 1) + 3) / 4 * 4 }
 priv fn Shelf.line(s: Shelf, at: u64) -> u64 { u32_at(s.map.view_of(), s.offsets() + at * 4).to_u64() }
-priv fn Shelf.lines(s: Shelf, at: u64) -> u64 { s.offsets() + (s.count + 1) * 4 + at }
+priv fn Shelf.homes(s: Shelf) -> u64 { s.offsets() + (s.count + 1) * 4 }
+priv fn Shelf.lines(s: Shelf, at: u64) -> u64 { s.homes() + s.count * 4 + s.groups * NAME + at }
+
+priv fn Shelf.group(s: Shelf, at: u64) -> str {
+    let b = s.map.view_of()
+    let n = u32_at(b, s.homes() + at * 4).to_u64()
+    if n >= s.groups { return "" }
+    let from = s.homes() + s.count * 4 + n * NAME
+    std.enc.hex_str(b[from..from + NAME])
+}
 
 pub fn Shelf.entry(s: Shelf, at: u64) -> Option<Entry> {
     if at >= s.count { return .None }
@@ -58,7 +73,7 @@ pub fn Shelf.entry(s: Shelf, at: u64) -> Option<Entry> {
     .Some(Entry {
         at, source: f[0].clone(), id: f[1].clone(), title: f[2].clone(), by: f[3].clone(), licence: f[4].clone()
         width: (try std.num.parse_u64(f[5])).ok()?, height: (try std.num.parse_u64(f[6])).ok()?
-        name: f[7].clone(), focus_x: thousandths(f[8])?, focus_y: thousandths(f[9])?
+        name: f[7].clone(), focus_x: thousandths(f[8])?, focus_y: thousandths(f[9])?, group: s.group(at)
     })
 }
 

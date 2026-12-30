@@ -78,4 +78,4 @@ def main(src, folder, beauty, follow):
         if total % 1000 == 0: print(f"{total} looked at, {lost} lost, {total/(time.time()-start):.1f} a second", flush=True)
     flush(); save(); print(f"{total} looked at, {lost} lost, {total/(time.time()-start):.1f} a second")
 
-main(*sys.argv[1:4], "--follow" in sys.argv)
+if __name__ == "__main__": main(*sys.argv[1:4], "--follow" in sys.argv)

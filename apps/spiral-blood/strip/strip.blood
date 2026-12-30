@@ -657,8 +657,9 @@ pub fn Strip.take(mut s: Strip, move d: Done) needs { Sys, stage.Sys, stage.Choi
             s.came_at = std.sys.Clock.now()
             s.coming = true
         }
-        .Small { at, path, tile, code } => {
+        .Small { at, path, tile, code, asked: commons } => {
             s.small_out.retain({ a => a != at })
+            if commons { s.spent.push(std.sys.Clock.now()) }
             let asked = match s.shot(at) { .Some(x) => x.small.is_empty(), .None => true }
             let new = match s.shot(at) { .Some(x) => x.small != path, .None => false }
             s.know(at, .Small, path)
@@ -857,9 +858,8 @@ priv fn Strip.reach(mut s: Strip) needs { Sys, std.sys.Clock } {
     // What the band's length will be once those asked for are in.
     let long = ready + s.small_out.len().to_f64() * TALL * 1.5
     let ends = long - s.band.gone()
-    if long > s.band.wide && (ends > s.band.wide * 2.5 || s.spent.len() >= AHEAD_ASKS) { return }
+    if long > s.band.wide && (ends > s.band.wide * 2.5 || s.spent.len() + s.small_out.len() >= AHEAD_ASKS) { return }
     let x = s.all[i].clone()
-    s.spent.push(std.sys.Clock.now())
     s.send_small(x)
 }
 
