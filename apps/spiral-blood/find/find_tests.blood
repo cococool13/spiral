@@ -54,9 +54,9 @@ test "a picture comes back with its credit, and the closest one first" {
         let t = std.test.TempDir.with_prefix("find")?
         defer std.test.TempDir.close_quiet(move t)
         let rows: Vec<(Vec<i8>, u8, str)> = [
-            (toward(0, 100), 9u8, "commons\t7\tA lake\tJosé\tCC BY 4.0\t6000\t4000")
-            (toward(1, 100), 5u8, "commons\t8\tA hill\tMay\tCC0\t5000\t3000")
-            (toward(0, 90), 1u8, "commons\t9\tA pond\tAnn\tCC0\t5000\t3000")
+            (toward(0, 100), 9u8, "commons\t7\tA lake\tJosé\tCC BY 4.0\t6000\t4000\tAt dawn\t250\t600")
+            (toward(1, 100), 5u8, "commons\t8\tA hill\tMay\tCC0\t5000\t3000\t\t500\t500")
+            (toward(0, 90), 1u8, "commons\t9\tA pond\tAnn\tCC0\t5000\t3000\t\t500\t500")
             (toward(0, -100), 0u8, "broken")
         ]
         let s = shelf_at(t.path(), packed(rows))?
@@ -69,7 +69,7 @@ test "a picture comes back with its credit, and the closest one first" {
         let short = s.near([1.0], 3)
         s.close()
         assert order == [0, 2, 1]
-        assert first == .Some(Entry { at: 0, source: "commons", id: "7", title: "A lake", by: "José", licence: "CC BY 4.0", width: 6000, height: 4000 })
+        assert first == .Some(Entry { at: 0, source: "commons", id: "7", title: "A lake", by: "José", licence: "CC BY 4.0", width: 6000, height: 4000, name: "At dawn", focus_x: 0.25, focus_y: 0.6 })
         assert broken == .None && past == .None && short.is_empty()
     }
 }
@@ -108,7 +108,7 @@ test "a shelf that is cut short is refused" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("find")?
         defer std.test.TempDir.close_quiet(move t)
-        let whole = packed([(toward(0, 1), 1u8, "commons\t7\tA\tB\tCC0\t1\t1")])
+        let whole = packed([(toward(0, 1), 1u8, "commons\t7\tA\tB\tCC0\t1\t1\t\t0\t0")])
         for n in [0u64, 10, 64, 80, whole.len() - 1] {
             let refused = try {
                 shelf_at(t.path(), whole[..n].to_vec())?.close()

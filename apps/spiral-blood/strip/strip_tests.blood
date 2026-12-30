@@ -11,7 +11,7 @@ priv fn band(n: u64) -> Band {
     b.fill(row(n))
     b
 }
-priv fn entry(title: str, width: u64, height: u64) -> find.Entry { find.Entry { at: 0, source: "commons", id: "1", title: title.clone(), by: "A", licence: "CC0", width, height } }
+priv fn entry(title: str, width: u64, height: u64) -> find.Entry { find.Entry { at: 0, source: "commons", id: "1", title: title.clone(), by: "A", licence: "CC0", width, height, name: "", focus_x: 0.5, focus_y: 0.5 } }
 
 test "a full band goes round and never shows a gap" {
     let b = band(12)
