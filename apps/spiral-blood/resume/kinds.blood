@@ -152,7 +152,9 @@ priv fn part(s: str) -> i64 {
     if words.len() >= 2 {
         let last: view str = words[words.len() - 1]
         let head = std.text.join([words[i].clone() for i in 0..words.len() - 1], " ")
-        if is_postcode(last) && head.len() > 0 { return part(head) }
+        // "London SE3".
+        let district = last.len() >= 2 && last.len() <= 4 && resume.chars.starts(last, { c => resume.chars.is_upper(c) }) && resume.chars.is_digit(last.byte(last.len() - 1)) && !resume.chars.any(last, { c => resume.chars.is_lower(c) || !resume.chars.is_alnum(c) })
+        if (is_postcode(last) || district) && head.len() > 0 { return part(head) }
         if is_postcode(words[0]) && !resume.chars.any(words[0], { c => resume.chars.is_letter(c) }) && words.len() <= 4 { return 2 }
         if resume.chars.same_at(low, 0, "greater ") { return part(t[8..]) }
     }
@@ -216,6 +218,9 @@ pub fn place(s: str) -> i64 {
 
 pub fn is_place(s: str) -> bool { place(s) >= 2 }
 
+/// "University of California", which its campus follows.
+pub fn is_state_university(s: str) -> bool { resume.chars.last_word(s) != "" && resume.headings.plain(s).contains("university of ") && listed(REGIONS, resume.headings.plain(resume.chars.last_word(s))) }
+
 /// Where the place at the end of "Rio Puerco General Hospital, Belen, NM" starts.
 pub fn place_at_end(s: str) -> Option<u64> {
     let commas: Vec<u64> = []
@@ -235,7 +240,7 @@ pub fn place_at_end(s: str) -> Option<u64> {
         if k > 2 && !tail.contains(" and ") { continue }
         let sure = place(tail)
         // "University of California, Berkeley" has its town in its name.
-        if k == 1 && sure == 3 && resume.chars.last_word(s[..at]) != "" && resume.headings.plain(s[..at]).contains("university of ") && listed(REGIONS, resume.headings.plain(resume.chars.last_word(s[..at]))) { continue }
+        if k == 1 && sure == 3 && is_state_university(s[..at]) { continue }
         let alone = k == 1
         if sure >= 4 || (alone && sure >= 3) { return .Some(at) }
     }

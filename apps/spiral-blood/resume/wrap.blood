@@ -77,6 +77,8 @@ pub fn breaks_an_address(line: str, next: str) -> bool {
         let whole = [".com", ".org", ".net", ".edu"].any({ end => word.ends_with(end) })
         return !whole && next.len() <= 4 && (!next.contains(".") || next.starts_with("."))
     }
+    // "linkedin.com/in/khalvorsenpi" over "ke-example".
+    if word.contains("/in/") && next.contains("-") && !next.contains(".") && !next.contains("/") { return true }
     (word.contains("/") && word.contains(".") && (word.ends_with("-") || word.ends_with("/") || word.ends_with("."))) || (word.ends_with("-") && next.contains("@")) || (word.contains("/") && word.contains(".") && next.starts_with("-"))
 }
 

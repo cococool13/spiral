@@ -888,6 +888,8 @@ priv fn are_two_names(a: str, whole: str) -> bool {
     (school >= 3 && other <= -3) || (school <= -3 && other >= 3) || (job >= 3 && next <= -3) || (job <= -3 && next >= 3)
 }
 
+priv fn said_ends(l: Line) -> bool { resume.wrap.ends_a_sentence(l.text()) || l.text().ends_with(")") }
+
 /// Which part of `whole` the line `l` is the rest of, if of any. `above` is the last line of `whole` on
 /// the page.
 priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, listing: bool) -> Option<u64> {
@@ -915,6 +917,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, listing: bool)
             let word = (l.right - l.x) * resume.chars.first_word(text).char_count().to_f64() / std.num.max(text.char_count(), 1).to_f64()
             if above.right + word > m.right - l.size * 0.6 && resume.dates.find(text) is .None && !resume.wrap.ends_a_sentence(above.cells[end].text) && resume.dates.find(above.cells[end].text) is .None { return .Some(end) }
         }
+        // "Vice President, Clinical", with its dates across, over "and Support Services".
+        if above.cells.len() > 1 && end == above.cells.len() - 1 && l.gap < 1.6 && near(above.cells[0].x0, l.x, l.size) && !resume.wrap.ends_a_sentence(above.cells[0].text) && goes_on_small(text) && resume.dates.find(text) is .None { return .Some(0) }
         // The first part of a line runs as far as the next one lets it: "M.Sc. in Computer" over
         // "Science", with the dates across from them.
         if above.cells.len() > 1 && end == above.cells.len() - 1 && !l.bullet && l.gap < 1.5 && near(above.cells[0].x0, l.x, l.size) && l.bold == above.cells[0].ends_bold && l.italic == above.cells[0].italic {
@@ -930,10 +934,16 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, listing: bool)
     // "Tools: Git, Docker" under another such line.
     if (!whole.bullet || resume.entries.labelled(whole.text()) is .Some(_)) && resume.entries.labelled(text) is .Some(_) && !resume.wrap.dangles(above.text()) { return .None }
     let hangs = near(l.x, whole.x, l.size)
+    // "Groundwater modeling" over "(MODFLOW)".
+    if hangs && l.gap < 1.6 && text.starts_with("(") && text.ends_with(")") && resume.dates.find(text) is .None && !said_ends(above) { return .Some(0) }
     if above.right + l.size > m.right && resume.wrap.breaks_an_address(above.text(), text) { return .Some(0) }
     if hangs && breaks_a_date(whole.cells[0].text, text) { return .Some(0) }
     // Dates, alone or beside a place, are a line of their own.
-    if !whole.bullet && resume.dates.find(text) is .Some(d) && resume.chars.word_count(d.rest) <= 5 && !resume.wrap.dangles(above.text()) && (d.rest == "" || resume.chars.any(d.rest, { c => resume.chars.is_letter(c) }) && resume.kinds.place(resume.chars.trim_by(d.rest, { c => !resume.chars.is_alnum(c) })) >= 1) { return .None }
+    let ran_out = above.right + (l.right - l.x) * resume.chars.first_word(text).char_count().to_f64() / std.num.max(text.char_count(), 1).to_f64() > m.right - l.size * 0.35
+    let named = resume.dates.find(text) is .Some(d) && resume.chars.trim(d.rest) != "" && !(resume.dates.split(text) is .Some(r) && r.rest == "") && resume.kinds.place(resume.chars.trim_by(d.rest, { c => !resume.chars.is_alnum(c) })) < 2 && !starts_with_a_date(text)
+    // A line that ends in its dates is whole.
+    if !whole.bullet && above.when is .None && resume.dates.split(above.text()) is .Some(r) && r.end.raw != "" && resume.chars.trim_end_by(above.text(), { c => c == ')' }).ends_with(r.end.raw) { return .None }
+    if !whole.bullet && !(ran_out && named && above.x == l.x && above.text().char_count() > 12) && resume.dates.find(text) is .Some(d) && resume.chars.word_count(d.rest) <= 5 && !resume.wrap.dangles(above.text()) && (d.rest == "" || resume.chars.any(d.rest, { c => resume.chars.is_letter(c) }) && resume.kinds.place(resume.chars.trim_by(d.rest, { c => !resume.chars.is_alnum(c) })) >= 1) { return .None }
     // Would its first word have fitted on the line above?
     let words = l.right - l.x
     let first = words * resume.chars.first_word(text).char_count().to_f64() / std.num.max(text.char_count(), 1).to_f64()

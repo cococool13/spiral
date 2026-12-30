@@ -233,6 +233,8 @@ priv fn is_body(l: resume.layout.Line) -> bool {
         return resume.chars.word_count(rest) > 16 && resume.wrap.ends_a_sentence(l.said)
     }
     if l.cells.len() > 1 { return false }
+    // "$3,200,000; Principal Investigator".
+    if resume.chars.starts(l.said, { c => c == '$' || c == 0xA3 || c == 0x20AC }) && resume.dates.find(l.said) is .None { return true }
     // "Key Achievements:" opens a list inside the entry.
     if l.said.ends_with(":") { return true }
     if is_labelled_detail(l.said) || resume.contact.is_detail_line(l.said) || names_links(l.said) { return true }
@@ -501,7 +503,16 @@ priv fn divided(text: str) -> Vec<(str, str)> {
             whole.push((resume.chars.trim(rest[word..]).to_owned(), " ${rest[..word]} "))
         } else { whole.push((part.clone(), joint.clone())) }
     }
-    whole
+    // "Valley Health, Harrisonburg, VA: Vice President".
+    let out: Vec<(str, str)> = []
+    for (part, joint) in whole {
+        let at = part.find(": ") ?? part.len()
+        if at < part.len() && (resume.kinds.place_at_end(part[..at]) is .Some(_) || resume.kinds.place(part[..at]) >= 2 || resume.kinds.employer(part[..at]) >= 4 && resume.kinds.title(part[at + 2..]) >= 3) && resume.chars.has_text(part[at + 2..]) {
+            out.push((part[..at].clone(), joint.clone()))
+            out.push((resume.chars.trim(part[at + 2..]).to_owned(), ": "))
+        } else { out.push((part.clone(), joint.clone())) }
+    }
+    out
 }
 
 /// Takes the place out of the parts: one that is nothing else, or the end of one.
@@ -515,6 +526,12 @@ priv fn Head.take(mut h: Head, i: u64) {
 priv fn could_be_place(s: str) -> bool {
     let parts = resume.chars.split_by(s, { c => c == ',' })
     parts.len() <= 3 && !parts.any({ p => resume.kinds.place(resume.chars.trim(s[p.0..p.1])) < 1 })
+}
+
+/// One or two words that name no job, no employer and no school.
+priv fn is_town_shaped(s: str) -> bool {
+    let t = resume.chars.trim(s)
+    resume.chars.word_count(t) <= 2 && resume.kinds.place(t) >= 1 && !t.contains(".") && !resume.chars.starts(t[std.text.decode_char(t, 0).len..], { c => resume.chars.is_upper(c) }) && resume.kinds.title(t) < 1 && resume.kinds.employer(t) < 1 && resume.kinds.school(t) < 1 && resume.kinds.degree(t) < 1
 }
 
 priv fn take_place(mut h: Head) {
@@ -579,6 +596,23 @@ priv fn guess_place(mut h: Head, usual: u64, needs: u64, ends: bool) {
             return
         }
     }
+    // "King Alfred's School, Winchester": a name that is plainly whole, and one or two words after it.
+    let k = h.atoms.len()
+    while k > 0 {
+        k -= 1
+        let text = h.atoms[k].text.clone()
+        let at = text.rfind(",") ?? continue
+        if !is_town_shaped(text[at + 1..]) || text[..at].count(",") > 1 || text[..at].contains(",") && !is_town_shaped(text[(text[..at].rfind(",") ?? 0) + 1..at]) || text[..at].contains(",") && std.num.max(resume.kinds.employer(text[..at]), resume.kinds.school(text[..at])) < 4 { continue }
+        let above = text[..at].rfind(",") ?? 0
+        if above > 0 && is_town_shaped(text[above + 1..at]) { at = above }
+        if resume.kinds.is_state_university(text[..at]) || text[..at].count(",") > 1 { continue }
+        let first = resume.chars.first_word(text[..at])
+        if std.num.max(resume.kinds.employer(text[..at]), resume.kinds.school(text[..at])) < 4 || resume.kinds.title(text[..at]) >= 3 || resume.kinds.degree(text[..at]) >= 3 || first == "" { continue }
+        h.place = resume.chars.trim(text[at + 1..]).to_owned()
+        h.atoms[k].text = resume.chars.trim(text[..at]).to_owned()
+        h.place_guessed = true
+        return
+    }
     // One part more than the entry has names for: the last that could be a town is one.
     if h.atoms.len() > needs {
         let i = h.atoms.len()
@@ -628,12 +662,15 @@ priv fn by_ends(kind: Kind, s: str) -> Option<(u64, i64)> {
     .Some((parts[n - 1].0 - 1, if last > -3 { 4 } else { first - last + 2 }))
 }
 
+/// "Three Rivers Builders, Inc.".
+priv fn is_form_of_firm(word: str) -> bool { resume.chars.listed(["inc", "llc", "ltd", "llp", "corp", "co", "plc", "gmbh", "pc", "pllc", "lp", "limited", "incorporated"], std.text.lower(resume.chars.trim_by(word, { c => !resume.chars.is_alnum(c) }))) }
+
 /// The comma that best divides one text into the two names, and how much the words back it.
 priv fn best_comma(kind: Kind, s: str) -> Option<(u64, i64)> {
     if by_ends(kind, s) is .Some(cut) { return .Some(cut) }
     let best: Option<(u64, i64)> = .None
     for i in 0..s.len() {
-        if s.byte(i) != ',' || s[..i].count("(") > s[..i].count(")") { continue }
+        if s.byte(i) != ',' || s[..i].count("(") > s[..i].count(")") || is_form_of_firm(resume.chars.first_word(s[i + 1..])) { continue }
         let a = lean(kind, s[..i])
         let b = lean(kind, s[i + 1..])
         // The two sides have to disagree.
@@ -669,6 +706,8 @@ priv fn parts_by_line(kind: Kind, h: Head) -> Option<Vec<str>> {
         }
     }
     if out.len() == h.atoms.len() || out.len() > 2 { return .None }
+    // "Levee Evaluation – Engineer of Record".
+    if kind == .Project && h.atoms.len() == 2 && resume.kinds.title(h.atoms[1].text) >= 3 && resume.kinds.title(h.atoms[0].text) < 3 { return .None }
     if out.len() == 1 {
         // A project's name says what it is; it has no employer beside it.
         if kind != .Project || h.atoms.any({ a => resume.kinds.employer(a.text) >= 4 }) { return .None }
@@ -804,7 +843,7 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
         if n.second != "" {
             // A project is named first, and then who it was for.
             let side = n.sides + usual + (if section == "proj" { 4 } else { 0 })
-            let job_first = side >= 0
+            let job_first = side >= 0 || section == "proj"
             role.title = if job_first { n.first.clone() } else { n.second.clone() }
             role.organization = if job_first { n.second.clone() } else { n.first.clone() }
             if side.abs() < 3 || n.cut_by_guess || (n.sides > 0) != job_first && n.sides.abs() >= 4 {
@@ -939,6 +978,8 @@ pub fn schools_of(lines: [resume.layout.Line], place: str, mut notes: Notes) -> 
 /// as certifications: its lines name a job and an employer, with dates or with lines under them.
 pub fn holds_entries(lines: [resume.layout.Line], title: str) -> bool {
     let blocks = blocks_of(lines)
+    // "United States Navy, 2006–2010, Honorable Discharge".
+    if lines.len() == 1 && lines[0].cells.len() == 1 && lines[0].when is .Some(r) && !lines[0].said.ends_with(r.end.raw) && lines[0].said.contains("${r.end.raw},") { return false }
     // Dates over lines that say more is an entry, whatever the section is called.
     let told = blocks.count({ b => b.head.any({ k => has_date(lines[k]) }) && b.body.any({ k => lines[k].bullet }) })
     if told * 2 > blocks.len() { return true }
