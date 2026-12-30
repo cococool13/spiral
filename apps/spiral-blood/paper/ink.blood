@@ -128,6 +128,22 @@ priv fn ruled_under(g: Gray, s: Spot) -> Option<(f64, f64)> {
     .None
 }
 
+/// Where the longest stroke across a line is, `d` pixels along it. A speck of dust is none.
+priv fn tallest_run(g: Gray, s: Spot, ax: f64, ay: f64, d: f64, rows: u64, dark: f64) -> Option<(u64, u64)> {
+    let best: Option<(u64, u64)> = .None
+    let from: u64 = 0
+    let long: u64 = std.num.max(2, rows / 14)
+    for up in 0..rows + 1 {
+        if up < rows && at(g, s.x0 + ax * d + ay * up.to_f64(), s.y0 + ay * d - ax * up.to_f64()).to_f64() <= dark { continue }
+        if up - from >= long {
+            long = up - from
+            best = .Some((from, up - 1))
+        }
+        from = up + 1
+    }
+    best
+}
+
 /// How far before a line a bullet stands, in pixels: a small filled mark at the height of the small
 /// letters, with nothing else to its left. The recogniser leaves some out.
 priv fn mark_before(g: Gray, s: Spot) -> Option<f64> {
@@ -146,17 +162,12 @@ priv fn mark_before(g: Gray, s: Spot) -> Option<f64> {
     let high: u64 = 0
     let ink: u64 = 0
     for d in 1..reach {
-        let dark: u64 = 0
-        for up in 0..rows {
-            if at(g, s.x0 - ax * d.to_f64() + ay * up.to_f64(), s.y0 - ay * d.to_f64() - ax * up.to_f64()).to_u64() + 70 > light.to_u64() { continue }
-            dark += 1
-            low = std.num.min(low, up)
-            high = std.num.max(high, up)
-        }
-        if dark == 0 { continue }
+        let run = tallest_run(g, s, ax, ay, 0.0 - d.to_f64(), rows, light.to_f64() - 70.0) ?? continue
+        low = std.num.min(low, run.0)
+        high = std.num.max(high, run.1)
         if first is .None { first = .Some(d) }
         last = d
-        ink += dark
+        ink += run.1 - run.0 + 1
     }
     let from = first ?? return .None
     let wide = (last - from + 1).to_f64()
@@ -242,11 +253,10 @@ priv fn stops(g: Gray, s: Spot) -> bool {
     for back in 0..most {
         let d = from - back.to_f64()
         let dark = false
-        for up in 0..rows {
-            if at(g, s.x0 + ax * d + ay * up.to_f64(), s.y0 + ay * d - ax * up.to_f64()) > 110 { continue }
+        if tallest_run(g, s, ax, ay, d, rows, 110.0) is .Some(run) {
             dark = true
-            low = std.num.min(low, up)
-            high = std.num.max(high, up)
+            low = std.num.min(low, run.0)
+            high = std.num.max(high, run.1)
         }
         if dark { wide += 1 } else if wide > 0 { break } else { clear += 1 }
     }

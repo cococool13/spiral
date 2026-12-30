@@ -968,6 +968,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     if !l.dated() && breaks_a_place(above.text(), l.cells[0].text) && above.cells.len() == whole.cells.len() { return .Some(whole.cells.len() - 1) }
     // "Interagency lead-" over "ership".
     if l.gap < 1.9 && (l.x - above.x).abs() < l.size * 2.0 && !whole.bullet && above.text().ends_with("-") && resume.chars.word_count(above.text()) > 1 && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) && resume.dates.find(above.text()) is .None { return .Some(0) }
+    // "2025 — Ash Weather" over "2022 — Slow Heat".
+    if starts_with_a_date(whole.text()) && starts_with_a_date(l.cells[0].text) && l.gap > 0.6 && !resume.wrap.dangles(above.text()) { return .None }
     // "$41 million in" over "revenue": whatever the room between them, only a sentence goes on so.
     if whole.bullet && l.page == above.page && l.gap < 2.6 && l.x > whole.left - l.size && l.x < whole.x + l.size * 2.0 && !resume.wrap.ends_a_sentence(above.text()) && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) && resume.chars.word_count(above.text()) > 3 { return .Some(whole.cells.len() - 1) }
     if above.text().ends_with("-") && !above.text().contains(" ") && l.gap < 1.9 && resume.chars.first_word(l.cells[0].text).contains("@") { return .Some(whole.cells.len() - 1) }
@@ -1039,8 +1041,6 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     if resume.wrap.ends_a_sentence(said) && resume.dates.split(text) is .Some(_) { return .None }
     // A reference is set with its first line out: the rest hangs under it.
     if l.x > whole.x + l.size * 0.8 && l.x < whole.x + l.size * 5.0 && full && !l.bold && resume.wrap.is_sentence(said) { return .Some(0) }
-    // "2025 — Ash Weather" over "2022 — Slow Heat".
-    if starts_with_a_date(said) && starts_with_a_date(text) { return .None }
     // Set against the right edge, every line of a list reaches it.
     if (above.right - l.right).abs() < 1.0 && (above.x - l.x).abs() > 1.0 && !resume.wrap.is_sentence(said) {
         return if resume.wrap.dangles(said) || (resume.chars.starts(text, { c => resume.chars.is_lower(c) }) && !resume.chars.starts(said, { c => resume.chars.is_lower(c) })) { .Some(0) } else { .None }
