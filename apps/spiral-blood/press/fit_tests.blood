@@ -348,3 +348,21 @@ test "every letter on the page can be clicked, and the caret lands where it was"
         p.close()
     }
 }
+
+test "a word with a hyphen stays whole where the line has another place to end" {
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        let doc = full()
+        doc.summary = ""
+        let split: u64 = 0
+        for i in 0..24 {
+            doc.experience[0].bullets[0].text = "${std.text.repeat("a ", i)}Led a six-person team through a long-planned move of every well-known customer, kept the on-call rota fair and wrote the hand-over notes that the night-shift crew still uses today"
+            for id in press.STYLES {
+                let f = p.fit(doc, full_order(doc), press.style(id), press.accent("ink"), 792.0)
+                for l in f.lines { if f.blocks[l.block].id == "exp-0-b-0" && std.text.trim_end(p.words(f, l)).ends_with("-") { split += 1 } }
+            }
+        }
+        std.test.assert_msg(split <= 6, "$split of 144 bullets split a word")
+        p.close()
+    }
+}

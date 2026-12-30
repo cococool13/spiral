@@ -176,13 +176,15 @@ priv fn seams_of(whole: Whole, all: str, solid: Vec<(i64, i64)>, ends: Vec<i64>)
         // Between two facts is a better place than inside one, so an employer's name stays whole.
         let inner = if ends.len() > 0 && !ends.contains(at) { 0.6 } else { 0.0 }
         let ends_short = is_short(word)
+        // "six-person" reads better whole.
+        let split = if spaces == 0 && word.ends_with("-") { 0.4 } else { 0.0 }
         // Words that read the other way run back over themselves, so a seam is never before the last one,
         // and the end of the text is the end of the line.
         let ended = byte >= all.len()
         let x = if ended { whole.width } else { whole.along(at).max(far) }
         let ink = if ended && spaces == 0 { x } else { whole.along(at - spaces).max(far) }
         far = x
-        out.push(Seam { at, x, ink, cost: inner + if ends_short { 0.2 } else { 0.0 }, hard: all.byte(byte - 1) == '\n' && byte < all.len(), hang: hang_at(whole, all, byte, at) })
+        out.push(Seam { at, x, ink, cost: inner + split + if ends_short { 0.2 } else { 0.0 }, hard: all.byte(byte - 1) == '\n' && byte < all.len(), hang: hang_at(whole, all, byte, at) })
         last = .Some(from)
     }
     if out.is_empty() { out.push(Seam { at: units, x: 0.0, ink: 0.0, cost: 0.0, hard: false, hang: 0.0 }) }
