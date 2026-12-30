@@ -342,7 +342,7 @@ priv fn tidy(line: str) -> str {
         words += 1
         spread = spread && std.text.decode_char(line, from).len == to - from
         let (next, end) = resume.chars.next_word(line, to)
-        let one_space = next < end && std.text.decode_char(line, to).len == next - to
+        let one_space = next < end && line.byte(to) != '\t' && std.text.decode_char(line, to).len == next - to
         if !one_space {
             if spread && words >= 3 {
                 out.truncate(part)

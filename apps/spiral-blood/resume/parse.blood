@@ -161,6 +161,11 @@ priv fn setting_of(flows: [resume.layout.Flow], dates_first: bool) -> Option<Set
             let rooms = rooms_of(flows, look)
             let named = if rooms.is_empty() { 0 } else { weighed(flows, look, rooms[0], dates_first).1 }
             let settled = false
+            // Every one of them is a heading, however much room it has.
+            if !rooms.is_empty() && (rooms[0] >= 1.25 || look.size >= body_size(flows) * 1.2) {
+                let (many, known, against, closer, _) = weighed(flows, look, rooms[0], dates_first)
+                if known >= 3 && known * 10 >= many * 7 && against + closer == 0 { rooms.truncate(1) }
+            }
             for k in 0..rooms.len() {
                 let room = rooms[rooms.len() - 1 - k]
                 let (many, known, against, closer, stacked) = weighed(flows, look, room, dates_first)
@@ -437,7 +442,7 @@ priv fn parts_of(flows: [resume.layout.Flow], seen: bool, mut header: Vec<resume
             let found = opened(l, if i > 0 { .Some(lines[i - 1].clone()) } else { .None }, if i + 1 < lines.len() { .Some(lines[i + 1].clone()) } else { .None }, known, dates_first, body, named || n > 0 || parts.len() > 0 || reached, if parts.len() > 0 { parts[parts.len() - 1].section } else { .Contact })
             if found is .None && setting is .Some(s) && i + n > 0 && is_set_so(l, s, parts.is_empty(), lines[i + 1..], dates_first) && !(i > 0 && resume.headings.heading_of(lines[i - 1].said) is .Some(_) && resume.headings.heading_of(l.said) is .None) { found = .Some(resume.headings.kind_of(l.said)) }
             // "Languages" over some of the skills, in the type of the headings and closer to what is above it.
-            if found is .Some(_) && setting is .Some(s) && s.many >= 3 && parts.len() > 0 && !parts[parts.len() - 1].lines.is_empty() && l.gap < s.room * 0.85 && set_alike(s.look, look_of(l)) { found = .None }
+            if found is .Some(_) && setting is .Some(s) && s.many >= 3 && parts.len() > 0 && !parts[parts.len() - 1].lines.is_empty() && l.gap < s.room * (if resume.headings.heading_of(l.said) is .None && std.num.max(resume.kinds.employer(l.said), std.num.max(resume.kinds.title(l.said), resume.kinds.school(l.said))) >= 4 { 0.97 } else { 0.85 }) && set_alike(s.look, look_of(l)) { found = .None }
             // How heavy type is and where a line is ruled are measured in a picture, not known.
             let under_way = if parts.is_empty() { reached } else { !parts[parts.len() - 1].lines.is_empty() }
             if seen && found is .None && under_way && i > 0 && i + 1 < lines.len() && usual is .Some(u) && is_seen_as_heading(l, lines[i + 1], (parts.len() > 0 && parts[parts.len() - 1].section == .Skills) || (i + 2 < lines.len() && !lines[i + 1].bullet && lines[i + 2].dated()), u, room) { found = .Some(resume.headings.kind_of(l.said)) }
@@ -694,6 +699,15 @@ priv fn settle_by_content(mut parts: Vec<Part>) {
         }
         if found is .Some(at) { parts[at].section = .Education }
     }
+    // "Technical Skills" over nothing, and then "Languages": the first of its groups.
+    for at in 1..parts.len() {
+        if parts[at - 1].section != .Skills || !parts[at - 1].lines.is_empty() || parts[at].section != .More || !are_groups(parts[at].lines) { continue }
+        let name = parts[at].title.clone()
+        parts[at - 1].lines.push(resume.layout.Line { cells: [resume.layout.Cell { text: name.clone() }], said: name })
+        let under = std.mem.take(mut parts[at].lines)
+        parts[at - 1].lines.append_move(under)
+        parts[at].title = ""
+    }
     for p in mut parts { if p.title != "" && p.section == .Experience && !p.lines.is_empty() && resume.headings.heading_of(p.title) is .None && entries_in(p.lines).2 == 0 { p.section = .More } }
     // Somebody's jobs are the longest list of entries with dates, whatever stands over it: "Engagements",
     // "Career Highlights", "Kitchens".
@@ -732,7 +746,10 @@ priv fn by_shape(parts: [Part], at: u64) -> Option<resume.headings.Section> {
     // "Hello" over a paragraph about the person, ahead of everything they did.
     let ahead = !parts[..at].any({ q => q.section == .Experience || q.section == .Projects || q.section == .Leadership })
     if ahead && !has(parts, .Summary) && (is_prose(p.lines) || at == 0 && is_said(p.lines)) { return .Some(.Summary) }
-    if !names_a_list(p.title) && are_groups(p.lines) && !has(parts, .Skills) { return .Some(.Skills) }
+    let list = !names_a_list(p.title) && are_groups(resume.entries.with_plain_marks(p.lines))
+    // One short list more, once the skills are told: what somebody does on weekends.
+    if list && at > 0 && has(parts, .Skills) && !has(parts, .Interests) && p.lines.len() <= 2 && !p.lines.any({ l => l.said.contains(":") }) { return .Some(.Interests) }
+    if !names_a_list(p.title) && !has(parts, .Skills) && (list || p.lines.len() >= 6 && p.lines.all({ l => resume.chars.word_count(l.said) <= 5 && l.cells.len() <= 3 && !l.dated() && resume.dates.find(l.said) is .None && !resume.wrap.ends_a_sentence(l.said) })) { return .Some(.Skills) }
     .None
 }
 

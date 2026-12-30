@@ -54,6 +54,7 @@ pub struct Cell {
     pub italic: bool = false
     /// Its last words are.
     ends_bold: bool = false
+    ends_italic: bool = false
 }
 
 /// One line as a person reads it.
@@ -644,7 +645,8 @@ priv fn best_gutter(s: Sheet, some: Vec<u64>) -> Option<Gutter> {
         left = std.num.min(left, s.pieces[i].x0)
         right = std.num.max(right, s.pieces[i].x1)
     }
-    if s.width > 0.0 && right - left < s.width * 0.36 { return .None }
+    let level = [k for k in 1..some.len()].any({ k => s.pieces[some[k - 1]].heads && s.pieces[some[k]].heads && (s.pieces[some[k - 1]].y - s.pieces[some[k]].y).abs() < 1.0 })
+    if !level && s.width > 0.0 && right - left < s.width * 0.36 { return .None }
     // A column starts where several lines start.
     let starts: Vec<f64> = [s.pieces[i].x0 for i in some]
     starts.sort_by({ a, b => by(a, b) })
@@ -727,6 +729,8 @@ priv fn judged(s: Sheet, run: [u64], x: f64) -> Option<Gutter> {
     let l = side(s, left, right)
     let r = side(s, right, left)
     if r.headings == 0 && are_ends_of_rows(s, left, right) { return .None }
+    // "Data Scientist" and "Farebox Analytics" over "Remote" and "Mar 2022 to date": one entry in two rows.
+    if left.len() <= 3 && left.len() == right.len() && left.any({ i => !s.pieces[i].heads }) && [k for k in 0..left.len()].all({ k => (s.pieces[left[k]].y - s.pieces[right[k]].y).abs() < s.pieces[left[k]].size * SAME_ROW }) && [i for i in run].count({ i => is_dates(s.pieces[i].text) }) == 1 { return .None }
     // Headings that end together and start anywhere are set against the right edge, over one column.
     if r.named >= 2 && (r.headings * 2 < r.named || ends_together(s, right)) { r.headings = 0 }
     if begin_level(s, left, right) { return .Some(Gutter { x: x - 0.5, top: top_of(s, left, right), foot: s.pieces[run[run.len() - 1]].y, column: true, weight: (left.len() + right.len()) * 4 }) }
@@ -899,7 +903,6 @@ priv fn goes_on_beside(s: Sheet, blocks: Vec<Block>) -> bool {
 priv fn place(s: Sheet, n: u64, blocks: Vec<Block>, runs_on: bool, mut out: Vec<Flow>) {
     let columns = blocks.any({ b => b.column })
     let before = out.len()
-    let beside = before
     for b in blocks {
         let lines = rows(s, n, b.some)
         if lines.is_empty() { continue }
@@ -915,9 +918,6 @@ priv fn place(s: Sheet, n: u64, blocks: Vec<Block>, runs_on: bool, mut out: Vec<
         }
         let to: Option<u64> = .None
         if b.part && out.len() > before { to = .Some(out.len() - 1) }
-        // The next row of a table with two columns.
-        if !b.column { beside = out.len() + 1 }
-        if to is .None && b.column && !b.part { for i in beside..out.len() { if out[i].column && (out[i].x0 - x0).abs() <= 1.0 && lines[0].y > out[i].lines[out[i].lines.len() - 1].y { to = .Some(i) } } }
         if to is .None && runs_on && b.column && out.len() > 0 && out[out.len() - 1].column { to = .Some(out.len() - 1) }
         if to is .None && n > 0 && b.column { for i in 0..before { if (out[i].x0 - x0).abs() <= 14.0 && (to is .None || (to is .Some(k) && !out[k].column && out[i].column)) { to = .Some(i) } } }
         // A page of one column carries on the widest text of the page before it.
@@ -1024,7 +1024,8 @@ priv fn lines_of(s: Sheet, page: u64, row: Vec<u64>, margin: Option<Piece>, labe
             l.cells[last - 1].bold = l.cells[last - 1].bold && p.bold
             l.cells[last - 1].italic = l.cells[last - 1].italic && p.italic
             l.cells[last - 1].ends_bold = p.bold
-        } else { l.cells.push(Cell { text: move text, x0: x, x1: p.x1, bold: p.bold, italic: p.italic, ends_bold: p.bold }) }
+            l.cells[last - 1].ends_italic = p.italic
+        } else { l.cells.push(Cell { text: move text, x0: x, x1: p.x1, bold: p.bold, italic: p.italic, ends_bold: p.bold, ends_italic: p.italic }) }
     }
     push_line(move l, mut out)
 }
@@ -1374,7 +1375,7 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
         if above.cells.len() > 1 && end == above.cells.len() - 1 && !l.bullet && l.gap < 1.35 && near(above.cells[0].x0, l.x, l.size) && l.bold && above.cells[0].ends_bold && !above.cells[0].bold && resume.dates.find(text) is .None { return .Some(0) }
         // The first part of a line runs as far as the next one lets it: "M.Sc. in Computer" over
         // "Science", with the dates across from them.
-        if above.cells.len() > 1 && end == above.cells.len() - 1 && !l.bullet && l.gap < 1.5 && near(above.cells[0].x0, l.x, l.size) && l.bold == above.cells[0].ends_bold && l.italic == above.cells[0].italic {
+        if above.cells.len() > 1 && end == above.cells.len() - 1 && !l.bullet && l.gap < 1.5 && near(above.cells[0].x0, l.x, l.size) && l.bold == above.cells[0].ends_bold && l.italic == above.cells[0].ends_italic {
             let c: view Cell = above.cells[0]
             let word = (l.right - l.x) * resume.chars.first_word(text).char_count().to_f64() / std.num.max(text.char_count(), 1).to_f64()
             if c.x1 - c.x0 > l.size * 5.0 && c.x1 + word > above.cells[1].x0 - l.size * 1.5 && !are_two_names(c.text, text) && resume.dates.find(text) is .None { return .Some(0) }
@@ -1399,6 +1400,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     if resume.headings.heading_of(text) is .Some(_) && (set_apart || (whole.bullet && !resume.chars.starts(text, { c => resume.chars.is_lower(c) }))) && !(whole.bullet && resume.wrap.dangles(above.text())) { return .None }
     // "Tools: Git, Docker" under another such line.
     if (!whole.bullet || resume.entries.labelled(whole.text()) is .Some(_)) && resume.entries.labelled(text) is .Some(_) && !resume.wrap.dangles(above.text()) { return .None }
+    // And "Digital – Rhino, SketchUp" under "Design – Hand drafting, Model making".
+    if !whole.bullet && near(l.x, whole.x, l.size) && !resume.wrap.dangles(above.text()) && resume.entries.is_dash_list(whole.text()) && resume.entries.is_dash_list(l.cells[0].text) { return .None }
     let hangs = near(l.x, whole.x, l.size)
     // "Second Class Honours (Upper" over "Division) - Mbagathi University".
     if hangs && l.gap < 1.9 && above.text().count("(") > above.text().count(")") && !text.contains("(") && text.contains(")") { return .Some(0) }

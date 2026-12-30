@@ -77,6 +77,8 @@ pub fn headings_in(lines: [str]) -> Vec<Bare> {
         // A mark on one side only is more often the mark of a list.
         let both = d.1.before != ' ' && d.1.after != ' ' || d.1.spaced
         let sure = if both { names >= 2 && known >= 1 && others <= names / 3 } else if d.1.before == '1' { names >= 2 && known >= 1 && others == 0 } else { names >= 3 && known * (if d.1.before == ' ' { 8 } else { 3 }) >= names && others == 0 && known > 0 }
+        // Nobody lists things with "#", "»" or "==".
+        if !sure && names >= 3 && others == 0 && names <= 12 && (d.1.before == '#' || d.1.before == 0xBB || d.1.before == '=') { sure = true }
         if !sure { continue }
         for e in dressed { if e.1 == d.1 && could_name(e.2) { out.push(Bare { at: e.0, text: e.2.clone(), spaced: d.1.spaced }) } }
     }

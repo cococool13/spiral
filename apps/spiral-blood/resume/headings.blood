@@ -12,7 +12,7 @@ pub enum Section {
 /// The names people type, lowercase, without accents and with `&` spelled out: English, Spanish,
 /// French, German, Portuguese, Italian and Dutch. In the order of their letters with the spaces left
 /// out, because `section_named` halves the list to find one.
-const HEADINGS: [(str, Section); 1811] = [
+const HEADINGS: [(str, Section); 1820] = [
     ("abilita", .Skills)
     ("abilita e competenze", .Skills)
     ("abilitazione", .More)
@@ -313,6 +313,7 @@ const HEADINGS: [(str, Section); 1811] = [
     ("clubs and societies", .More)
     ("colegiacion", .More)
     ("collections", .More)
+    ("college", .Education)
     ("commendations", .Awards)
     ("commercials", .More)
     ("commissions", .More)
@@ -995,10 +996,14 @@ const HEADINGS: [(str, Section); 1811] = [
     ("monographs", .More)
     ("munkatapasztalat", .Experience)
     ("my career", .Experience)
+    ("my jobs", .Experience)
     ("my journey", .Experience)
+    ("my schooling", .Education)
+    ("my skills", .Skills)
     ("my stack", .Skills)
     ("my story", .Summary)
     ("my work", .Experience)
+    ("my work history", .Experience)
     ("nagrody", .Awards)
     ("nagrody i wyroznienia", .Awards)
     ("nationality", .More)
@@ -1320,6 +1325,7 @@ const HEADINGS: [(str, Section); 1811] = [
     ("qualificacoes", .Skills)
     ("qualifications", .Education)
     ("qualifications and skills", .Skills)
+    ("qualifications gained", .Education)
     ("qualifications highlights", .Skills)
     ("qualifications profile", .Summary)
     ("qualifications summary", .Summary)
@@ -1455,6 +1461,7 @@ const HEADINGS: [(str, Section); 1811] = [
     ("sertifikalar", .More)
     ("service", .More)
     ("service and leadership", .Leadership)
+    ("service record", .Experience)
     ("service to the profession", .More)
     ("short courses", .More)
     ("short version", .Summary)
@@ -1613,6 +1620,8 @@ const HEADINGS: [(str, Section); 1811] = [
     ("the work so far", .Experience)
     ("things built", .Projects)
     ("things i built", .Projects)
+    ("things i can do", .Skills)
+    ("things i do well", .Skills)
     ("things i enjoy", .Interests)
     ("things i have made", .Projects)
     ("things i know", .Skills)

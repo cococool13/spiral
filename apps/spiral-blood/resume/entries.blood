@@ -111,6 +111,9 @@ priv fn groups_on(line: str) -> Vec<(str, str)> {
     out
 }
 
+/// Whether a line is a list with its name before a dash.
+pub fn is_dash_list(line: str) -> bool { if dash_label(line) is .Some(p) { items_of(p.1).len() >= 3 && resume.dates.find(line) is .None } else { false } }
+
 /// "Marketing – SEO, Media buying".
 priv fn dash_label(line: str) -> Option<(str, str)> {
     let text = resume.lines.unmarked(line)
@@ -125,14 +128,14 @@ priv fn dash_label(line: str) -> Option<(str, str)> {
 
 /// The lines of a list, with the mark its writer put between the skills read as a bar. "Rust / Java / Go"
 /// line after line is a list; "CI/CD" and one "Word / Excel" among commas are names.
-priv fn with_plain_marks(body: [resume.layout.Line]) -> Vec<resume.layout.Line> {
+pub fn with_plain_marks(body: [resume.layout.Line]) -> Vec<resume.layout.Line> {
     let slashes: u64 = 0
     let others: u64 = 0
     for l in body {
         slashes += l.said.count(" / ")
         for m in [", ", "; ", " | ", " · ", " • "] { others += l.said.count(m) }
     }
-    if slashes < 2 || slashes * 2 < others { return body.to_vec() }
+    if slashes == 0 || slashes == 1 && (others > 0 || body.len() > 1) || slashes * 2 < others { return body.to_vec() }
     let out = body.to_vec()
     for l in mut out {
         for c in mut l.cells { c.text = c.text.replace(" / ", " | ") }
@@ -156,6 +159,9 @@ pub fn skills_of(given: [resume.layout.Line], mut notes: Notes) -> Vec<resume.Sk
     // "Marketing – SEO, Media buying" over "Tools – WordPress, HubSpot".
     let dashes = [true for l in body if dash_label(l.said) is .Some(pair) && items_of(pair.1).len() >= 2].len()
     let dashed = dashes >= 2 && dashes * 10 >= body.len() * 6
+    // One name, then several things, and so on to the end.
+    let count = [items_of(l.said).len() for l in body]
+    let turns = count.len() >= 4 && count.len() % 2 == 0 && [k for k in 0..count.len()].all({ k => !body[k].bullet && body[k].cells.len() == 1 && (count[k] == 1) == (k % 2 == 0) })
     let marked = body.count({ l => l.bullet })
     let single = marked >= 4 && body.count({ l => l.bullet && items_of(l.said).len() > 1 }) * 4 <= marked
     // Names at the edge, each over a few rows set farther in.
@@ -200,7 +206,7 @@ pub fn skills_of(given: [resume.layout.Line], mut notes: Notes) -> Vec<resume.Sk
             continue
         }
         let alone = !l.bullet && l.cells.len() == 1 && items_of(l.said).len() == 1 && l.chars <= 34
-        let heads = alone && i + 1 < body.len() && (grouped && l.gap > 1.5 && body[i + 1].gap < l.gap * 0.8 || (l.bold && !body[i + 1].bold) || (body[i + 1].bullet && commas == false && l.placed) || (commas && !body[i + 1].bullet && items_of(body[i + 1].said).len() > 2 && l.gap > body[i + 1].gap))
+        let heads = alone && i + 1 < body.len() && (turns || grouped && l.gap > 1.5 && body[i + 1].gap < l.gap * 0.8 || (l.bold && !body[i + 1].bold) || (body[i + 1].bullet && commas == false && l.placed) || (commas && !body[i + 1].bullet && items_of(body[i + 1].said).len() > 2 && l.gap > body[i + 1].gap))
         if heads {
             groups.push(resume.SkillGroup { label: l.said.clone() })
             open = true
@@ -226,7 +232,8 @@ priv fn is_year(item: str) -> bool { resume.dates.find(item) is .Some(r) && (r.r
 
 /// Awards and interests, one to a line. The comma only divides when the whole section is one line:
 /// "Dean's List, Fall 2021" in a list is one award with a comma in it.
-pub fn list_of(body: [resume.layout.Line], commas_divide: bool) -> Vec<str> {
+pub fn list_of(given: [resume.layout.Line], commas_divide: bool) -> Vec<str> {
+    let body = if commas_divide { with_plain_marks(given) } else { given.to_vec() }
     let out: Vec<str> = []
     let joined = commas_divide && !(body.len() > 1 && body.all({ l => l.bullet }))
     // Dates in the margin wait until the award has been named.
@@ -259,7 +266,7 @@ pub fn list_of(body: [resume.layout.Line], commas_divide: bool) -> Vec<str> {
         let several = body.len() == 1 && !l.bullet && text.len() < 120 && !one
         // "Music: Trad, Jazz" over "Sport: Hurling".
         let whole = body.len() > 1 && labelled(text) is .Some(_)
-        if !(joined || several) || whole || !text.contains(",") && !text.contains("·") && !text.contains("|") && !text.contains(";") {
+        if !(joined || several) || whole || ![",", "·", "•", "|", ";"].any({ m => text.contains(m) }) {
             if resume.chars.has_nonspace(text) { out.push(text) }
             continue
         }
@@ -365,7 +372,7 @@ pub fn is_school(head: [resume.layout.Line]) -> bool {
     let title: i64 = 0
     for l in head {
         for c in l.cells {
-            degree = std.num.max(degree, resume.kinds.degree(c.text))
+            degree = std.num.max(degree, degree_in(c.text))
             school = std.num.max(school, resume.kinds.school(c.text))
             title = std.num.max(title, resume.kinds.title(c.text))
         }
@@ -373,12 +380,15 @@ pub fn is_school(head: [resume.layout.Line]) -> bool {
     (degree >= 3 && school >= 4) || (school >= 4 && title == 0) || (degree >= 3 && title < 3)
 }
 
+/// "Graduate Research Assistant" is a job, whatever its first word is.
+priv fn degree_in(s: str) -> i64 { if resume.kinds.title(s) >= 4 && resume.kinds.title(resume.chars.last_word(s)) >= 3 { 0 } else { resume.kinds.degree(s) } }
+
 /// How much more an entry reads as a degree than as a job.
 pub fn schooling(head: [resume.layout.Line]) -> i64 {
     let degree: i64 = 0
     let title: i64 = 0
     for l in head { for c in l.cells {
-        degree = std.num.max(degree, resume.kinds.degree(c.text))
+        degree = std.num.max(degree, degree_in(c.text))
         title = std.num.max(title, resume.kinds.title(c.text))
     } }
     if degree >= 3 && degree >= title { 2 } else if title >= 3 { -2 } else { 1 }
@@ -961,6 +971,8 @@ priv fn parts_by_line(kind: Kind, h: Head) -> Option<Vec<str>> {
     if out.len() == h.atoms.len() || out.len() > 2 { return .None }
     // "Levee Evaluation – Engineer of Record".
     if kind == .Project && h.atoms.len() == 2 && resume.kinds.title(h.atoms[1].text) >= 3 && resume.kinds.title(h.atoms[0].text) < 3 { return .None }
+    // "Engineer of Record - Levee Evaluation".
+    if kind == .Project && h.atoms.len() == 2 && resume.kinds.title(h.atoms[0].text) >= 4 && resume.kinds.title(h.atoms[1].text) < 3 && resume.kinds.title(resume.chars.last_word(h.atoms[0].text)) + resume.kinds.title(resume.chars.first_word(h.atoms[0].text)) >= 3 { return .None }
     if out.len() == 1 {
         // A project's name says what it is; it has no employer beside it.
         if kind != .Project || h.atoms.any({ a => resume.kinds.employer(a.text) >= 4 }) { return .None }
