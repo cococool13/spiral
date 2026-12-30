@@ -2,11 +2,11 @@
 /// the pictures that lie that way are the answer. Nothing typed leaves the Mac.
 namespace find
 
-/// The model that reads a search. Made by `catalog/words.py`, which holds the training and the format.
-pub struct Words {
-    table: Vec<i8>
+/// The model that reads a search, in one file read in place. Made by `catalog/words.py`, which holds
+/// the training and the format.
+pub linear struct Words {
+    map: std.ReadMap
     scale: f32
-    weights: Vec<f32>
     pub dims: u64
 }
 
@@ -18,20 +18,30 @@ priv const HEADS: u64 = 4
 priv const EACH: u64 = 64
 priv const DEEP: u64 = 3
 priv const LONG: u64 = 24
+priv const WEIGHTS: u64 = HEAD + BUCKETS * WIDE
 priv const PARTS: u64 = 16
 
-pub fn Words.open(bytes: [u8]) -> Words fails { std.Malformed } {
+pub fn Words.open(move map: std.ReadMap) -> Words fails { std.Malformed } {
+    let dims = shape(map.view_of()) catch { why => { let _ = try map.close(); fail why } }
+    let scale = f32_at(map.view_of(), 8)
+    Words { map: move map, scale, dims }
+}
+
+pub fn Words.close(move m: Words) {
+    let Words { map, .. } = move m
+    let _ = try map.close()
+}
+
+/// How long its directions are, when every part is there.
+priv fn shape(bytes: [u8]) -> u64 fails { std.Malformed } {
     if bytes.len() < HEAD || !begins(bytes, MARK) { fail std.Malformed { at: 0 } }
     let sizes = [BUCKETS, WIDE, HEADS, DEEP, LONG]
     for i in 0..5 { if u32_at(bytes, 8 + i * 4).to_u64() != sizes[i] { fail std.Malformed { at: 8 + i * 4 } } }
     let dims = u32_at(bytes, 28).to_u64()
-    let from = HEAD + BUCKETS * WIDE
     let layer = 4 * WIDE + (WIDE + 1) * WIDE * 3 + (WIDE + 1) * WIDE + (WIDE + 1) * WIDE * 4 + (WIDE * 4 + 1) * WIDE
     let count = LONG * WIDE + DEEP * layer + 2 * WIDE + (WIDE + 1) * dims
-    if bytes.len() != from + count * 4 { fail std.Malformed { at: bytes.len() } }
-    let weights = Vec.with_capacity<f32>(count)
-    for i in 0..count { weights.push(std.f32.from_bits(u32_at(bytes, from + i * 4))) }
-    Words { table: bytes[HEAD..from].to_vec().map({ x => signed(x) }), scale: std.f32.from_bits(u32_at(bytes, 32)), weights, dims }
+    if bytes.len() != WEIGHTS + count * 4 { fail std.Malformed { at: bytes.len() } }
+    dims
 }
 
 priv fn begins(b: [u8], mark: str) -> bool {
@@ -42,6 +52,10 @@ priv fn begins(b: [u8], mark: str) -> bool {
 priv fn signed(x: u8) -> i8 { if x < 128 { x.to_i8() } else { (x.to_i16() - 256).to_i8() } }
 
 priv fn u32_at(b: [u8], at: u64) -> u32 { b[at].to_u32() | b[at + 1].to_u32() << 8 | b[at + 2].to_u32() << 16 | b[at + 3].to_u32() << 24 }
+
+/// The weight at place `i`.
+@inline
+priv fn f32_at(w: [u8], i: u64) -> f32 { std.f32.from_bits(u32_at(w, i * 4)) }
 
 @overflow(wrap)
 priv fn hash(b: [u8]) -> u64 {
@@ -84,34 +98,36 @@ pub fn Words.read(m: Words, text: str) -> Option<Vec<f32>> {
     let n = words.len()
     if n == 0 { return .None }
     let at: u64 = 0
-    let w: [f32] = m.weights
-    let h = w[..n * WIDE].to_vec()
+    let table = m.map.view_of()[HEAD..WEIGHTS]
+    let w = m.map.view_of()[WEIGHTS..]
+    let h = Vec.with_capacity<f32>(n * WIDE)
+    for i in 0..n * WIDE { h.push(f32_at(w, i)) }
     at += LONG * WIDE
     for i in 0..n {
         let p = parts(words[i])
         let k = m.scale / std.f32.sqrt(p.len().to_f32())
-        for q in p { for j in 0..WIDE { h[i * WIDE + j] += m.table[q * WIDE + j].to_f32() * k } }
+        for q in p { for j in 0..WIDE { h[i * WIDE + j] += signed(table[q * WIDE + j]).to_f32() * k } }
     }
     for _layer in 0..DEEP {
-        let a = norm(h, w[at..at + 2 * WIDE])
+        let a = norm(h, w, at)
         at += 2 * WIDE
-        let qkv = times(a, WIDE, w[at..at + (WIDE + 1) * WIDE * 3], WIDE * 3)
+        let qkv = times(a, WIDE, w, at, WIDE * 3)
         at += (WIDE + 1) * WIDE * 3
-        add(mut h, times(attend(qkv, n), WIDE, w[at..at + (WIDE + 1) * WIDE], WIDE))
+        add(mut h, times(attend(qkv, n), WIDE, w, at, WIDE))
         at += (WIDE + 1) * WIDE
-        let b = norm(h, w[at..at + 2 * WIDE])
+        let b = norm(h, w, at)
         at += 2 * WIDE
-        let up = times(b, WIDE, w[at..at + (WIDE + 1) * WIDE * 4], WIDE * 4)
+        let up = times(b, WIDE, w, at, WIDE * 4)
         at += (WIDE + 1) * WIDE * 4
         for i in 0..up.len() { up[i] = std.num.max(up[i], 0.0) }
-        add(mut h, times(up, WIDE * 4, w[at..at + (WIDE * 4 + 1) * WIDE], WIDE))
+        add(mut h, times(up, WIDE * 4, w, at, WIDE))
         at += (WIDE * 4 + 1) * WIDE
     }
-    let last = norm(h, w[at..at + 2 * WIDE])
+    let last = norm(h, w, at)
     at += 2 * WIDE
     let mean = Vec.filled<f32>(WIDE, 0.0)
     for i in 0..last.len() { mean[i % WIDE] += last[i] / n.to_f32() }
-    let out = times(mean, WIDE, w[at..], m.dims)
+    let out = times(mean, WIDE, w, at, m.dims)
     let long = std.f32.sqrt(dot(out, 0, out, 0, m.dims))
     .Some(out.map({ x => x / long }))
 }
@@ -130,15 +146,28 @@ priv fn dot(a: [f32], i: u64, b: [f32], j: u64, width: u64) -> f32 {
     std.simd.f32x4.reduce_add(sum)
 }
 
-/// Each row of `x` through one layer: its weights, one output after another, then what is added to each.
-priv fn times(x: Vec<f32>, wide: u64, w: [f32], out: u64) -> Vec<f32> {
+/// The same with weights in the file, from place `j`.
+@inline
+priv fn weigh(a: [f32], i: u64, w: [u8], j: u64, width: u64) -> f32 {
+    let sum = std.simd.f32x4.splat(0.0)
+    let k: u64 = 0
+    while k < width {
+        sum = std.simd.f32x4.fma(std.simd.f32x4.load_slice(a, i + k), std.simd.f32x4.load(w, (j + k) * 4), sum)
+        k += 4
+    }
+    std.simd.f32x4.reduce_add(sum)
+}
+
+/// Each row of `x` through the layer at `at`: its weights, one output after another, then what is added
+/// to each.
+priv fn times(x: Vec<f32>, wide: u64, w: [u8], at: u64, out: u64) -> Vec<f32> {
     let rows = x.len() / wide
     let y = Vec.with_capacity<f32>(rows * out)
-    for r in 0..rows { for o in 0..out { y.push(dot(x, r * wide, w, o * wide, wide) + w[out * wide + o]) } }
+    for r in 0..rows { for o in 0..out { y.push(weigh(x, r * wide, w, at + o * wide, wide) + f32_at(w, at + out * wide + o)) } }
     y
 }
 
-priv fn norm(x: Vec<f32>, w: [f32]) -> Vec<f32> {
+priv fn norm(x: Vec<f32>, w: [u8], at: u64) -> Vec<f32> {
     let y = Vec.with_capacity<f32>(x.len())
     for r in 0..x.len() / WIDE {
         let row = x[r * WIDE..(r + 1) * WIDE]
@@ -148,7 +177,7 @@ priv fn norm(x: Vec<f32>, w: [f32]) -> Vec<f32> {
         let spread: f32 = 0.0
         for v in row { spread += (v - mean) * (v - mean) }
         let k = 1.0 / std.f32.sqrt(spread / WIDE.to_f32() + 1.0e-5)
-        for j in 0..WIDE { y.push((row[j] - mean) * k * w[j] + w[WIDE + j]) }
+        for j in 0..WIDE { y.push((row[j] - mean) * k * f32_at(w, at + j) + f32_at(w, at + WIDE + j)) }
     }
     y
 }

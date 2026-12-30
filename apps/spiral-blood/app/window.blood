@@ -33,15 +33,12 @@ pub service Visitor {
 
 /// How long the licence may take before the big window says it is being looked at.
 priv const CHECKING_NS: u64 = 600_000_000
+priv const CHECKED_NS: u64 = 20_000_000
 /// How long a picture that was clicked may hold Spiral open after it was told to quit.
 priv const LAST_NS: u64 = 16_000_000_000
 
 /// Opens Spiral and runs until it is closed: the band on the desktop for Wallpaper, the window for the rest.
-pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, mac.DesktopSys, mac.DropSys, ui.WindowHost, ui.desktop.Host, desk.Signal, words.Keys, words.Llama, words.PidSys, words.FetchSys, paper.Sys, paper.ReadSys, guard.License, guard.Vault, guard.BundleSys, live.Helper, live.LoginItem, engine.Net, mac.Http, mac.Desktop, mac.Cf, mac.Ns, mac.PictureSys, mac.BellSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
-    provide { stage.Choice.Live(h.here.home) } { run_here(h, bell) }
-}
-
-priv fn run_here(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage.Choice, mac.DesktopSys, mac.DropSys, ui.WindowHost, ui.desktop.Host, desk.Signal, words.Keys, words.Llama, words.PidSys, words.FetchSys, paper.Sys, paper.ReadSys, guard.License, guard.Vault, guard.BundleSys, live.Helper, live.LoginItem, engine.Net, mac.Http, mac.Desktop, mac.Cf, mac.Ns, mac.PictureSys, mac.BellSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage.Choice, mac.DesktopSys, mac.DropSys, ui.WindowHost, ui.desktop.Host, desk.Signal, words.Keys, words.Llama, words.PidSys, words.FetchSys, paper.Sys, paper.ReadSys, guard.License, guard.Vault, guard.BundleSys, live.Helper, live.LoginItem, engine.Net, mac.Http, mac.Desktop, mac.Cf, mac.Ns, mac.PictureSys, mac.BellSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let root = h.here.places.root.clone()
     let begun = std.sys.Clock.now()
     let watched = Visitor.here()
@@ -80,24 +77,24 @@ priv fn run_here(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys,
         let later: Vec<prefs.Done> = []
         let applied: u64 = 0
         let open = true
+        // The license is asked for while the rest opens.
+        s.send(jobs)
         while open {
             let checking = s.prefs.screen() is .Checking && s.prefs.active is .Wallpaper && !r.is_open(ui.app.MAIN) && std.sys.Clock.now() - begun < CHECKING_NS
             let changed = false
+            // Before the band shows there is only an answer to wait for.
+            let patience: u64 = 0
             if s.tool() is .Some(.Wallpaper) || checking {
-                if move band.take() is .Some(b) { band = .Some(move b) } else {
-                    band = .Some(strip.open(root))
-                    let _ = jobs.send(.Resume)
-                }
-                if !banded.load(.SeqCst) {
-                    banded.store(true, .SeqCst)
-                    // One more turn of the window, to hide it.
-                    if r.is_open(ui.app.MAIN) {
-                        r.wake_now()
-                        open = turn(mut r, mut s, bell, false, false, watched)
+                if checking && band.is_some() { patience = CHECKED_NS } else if move band.take() is .Some(b) {
+                    if !banded.load(.SeqCst) {
+                        banded.store(true, .SeqCst)
+                        // One more turn of the window, to hide it.
+                        if r.is_open(ui.app.MAIN) {
+                            r.wake_now()
+                            open = turn(mut r, mut s, bell, false, false, watched)
+                        }
                     }
-                }
-                if move band.take() is .Some(b) {
-                    if !checking { b.enter() }
+                    b.enter()
                     b.run(strip.Around { resume: s.prefs.tools.any({ t => t is .Resume }), settings: if s.prefs.update_ready().is_empty() { "Settings" } else { s.prefs.update_ready() } })
                     match b.wish.take() {
                         .Some(.Resume) => s.tell(.Open { tool: .Resume })
@@ -106,6 +103,11 @@ priv fn run_here(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys,
                         .None => {}
                     }
                     band = .Some(move b)
+                } else {
+                    // Found, and its first pictures decoded, while AppKit starts.
+                    let _ = asks.send(strip.first_ask())
+                    band = .Some(strip.open(root))
+                    let _ = jobs.send(.Resume)
                 }
             } else {
                 let busy = false
@@ -128,8 +130,9 @@ priv fn run_here(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys,
                     bell.hush()
                 }
             }
-            while done.try_recv() is .Ok(answer) {
+            while done.recv_timeout(patience) is .Ok(answer) {
                 changed = true
+                patience = 0
                 match move answer {
                     .Strip { d } => if move band.take() is .Some(b) {
                         b.take(move d)
@@ -164,8 +167,7 @@ priv fn run_here(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys,
             s.count()
             prefs.act(h.here, mut s.prefs)
             Visitor.step(mut s, mut r)
-            for j in std.mem.take(mut s.prefs.outbox) { let _ = jobs.send(.Prefs { j: j.clone() }) }
-            for j in std.mem.take(mut s.desk.outbox) { let _ = jobs.send(.Desk { j: j.clone() }) }
+            s.send(jobs)
             if changed { r.invalidate_all() }
             if s.prefs.quit { open = false }
         }
@@ -207,6 +209,12 @@ priv fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, bell: mac.Bel
         { _w, s, mut v => draw(s, mut v) }
         { mut s, move m, mut cmds => update(mut s, move m, mut cmds) }
     )
+}
+
+/// Hands the workers what the tools want done.
+priv fn State.send(mut s: State, jobs: std.sync.Channel<Job>) {
+    for j in std.mem.take(mut s.prefs.outbox) { let _ = jobs.send(.Prefs { j: j.clone() }) }
+    for j in std.mem.take(mut s.desk.outbox) { let _ = jobs.send(.Desk { j: j.clone() }) }
 }
 
 /// Does what a button on the band asks of the rest.

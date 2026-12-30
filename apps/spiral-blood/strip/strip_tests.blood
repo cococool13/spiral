@@ -11,7 +11,7 @@ priv fn band(n: u64) -> Band {
     b.fill(row(n))
     b
 }
-priv fn entry(title: str, width: u64, height: u64) -> find.Entry { find.Entry { at: 0, source: "commons", id: "1", title: title.clone(), by: "A", licence: "CC0", width, height } }
+priv fn entry(title: str, width: u64, height: u64) -> find.Entry { find.Entry { at: 0, source: "commons", id: "1", title: title.clone(), by: "A", licence: "CC0", width, height, name: "", focus_x: 0.5, focus_y: 0.5 } }
 
 test "a full band goes round and never shows a gap" {
     let b = band(12)
@@ -127,6 +127,9 @@ test "credit names the picture, its maker, its licence and its page" {
     assert Shot { title: "146 Lilac-breasted roller Photo by Giles Laurent.jpg", ..s.clone() }.name() == "Lilac-breasted roller"
     assert Shot { title: "2013-08-17 Lago di Fusine.jpg", ..s.clone() }.name() == "Lago di Fusine"
     assert Shot { title: "2012 in Paris.jpg", ..s.clone() }.name() == "2012 in Paris"
+    // Ten bytes long like a day, with letters of two bytes where its dashes would be cut.
+    assert Shot { title: "Bodé éééa Rock.jpg", ..s.clone() }.name() == "Bodé éééa Rock"
+    assert Shot { title: "Abcéééa Rock.jpg", ..s.clone() }.name() == "Abcéééa Rock"
     assert s.maker() == "Ada, CC0"
     assert s.credit().page == .Some("https://commons.wikimedia.org/wiki/File:Heron_taking_off.jpg")
 }
@@ -139,3 +142,15 @@ test "a search that matches nothing shows nothing, and a weak tail is left out" 
     assert near_enough(way, hits([full * 9 / 10, full * 6 / 10, full * 5 / 10])).len() == 2
 }
 priv fn hits(scores: [i32]) -> Vec<find.Hit> { scores.to_vec().map({ s => find.Hit { at: 0, score: s } }) }
+
+test "a copy that made room for a newer one is not counted on, and the others stay" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("strip")?
+        defer std.test.TempDir.close_quiet(move t)
+        let large = std.path.join(t.path(), "large.jpg")
+        std.sys.Fs.write(large, [1])?
+        let x = Shot { small: "", large: large.clone(), huge: std.path.join(t.path(), "gone.jpg"), ..shot(1, "Ada") }.here()
+        assert x.large == large && x.huge.is_empty() && x.small.is_empty()
+        assert best(x, .Huge) == (large.clone(), Grade.Large)
+    }
+}

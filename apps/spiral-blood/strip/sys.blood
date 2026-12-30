@@ -26,6 +26,8 @@ pub shareable extern service Sys {
     @objc_class("CATextLayer") priv fn text_class() -> mac.Class
     @objc_class("CAGradientLayer") priv fn gradient_class() -> mac.Class
     @objc_class("CATransaction") priv fn transaction_class() -> mac.Class
+    @objc_class("CABasicAnimation") priv fn move_class() -> mac.Class
+    @objc_class("CAMediaTimingFunction") priv fn ease_class() -> mac.Class
 
     @objc("alloc") priv fn alloc(c: mac.Class) -> mac.Obj
     @objc("new") priv fn new(c: mac.Class) -> mac.Obj
@@ -68,6 +70,12 @@ pub shareable extern service Sys {
     @objc("openURL:") priv fn open_page(w: mac.Obj, u: mac.Obj) -> bool
 
     // Screens and the frame clock.
+    priv fn cursor(from: Option<mac.Obj>) -> Option<mac.Obj> = "CGEventCreate"
+    priv fn cursor_at(e: mac.Obj) -> mac.Point = "CGEventGetLocation"
+    priv fn displays_at(move p: mac.Point, most: u32, mut display: u32, mut found: u32) -> i32 = "CGGetDisplaysWithPoint"
+    priv fn mode(display: u32) -> Option<mac.Obj> = "CGDisplayCopyDisplayMode"
+    priv fn mode_points(m: mac.Obj) -> u64 = "CGDisplayModeGetWidth"
+    priv fn mode_pixels(m: mac.Obj) -> u64 = "CGDisplayModeGetPixelWidth"
     @objc("visibleFrame") priv fn visible(s: mac.Obj) -> mac.Rect
     @objc("displayLinkWithTarget:selector:") priv fn link(s: mac.Obj, target: mac.Obj, action: mac.Selector) -> mac.Obj
     @objc("addToRunLoop:forMode:") priv fn join(l: mac.Obj, r: mac.Obj, mode: mac.Obj)
@@ -122,6 +130,14 @@ pub shareable extern service Sys {
     @objc("begin") priv fn begin(c: mac.Class)
     @objc("commit") priv fn commit(c: mac.Class)
     @objc("flush") priv fn flush(c: mac.Class)
+    @objc("animationWithKeyPath:") priv fn moving(c: mac.Class, key: mac.Obj) -> mac.Obj
+    @objc("setFromValue:") priv fn from(a: mac.Obj, n: mac.Obj)
+    @objc("setToValue:") priv fn to(a: mac.Obj, n: mac.Obj)
+    @objc("setAdditive:") priv fn on_top(a: mac.Obj, on: bool)
+    @objc("setDuration:") priv fn lasts(a: mac.Obj, s: f64)
+    @objc("functionWithControlPoints::::") priv fn ease(c: mac.Class, a: f32, b: f32, d: f32, e: f32) -> mac.Obj
+    @objc("setTimingFunction:") priv fn eased(a: mac.Obj, f: mac.Obj)
+    @objc("addAnimation:forKey:") priv fn animate(l: mac.Obj, a: mac.Obj, k: mac.Obj)
     @objc("setAnimationDuration:") priv fn pace(c: mac.Class, s: f64)
     @objc("setDisableActions:") priv fn still(c: mac.Class, on: bool)
 

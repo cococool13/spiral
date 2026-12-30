@@ -1,8 +1,10 @@
 namespace stage
 
-/// One screen's own part of a picture, in an `IOSurface`: the window server reads it in place, and it
-/// is gone when released. Core Animation keeps every `CGImage` it is given, up to 350 MB of them.
-priv struct Cut { place: Place, surface: mac.Obj, path: str = "" }
+/// What one screen shows: `part` of a picture in an `IOSurface`. The window server reads it in place,
+/// and it is gone when released. Core Animation keeps every `CGImage` it is given, up to 350 MB of them.
+priv struct Cut { place: Place, surface: mac.Obj, part: Crop = ALL, path: str = "" }
+
+priv const ALL: Crop = Crop { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }
 
 @derive(Copy, Eq, Show)
 priv enum Aim { Look, Sharpen, Keep }
@@ -24,10 +26,16 @@ priv fn cut_all(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureSy
 }
 
 priv fn cut_each(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock } fails { Failed } {
+    // A picture only looked at is shown as it is decoded, each screen its part of the same one.
+    if !(job.aim is .Keep) && straight(job.file) is .Some(s) {
+        defer mac.Cf.release(s.surface)
+        return job.screens.map({ p => Cut { place: p.clone(), surface: mac.Cf.retain(s.surface), part: job.picture.crop(p.width, p.height) } })
+    }
     let side: u64 = 1
     for s in job.screens { side = std.num.max(side, job.picture.side(s.width, s.height)) }
     if job.aim is .Look { side = std.num.min(side, PREVIEW) }
-    let .Some(whole) = decode(job.file, side) else { fail .NotAPicture }
+    let kept: Option<mac.Obj> = if job.aim is .Keep { upright(job.file) } else { .None }
+    let .Some(whole) = (if kept is .Some(_) { kept } else { decode(job.file, side) }) else { fail .NotAPicture }
     defer mac.Cf.release(whole)
     let cuts: Vec<Cut> = []
     errdefer release(cuts)
@@ -44,6 +52,20 @@ priv fn cut_each(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureS
 }
 
 priv fn release(cuts: [Cut]) needs { mac.Cf } { for c in cuts { mac.Cf.release(c.surface) } }
+
+/// Decoded only as it is drawn, and not held after. Nothing for a file that lies on its side; `decode`
+/// turns it. Owned by the caller.
+priv fn upright(path: str) -> Option<mac.Obj> needs { Sys, mac.Cf, mac.Ns } {
+    let .Some(source) = Sys.source(mac.Ns.file_url_with(mac.Ns.url_class(), mac.string(path)), .None) else { return .None }
+    defer mac.Cf.release(source)
+    let .Some(facts) = Sys.facts(source, 0, .None) else { return .None }
+    defer mac.Cf.release(facts)
+    if mac.Ns.dict_get(facts, mac.string("Orientation")) is .Some(o) { if Sys.integer(o) != 1 { return .None } }
+    let options = mac.Ns.new(mac.Ns.dict_class())
+    defer mac.Cf.release(options)
+    mac.Ns.dict_set(options, mac.Ns.number_bool(mac.Ns.number_class(), false), mac.string("kCGImageSourceShouldCache"))
+    Sys.first(source, 0, .Some(options))
+}
 
 /// Decoded and ready to draw, at most `side` pixels on its longer edge. Owned by the caller.
 priv fn decode(path: str, side: u64) -> Option<mac.Obj> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys } {
@@ -113,12 +135,16 @@ priv fn write(job: Job, folder: str, s: Place, surface: mac.Obj) -> str needs { 
     defer mac.Cf.release(options)
     mac.Ns.dict_set(options, Sys.float(Sys.number_class(), QUALITY), mac.string("kCGImageDestinationLossyCompressionQuality"))
     sign(options, job.picture)
-    let _ = paint(surface, s.width, s.height) { page =>
-        if Sys.snapshot(page) is .Some(image) {
-            Sys.add_image(file, image, options)
-            mac.Cf.release(image)
-        }
-    }
+    // Read where it is: a snapshot would be 20 MB more.
+    let _ = Sys.lock(surface, 1, .None)
+    defer { let _ = Sys.unlock(surface, 1, .None) }
+    let .Some(feed) = Sys.feed(.None, Sys.pixels(surface), Sys.row(surface) * s.height, .None) else { fail .Disk }
+    defer mac.Cf.release(feed)
+    let space = mac.PictureSys.color_space(mac.string("kCGColorSpaceDisplayP3"))
+    defer mac.Cf.release(space)
+    let .Some(image) = Sys.image(s.width, s.height, 8, 32, Sys.row(surface), space, OPAQUE_BGRX, feed, .None, false, 0) else { fail .Disk }
+    defer mac.Cf.release(image)
+    Sys.add_image(file, image, options)
     if !Sys.finalize(file) { fail .Disk }
     std.sys.Fs.rename("$path.part", path) catch { std.sys.IoError { .. } => fail .Disk }
     path

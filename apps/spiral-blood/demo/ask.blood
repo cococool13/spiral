@@ -3,7 +3,8 @@ namespace demo
 /// `demo ask WORDS.bin SHELF.bin`: answers each line it is given, and says how long each part took.
 pub fn ask(model: str, shelf: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
     let from = std.sys.Clock.now()
-    let m = find.Words.open(std.sys.Fs.read(model)?)?
+    let m = find.Words.open(std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(model))?)?
+    defer m.close()
     let read = ms(from)
     let s = find.Shelf.open(std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(shelf))?)?
     say("# model ${read} ms, shelf of ${s.count} ${ms(from) - read} ms")

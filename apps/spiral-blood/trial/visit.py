@@ -1,12 +1,12 @@
 """Uses Spiral's band the way a person does, with the real pointer and keys, and looks at it only from
 outside: its windows, its captures and the wallpaper macOS says is chosen. Run it through smoke.sh.
 
-  visit.py <program> <folder> [visit | motion | states | flashes | keys | launches]
+  visit.py <program> <folder> [visit | motion | states | flashes | keys | weight | launches]
 
 It moves the pointer, so it starts only after two minutes without anyone at the Mac, and lets go the
 moment someone is back. The desktop ends as it began.
 """
-import ctypes, json, os, plistlib, re, signal, subprocess, sys, time
+import ctypes, os, plistlib, re, shutil, signal, subprocess, sys, threading, time
 
 cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
 cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
@@ -31,6 +31,7 @@ image_of = c(cg, "CGWindowListCreateImage", P, Rect, U, U, U)
 source, copy_data = c(cg, "CGImageGetDataProvider", P, P), c(cg, "CGDataProviderCopyData", P, P)
 bytes_at, length = c(cf, "CFDataGetBytePtr", P, P), c(cf, "CFDataGetLength", ctypes.c_long, P)
 row, tall = c(cg, "CGImageGetBytesPerRow", ctypes.c_size_t, P), c(cg, "CGImageGetHeight", ctypes.c_size_t, P)
+lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
 KEYS = {n: P.in_dll(cg, "kCGWindow" + n) for n in ("OwnerPID", "Number", "Bounds", "Layer", "Alpha")}
 LOCK = "/tmp/spiral-desktop.lock"
 STORE = os.path.expanduser("~/Library/Application Support/com.apple.wallpaper/Store/Index.plist")
@@ -83,15 +84,10 @@ def chosen():
     with open(STORE, "rb") as f: return plain(plistlib.load(f))
 
 
-WALL = """ObjC.import('AppKit'); function run(a) {
-  var w = $.NSWorkspace.sharedWorkspace, s = $.NSScreen.mainScreen, n = w.desktopImageOptionsForScreen(s)
-  if (!a[0]) return w.desktopImageURLForScreen(s).path.js
-  w.setDesktopImageURLForScreenOptionsError($.NSURL.fileURLWithPath(a[0]), s, n, null) }"""
+def picture():
+    """The picture in front as macOS names it."""
+    return subprocess.run(["osascript", "-l", "JavaScript", "-e", "ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.desktopImageURLForScreen($.NSScreen.mainScreen).path.js"], capture_output=True, text=True).stdout.strip()
 
-
-def picture(set_to=None):
-    """The picture in front as macOS names it, or puts one there. Every option stays as it is."""
-    return subprocess.run(["osascript", "-l", "JavaScript", "-e", WALL, *([set_to] if set_to else [])], capture_output=True, text=True).stdout.strip()
 
 
 class Hand:
@@ -161,6 +157,18 @@ class Hand:
         return w if w and any(pixels(w["x"] + w["w"] // 2, w["y"] + w["h"] // 2, 8, 8, w["id"])[3::4]) else None
     def big(self): return next((w for w in windows(self.app.pid) if w["layer"] == 0 and w["h"] >= 300), None)
 
+    def rest(self, x, y, band):
+        """How long resting on the picture at x, or just right of it, takes to change the desktop, and in how many looks."""
+        d = next(w for w in windows(self.app.pid) if w["layer"] < 0)
+        spot = (d["x"] + 200, d["y"] + 200, 64, 1, d["id"])
+        # Not on the gap between two, and not while the last one still fades in.
+        while not all(a > 200 for a in pixels(x - 12, y, 24, 1, band["id"])[3::4]): x += 12
+        still = pixels(*spot)
+        while time.sleep(.2) or still != (still := pixels(*spot)): self.mine()
+        self.move(x, y, 6, .004); began = time.time(); n = 1
+        while pixels(*spot) == still and time.time() - began < 1: n += 1
+        return (time.time() - began) * 1000, n
+
     def until(self, what, seconds=5):
         t = time.time()
         while time.time() - t < seconds:
@@ -192,9 +200,13 @@ class Hand:
             if self.last and max(abs(a - b) for a, b in zip(self.pointer(), self.last)) <= 3:
                 e = mouse_event(None, 5, Point(*self.home), 0); post(1, e); release(e)
             if not self.check("the wallpaper is as it was", self.same()):
-                # Whatever went wrong, the person's own picture comes back.
-                picture(self.plain); time.sleep(1.5)
-                self.check(f"the visit put back {self.plain} itself", self.same())
+                # Whatever went wrong, the person's own choice comes back as macOS kept it, read by an
+                # agent that is held still first so that it cannot write over it.
+                shutil.copy(os.path.join(self.folder, "before.plist"), STORE + ".new")
+                subprocess.run(["killall", "-STOP", "WallpaperAgent"])
+                try: os.rename(STORE + ".new", STORE)
+                finally: subprocess.run(["killall", "-KILL", "WallpaperAgent"])
+                time.sleep(3); self.check(f"the visit put back {self.plain} itself", self.same())
         finally: os.rmdir(LOCK)
 
     def same(self): return chosen() == self.before
@@ -245,12 +257,18 @@ def visit(h):
     h.key(Z, CMD)
     same, ms = h.until(lambda: chosen() == h.before, 8)
     h.check(f"Command+Z put the old desktop back after {ms:.0f} ms", same)
-    # Resume sits this far from the glass's right end, with or without its other words.
-    time.sleep(.8); band = h.band()
-    line = pixels(band["x"], band["y"] + 20, band["w"], 1, band["id"])
-    red = [x for x in range(len(line) // 4) if line[4 * x + 2] > 120 and line[4 * x + 1] < 70 and line[4 * x + 3] > 200]
+    # Resume sits this far from the glass's right end, with or without its other words. The glass closes up
+    # once there is nothing more to put back.
+    def glass():
+        band = h.band(); line = pixels(band["x"], band["y"] + 20, band["w"], 1, band["id"])
+        return [x for x in range(len(line) // 4) if line[4 * x + 2] > 120 and line[4 * x + 1] < 70 and line[4 * x + 3] > 200]
+    red, since = glass(), time.time()
+    while time.time() - since < 1.5:
+        if (now := glass()) != red:
+            print(f"the glass went from {red[:1]}-{red[-1:]} to {now[:1]}-{now[-1:]}"); red, since = now, time.time()
+        h.mine(); time.sleep(.05)
     if not h.check("the glass is there", red): return
-    h.move(band["x"] + red[-1] - 115, band["y"] + 20, 8); h.click()
+    band = h.band(); h.move(band["x"] + red[-1] - 115, band["y"] + 20, 8); h.click()
     try: h.check("Resume opened, read a resume, and Settings after it", h.app.wait(20) == 0)
     except subprocess.TimeoutExpired: h.check("Resume opened", False)
 
@@ -293,11 +311,7 @@ def motion(h):
         h.key(ESC); time.sleep(.5)
     times = []
     for i in range(6):
-        h.move(mid - 1300 + i * 430, y, 6, .004); t = time.time(); w = None
-        d = next(w for w in windows(h.app.pid) if w["layer"] < 0)
-        spot = (d["x"] + 200 + i, d["y"] + 200, 64, 1, d["id"]); was = pixels(*spot)
-        while pixels(*spot) == was and time.time() - t < 1: pass
-        times.append((time.time() - t) * 1000); time.sleep(.5)
+        times.append(h.rest(mid - 1300 + i * 430, y, band)[0]); time.sleep(.5)
     print("rest to a new desktop, ms:", *(f"{x:.0f}" for x in times))
     with open(os.path.join(h.folder, "memory.txt"), "w") as f: subprocess.run(["vmmap", "-summary", str(h.app.pid)], stdout=f, stderr=f)
 
@@ -340,6 +354,38 @@ def flashes(h):
     back, ms = h.until(h.band); h.check(f"the edge brought the band back after {ms:.0f} ms", back)
     h.move(mid, band["y"] - 200, 8); h.key(Z, CMD); same, ms = h.until(h.same, 8)
     h.check(f"Command+Z put the old desktop back after {ms:.0f} ms", same)
+    print("memory now %.0f MB, at most ever %.0f, a click and all" % footprint(h.app.pid))
+
+
+def footprint(pid):
+    """Private memory now and at its most ever, in MB, as Activity Monitor counts it."""
+    b = (ctypes.c_uint64 * 60)(); lib.proc_pid_rusage(pid, 4, b); return b[9] / 1048576, b[30] / 1048576
+
+
+def weight(h):
+    """Memory every 2 ms from launch on, and how long each of 28 rests takes to change the desktop. A
+    second run on the same folder has the large copies here. It goes round twice, because only six of the
+    largest are kept."""
+    rows, going = [], [True]
+    def watch():
+        while going[0]: rows.append((time.time(), footprint(h.app.pid)[0])); time.sleep(.002)
+    threading.Thread(target=watch, daemon=True).start()
+    def most(name, since):
+        mine = sorted(m for t, m in rows if t >= since)
+        print(f"{name}: {mine[len(mine) // 2]:.0f} MB, at most {mine[-1]:.0f}"); return time.time()
+    band, _ = h.until(h.band, 10); h.where = band; time.sleep(3)
+    t = most("opening", h.began); time.sleep(2); t = most("open", t)
+    mid, y = band["x"] + band["w"] / 2, band["y"] + band["h"] - 14 - 84
+    h.move(mid, band["y"] - 200); time.sleep(.1)
+    times, looks = [], []
+    for i in (list(range(7)) + list(range(6, -1, -1))) * 2:
+        x = mid - 1290 + i * 430 + (0 if len(times) % 14 < 7 else -430 if i else 430)
+        ms, n = h.rest(x, y, band); times.append(ms); looks.append(ms / n); time.sleep(.5)
+    h.shoot("weight"); print("front", front() == h.app.pid, "band", bool(h.band()), [w for w in windows(h.app.pid)])
+    t = most("looking", t)
+    print("rest to a new desktop, ms:", *(f"{x:.0f}" for x in times), f"(seen every {sum(looks) / len(looks):.0f})")
+    h.move(mid, band["y"] - 300, 6); time.sleep(3); most("after", time.time() - 1); going[0] = False
+    print(f"at most ever {footprint(h.app.pid)[1]:.0f} MB")
 
 
 def keys(h):

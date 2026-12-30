@@ -186,7 +186,6 @@ priv fn moved(from: str, to: str) -> str needs { std.sys.Fs } {
 /// Reads the last resume and the fonts. `root` is the resume data folder.
 pub fn open(root: str, fonts: str) -> State needs { std.sys.Fs, std.sys.Clock, paper.Sys, mac.Cf } {
     let s = State { fonts: fonts.clone(), outbox: [.Start] }
-    s.press = try { .Some(paper.Press.open(fonts)?) } catch { paper.NoFaces {} => .None }
     let stored = resume.load(root) catch { resume.Unreadable { message } => {
         // Nothing is written over a file nobody has seen.
         s.load_error = message
@@ -219,7 +218,7 @@ priv fn when(at: str) -> str needs { std.sys.Clock } {
 /// Runs once a turn on the main thread, after `update` and before the window draws, so a page follows
 /// the key that changed it in the same frame. Returns whether there is more to do, which means the
 /// window must take another turn.
-pub fn act(mut s: State, mut w: ui.Window) -> bool needs { Signal, ui.WindowHost, ui.desktop.Host, paper.Sys, mac.Cf } {
+pub fn act(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, Signal, ui.WindowHost, ui.desktop.Host, paper.Sys, mac.Cf } {
     let more = false
     let export = Signal.percent(.Export)
     let download = Signal.percent(.Download)
@@ -326,7 +325,8 @@ fn State.lay_out(mut s: State, w: ui.Window) needs { ui.WindowHost } {
 
 /// Typesets the page if it changed or its place did, then one style card. Returns whether cards are
 /// left.
-fn State.typeset(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, paper.Sys, mac.Cf } {
+fn State.typeset(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, ui.WindowHost, paper.Sys, mac.Cf } {
+    if s.press is .None { s.press = try { .Some(paper.Press.open(s.fonts)?) } catch { paper.NoFaces {} => .None } }
     let .Some(press) = std.mem.replace(mut s.press, .None) else {
         s.page_error = NO_FONTS
         return false

@@ -258,7 +258,9 @@ pub fn Shot.name(s: Shot) -> str {
     let bare = named.clone()
     if (try named.find(" ")) is .Ok(at) {
         let number: Option<u64> = try std.num.parse_u64(named[..at])
-        let day = at == 10 && named[4..5] == "-" && named[7..8] == "-"
+        let digits = named[..at].clone().replace("-", "")
+        let date: Option<u64> = try std.num.parse_u64(digits)
+        let day = at == 10 && digits.len() == 8 && date.is_some()
         if at == 3 && number.is_some() || day { bare = named[at + 1..].clone() }
     }
     core.plain_text(if bare.is_empty() { whole } else { bare }, 72)

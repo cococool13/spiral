@@ -13,12 +13,16 @@ pub linear struct Shelf {
 pub struct Entry {
     pub at: u64, pub source: str, pub id: str, pub title: str, pub by: str, pub licence: str
     pub width: u64, pub height: u64
+    /// What to call it, or empty.
+    pub name: str
+    /// Where its subject is, from 0 to 1.
+    pub focus_x: f64, pub focus_y: f64
 }
 
 @derive(Copy, Eq, Show)
 pub struct Hit { pub at: u64, pub score: i32 }
 
-priv const SHELF: str = "SPSHELF1"
+priv const SHELF: str = "SPSHELF2"
 /// How much a picture's beauty can move it in an answer: its whole range is worth this much of a
 /// full match.
 priv const BEAUTY: i32 = 24
@@ -50,12 +54,15 @@ pub fn Shelf.entry(s: Shelf, at: u64) -> Option<Entry> {
     if at >= s.count { return .None }
     let line = (try s.map.view_of()[s.lines(s.line(at))..s.lines(s.line(at + 1))].to_vec().to_str()).ok()?
     let f = line.split("\t")
-    if f.len() != 7 { return .None }
+    if f.len() != 10 { return .None }
     .Some(Entry {
         at, source: f[0].clone(), id: f[1].clone(), title: f[2].clone(), by: f[3].clone(), licence: f[4].clone()
         width: (try std.num.parse_u64(f[5])).ok()?, height: (try std.num.parse_u64(f[6])).ok()?
+        name: f[7].clone(), focus_x: thousandths(f[8])?, focus_y: thousandths(f[9])?
     })
 }
+
+priv fn thousandths(s: str) -> Option<f64> { .Some((try std.num.parse_u64(s)).ok()?.to_f64() / 1000.0) }
 
 /// The `most` pictures that lie closest to `way`, closest first. A lovelier picture passes one that
 /// matches about as well.
