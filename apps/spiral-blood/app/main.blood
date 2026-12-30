@@ -63,7 +63,7 @@ pub fn main() -> u8 {
         let .Some(lock) = claim(h.here.places.root) else { bell.close(); return 0 }
         provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Live, guard.Vault.Keychain(.None), words.Llama.Live, ui.desktop.Host.Live, desk.Signal.Live(bell) } {
             provide { guard.License.Live(h.here.shop.clone()), engine.Net.Live(h.here.places.root.clone()) } {
-                provide { words.Keys.Vault, Visitor.Nobody } { run(h, bell) }
+                provide { words.Keys.Vault, stage.Choice.Live(h.here.home), Visitor.Nobody } { run(h, bell) }
             }
         }
         bell.close()

@@ -156,7 +156,7 @@ pub fn main() -> u8 {
         let .Some(bell) = mac.Bell.open() else { return 2 }
         let code: u8 = 1
         provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Memory(.Off, false), guard.Vault.Shut, words.Llama.Live, ui.desktop.Host.Memory, desk.Signal.Live(bell), guard.License.Paid, words.Keys.Empty } {
-            provide { mac.Http.Cut(std.sys.Env.var("OFFLINE") is .Some(_)) } { provide { engine.Net.Live(root.clone()), app.Visitor.Script(folder.clone()) } {
+            provide { mac.Http.Cut(std.sys.Env.var("OFFLINE") is .Some(_)) } { provide { engine.Net.Live(root.clone()), app.Visitor.Script(folder.clone()), stage.Choice.Live(std.sys.Env.var("HOME") ?? "/tmp") } {
                 app.run(h, bell)
                 code = Verdict.code()
             } }

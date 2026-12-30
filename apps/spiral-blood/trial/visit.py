@@ -6,7 +6,7 @@ outside: its windows, its captures and the wallpaper macOS says is chosen. Run i
 It moves the pointer, so it starts only after two minutes without anyone at the Mac, and lets go the
 moment someone is back. The desktop ends as it began.
 """
-import ctypes, os, plistlib, re, signal, subprocess, sys, threading, time
+import ctypes, os, plistlib, re, shutil, signal, subprocess, sys, threading, time
 
 cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
 cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
@@ -84,15 +84,10 @@ def chosen():
     with open(STORE, "rb") as f: return plain(plistlib.load(f))
 
 
-WALL = """ObjC.import('AppKit'); function run(a) {
-  var w = $.NSWorkspace.sharedWorkspace, s = $.NSScreen.mainScreen, n = w.desktopImageOptionsForScreen(s)
-  if (!a[0]) return w.desktopImageURLForScreen(s).path.js
-  w.setDesktopImageURLForScreenOptionsError($.NSURL.fileURLWithPath(a[0]), s, n, null) }"""
+def picture():
+    """The picture in front as macOS names it."""
+    return subprocess.run(["osascript", "-l", "JavaScript", "-e", "ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.desktopImageURLForScreen($.NSScreen.mainScreen).path.js"], capture_output=True, text=True).stdout.strip()
 
-
-def picture(set_to=None):
-    """The picture in front as macOS names it, or puts one there. Every option stays as it is."""
-    return subprocess.run(["osascript", "-l", "JavaScript", "-e", WALL, *([set_to] if set_to else [])], capture_output=True, text=True).stdout.strip()
 
 
 class Hand:
@@ -193,9 +188,13 @@ class Hand:
             if self.last and max(abs(a - b) for a, b in zip(self.pointer(), self.last)) <= 3:
                 e = mouse_event(None, 5, Point(*self.home), 0); post(1, e); release(e)
             if not self.check("the wallpaper is as it was", self.same()):
-                # Whatever went wrong, the person's own picture comes back.
-                picture(self.plain); time.sleep(1.5)
-                self.check(f"the visit put back {self.plain} itself", self.same())
+                # Whatever went wrong, the person's own choice comes back as macOS kept it, read by an
+                # agent that is held still first so that it cannot write over it.
+                shutil.copy(os.path.join(self.folder, "before.plist"), STORE + ".new")
+                subprocess.run(["killall", "-STOP", "WallpaperAgent"])
+                try: os.rename(STORE + ".new", STORE)
+                finally: subprocess.run(["killall", "-KILL", "WallpaperAgent"])
+                time.sleep(3); self.check(f"the visit put back {self.plain} itself", self.same())
         finally: os.rmdir(LOCK)
 
     def same(self): return chosen() == self.before
