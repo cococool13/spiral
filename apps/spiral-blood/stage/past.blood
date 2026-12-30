@@ -262,10 +262,13 @@ priv fn send_rest(now: [mac.Screen], ways: [Way], list: Option<Vec<u8>>) -> Opti
             return .Some(now.to_vec().map({ s => match ways.find_index({ w => w.kept == s.path }) { .Some(i) => ways[i].b.screen.path.clone(), .None => s.path.clone() } }))
         }
     }
-    // Without the list, a picture that stands still can come back the supported way.
+    // Without the list, another Space waits until it is in front, and a picture that stands still comes
+    // back the supported way.
+    let left = mac.Desktop.capture()
+    if !left.any({ s => ways.any({ w => w.kept == s.path }) }) { return .None }
     let still = ways.to_vec().filter({ w => w.by_list() && !w.file.is_empty() && w.b.screen.scaling.is_some() })
-    if !now.any({ s => still.any({ w => w.kept == s.path }) }) { fail if list.is_some() { Failed.Refused { screen: "this Mac" } } else { Failed.NothingToUndo } }
-    set_files(now, still)?
+    if !left.any({ s => still.any({ w => w.kept == s.path }) }) { fail if list.is_some() { Failed.Refused { screen: "this Mac" } } else { Failed.NothingToUndo } }
+    set_files(left, still)?
     .None
 }
 

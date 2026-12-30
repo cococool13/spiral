@@ -8,13 +8,19 @@ pub const HELPER_ID: str = "app.spiral.wallpaper.live"
 pub const JOB_CHANGED: str = "app.spiral.wallpaper.live.job"
 
 priv const VERSION: u64 = 1
-priv const PIN: str = "pinStill"
+/// Not what 3.0 wrote: its helper changed each Space without saving what was there, and may still run
+/// after an update. A mode it does not know ends it.
+priv const PIN: str = "pinSpaces"
+priv const OLD_PIN: str = "pinStill"
 priv const LOG_LIMIT: u64 = 1_048_576
 priv const LINE_LIMIT: u64 = 4096
 
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "camelCase")
 pub enum Fit { Fill, Fit, Center }
+
+/// macOS's scaling, and whether the edges may be cut.
+pub fn Fit.placement(f: Fit) -> (i64, bool) { (if f is .Center { mac.SCALE_NONE } else { mac.SCALE_PROPORTIONAL }, f is .Fill) }
 
 @derive(Eq, Show, std.Json)
 pub struct Still { pub fit: Fit, pub path: str }
@@ -61,10 +67,15 @@ pub fn Job.hung(j: Job) -> Option<str> {
 
 /// The picture to keep, or none when there is nothing to do.
 pub fn Job.pinned(j: Job) -> Option<Still> {
-    if j.v != VERSION || j.mode != PIN { return .None }
+    if j.v != VERSION || j.mode != PIN && j.mode != OLD_PIN { return .None }
     let .Some(still) = j.still else { return .None }
     if still.path.starts_with("/") { .Some(still.clone()) } else { .None }
 }
+
+/// True for a pin that only the helper of 3.0 keeps.
+pub fn Job.is_old(j: Job) -> bool { j.mode == OLD_PIN }
+/// The same pin, for this helper.
+pub fn Job.renewed(j: Job, seq: u64) -> Job { Job { seq, mode: if j.is_old() { PIN } else { j.mode.clone() }, ..j.clone() } }
 
 /// The errors that end the helper instead of the job.
 pub const MENU_BAR_FAILED: str = "menu_bar_failed"
@@ -89,7 +100,18 @@ pub struct Status {
 pub fn job_path(root: str) -> str { std.path.join(root, "live/job.json") }
 pub fn status_path(root: str) -> str { std.path.join(root, "live/status.json") }
 
+/// What is on disk, less a pin that Put back has ended since.
 pub fn read_job(root: str) -> Option<Job> needs { std.sys.Fs } {
+    let job = written_job(root)?
+    .Some(if put_back(root, job) { Job.unpin(.Some(job.clone()), job.seq) } else { job })
+}
+
+/// True until the job says so too: Put back ended its pin.
+pub fn pin_put_back(root: str) -> bool needs { std.sys.Fs } { match written_job(root) { .Some(job) => put_back(root, job), .None => false } }
+
+priv fn put_back(root: str, job: Job) -> bool needs { std.sys.Fs } { job.pinned().is_some() && job.seq <= stage.pins_ended(root) }
+
+priv fn written_job(root: str) -> Option<Job> needs { std.sys.Fs } {
     try { .Some(std.json.decode_bytes<Job>(std.sys.Fs.read(job_path(root))?)?) } catch { std.sys.IoError { .. } => .None, std.json.Bad { .. } => .None }
 }
 
@@ -100,6 +122,7 @@ pub fn read_status(root: str) -> Option<Status> needs { std.sys.Fs } {
 pub fn write_job(root: str, job: Job) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(std.path.join(root, "live"))?
     std.sys.Fs.write(job_path(root), std.bytes.of_str(std.json.encode(job)))?
+    if job.pinned().is_none() { stage.end_pins(root, job.seq) }
 }
 
 pub fn write_status(root: str, status: Status) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -130,22 +153,6 @@ pub fn decide(job: Option<Job>) -> Decision needs { std.sys.Fs } {
     let there = match pin { .Some(still) => std.sys.Fs.exists(still.path) ?? false, .None => false }
     if there || painting.is_some() { return .Do { pin: if there { pin } else { .None }, painting } }
     .Stop(if pin.is_some() { "file_missing" } else { "unpinned" })
-}
-
-/// The screens, by position, that do not show the still yet. Setting only these keeps a Space
-/// switch free when nothing changed.
-pub fn to_set(shown: [Option<str>], still: Still) -> Vec<u64> needs { std.sys.Fs } {
-    let want = real(still.path)
-    let out: Vec<u64> = []
-    for i in 0..shown.len() {
-        let same = match shown[i] { .Some(p) => p == still.path || real(p) == want, .None => false }
-        if !same { out.push(i) }
-    }
-    out
-}
-
-priv fn real(path: str) -> str needs { std.sys.Fs } {
-    std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => std.path.normalize(path) }
 }
 
 /// One line of `activity.jsonl`, the log Spiral and the helper share. Codes, not sentences.

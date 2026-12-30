@@ -4,8 +4,6 @@ priv const PIN_FIXTURE: str = "{\"keepAfterRestart\":false,\"mode\":\"pinStill\"
 priv const OFF_FIXTURE: str = "{\"keepAfterRestart\":false,\"mode\":\"off\",\"seq\":1761487200001,\"still\":null,\"v\":1}"
 priv const STATUS_FIXTURE: str = "{\"applied\":2,\"ackSeq\":1761487200000,\"error\":null,\"loginItem\":\"off\",\"pid\":4242,\"pinned\":\"/Users/example/Library/Application Support/app.spiral.wallpaper/live/pinned/w-abc123.jpg\",\"running\":true,\"v\":1}"
 
-priv fn still(path: str) -> Still { Still { fit: .Fill, path: path.clone() } }
-
 test "the shipped helper's job and status files read and write back byte for byte" {
     let pin = std.json.decode<Job>(PIN_FIXTURE)?
     assert pin.seq == 1761487200000
@@ -62,17 +60,33 @@ test "no job, no pin or no file stops the helper, and says which" {
     }
 }
 
-test "only screens that do not show the still are set" {
+test "Put back ends a pin for every reader, and a later pin is on" {
     provide { std.sys.Host } {
-        let shown: Vec<Option<str>> = [.Some("/w/pin.jpg"), .Some("/w/other.jpg"), .None, .Some("/w/./pin.jpg")]
-        assert to_set(shown, still("/w/pin.jpg")) == [1, 2]
         let t = std.test.TempDir.with_prefix("live")?
         defer std.test.TempDir.close_quiet(move t)
-        std.sys.Fs.write(t.join("a.jpg")?, [1])?
-        std.sys.Fs.symlink(t.join("a.jpg")?, t.join("b.jpg")?)?
-        let linked: Vec<Option<str>> = [.Some(t.join("b.jpg")?)]
-        assert to_set(linked, still(t.join("a.jpg")?)).is_empty()
+        let root = t.path()
+        let job = Job.hang(.Some(Job.pin(.None, 5, "/a.jpg", .Fill)), 6, .Some("wheat"))
+        job.keep_after_restart = true
+        write_job(root, job)?
+        assert read_job(root) == .Some(job.clone()) && !pin_put_back(root)
+        stage.end_pins(root, 6)
+        let .Some(now) = read_job(root) else { assert false; return }
+        assert pin_put_back(root) && now.pinned() is .None && now.hung() == .Some("wheat") && !now.keep_after_restart
+        write_job(root, Job.pin(.Some(now), 7, "/b.jpg", .Fill))?
+        assert !pin_put_back(root) && (read_job(root) ?? Job.off(0)).pinned() is .Some(_)
+        // Unpinned by its switch: what the pin put up is no longer a pin's.
+        write_job(root, Job.unpin(read_job(root), 8))?
+        assert stage.pins_ended(root) == 8
     }
+}
+
+test "the helper of 3.0 takes a new pin for none, and this one still reads an old pin" {
+    let old = std.json.decode<Job>(PIN_FIXTURE)?
+    assert old.is_old() && old.pinned() is .Some(_)
+    let new = old.renewed(9)
+    assert !new.is_old() && new.pinned() == old.pinned() && new.seq == 9
+    // Its only test of a job was this mode.
+    assert Job.pin(.None, 1, "/a.jpg", .Fill).mode != "pinStill"
 }
 
 test "the login choice carries from one pin to the next and ends with it" {
