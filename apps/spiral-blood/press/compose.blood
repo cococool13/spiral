@@ -52,6 +52,8 @@ struct Shape {
     unlinked: bool = false
     /// Which language the headings are in, as `WORDS` numbers them.
     words: u64 = 0
+    /// There is a second sheet.
+    split: bool = false
 }
 
 priv fn put(spot: str, text: str, v: Voice) -> Say {
@@ -109,23 +111,34 @@ priv fn Page.line(mut p: Page, id: str, name: str, move says: Vec<Say>, first: b
     p.out.push(Block { id: id.clone(), name: name.clone(), says: move says, ems: if marked { 0.0 } else { ems }, keep, indent: if marked { p.look.hang } else { 0.0 } })
 }
 
-/// The lines of `all` that are on the page. The first two stay together, and so do the last two.
-priv fn Page.lines(mut p: Page, all: Vec<resume.Bullet>, on: Set<str>) {
+/// Whether line `i` of `n` stays on the page of the next. The first two do, the last two do, and a list
+/// no longer than `whole` is never split.
+priv fn holds(i: u64, n: u64, whole: u64) -> bool { i + 1 < n && (i == 0 || i + 2 == n || n <= whole) }
+
+/// The lines of `all` that are on the page.
+priv fn Page.lines(mut p: Page, all: Vec<resume.Bullet>, on: Set<str>, whole: u64) {
     let kept: Vec<resume.Bullet> = [b.clone() for b in all if on.contains(b.id) && !b.text.is_empty()]
-    for i in 0..kept.len() { p.line(kept[i].id, "", [put(kept[i].id, kept[i].text, Voice {})], i == 0, kept.len() > 1 && (i == 0 || i + 2 == kept.len())) }
+    for i in 0..kept.len() { p.line(kept[i].id, "", [put(kept[i].id, kept[i].text, Voice {})], i == 0, holds(i, kept.len(), whole)) }
 }
+
+/// A list with a heading of its own, such as four languages, moves to the next page whole up to this long.
+priv const LIST: u64 = 5
 
 /// How an entry stands among those around it with the same employer.
 @derive(Copy, Eq)
 priv enum Among { Alone, Opens, Follows }
 
-priv fn Page.entry(mut p: Page, r: resume.Role, on: Set<str>, among: Among, opens: bool) {
+priv fn says_more(r: resume.Role, on: Set<str>) -> bool {
+    for b in r.bullets { if on.contains(b.id) && !b.text.is_empty() { return true } }
+    false
+}
+
+priv fn Page.entry(mut p: Page, r: resume.Role, on: Set<str>, among: Among, opens: bool, holds: bool) {
     let l = p.look.clone()
     // On a slip the name is the only large thing.
     if p.shape.slip { l.first.scale = 1.0 }
     let sep = comma(p.shape.words)
-    let has_lines = false
-    for b in r.bullets { has_lines = has_lines || (on.contains(b.id) && !b.text.is_empty()) }
+    let has_lines = says_more(r, on)
     let who = put("${r.id}.who", r.organization, if l.title_first { l.second } else { l.first })
     let what = put("${r.id}.what", r.title, if l.title_first { l.first } else { l.second })
     let place = put("${r.id}.place", r.location, Voice { ink: .Quiet })
@@ -162,18 +175,48 @@ priv fn Page.entry(mut p: Page, r: resume.Role, on: Set<str>, among: Among, open
         if dated { p.out.push(Block { id: r.id.clone(), name: "when", says: when.clone(), place: at, gap: g, ems: e, keep: true }) }
         p.out.push(Block { id: r.id.clone(), name: if i == 0 { "head" } else { "head-$i" }, says: rows[i].clone(), wide: l.first_wide && !p.shape.slip && i == 0 && rows.len() > 1, gap: if dated { 0.0 } else { g }, ems: if dated { 0.0 } else { e }, keep: has_lines || i + 1 < rows.len() })
     }
-    p.lines(r.bullets, on)
+    p.lines(r.bullets, on, 3)
+    if holds && p.out.len() > 0 { p.out[p.out.len() - 1].keep = true }
 }
 
-priv fn together(a: resume.Role, b: resume.Role) -> bool { !a.organization.is_empty() && a.organization == b.organization && !a.title.is_empty() && !b.title.is_empty() }
+/// Only the first place is printed, so two offices of one employer stand apart.
+priv fn together(a: resume.Role, b: resume.Role) -> bool { !a.organization.is_empty() && a.organization == b.organization && a.location == b.location && !a.title.is_empty() && !b.title.is_empty() }
+
+/// More lines than this under one employer may have to break across two sheets.
+priv const GROUP: u64 = 14
+
+/// Whether each entry shares its employer's name with the next. A second sheet must not open on a job
+/// whose employer is named on the first, so there a group is short enough to stay whole or is no group.
+priv fn Page.grouped(p: Page, shown: Vec<resume.Role>, on: Set<str>) -> Vec<bool> {
+    let out = Vec.filled<bool>(shown.len(), false)
+    if !p.look.groups { return out }
+    let from: u64 = 0
+    while from < shown.len() {
+        let to = from
+        let lines: u64 = 0
+        while true {
+            lines += 1
+            for b in shown[to].bullets { if on.contains(b.id) { lines += 1 } }
+            if to + 1 >= shown.len() || !together(shown[to], shown[to + 1]) { break }
+            to += 1
+        }
+        if !p.shape.split || lines <= GROUP { for i in from..to { out[i] = true } }
+        from = to + 1
+    }
+    out
+}
 
 priv fn Page.entries(mut p: Page, roles: Vec<resume.Role>, on: Set<str>, title: str, headed: bool) {
     let shown: Vec<resume.Role> = [r.clone() for r in roles if on.contains(r.id)]
+    let one = p.grouped(shown, on)
+    // Two or three schools with nothing under them are one short list.
+    let brief = shown.len() <= 3
+    for r in shown { brief = brief && !says_more(r, on) }
     for i in 0..shown.len() {
         if i == 0 && !headed { p.heading(shown[0].id, title) }
-        let after = p.look.groups && i > 0 && together(shown[i - 1], shown[i])
-        let before = p.look.groups && i + 1 < shown.len() && together(shown[i], shown[i + 1])
-        p.entry(shown[i], on, if p.shape.slip { .Alone } else if after { .Follows } else if before { .Opens } else { .Alone }, i == 0 && !p.shape.slip && !headed)
+        let after = i > 0 && one[i - 1]
+        let before = one[i]
+        p.entry(shown[i], on, if p.shape.slip { .Alone } else if after { .Follows } else if before { .Opens } else { .Alone }, i == 0 && !p.shape.slip && !headed, before || (brief && i + 1 < shown.len()))
     }
 }
 
@@ -227,7 +270,7 @@ priv fn Page.extras(mut p: Page, doc: resume.Doc, on: Set<str>, papers: bool) {
         if is_papers(e.title) != papers { continue }
         let some = false
         for b in e.lines { some = some || (on.contains(b.id) && !b.text.is_empty()) }
-        if some { p.heading(e.id, e.title); p.lines(e.lines, on) }
+        if some { p.heading(e.id, e.title); p.lines(e.lines, on, LIST) }
         p.entries(e.entries, on, e.title, some)
     }
 }
@@ -268,7 +311,7 @@ fn compose_in(doc: resume.Doc, on: Set<str>, look: Layout, shape: Shape) -> Vec<
     p.extras(doc, on, false)
     if on.contains("awards") && doc.awards.len() > 0 {
         p.heading("awards", words[5])
-        for i in 0..doc.awards.len() { p.line("awards", "$i", [put("awards-$i", doc.awards[i], Voice {})], i == 0, i + 1 < doc.awards.len() && (i == 0 || i + 2 == doc.awards.len())) }
+        for i in 0..doc.awards.len() { p.line("awards", "$i", [put("awards-$i", doc.awards[i], Voice {})], i == 0, holds(i, doc.awards.len(), LIST)) }
     }
     if on.contains("skills") && doc.skills.len() > 0 {
         p.heading("skills", words[4])

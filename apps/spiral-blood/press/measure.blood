@@ -87,6 +87,7 @@ fn Press.measure(mut p: Press, says: Vec<Say>, family: u64, accent: u32) -> Para
     defer mac.Cf.release(rich)
     let all = ""
     let solid: Vec<(i64, i64)> = []
+    let ends: Vec<i64> = []
     for s in says {
         if s.text.is_empty() { continue }
         let own = family_for(family, s.text)
@@ -98,12 +99,13 @@ fn Press.measure(mut p: Press, says: Vec<Say>, family: u64, accent: u32) -> Para
         Sys.rich_replace(rich, move mac.Range { at, len: 0 }, text)
         Sys.rich_style(rich, move mac.Range { at, len: Sys.rich_length(rich) - at }, look, true)
         if s.solid { solid.push((at, Sys.rich_length(rich))) }
+        if s.spot.is_empty() { ends.push(Sys.rich_length(rich)) }
         all.push(s.text)
     }
     let whole = Sys.whole(rich)
     let rtl = reads_left(all)
     let line = Whole { line: whole, width: Sys.width(whole, .None, .None, .None), rtl }
-    Para { setter: Sys.typesetter(rich), whole, seams: seams_of(line, all, solid), hang: hang_at(line, all, 0, 0), width: line.width, rtl, cut: [] }
+    Para { setter: Sys.typesetter(rich), whole, seams: seams_of(line, all, solid, ends), hang: hang_at(line, all, 0, 0), width: line.width, rtl, cut: [] }
 }
 
 /// A paragraph on one line, and how far along it a character is, whichever way it reads.
@@ -145,7 +147,7 @@ priv fn is_figure(word: str) -> bool {
     false
 }
 
-priv fn seams_of(whole: Whole, all: str, solid: Vec<(i64, i64)>) -> Vec<Seam> needs { Sys, mac.Cf } {
+priv fn seams_of(whole: Whole, all: str, solid: Vec<(i64, i64)>, ends: Vec<i64>) -> Vec<Seam> needs { Sys, mac.Cf } {
     let units = utf16_len(all)
     let text = cf_text(all)
     defer mac.Cf.release(text)
@@ -171,6 +173,8 @@ priv fn seams_of(whole: Whole, all: str, solid: Vec<(i64, i64)>) -> Vec<Seam> ne
         let inside = false
         for s in solid { inside = inside || (at > s.0 && at < s.1) }
         if inside { continue }
+        // Between two facts is a better place than inside one, so an employer's name stays whole.
+        let inner = if ends.len() > 0 && !ends.contains(at) { 0.6 } else { 0.0 }
         let ends_short = is_short(word)
         // Words that read the other way run back over themselves, so a seam is never before the last one,
         // and the end of the text is the end of the line.
@@ -178,7 +182,7 @@ priv fn seams_of(whole: Whole, all: str, solid: Vec<(i64, i64)>) -> Vec<Seam> ne
         let x = if ended { whole.width } else { whole.along(at).max(far) }
         let ink = if ended && spaces == 0 { x } else { whole.along(at - spaces).max(far) }
         far = x
-        out.push(Seam { at, x, ink, cost: if ends_short { 0.08 } else { 0.0 }, hard: all.byte(byte - 1) == '\n' && byte < all.len(), hang: hang_at(whole, all, byte, at) })
+        out.push(Seam { at, x, ink, cost: inner + if ends_short { 0.2 } else { 0.0 }, hard: all.byte(byte - 1) == '\n' && byte < all.len(), hang: hang_at(whole, all, byte, at) })
         last = .Some(from)
     }
     if out.is_empty() { out.push(Seam { at: units, x: 0.0, ink: 0.0, cost: 0.0, hard: false, hang: 0.0 }) }

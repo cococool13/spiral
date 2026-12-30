@@ -51,11 +51,12 @@ fn with_ids(mut d: resume.Doc) {
 
 test "sheets to look at" {
     provide { press.Sys, mac.Cf, std.sys.Host } {
-        let .Some(from) = std.sys.Env.var("SHEETS") else { return }
+        let from = std.sys.Env.var("SHEETS") ?? ""
+        let drawn: u64 = 0
         let only = std.sys.Env.var("STYLE") ?? ""
         let width = std.num.parse_u64(std.sys.Env.var("WIDTH") ?? "1224")?
         let p = press.Press.open("press/fonts")?
-        for e in std.sys.Fs.list(from)? {
+        for e in if from.is_empty() { [] } else { std.sys.Fs.list(from)? } {
             if !e.name.ends_with(".json") { continue }
             let d = std.json.decode<resume.Doc>(std.sys.Fs.read_text(std.path.join(from, e.name))?)?
             with_ids(mut d)
@@ -66,6 +67,7 @@ test "sheets to look at" {
                     if std.sys.Env.var("HEIGHT") is .Some(want) && want != "${h.to_u64()}" { continue }
                     let f = p.fit(d, ids, press.style(id), press.accent(std.sys.Env.var("ACCENT") ?? "oxblood"), h)
                     let name = e.name.replace(".json", "")
+                    drawn += 1
                     for s in 0..f.sheets {
                         let pic = p.sheet(f, s, width)
                         let out: Vec<u8> = []
@@ -77,6 +79,7 @@ test "sheets to look at" {
                 }
             }
         }
+        std.test.assert_msg(from.is_empty() || drawn > 0, "nothing in $from to draw")
         p.close()
     }
 }

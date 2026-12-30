@@ -208,6 +208,54 @@ test "three lines say who, what and the best thing" {
     }
 }
 
+test "two offices of one employer keep their own places" {
+    let doc = full()
+    doc.experience[0].organization = "British Embassy"; doc.experience[0].location = "Jakarta"
+    doc.experience[1].organization = "British Embassy"; doc.experience[1].location = "Abu Dhabi"
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        for id in press.STYLES {
+            let f = p.fit(doc, full_order(doc), press.style(id), 0, 1584.0)
+            for spot in ["exp-0.place", "exp-1.place"] {
+                let found = false
+                for b in f.blocks { found = found || b.prints(spot) }
+                std.test.assert_msg(found, "$id leaves out $spot")
+            }
+        }
+        p.close()
+    }
+}
+
+test "a second sheet never opens on a job whose employer is named on the first, and a long name stays on one line" {
+    let doc = full()
+    doc.contact.name = "Rosalind Featherstonehaugh-Cholmondeley"
+    for i in 0..doc.experience.len() { doc.experience[i].organization = "Harbour Theatre"; doc.experience[i].location = "Bristol" }
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        let ids = full_order(doc)
+        let split: u64 = 0
+        for id in press.STYLES {
+            let h: f64 = 700.0
+            while h <= 1584.0 {
+                let f = p.fit(doc, ids, press.style(id), 0, h)
+                let who = false
+                let what = false
+                for l in f.lines {
+                    let b: view press.Block = f.blocks[l.block]
+                    std.test.assert_msg(b.id != "name" || l.row == 0, "$id at $h breaks the name")
+                    if l.sheet == 0 || !b.id.starts_with("exp-") { continue }
+                    for s in b.says { who = who || s.spot.ends_with(".who"); what = what || s.spot.ends_with(".what") }
+                }
+                std.test.assert_msg(who || !what, "$id at $h: a job without its employer")
+                if what { split += 1 }
+                h += 11.0
+            }
+        }
+        std.test.assert_msg(split > 0, "no job reached a second sheet")
+        p.close()
+    }
+}
+
 test "what a page prints is the record, letter for letter" {
     let doc = full()
     let on: Set<str> = Set.new()

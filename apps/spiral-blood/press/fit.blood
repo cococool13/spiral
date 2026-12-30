@@ -17,9 +17,8 @@ priv fn Layout.at(l: Layout, t: f64, height: f64) -> Air {
 
 /// Shorter than this there are no headings, only a name and what the person does.
 priv const SLIP: f64 = 220.0
-/// A second sheet shorter than this stays empty, and one with less on it than `STRAY` is not worth turning to.
+/// A second sheet shorter than this stays empty.
 priv const SECOND: f64 = 210.0
-priv const STRAY: f64 = 100.0
 
 /// One line on the page, in points from the top left of its sheet. `y` is its baseline.
 @derive(Copy)
@@ -131,7 +130,7 @@ fn Press.set(p: Press, blocks: Vec<Block>, paras: Vec<u64>, rail_ems: f64, look:
         let w = right - x - edge
         let rows = p.measured[paras[end]].count(w * REF / a.size)
         let body_end = y + rows.to_f64() * pitch
-        if ruled is .Under { rule_y = body_end + a.size * 0.24 }
+        if ruled is .Under { rule_y = body_end + a.size * 0.5 }
         if ruled is .Beside { rule_y = base - a.size * 0.3 }
         for k in i..end + 1 {
             let q: view Block = blocks[k]
@@ -140,7 +139,7 @@ fn Press.set(p: Press, blocks: Vec<Block>, paras: Vec<u64>, rail_ems: f64, look:
             let wide = if k == end { w } else { match q.place { .Rail => rail, _ => right - a.side } }
             if q.place is .Rail { side_end = y + para.count(wide * REF / a.size).to_f64() * step }
             if !place { continue }
-            let set = para.rows(wide * REF / a.size, q.align is .Center)
+            let set = para.rows(wide * REF / a.size, q.align is .Center || q.id == "contact")
             for r in 0..set.len() {
                 let long = set[r].width * a.size / REF
                 let at = match q.place {
@@ -157,7 +156,7 @@ fn Press.set(p: Press, blocks: Vec<Block>, paras: Vec<u64>, rail_ems: f64, look:
             }
         }
         y = body_end
-        if ruled is .Under { y += a.size * 0.5 }
+        if ruled is .Under { y += a.size * 0.7 }
         i = end + 1
         if measuring && y > PAGE_HEIGHT - foot + 0.01 && from_y > top + 0.01 {
             // It does not fit here, so all of it starts the next sheet.
@@ -187,7 +186,10 @@ fn Press.shape(mut p: Press, doc: resume.Doc, look: Layout, accent: u32, height:
     let slip = height < SLIP
     let most = if slip { look.called.scale.min(if look.called.scale > 4.0 { 2.6 } else { 2.0 }) } else { look.called.scale }
     let ems = p.wide([name_say(doc, look, most)], look, accent) / most
-    let called = if ems > 0.0 { (look.wide / ems).min(most).max(1.8) } else { most }
+    // However open the page gets, a long name stays on one line.
+    let narrow = std.f64.INFINITY
+    for a in look.air { narrow = narrow.min((PAGE_WIDTH - a.side * 2.0) / a.size - 0.1) }
+    let called = if ems > 0.0 { (look.wide / ems).min(most).max(1.8).min((narrow / ems).max(1.3)) } else { most }
     let room = (PAGE_WIDTH - look.air[2].side * 2.0) / look.air[2].size
     let unlinked = slip && p.wide(contact_says(doc, look, true), look, accent) > room
     let beside = slip && look.align is .Left && ems * called + p.wide(contact_says(doc, look, !unlinked), look, accent) + 3.0 < room
@@ -221,6 +223,10 @@ pub fn Press.fit(mut p: Press, doc: resume.Doc, order: Vec<str>, look: Layout, a
     let all = p.try_on(doc, order, order.len(), look, shape, accent, height.min(PAGE_HEIGHT))
     // A second sheet has to be needed, and tall enough to hold something.
     let two = height >= PAGE_HEIGHT + SECOND && !p.fits(all, 1.0)
+    if two {
+        shape.split = true
+        all = p.try_on(doc, order, order.len(), look, shape, accent, height)
+    }
     let tall = if two { height } else { height.min(PAGE_HEIGHT) }
     all.height = tall
     let shown = order.len()
@@ -273,8 +279,7 @@ priv fn settle(mut lines: Vec<Placed>, blocks: Vec<Block>, land: Landing, a: Air
 /// The same line on a page that reads from the right.
 priv fn mirrored(l: Placed) -> Placed {
     let x = PAGE_WIDTH - l.x - l.width
-    // A rule spans the margins, which are the same on both sides.
-    Placed { x, rule_x: l.x + l.rule_x - x, ..l }
+    Placed { x, rule_x: PAGE_WIDTH - l.x - l.rule_x - l.rule_width - x, ..l }
 }
 
 priv fn on_page(order: Vec<str>, n: u64) -> Set<str> {
