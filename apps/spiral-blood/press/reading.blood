@@ -15,23 +15,28 @@ priv fn part_of(b: Block) -> Part {
 @derive(Copy)
 struct Piece { block: u64, sheet: u64, from: u64, to: u64 }
 
-/// Every piece in the order a person reads them. A date beside a job comes right after the job's name.
+/// Every piece in the order a person reads them, left to right: a date hanging in the margin comes just
+/// before its job, and one at the far edge just after. Going back along a line would run words together.
 priv fn pieces(f: Fitted) -> Vec<Piece> {
     let out: Vec<Piece> = []
-    let beside: Vec<Piece> = []
+    let edge: Vec<Piece> = []
     let from: u64 = 0
     while from < f.lines.len() {
         let l = f.lines[from]
         let to = from + 1
         while to < f.lines.len() && f.lines[to].block == l.block && f.lines[to].sheet == l.sheet { to += 1 }
         let piece = Piece { block: l.block, sheet: l.sheet, from, to }
+        let place = f.blocks[l.block].place
+        let after = place is .Edge || (!(place is .Body) && to < f.lines.len() && f.lines[to].x < l.x)
         from = to
-        if !(f.blocks[l.block].place is .Body) { beside.push(piece); continue }
+        if after { edge.push(piece); continue }
         out.push(piece)
-        out.append_copy(beside)
-        beside.clear()
+        if place is .Body {
+            out.append_copy(edge)
+            edge.clear()
+        }
     }
-    out.append_copy(beside)
+    out.append_copy(edge)
     out
 }
 
