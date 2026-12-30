@@ -5,9 +5,9 @@
 
 Looking at everything would take months. Who uploaded a picture and what its name says are
 known without looking, and pictures already looked at teach which of those promise a good one.
-GOOD lists what Commons' own judges picked, and SOME the files taken blindly.
+Give LIKE="rain|neon" to choose only among names with such a word. GOOD lists what Commons' own judges picked, and SOME the files taken blindly.
 """
-import gzip, hashlib, itertools, json, multiprocessing, random, re, sys, zlib
+import gzip, hashlib, itertools, json, multiprocessing, os, random, re, sys, zlib
 import numpy as np
 
 WORDS = 1 << 14
@@ -82,7 +82,10 @@ def best(files, beauty, count, out, some, *good):
     m, z, c = fit(x, t); few = x.shape[1] - WORDS; each = np.append(z[few:] * 0.5, np.float32(0))
     s = np.concatenate([features(i, None) @ z[:few] + each[w[i]].sum(1) for i in np.array_split(np.arange(len(names)), 80)]) + c - m @ z
     s[seen] = -9
-    o = np.argsort(-s)[:count]; place = np.full(len(names), -1, np.int32); place[o] = np.arange(len(o)); best = [""] * len(o)
+    if like := os.environ.get("LIKE"):
+        like = re.compile(rf"(?<![^\W_])({like})(?![^\W_])", re.I)
+        s[~np.fromiter((like.search(l.split("\t")[0]) is not None for l in lines(files)), bool, len(names))] = -9
+    o = np.argsort(-s)[:count]; o = o[s[o] > -9]; place = np.full(len(names), -1, np.int32); place[o] = np.arange(len(o)); best = [""] * len(o)
     for n, l in enumerate(lines(files)):
         if place[n] >= 0: best[place[n]] = l.split("\t")[0]
     open(out, "w").write("\n".join(best) + "\n")
