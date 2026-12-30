@@ -4,7 +4,7 @@ Made-up careers go in, both files come out, and other people's programs say what
 
 ```sh
 blood build readback.main -o build/readback
-build/readback press/fonts build/rb CAREER.json...            # HEIGHTS=96,792 for other heights
+build/readback press/fonts build/rb CAREER.json...            # HEIGHTS=96,792 for other heights, ON=a4 for A4
 python bench/readback/readback.py build/rb TOOLS 5            # score, and 5 misses for each reader
 
 PIXELS=1 build/readback press/fonts build/rb CAREER.json...   # about 5 MB for each page

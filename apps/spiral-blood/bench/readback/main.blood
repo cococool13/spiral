@@ -70,6 +70,7 @@ pub fn main() -> u8 fails { std.sys.IoError, resume.Unreadable, press.NoFaces } 
         let args = std.os.args()
         let fonts = args[0].clone()
         let to = args[1].clone()
+        let paper = if std.sys.Env.var("ON") == .Some("a4") { press.A4 } else { press.LETTER }
         let p = press.Press.open(fonts)?
         for file in args.view_of()[2..] {
             let text = std.text.from_utf8_lossy(std.sys.Fs.read(file)?)
@@ -78,10 +79,10 @@ pub fn main() -> u8 fails { std.sys.IoError, resume.Unreadable, press.NoFaces } 
             let ids = order(doc)
             let stem = (std.path.file_name(file) ?? file).replace(".json", "")
             for id in press.STYLES {
-                let look = press.style(id)
+                let look = press.Layout { paper, ..press.style(id) }
                 for tall in (std.sys.Env.var("HEIGHTS") ?? HEIGHTS).split(",") {
                     let h = (std.num.parse_u64(tall) ?? 792).to_f64()
-                    let f = p.fit(doc, ids, look, press.accent("oxblood"), h)
+                    let f = p.fit(doc, ids, look, press.accent("oxblood"), h * paper.height / 792.0)
                     let at = std.path.join(to, "$stem-${look.id}-${h.to_u64()}")
                     let a = std.sys.Clock.now()
                     let pdf = p.pdf(f, doc)
