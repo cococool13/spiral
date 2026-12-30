@@ -14,6 +14,8 @@ pub struct Intake {
     pub doc: Doc = Doc {}
     pub text: str = ""
     pub flags: Vec<Flag> = []
+    /// Some of it was read off a picture by the quick recogniser, which misreads a word in ten.
+    pub rough: bool = false
 }
 
 /// A file nothing could be read out of, in words for the person.
@@ -54,13 +56,13 @@ pub fn read(sheets: [resume.layout.Sheet]) -> Intake {
     let text = as_text(flows)
     for f in mut flows { f.lines.retain({ l => l.when is .Some(_) || !(resume.lines.is_furniture(l.said) || is_folio(l)) }) }
     let r = understood(flows, sheets.any({ s => s.seen }))
-    // The quick reader made this out, and it misreads a word in ten.
-    if sheets.any({ s => s.seen && !s.pieces.is_empty() && !s.pieces.any({ p => !p.unsure }) }) {
+    let rough = sheets.any({ s => s.rough })
+    if rough {
         for place in ["headline", "contact", "summary", "experience", "education", "skills", "projects", "leadership", "awards", "interests", "extras"] {
             r.flags.push(Flag { place: place.clone(), why: "The picture was hard to read" })
         }
     }
-    Intake { text, ..r }
+    Intake { text, rough, ..r }
 }
 
 /// A number alone on its line: the page it stands on.

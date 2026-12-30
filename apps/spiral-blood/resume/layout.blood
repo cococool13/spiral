@@ -32,6 +32,8 @@ pub struct Sheet {
     pub rules: Vec<Rule> = []
     /// Read off a picture: sizes are rough and weights unknown.
     pub seen: bool = false
+    /// By the quick recogniser, because the careful one could not run.
+    pub rough: bool = false
     /// Every line is a paragraph, so none carries on the one above. A Word file has no line ends.
     pub whole: bool = false
 }

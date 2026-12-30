@@ -69,9 +69,11 @@ priv fn scan_page(page: mac.Obj, width: f64, height: f64) -> Option<resume.layou
     .Some(seen(image))
 }
 
-/// Makes the careful reader ready. The first page a new build of the app looks at waits some twenty
-/// seconds while the Mac prepares its model for the Neural Engine; every page after that takes a tenth
-/// of one. Call it off the main thread, before anybody drops a scan.
+/// Makes the careful reader ready. The first page the app looks at on a Mac waits some twenty four
+/// seconds while its model is compiled for the Neural Engine; every page after that takes a tenth of one.
+/// The Mac keeps the result under the app's bundle identifier, so an update of the app does not wait
+/// again, but an update of macOS does. Asking for the CPU or the GPU compiles it all the same, and
+/// revision 2 only halves it. Call this off the main thread, before anybody drops a scan.
 pub fn wake() needs { ScanSys, Sys, mac.Cf, mac.Ns } {
     let space = ScanSys.gray()
     defer mac.Cf.release(space)
@@ -109,7 +111,7 @@ priv fn seen(image: mac.Obj) -> resume.layout.Sheet needs { ScanSys, mac.Cf, mac
     // It is as sure of its mistakes as of the rest, so it reads the page again without a dictionary: where
     // the two readings differ, one of them is wrong.
     if !rough { compare_readings(mut found, recognised(image, 0, false, w, h)) }
-    upright(found, w, h, rough)
+    resume.layout.Sheet { rough, ..upright(found, w, h, rough) }
 }
 
 /// Marks each line with a word in it that the second reading does not have at that height.
