@@ -58,6 +58,7 @@ pub fn main() -> u8 {
         let h = Home {
             here: prefs.Here { places, home, art: std.path.join(resources, "art"), app, shop: guard.Shop.here(), test_run }
             fonts: std.path.join(resources, "fonts")
+            catalog: std.path.join(resources, "catalog")
         }
         let .Some(bell) = mac.Bell.open() else { return 2 }
         let .Some(lock) = claim(h.here.places.root) else { bell.close(); return 0 }

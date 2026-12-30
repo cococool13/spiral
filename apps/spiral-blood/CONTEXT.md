@@ -25,7 +25,9 @@ Where a term names code, the file is given. Keep the two in step. Limits and hos
 | **The parting** | After a click, Put back and the picture's credit stay for five seconds, longer while pointed at. It never takes the keyboard, so Command+Z then belongs to the app in front. See `strip/parting.blood`. |
 | **The edge** | Resting the pointer on the bottom of the screen brings the strip back. A Dock that hides there comes out first and keeps the part it covers, unless the pointer stays a second longer. When the strip went while the pointer was there, the pointer has to leave first. |
 | **The glass** | The red piece over the pictures: search, Put back, Settings. Resume is a tab beside Settings, or Command+2. It fades while someone browses. |
-| **Shelf** | `shelf.bin` and `words.bin` in `catalog/` under Spiral's data (`engine.catalog`): every picture and what it shows, searched on this Mac. See `find/`. |
+| **Shelf** | `shelf.bin` and `words.bin`: every picture, what it shows and which group its small copy is in, searched on this Mac. They ship in `Resources/catalog`; a pair in `catalog/` under Spiral's data (`engine.catalog`) goes first. See `find/`. |
+| **First pictures** | 96 small copies in `Resources/catalog/first`, so the strip opens full with no network. |
+| **Group** | Eight small copies that look alike, in one file named by what is in it. A search fetches the few groups its answers are in, so the host sees a group's name and never the search or the picture. Checked against its name, then kept as separate pictures. Made by `catalog/groups.py`, fetched by `engine/groups.blood`, hosted as `catalog/HOSTING.md` says. There is no host yet (`PICTURES` is empty), so Commons is asked. |
 | **Credit** | Title, maker, licence and page, over the picture being looked at. The licences require it. |
 | **Address from a title** | Commons files are never looked up: `core/commons.blood` works their address out from the name. A picture that is not there is left out. When Commons itself does not answer, the list stays and it is asked again later and later (`strip/calls.blood`). |
 | **Source** | Where pictures come from: Wikimedia Commons, and nothing to pick. The other sites in `core/sources.blood` belong to the old gallery in `wall/`, which no screen opens. |
@@ -34,7 +36,7 @@ Where a term names code, the file is given. Keep the two in step. Limits and hos
 
 | Term | Meaning |
 | --- | --- |
-| **One way out** | All source traffic goes through `engine/net.blood`: allowed hosts only, redirects too, with a rate limit per host and a short-lived answer cache. |
+| **One way out** | All source traffic goes through `engine/net.blood`: allowed hosts only, redirects too, with a rate limit per host and a short-lived answer cache. Groups come from their one address, with no cookies and nothing about the person. |
 | **Activity** | `activity.jsonl`: every request and change, on this Mac only. No screen shows it since the gallery went. |
 | **Error code** | The engine returns a code such as `offline`; `core/catalog.blood` turns it into a sentence, and `strip/calls.blood` into the glass's few words. |
 | **Checked as an image** | Bytes must start like an image before they are saved or shown to macOS. The file type comes from the bytes, never the URL. |

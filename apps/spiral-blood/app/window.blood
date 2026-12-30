@@ -4,9 +4,11 @@ namespace app
 priv const WORKERS: u64 = 8
 
 /// Where this copy of Spiral keeps and finds its files.
-pub struct Home { pub here: prefs.Here, pub fonts: str }
+pub struct Home { pub here: prefs.Here, pub fonts: str, pub catalog: str = "" }
 
 priv fn resume_folder(h: Home) -> str { std.path.join(h.here.places.root, "resume") }
+
+priv fn stock(h: Home) -> strip.Stock { strip.Stock { root: h.here.places.root.clone(), shipped: h.catalog.clone(), pictures: engine.PICTURES } }
 
 priv fn known_models() -> Vec<guard.KnownModel> {
     words.CATALOGUE.to_vec().map({ m => guard.KnownModel { id: m.id.clone(), file: m.file.clone(), bytes: m.bytes } })
@@ -15,7 +17,7 @@ priv fn known_models() -> Vec<guard.KnownModel> {
 priv fn work(h: Home, move job: Job) -> Option<Done> needs { strip.Sys, stage.Sys, desk.Signal, words.Keys, words.Llama, words.PidSys, words.FetchSys, paper.Sys, paper.ReadSys, guard.License, guard.Vault, guard.BundleSys, live.Helper, engine.Net, mac.Http, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let pin = guard.Pin { root: h.here.places.root.clone(), helper: guard.helper_app(h.here.app) }
     match move job {
-        .Strip { j } => strip.work(h.here.places.root, move j).map({ move d => .Strip { d } })
+        .Strip { j } => strip.work(stock(h), move j).map({ move d => .Strip { d } })
         .Desk { j } => desk.work(resume_folder(h), h.fonts, move j).map({ move d => .Desk { d } })
         .Prefs { j } => prefs.work(h.here, move j).map({ move d => .Prefs { d } })
         .Resume => { let _ = (try pin.resume()).ok(); .None }
@@ -50,6 +52,7 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
     let done: std.sync.Channel<Done> = std.sync.Channel.new(0)
     let asks: std.sync.Channel<strip.Ask> = std.sync.Channel.new(0)
+    let wants = strip.Wants.open()
     // Which of the two loops an answer has to wake.
     let banded: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
     scope {
@@ -65,10 +68,18 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage
             })
         }
         let finder = fork {
-            strip.find_all(root, asks, { move d => {
+            strip.find_all(stock(h), asks, wants, { move d => {
                 let _ = done.send(.Strip { d })
                 wake(banded, bell)
             } })
+        }
+        let getters = fork {
+            std.tasks.for_n_unordered(strip.GETTERS, strip.GETTERS, { _i =>
+                strip.bring_all(stock(h), wants, { move d => {
+                    let _ = done.send(.Strip { d })
+                    wake(banded, bell)
+                } })
+            })
         }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
@@ -187,11 +198,14 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage
         asks.close()
         std.tasks.Task.join_ok(move team)
         std.tasks.Task.join_ok(move finder)
+        wants.line.close()
+        std.tasks.Task.join_ok(move getters)
     }
     let _ = desk.close(resume_folder(h), mut s.desk)
     jobs.release()
     done.release()
     asks.release()
+    wants.line.release()
 }
 
 priv fn wake(banded: std.sync.Atomic<bool>, bell: mac.Bell) needs { strip.Sys, mac.Cf, mac.BellSys } { if banded.load(.SeqCst) { strip.nudge() } else { bell.ring() } }

@@ -11,7 +11,7 @@ priv fn band(n: u64) -> Band {
     b.fill(row(n))
     b
 }
-priv fn entry(title: str, width: u64, height: u64) -> find.Entry { find.Entry { at: 0, source: "commons", id: "1", title: title.clone(), by: "A", licence: "CC0", width, height, name: "", focus_x: 0.5, focus_y: 0.5 } }
+priv fn entry(title: str, width: u64, height: u64) -> find.Entry { find.Entry { at: 0, source: "commons", id: "1", title: title.clone(), by: "A", licence: "CC0", width, height, name: "", focus_x: 0.5, focus_y: 0.5, group: "" } }
 
 test "a full band goes round and never shows a gap" {
     let b = band(12)
@@ -177,4 +177,80 @@ test "the ends do not glide by themselves for someone who asked for less motion"
 
 test "a picture that grows stays clear of the ones beside it" {
     for width in [1400u64, 3840, 12000] { assert Shot { width, ..shot(1, "Ada") }.wide() * GROW < GAP }
+}
+
+priv fn grouped(at: u64, group: str, small: str = "") -> Shot { Shot { group: group.clone(), small: small.clone(), ..shot(at, "Ada") } }
+
+test "a few groups bring an answer, the best picture's first, and what is here or in no group asks for none" {
+    let shots = [grouped(0, "a"), grouped(1, ""), grouped(2, "b", "here.webp"), grouped(3, "c"), grouped(4, "a"), grouped(5, "d")]
+    let all = groups_for(shots, 40)
+    assert all.map({ g => g.0.clone() }) == ["a", "c", "d"]
+    assert all[0].1.map({ s => s.at }) == [0, 4]
+    // One is here and "a" holds two more.
+    assert groups_for(shots, 3).len() == 1
+    assert groups_for(shots, 1).is_empty()
+}
+
+/// Our host answers nothing, Commons does.
+priv shareable service Asked { fn urls() -> Vec<str> }
+priv layer mac.Http.OnlyCommons: mac.Http, Asked {
+    let asked: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    fn send(r: mac.Request) -> mac.Response fails { mac.HttpError } {
+        asked.with({ mut a => a.push(r.url.clone()) })
+        if !r.url.starts_with("https://upload.wikimedia.org/") { fail .TimedOut }
+        mac.Response { status: 200, body: [0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0] }
+    }
+    fn urls() -> Vec<str> { asked.with({ mut a => a.clone() }) }
+}
+
+test "with our host dead, each picture comes from Commons, and the host is asked once" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("strip")?
+        defer std.test.TempDir.close_quiet(move t)
+        provide { mac.Http.OnlyCommons } {
+            provide { engine.Net.Live(t.path().clone()) } {
+                let from = Stock { root: t.path().clone(), pictures: "https://pictures.test" }
+                for i in 0u64..3 {
+                    let x = grouped(i, "0123456789abcdef0123456789abcdef")
+                    assert own_copy(from, x).is_none()
+                    assert fetch(from.root, x)?.ends_with("/c-$i.lg.jpg")
+                    // Now it is here, whoever it came from.
+                    assert own_copy(from, x).is_some()
+                }
+                // In no group, or with no host of ours: only Commons.
+                assert own_copy(from, grouped(8, "")).is_none()
+                assert own_copy(Stock { root: t.path().clone() }, grouped(9, "00")).is_none()
+            }
+            let asked = Asked.urls()
+            assert asked.len() == 4 && asked[0].starts_with("https://pictures.test/")
+        }
+    }
+}
+
+test "the app brings its own shelf and first pictures, and a good one in the data folder wins" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("strip")?
+        defer std.test.TempDir.close_quiet(move t)
+        let from = Stock { root: std.path.join(t.path(), "data"), shipped: std.path.join(t.path(), "app") }
+        let mine = engine.catalog(from.root)
+        let empty = std.bytes.of_str("SPSHELF3")
+        while empty.len() < 68 { empty.push(if empty.len() == 12 { 16 } else { 0 }) }
+        assert shelf_in(from).is_empty()
+        std.sys.Fs.make_dir_all(std.path.join(from.shipped, "first"))?
+        std.sys.Fs.make_dir_all(mine)?
+        std.sys.Fs.write(std.path.join(from.shipped, "shelf.bin"), empty)?
+        assert shelf_in(from) == from.shipped
+        std.sys.Fs.write(std.path.join(mine, "shelf.bin"), [1, 2, 3])?
+        assert shelf_in(from) == from.shipped
+        std.sys.Fs.write(std.path.join(mine, "shelf.bin"), empty)?
+        assert shelf_in(from) == mine
+        let first = std.path.join(from.shipped, "first/c-7.lg.webp")
+        std.sys.Fs.write(first, [1])?
+        assert Here.look(from).small.get_str("c-7")? == first
+    }
+}
+priv fn shelf_in(from: Stock) -> str needs { std.sys.Fs } {
+    let .Some((shelf, folder)) = open_shelf(from) else { return "" }
+    shelf.close()
+    folder
 }

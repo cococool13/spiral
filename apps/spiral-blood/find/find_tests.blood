@@ -20,12 +20,13 @@ priv fn refused(bytes: Vec<u8>) -> bool {
 
 priv fn put(mut b: Vec<u8>, x: u64) { for i in 0u64..4 { b.push((x >> i * 8 & 255).to_u8()) } }
 
-/// A shelf file with these rows: direction, beauty, line.
-priv fn packed(rows: Vec<(Vec<i8>, u8, str)>) -> Vec<u8> {
+/// A shelf file with these rows: direction, beauty, line. `homes` says which of `names` each is in.
+priv fn packed(rows: Vec<(Vec<i8>, u8, str)>, homes: [u64] = [], names: [str] = []) -> Vec<u8> {
     let mark: [u8] = SHELF
     let b = mark.to_vec()
     put(mut b, rows.len())
     put(mut b, 16)
+    put(mut b, names.len())
     while b.len() < HEAD { b.push(0) }
     for r in rows { for x in r.0 { b.push(if x < 0 { (x.to_i16() + 256).to_u8() } else { x.to_u8() }) } }
     for r in rows { b.push(r.1) }
@@ -36,6 +37,11 @@ priv fn packed(rows: Vec<(Vec<i8>, u8, str)>) -> Vec<u8> {
         at += r.2.len()
     }
     put(mut b, at)
+    for i in 0..rows.len() { put(mut b, if i < homes.len() { homes[i] } else { 0xFFFF_FFFF }) }
+    for n in names {
+        let raw: [u8] = n
+        for x in raw { b.push(x) }
+    }
     for r in rows {
         let line: [u8] = r.2
         for x in line { b.push(x) }
@@ -75,7 +81,7 @@ test "a picture comes back with its credit, and the closest one first" {
         let short = s.near([1.0], 3)
         s.close()
         assert order == [0, 2, 1]
-        assert first == .Some(Entry { at: 0, source: "commons", id: "7", title: "A lake", by: "José", licence: "CC BY 4.0", width: 6000, height: 4000, name: "At dawn", focus_x: 0.25, focus_y: 0.6 })
+        assert first == .Some(Entry { at: 0, source: "commons", id: "7", title: "A lake", by: "José", licence: "CC BY 4.0", width: 6000, height: 4000, name: "At dawn", focus_x: 0.25, focus_y: 0.6, group: "" })
         assert broken == .None && past == .None && short.is_empty()
     }
 }
@@ -122,5 +128,20 @@ test "a shelf that is cut short is refused" {
             } catch { std.Malformed(_) => true, _ => false }
             assert refused
         }
+    }
+}
+
+test "a picture says which group it is in, and one not packed yet says none" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("find")?
+        defer std.test.TempDir.close_quiet(move t)
+        let line = "commons\t7\tA\tB\tCC0\t1\t1\t\t0\t0"
+        let rows: Vec<(Vec<i8>, u8, str)> = [(toward(0, 1), 1u8, line.clone()), (toward(0, 1), 1u8, line.clone()), (toward(0, 1), 1u8, line)]
+        let s = shelf_at(t.path(), packed(rows, [1, 0xFFFF_FFFF, 9], ["0123456789abcdef", "ABCDEFGHIJKLMNOP"]))?
+        let groups: Vec<str> = []
+        for at in 0u64..3 { groups.push(match s.entry(at) { .Some(e) => e.group.clone(), .None => "broken" }) }
+        s.close()
+        // The last names a group the shelf does not have.
+        assert groups == ["4142434445464748494a4b4c4d4e4f50", "", ""]
     }
 }

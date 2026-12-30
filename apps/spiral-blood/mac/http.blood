@@ -99,7 +99,10 @@ pub shareable extern service HttpSys {
     @objc("setHTTPShouldHandleCookies:") priv fn set_cookies(r: Obj, on: bool)
     @objc("setValue:forHTTPHeaderField:") priv fn set_header(r: Obj, v: Obj, k: Obj)
     @objc("ephemeralSessionConfiguration") priv fn ephemeral(cls: Class) -> Obj
-    @objc("sessionWithConfiguration:delegate:delegateQueue:") priv fn session(cls: Class, c: Obj, d: Obj, q: Option<Obj>) -> Obj
+    @objc("setURLCache:") priv fn set_cache(c: Obj, cache: Option<Obj>)
+    @objc("setHTTPCookieStorage:") priv fn set_jar(c: Obj, jar: Option<Obj>)
+    @objc("sessionWithConfiguration:") priv fn session(cls: Class, c: Obj) -> Obj
+    @objc("setDelegate:") priv fn set_delegate(t: Obj, d: Obj)
     @objc("dataTaskWithRequest:") priv fn task(s: Obj, r: Obj) -> Obj
     @objc("resume") priv fn resume(t: Obj)
     @objc("finishTasksAndInvalidate") priv fn finish(s: Obj)
@@ -177,18 +180,35 @@ priv fn why(code: i64) -> HttpError {
     }
 }
 
-/// `NSURLSession` with no cookies, no cache on disk and no automatic redirects.
+/// `NSURLSession` with no cookies, no cache and no automatic redirects. There is one, so a host asked again
+/// answers over the connection it already has.
 pub layer Http.Live: Http needs { Cf, Ns, HttpSys } {
     let ready: bool = make_delegate()
+    let session: Obj = open_session()
+    defer close_session(session)
 
     fn send(r: Request) -> Response fails { HttpError } {
         if !ready { fail .Broken }
         let .Some(cls) = HttpSys.find_class(c"SpiralHttpDelegate") else { fail .Broken }
-        with_pool() { exchange(cls, r)? }
+        with_pool() { exchange(session, cls, r)? }
     }
 }
 
-priv fn exchange(cls: Class, r: Request) -> Response needs { Cf, Ns, HttpSys } fails { HttpError } {
+priv fn open_session() -> Obj needs { Cf, Ns, HttpSys } {
+    with_pool() {
+        let config = HttpSys.ephemeral(HttpSys.config_class())
+        HttpSys.set_cache(config, .None)
+        HttpSys.set_jar(config, .None)
+        Cf.retain(HttpSys.session(HttpSys.session_class(), config))
+    }
+}
+
+priv fn close_session(session: Obj) needs { Cf, HttpSys } {
+    HttpSys.finish(session)
+    Cf.release(session)
+}
+
+priv fn exchange(session: Obj, cls: Class, r: Request) -> Response needs { Cf, Ns, HttpSys } fails { HttpError } {
     let .Some(url) = Ns.url_with(Ns.url_class(), string(r.url)) else { fail .BadUrl }
     let request = HttpSys.request(HttpSys.request_class(), url)
     HttpSys.set_method(request, string(r.method))
@@ -212,14 +232,13 @@ priv fn exchange(cls: Class, r: Request) -> Response needs { Cf, Ns, HttpSys } f
     let _ = HttpSys.set_word(delegate, c"_data", data.raw)
     let _ = HttpSys.set_word(delegate, c"_done", done.raw)
     let _ = HttpSys.set_word(delegate, c"_limit", r.limit)
-    let session = HttpSys.session(HttpSys.session_class(), HttpSys.ephemeral(HttpSys.config_class()), delegate, .None)
     let task = HttpSys.task(session, request)
+    HttpSys.set_delegate(task, delegate)
     if r.cancel is .Some(c) {
         HttpSys.add_child(c.progress, HttpSys.progress(task), 1)
         if HttpSys.cancelled(c.progress) { HttpSys.cancel(task) }
     }
     HttpSys.resume(task)
-    HttpSys.finish(session)
     let until = if r.total > 0.0 { HttpSys.moment(0, (r.total * 1.0e9).to_i64()) } else { FOREVER }
     let late = HttpSys.wait(done, until) != 0
     if late {
