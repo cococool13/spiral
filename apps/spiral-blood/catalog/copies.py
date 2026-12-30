@@ -21,7 +21,9 @@ def ids_on(shelf):
 
 def save(image, to):
     # The profile goes, so the colours have to be sRGB's.
-    if p := image.info.get("icc_profile"): image = ImageCms.profileToProfile(image, ImageCms.ImageCmsProfile(io.BytesIO(p)), ImageCms.createProfile("sRGB"))
+    if p := image.info.get("icc_profile"):
+        try: image = ImageCms.profileToProfile(image, ImageCms.ImageCmsProfile(io.BytesIO(p)), ImageCms.createProfile("sRGB"))
+        except (ImageCms.PyCMSError, OSError): pass  # a damaged profile, or a grey one on what is now RGB
     image.info.clear(); image.save(to + ".part", "WEBP", quality=60, method=4); os.replace(to + ".part", to)
 
 def main(shelf, look, out, *lists):
