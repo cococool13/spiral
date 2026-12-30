@@ -121,12 +121,11 @@ priv fn role(s: State, r: resume.Role, section: Section, at: u64, words: Words, 
             let b = r.bullets[line]
             v.col(b.id, ui.Box { gap: 4.0 }) { mut v =>
                 bare(mut v, "field", name, b.text, .Bullet { section, at, line })
-                if s.reviews.lookup(b.id) is .Some(review) {
-                    if review.text != b.text {
-                        kit.para(mut v, "becomes", "Will become: ${review.text}", 12.0, kit.brand.room_mute())
+                if s.reviews.lookup(b.id) is .Some(text) {
+                    if text != b.text {
+                        kit.para(mut v, "becomes", "Will become: $text", 12.0, kit.brand.room_mute())
                         v.row("use", ui.Box {}) { mut v => kit.link(mut v, "it", "Use it now", .UseIt { section, at, line }) }
                     }
-                    for i in 0..review.notes.len() { v.row_at("note", i, ui.Box {}) { mut v => kit.para(mut v, "text", review.notes[i], 12.0, kit.brand.room_red_text()) } }
                 }
             }
         }

@@ -1,0 +1,458 @@
+/// The proof that nothing on a page was made up. A page is not checked for lies, it is rebuilt: every
+/// line and fact is looked up in what the person gave, by its id, and what is printed comes from
+/// there. The record only says which lines and in what order. What it says beyond that is dropped.
+///
+/// What this proves: each printed line is a whole line the person wrote, said or typed, or `tidy` of
+/// one, under the job it was given for. What it does not prove: that the person told the truth, that
+/// a file was read correctly, or that a line left out would not have mattered.
+namespace resume
+
+/// Files come in as `Source`s in order. What the person says or types has an id made here, which
+/// holds the place it was said for: words typed for one line are no proof for another.
+priv const YOU: str = "you:"
+
+pub fn Source.is_yours(s: Source) -> bool { s.id.starts_with(YOU) }
+
+/// The id of what was typed at `spot`: a line's id, `exp-0.title`, `.org`, `.place`, `.start` or
+/// `.end`, `name`, `email`, `phone`, `location`, `headline`, `summary`, `link.0`, `award.0`,
+/// `interest.0`, `skills.0` or `skills.0.label`.
+pub fn typed_id(spot: str) -> str { "$YOU$spot" }
+
+/// Every section with jobs in it, in the order a reader meets them.
+pub fn Doc.each_role(doc: Doc, f: Role -> ()) {
+    for role in doc.experience { f(role) }
+    for role in doc.projects { f(role) }
+    for role in doc.leadership { f(role) }
+}
+
+/// Something in the record that is not in any source. It was not printed.
+@derive(Eq, Show)
+pub struct Refused {
+    pub spot: str
+    pub text: str
+}
+
+@derive(Eq, Show)
+pub struct Proven {
+    /// The only document a page or a file may be made from.
+    pub doc: Doc = Doc {}
+    pub refused: Vec<Refused> = []
+}
+
+/// A job, a school or a list, as one source has it.
+priv struct Entry {
+    source: u64
+    section: str
+    id: str
+    title: str
+    organization: str
+    place: str
+    start: DateMark
+    end: DateMark
+    lines: Vec<Bullet>
+}
+
+/// Everything the sources say, read once. Make a new one when a source is added.
+pub struct Ledger {
+    priv docs: Vec<Doc>
+    priv entries: Vec<Entry>
+    /// Where each id is: the entry, and the line in it plus one.
+    priv places: Map<str, (u64, u64)>
+    priv yours: Map<str, str>
+}
+
+/// A second file has jobs and lines numbered like the first one's, so each file's ids start higher.
+priv const APART: u64 = 10_000
+
+priv fn shifted(id: str, file: u64) -> str {
+    if file == 0 { return id.clone() }
+    let from = std.text.skip_bytes(id, 0, { b => !resume.chars.is_digit(b) })
+    let to = std.text.skip_bytes(id, from, { b => resume.chars.is_digit(b) })
+    let n = std.text.parse_u64(id[from..to]) catch { std.Overflow { .. } | std.Malformed { .. } => return id.clone() }
+    "${id[..from]}${n + file * APART}${id[to..]}"
+}
+
+priv fn stamp(mut lines: Vec<Bullet>, source: str, file: u64) {
+    for b in mut lines {
+        b.id = shifted(b.id, file)
+        b.from = source.clone()
+        b.said = ""
+    }
+}
+
+/// What a file says, with the ids its lines keep for good and each line traced to it.
+priv fn told_by(source: Source, file: u64) -> Doc {
+    let doc = parse(source.text)
+    for r in mut doc.experience { r.id = shifted(r.id, file); stamp(mut r.bullets, source.id, file) }
+    for r in mut doc.projects { r.id = shifted(r.id, file); stamp(mut r.bullets, source.id, file) }
+    for r in mut doc.leadership { r.id = shifted(r.id, file); stamp(mut r.bullets, source.id, file) }
+    for s in mut doc.education { s.id = shifted(s.id, file); stamp(mut s.notes, source.id, file) }
+    for x in mut doc.extras {
+        x.id = shifted(x.id, file)
+        stamp(mut x.lines, source.id, file)
+        for r in mut x.entries { r.id = shifted(r.id, file); stamp(mut r.bullets, source.id, file) }
+    }
+    doc
+}
+
+priv fn role_entry(source: u64, section: str, r: Role) -> Entry {
+    Entry { source, section: section.clone(), id: r.id.clone(), title: r.title.clone(), organization: r.organization.clone(), place: r.location.clone(), start: r.start.clone(), end: r.end.clone(), lines: r.bullets.clone() }
+}
+priv fn school_entry(source: u64, s: School) -> Entry {
+    Entry { source, section: "edu", id: s.id.clone(), title: s.credential.clone(), organization: s.institution.clone(), place: s.location.clone(), start: s.start.clone(), end: s.end.clone(), lines: s.notes.clone() }
+}
+priv fn extra_entry(source: u64, x: Extra) -> Entry {
+    Entry { source, section: "more", id: x.id.clone(), title: x.title.clone(), organization: "", place: "", start: DateMark {}, end: DateMark {}, lines: x.lines.clone() }
+}
+priv fn role_of_entry(move e: Entry) -> Role { Role { id: e.id, title: e.title, organization: e.organization, location: e.place, start: e.start, end: e.end, bullets: e.lines } }
+
+/// The jobs under a heading of the person's own belong to that heading: a volunteer's work does not
+/// become a job.
+priv fn section_in(x: Extra) -> str { "more/${folded_words(x.title)}" }
+
+priv fn entries_of(source: u64, doc: Doc) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for r in doc.experience { out.push(role_entry(source, "exp", r)) }
+    for r in doc.projects { out.push(role_entry(source, "proj", r)) }
+    for r in doc.leadership { out.push(role_entry(source, "lead", r)) }
+    for s in doc.education { out.push(school_entry(source, s)) }
+    for x in doc.extras {
+        out.push(extra_entry(source, x))
+        for r in x.entries { out.push(role_entry(source, section_in(x), r)) }
+    }
+    out
+}
+
+pub fn Ledger.of(sources: [Source]) -> Ledger {
+    let l = Ledger { docs: [], entries: [], places: Map.new(), yours: Map.new() }
+    for s in sources {
+        if s.is_yours() { l.yours.insert(s.id.clone(), s.text.clone()); continue }
+        let doc = told_by(s, l.docs.len())
+        for e in entries_of(l.docs.len(), doc) {
+            let at = l.entries.len()
+            l.places.insert(e.id.clone(), (at, 0))
+            for i in 0..e.lines.len() { l.places.insert(e.lines[i].id.clone(), (at, i + 1)) }
+            l.entries.push(e.clone())
+        }
+        l.docs.push(doc)
+    }
+    l
+}
+
+/// Letters and digits in small letters, one space between words.
+priv fn folded_words(s: str) -> str {
+    let out = ""
+    let gap = false
+    for c in s.chars() {
+        if !resume.chars.is_word(c) { gap = out.len() > 0; continue }
+        if gap { out.push(" ") }
+        gap = false
+        out.push_char(std.text.lower_char(c))
+    }
+    out
+}
+
+/// An employer without "The", "Inc." and the like.
+priv fn employer(s: str) -> str {
+    let words = folded_words(s).split(" ")
+    if words.len() > 1 && words[0] == "the" { words = words.slice(1, words.len()) }
+    while words.len() > 1 && resume.chars.listed(["inc", "llc", "ltd", "corp", "corporation", "co", "company", "plc", "gmbh"], words[words.len() - 1]) { words.truncate(words.len() - 1) }
+    std.text.join(words, " ")
+}
+
+priv fn same_month(a: DateMark, b: DateMark) -> bool {
+    let (.Some(x), .Some(y)) = (a.year, b.year) else { return false }
+    if x != y { return false }
+    match (a.month, b.month) { (.Some(m), .Some(n)) => m == n, _ => true }
+}
+
+/// Whether two sources mean one job: the same employer from the same date, ending together or still
+/// going in one of them. Anything else worth a name goes by its name.
+priv fn is_same(a: Entry, b: Entry) -> bool {
+    if a.section != b.section { return false }
+    let title = folded_words(a.title) == folded_words(b.title)
+    if a.section == "more" { return title }
+    if employer(a.organization) != employer(b.organization) { return false }
+    let ends = a.end.present || b.end.present || same_month(a.end, b.end)
+    if a.section == "exp" && a.organization != "" { return same_month(a.start, b.start) && ends }
+    if !title || (a.title == "" && a.organization == "") { return false }
+    let undated = (a.start.raw == "" && a.end.raw == "") || (b.start.raw == "" && b.end.raw == "")
+    undated || ((same_month(a.start, b.start) || a.start.raw == b.start.raw) && (ends || a.end.raw == b.end.raw))
+}
+
+/// The entry of `file` that is the same job as `e`. Two jobs held side by side are told apart by title.
+priv fn match_in(entries: [Entry], e: Entry, file: u64) -> Option<u64> {
+    let found: Option<u64> = .None
+    let many = false
+    for i in 0..entries.len() {
+        if entries[i].source != file || !is_same(entries[i], e) { continue }
+        if folded_words(entries[i].title) == folded_words(e.title) { return .Some(i) }
+        many = many || found is .Some(_)
+        found = .Some(i)
+    }
+    if many { .None } else { found }
+}
+
+/// Whether entry `b` is the job of entry `a`, asked from both sides.
+priv fn one_job(l: Ledger, a: u64, b: u64) -> bool {
+    if a == b { return true }
+    let x: view Entry = l.entries[a]
+    let y: view Entry = l.entries[b]
+    if x.source == y.source { return false }
+    match_in(l.entries, x, y.source) == .Some(b) && match_in(l.entries, y, x.source) == .Some(a)
+}
+
+/// What the person typed or answered for `spot`, if `text` is all of it.
+priv fn Ledger.typed(l: Ledger, spot: str, text: str) -> bool {
+    if l.yours.get_view(typed_id(spot)) is .Some(own) { own == text } else { false }
+}
+
+/// A line, looked up. `home` is the job it is printed under. A line that says anything but its source
+/// is replaced by the source.
+priv fn Ledger.line(l: Ledger, b: Bullet, home: Option<u64>, entry: str, tense: Tense, mut used: Set<str>, mut refused: Vec<Refused>) -> Option<Bullet> {
+    let .Some(own) = l.original(b, home, entry) else {
+        if b.text != "" { refused.push(Refused { spot: b.id.clone(), text: b.text.clone() }) }
+        return .None
+    }
+    if !used.insert(b.id.clone()) {
+        refused.push(Refused { spot: b.id.clone(), text: b.text.clone() })
+        return .None
+    }
+    if own.from != b.from || own.text != b.words() || !may_say(own.text, b.text) {
+        refused.push(Refused { spot: b.id.clone(), text: b.text.clone() })
+        return .Some(own)
+    }
+    if b.said == "" { return .Some(own) }
+    let text = tidy(own.text, tense).text
+    if text == own.text { return .Some(own) }
+    .Some(Bullet { id: b.id.clone(), text, said: own.text.clone(), from: own.from.clone() })
+}
+
+/// The words a source has for this line under this job, exactly: what the record points to if that is
+/// for this line, or else what was typed or answered there, or else what the file says.
+priv fn Ledger.original(l: Ledger, b: Bullet, home: Option<u64>, entry: str) -> Option<Bullet> {
+    let filed = if home is .Some(h) { l.holds(h, b.id) } else { false }
+    if filed || b.id.starts_with("$entry-b-") {
+        let spot = typed_id(b.id)
+        let at: Option<str> = .None
+        if (b.from == spot || b.from.starts_with("$spot:")) && l.yours.contains(b.from) { at = .Some(b.from.clone()) } else {
+            for key in l.yours.keys_view() { if key == spot || key.starts_with("$spot:") { at = .Some(key.clone()) } }
+            // A line that was typed over still has the file's words to go back to.
+            if filed && !b.from.starts_with(YOU) { at = .None }
+        }
+        if at is .Some(from) { return .Some(Bullet { id: b.id.clone(), text: l.yours.get(from) ?? "", from: from.clone() }) }
+    }
+    if !filed { return .None }
+    let place = l.places.get(b.id) ?? (0, 1)
+    .Some(l.entries[place.0].lines[place.1 - 1].clone())
+}
+
+priv fn Ledger.holds(l: Ledger, home: u64, line: str) -> bool {
+    if l.places.get_view(line) is .Some(p) { p.1 > 0 && one_job(l, home, p.0) } else { false }
+}
+
+/// One fact: what the person typed there, or what a source says. The first of `known` replaces a lie.
+priv fn Ledger.fact(l: Ledger, spot: str, value: str, known: [str], mut refused: Vec<Refused>) -> str {
+    if l.typed(spot, value) { return value.clone() }
+    for k in known { if k == value { return value.clone() } }
+    if known.is_empty() && value == "" { return "" }
+    refused.push(Refused { spot: spot.clone(), text: value.clone() })
+    if known.is_empty() { "" } else { known[0].clone() }
+}
+
+priv fn Ledger.date(l: Ledger, spot: str, value: DateMark, known: [DateMark], mut refused: Vec<Refused>) -> DateMark {
+    let raw = l.fact(spot, value.raw, [k.raw.clone() for k in known], mut refused)
+    for k in known {
+        if k.raw != raw { continue }
+        if value.raw == raw && value != k { refused.push(Refused { spot: spot.clone(), text: value.raw.clone() }) }
+        return k.clone()
+    }
+    resume.dates.read(raw, true)
+}
+
+/// An entry with every fact and line of it looked up, or nothing if no source has it.
+priv fn Ledger.entry(l: Ledger, move e: Entry, mut used: Set<str>, mut refused: Vec<Refused>) -> Option<Entry> {
+    if !used.insert(e.id.clone()) {
+        refused.push(Refused { spot: e.id.clone(), text: e.title.clone() })
+        return .None
+    }
+    let home: Option<u64> = .None
+    if l.places.get_view(e.id) is .Some(p) { if p.1 == 0 && l.entries[p.0].section == e.section { home = .Some(p.0) } }
+    let kin: Vec<u64> = []
+    if home is .Some(h) {
+        kin.push(h)
+        for i in 0..l.entries.len() { if i != h && one_job(l, h, i) { kin.push(i) } }
+    }
+    let id = e.id.clone()
+    let title = l.fact("$id.title", e.title, [l.entries[k].title.clone() for k in kin], mut refused)
+    let organization = l.fact("$id.org", e.organization, [l.entries[k].organization.clone() for k in kin], mut refused)
+    let place = l.fact("$id.place", e.place, [l.entries[k].place.clone() for k in kin], mut refused)
+    let start = l.date("$id.start", e.start, [l.entries[k].start.clone() for k in kin], mut refused)
+    let end = l.date("$id.end", e.end, [l.entries[k].end.clone() for k in kin], mut refused)
+    let tense = end.tense()
+    let lines: Vec<Bullet> = []
+    for b in e.lines { if l.line(b, home, id, tense, mut used, mut refused) is .Some(line) { lines.push(line.clone()) } }
+    if home is .None && title == "" && organization == "" && lines.is_empty() { return .None }
+    .Some(Entry { source: 0, section: e.section.clone(), id, title, organization, place, start, end, lines })
+}
+
+priv fn Ledger.roles(l: Ledger, section: str, roles: [Role], mut used: Set<str>, mut refused: Vec<Refused>) -> Vec<Role> {
+    let out: Vec<Role> = []
+    for r in roles { if l.entry(role_entry(0, section, r), mut used, mut refused) is .Some(e) { out.push(role_of_entry(e.clone())) } }
+    out
+}
+
+/// The items of a list that a source has in the same list, or that were typed into it.
+priv fn Ledger.items(l: Ledger, spot: str, items: [str], known: Vec<str>, mut refused: Vec<Refused>) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in items {
+        let found = known.contains(item)
+        if !found { for key in l.yours.keys_view() { if key.starts_with("$YOU$spot.") && l.yours.get_view(key) is .Some(own) && own == item { found = true } } }
+        if found { out.push(item.clone()) } else { refused.push(Refused { spot: spot.clone(), text: item.clone() }) }
+    }
+    out
+}
+
+priv fn Ledger.skills(l: Ledger, groups: [SkillGroup], mut refused: Vec<Refused>) -> Vec<SkillGroup> {
+    let out: Vec<SkillGroup> = []
+    for i in 0..groups.len() {
+        let g: view SkillGroup = groups[i]
+        let labels: Vec<str> = []
+        let known: Vec<str> = []
+        for d in l.docs { for k in d.skills {
+            labels.push(k.label.clone())
+            if k.label == g.label || l.typed("skills.$i.label", g.label) { for item in k.items { known.push(item.clone()) } }
+        } }
+        if l.yours.get_view(typed_id("skills.$i")) is .Some(own) { for item in resume.entries.items_of(own) { known.push(item.clone()) } }
+        let label = if l.typed("skills.$i.label", g.label) || labels.contains(g.label) || g.label == "" { g.label.clone() } else {
+            refused.push(Refused { spot: "skills.$i.label", text: g.label.clone() })
+            ""
+        }
+        let items: Vec<str> = []
+        for item in g.items { if known.contains(item) { items.push(item.clone()) } else { refused.push(Refused { spot: "skills.$i", text: item.clone() }) } }
+        if items.len() > 0 { out.push(SkillGroup { label, items }) }
+    }
+    out
+}
+
+/// The document as the sources have it. What the record claims beyond them is in `refused`.
+pub fn Ledger.prove(l: Ledger, doc: Doc) -> Proven {
+    let refused: Vec<Refused> = []
+    let used: Set<str> = Set.new()
+    let c: view Contact = doc.contact
+    let contact = Contact {
+        name: l.fact("name", c.name, said(l.docs, { d => d.contact.name }), mut refused)
+        email: l.fact("email", c.email, said(l.docs, { d => d.contact.email }), mut refused)
+        phone: l.fact("phone", c.phone, said(l.docs, { d => d.contact.phone }), mut refused)
+        location: l.fact("location", c.location, said(l.docs, { d => d.contact.location }), mut refused)
+        links: l.items("link", c.links, listed_in(l.docs, { d => d.contact.links }), mut refused)
+    }
+    let out = Doc {
+        contact
+        headline: l.fact("headline", doc.headline, said(l.docs, { d => d.headline }), mut refused)
+        summary: l.fact("summary", doc.summary, said(l.docs, { d => d.summary }), mut refused)
+        experience: l.roles("exp", doc.experience, mut used, mut refused)
+        projects: l.roles("proj", doc.projects, mut used, mut refused)
+        leadership: l.roles("lead", doc.leadership, mut used, mut refused)
+        awards: l.items("award", doc.awards, listed_in(l.docs, { d => d.awards }), mut refused)
+        interests: l.items("interest", doc.interests, listed_in(l.docs, { d => d.interests }), mut refused)
+        skills: l.skills(doc.skills, mut refused)
+    }
+    for s in doc.education {
+        if l.entry(school_entry(0, s), mut used, mut refused) is .Some(e) {
+            out.education.push(School { id: e.id.clone(), institution: e.organization.clone(), credential: e.title.clone(), location: e.place.clone(), start: e.start.clone(), end: e.end.clone(), notes: e.lines.clone() })
+        }
+    }
+    for x in doc.extras {
+        if l.entry(extra_entry(0, x), mut used, mut refused) is .Some(e) {
+            let kept = Extra { id: e.id.clone(), title: e.title.clone(), lines: e.lines.clone() }
+            kept.entries = l.roles(section_in(kept), x.entries, mut used, mut refused)
+            out.extras.push(kept)
+        }
+    }
+    Proven { doc: out, refused }
+}
+
+/// What each file has there. A blank is only an answer when no file has one.
+priv fn said(docs: [Doc], f: Doc -> view str) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in docs { if f(d) != "" { out.push(f(d).to_owned()) } }
+    out
+}
+
+priv fn listed_in(docs: [Doc], f: Doc -> view Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in docs { for item in f(d) { out.push(item.clone()) } }
+    out
+}
+
+/// Whether `text` may stand for `words`: they are the same, or it is what `tidy` makes of them.
+pub fn may_say(words: str, text: str) -> bool {
+    text == words || tidy(words, .Past).text == text || tidy(words, .Now).text == text || tidy(words, .Unsure).text == text
+}
+
+/// Keeps what the person typed at `spot`. Typing there again replaces it.
+pub fn keep_typed(mut sources: Vec<Source>, spot: str, text: str, at: str) {
+    let id = typed_id(spot)
+    for s in mut sources {
+        if s.id == id {
+            s.text = text.clone()
+            s.at = at.clone()
+            return
+        }
+    }
+    sources.push(Source { id, name: "You", at: at.clone(), text: text.clone() })
+}
+
+/// Puts what the person typed into a line, exactly as typed.
+pub fn retype(mut doc: Doc, mut sources: Vec<Source>, line: str, text: str, at: str) {
+    each_line(mut doc, { mut b => if b.id == line {
+        b.text = text.clone()
+        b.said = ""
+        b.from = typed_id(line)
+    } })
+    keep_typed(mut sources, line, text, at)
+}
+
+priv fn each_line(mut doc: Doc, f: (mut Bullet) -> ()) {
+    for r in mut doc.experience { for b in mut r.bullets { f(mut b) } }
+    for r in mut doc.projects { for b in mut r.bullets { f(mut b) } }
+    for r in mut doc.leadership { for b in mut r.bullets { f(mut b) } }
+    for s in mut doc.education { for b in mut s.notes { f(mut b) } }
+    for x in mut doc.extras {
+        for b in mut x.lines { f(mut b) }
+        for r in mut x.entries { for b in mut r.bullets { f(mut b) } }
+    }
+}
+
+/// A save older than sources has nothing to be looked up in. Its words were the person's own, so each
+/// is kept as if it was typed. Only for a record with no sources at all.
+pub fn adopt(mut doc: Doc, mut sources: Vec<Source>, at: str) {
+    if !sources.is_empty() { return }
+    let said: Vec<(str, str)> = []
+    said.push(("name", doc.contact.name.clone()))
+    said.push(("email", doc.contact.email.clone()))
+    said.push(("phone", doc.contact.phone.clone()))
+    said.push(("location", doc.contact.location.clone()))
+    said.push(("headline", doc.headline.clone()))
+    said.push(("summary", doc.summary.clone()))
+    for i in 0..doc.contact.links.len() { said.push(("link.$i", doc.contact.links[i].clone())) }
+    for i in 0..doc.awards.len() { said.push(("award.$i", doc.awards[i].clone())) }
+    for i in 0..doc.interests.len() { said.push(("interest.$i", doc.interests[i].clone())) }
+    for i in 0..doc.skills.len() {
+        said.push(("skills.$i.label", doc.skills[i].label.clone()))
+        said.push(("skills.$i", std.text.join(doc.skills[i].items, ", ")))
+    }
+    for e in entries_of(0, doc) {
+        said.push(("${e.id}.title", e.title.clone()))
+        said.push(("${e.id}.org", e.organization.clone()))
+        said.push(("${e.id}.place", e.place.clone()))
+        said.push(("${e.id}.start", e.start.raw.clone()))
+        said.push(("${e.id}.end", e.end.raw.clone()))
+        for b in e.lines { said.push((b.id.clone(), b.text.clone())) }
+    }
+    for (spot, text) in said {
+        if text != "" { sources.push(Source { id: typed_id(spot), name: "Your saved resume", at: at.clone(), text: text.clone() }) }
+    }
+    each_line(mut doc, { mut b => { b.said = ""; b.from = typed_id(b.id) } })
+}

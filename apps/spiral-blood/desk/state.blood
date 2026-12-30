@@ -189,7 +189,7 @@ pub struct State {
     pub percent: u64 = 0
 
     pub findings: Vec<resume.Finding> = []
-    pub reviews: Map<str, resume.Review> = Map.new()
+    pub reviews: Map<str, str> = Map.new()
     pub rows: Vec<resume.FactRow> = []
     pub kept: u64 = 0
     pub plain: Vec<str> = []
@@ -360,7 +360,7 @@ fn State.compare(mut s: State) {
 fn State.review(mut s: State) {
     s.reviews = Map.new()
     if !s.now.draft.tighten { return }
-    for r in resume.review(s.now.draft.doc) { s.reviews.insert(r.bullet.clone(), r.clone()) }
+    resume.tidied(s.now.draft.doc).each_role({ r => for b in r.bullets { if b.said != "" { s.reviews.insert(b.id.clone(), b.text.clone()) } } })
 }
 
 fn State.check(mut s: State) {
@@ -556,8 +556,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .UseIt { section, at, line } => {
             let id = roles(s.now.draft.doc, section)[at].bullets[line].id.clone()
-            if s.reviews.lookup(id) is .Some(r) {
-                put(mut s.now.draft.doc, .Bullet { section, at, line }, r.text.clone())
+            if s.reviews.lookup(id) is .Some(text) {
+                put(mut s.now.draft.doc, .Bullet { section, at, line }, text.clone())
                 s.touched(mut cmds)
             }
         }

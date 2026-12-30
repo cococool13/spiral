@@ -107,7 +107,7 @@ priv fn export(root: str, fonts: str, d: Draft, dir: str, replace: bool) -> Done
     if !files.is_empty() && !replace { return .Taken { files, dir: dir.clone() } }
 
     let done = provide { words.Gate.Facts, words.Watch.Lane(.Export, 40) } { words.rewrite(root, d.doc, "", d.tighten)? }
-    let doc = if done.needs_rules { resume.tighten(done.doc) } else { done.doc.clone() }
+    let doc = if done.needs_rules { resume.tidied(done.doc) } else { done.doc.clone() }
     if Signal.stopped() { fail words.Error { message: words.CANCELLED } }
     Signal.note(.Export, 40)
     let press = paper.Press.open(fonts) catch { paper.NoFaces {} => fail words.Error { message: NO_FONTS } }

@@ -5,13 +5,9 @@ namespace desk
 /// `resume`'s fact gate, for `words`. A rewrite that moved a fact is refused here.
 pub layer words.Gate.Facts: words.Gate {
     fn check(before: str, after: str) -> words.Verdict {
-        match resume.gate.check(before, after) {
-            .Accepted(text) => .Accepted { text }
-            .Unchanged => .Unchanged
-            .Rejected(why) => .Rejected { why }
-        }
+        if before == after { .Unchanged } else if resume.may_say(before, after) { .Accepted { text: after.clone() } } else { .Rejected { why: "changed your words" } }
     }
-    fn openers() -> Vec<str> { [o.clone() for o in resume.openers.FILLERS] }
+    fn openers() -> Vec<str> { ["was responsible for", "was in charge of", "was tasked with"] }
 }
 
 /// The two jobs with progress. They may run side by side, so each has its own number.

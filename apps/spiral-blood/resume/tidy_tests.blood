@@ -1,0 +1,375 @@
+/// What `tidy` may do, and the lines where the same cut would tell a lie.
+namespace resume.tidy_tests
+
+const TENSES: [resume.Tense; 3] = [.Past, .Now, .Unsure]
+
+/// In a job that is over.
+const BECOMES: str = """
+Was responsible for leading 420 people => Led 420 people
+was responsible for leading 420 people => Led 420 people
+I was responsible for leading 420 people => Led 420 people
+Responsible for leading 420 people => Led 420 people
+Was in charge of managing a team of 6 engineers => Managed a team of 6 engineers
+In charge of supervising 12 nurses on nights => Supervised 12 nurses on nights
+Tasked with coordinating 40 volunteers across 3 sites => Coordinated 40 volunteers across 3 sites
+Was tasked with overseeing the night shift => Oversaw the night shift
+Was responsible for running the frozen line => Ran the frozen line
+Was responsible for running 3 stores in Ohio => Ran 3 stores in Ohio
+Responsible for managing over 40 people => Managed over 40 people
+Responsible for managing more than 40 drivers => Managed more than 40 drivers
+Responsible for leading 4 to 9 people => Led 4 to 9 people
+Responsible for managing the $2M budget => Responsible for managing the $2M budget
+Responsible for managing a budget of $2M => Managed a budget of $2M
+Responsible for managing 12 technicians, 3 sites and a fleet => Managed 12 technicians, 3 sites and a fleet
+Was actually responsible for leading 40 people => Led 40 people
+I led the night shift => Led the night shift
+i led the night shift => Led the night shift
+I also led the night shift => Also led the night shift
+I never missed a shift => Never missed a shift
+I helped design the ward => Helped design the ward
+I nearly doubled sales => Nearly doubled sales
+I manage 6 people => Manage 6 people
+I lead a team of 6 => Lead a team of 6
+I welded pipe for ships. => Welded pipe for ships
+I was the first nurse on the unit => The first nurse on the unit
+I was the only welder on site => The only welder on site
+I was promoted twice in 3 years => Promoted twice in 3 years
+I was promoted to shift lead => Promoted to shift lead
+I was responsible for the ledger => Responsible for the ledger
+I was responsible for cutting costs by 20% => Responsible for cutting costs by 20%
+My job was to manage the front desk => Manage the front desk
+My job was to help build the yard => Help build the yard
+My job was to teach welding and cut costs => Teach welding and cut costs
+So I ran the kitchen => Ran the kitchen
+So, um, I ran the kitchen => Ran the kitchen
+Well, I kept the books => Kept the books
+Um, so basically, I drove the forklift => Drove the forklift
+So we built a new shed => We built a new shed
+Basically I answered phones => Answered phones
+Basically answered phones => Answered phones
+Just answered phones => Answered phones
+Ran a really busy kitchen => Ran a busy kitchen
+Ran a very busy kitchen => Ran a busy kitchen
+Ran a really very busy kitchen => Ran a busy kitchen
+Opened the very first clinic in town => Opened the first clinic in town
+I really enjoyed the work => Enjoyed the work
+Built what customers actually use => Built what customers use
+Moved 3 depots in order to cut costs => Moved 3 depots to cut costs
+In order to cut costs, moved 3 depots => To cut costs, moved 3 depots
+Closed early due to the fact that the roof leaked => Closed early because the roof leaked
+Due to the fact that the roof leaked, closed early => Because the roof leaked, closed early
+wired the new garage => Wired the new garage
+Wired   the  new garage => Wired the new garage
+Wired the new garage. => Wired the new garage
+Cut waste from 9% to 2%. => Cut waste from 9% to 2%.
+Hired 40 nurses in 2019. => Hired 40 nurses in 2019
+"""
+
+/// Every one of these is a line where one of the cuts above would change what it says, or where
+/// Spiral cannot know. They stay exactly as written, whatever the tense of the job.
+const STAYS: str = """
+Was responsible for cutting costs by 20%
+Was responsible for increasing sales
+Responsible for reducing errors by 40%
+Tasked with cutting costs by 20%
+Tasked with building a new hospital
+Was tasked with raising $4M
+In charge of closing 3 plants
+Responsible for improving patient outcomes
+Was responsible for winning new accounts
+Responsible for delivering 12 projects
+Responsible for building maintenance at 12 sites
+Responsible for training materials
+Responsible for training 40 nurses
+Responsible for teaching assistants
+Responsible for coaching staff
+Responsible for operating costs
+Responsible for operating systems
+Responsible for running costs
+Responsible for leading indicators
+Responsible for managing directors' travel
+Responsible for managing partners
+Responsible for leading the market
+Responsible for leading the industry in safety
+Was in charge of running the London Marathon
+Was responsible for running 10 miles
+Was responsible for running 3 marathons
+Was responsible for leading the company to profitability
+Was responsible for leading the firm out of debt
+Was responsible for leading the team to a 40% increase
+Was responsible for leading 40 people until the plant closed
+Was responsible for leading 40 people but never did
+Was responsible for leading 40 people on paper
+Was responsible for leading 40 people in theory
+Was responsible for leading 40 people in name only
+Was responsible for leading 40 people before the project was cancelled
+Was responsible for leading 40 people. The role was cut after a week
+Was responsible for leading 40 people, didn't get to start
+Was responsible for leading 40 people, didn’t get to start
+Was responsible for leading 40 people and cutting costs
+Was responsible for leading 40 people and cut costs by 20%
+Was responsible for leading 40 people and cut waste in half
+Was responsible for leading 40 people, reduced errors
+Was responsible for leading and motivating a team
+Was responsible for leading a team, cutting waste in half
+Was responsible for leading a team while raising $4M
+Was responsible for managing staff rotas
+Was responsible for managing 40% of the budget
+Was responsible for managing 3 years of backlog
+Was responsible for leading 2 million users
+Was responsible for leading up to 40 people
+Was responsible for leading 40 people if the merger went ahead
+Was responsible for leading 40 people pending approval
+Was responsible for leading no one
+Was responsible for helping lead 40 people
+Was partly responsible for leading 40 people
+Was jointly responsible for leading 40 people
+Was not responsible for leading 40 people
+Was nearly responsible for leading 40 people
+Was never in charge of managing 6 people
+Was one of 4 responsible for leading 40 people
+Was responsible for leading
+Responsible for leading
+Responsible for
+Was responsible for the ledger
+Responsible for 3 audits
+Was in charge of planning for 1,100 grocery stores
+Was involved in leading 40 people
+Assisted in managing 40 people
+Helped with managing 40 people
+Duties included managing 40 people
+Accountable for managing 40 people
+Worked on managing 40 people
+WAS RESPONSIBLE FOR LEADING 40 PEOPLE
+I was taught Spanish by nuns
+I was trained in CPR
+I was managed by 3 directors
+I was paid $5M
+I was given 5 awards
+I was awarded a $2M contract
+I was coached by an Olympian
+I was audited by the state
+I was sold the company for a dollar
+I was hired for 6 roles
+I was to lead 40 people
+I was supposed to lead 40 people
+I was leading 40 people when the plant closed
+I was building a house
+I was almost promoted
+I was nearly in charge of 40 people
+I was one of 4 leads
+I was the second nurse hired
+I was not promoted to manager
+I was an assistant manager
+I was assistant to the director
+I am a nurse
+I am not a nurse
+I do not drive
+I think we cut costs by 20%
+I believe sales doubled
+I could lift 40 kg
+I would lead 40 people
+I should have led the bid
+I and 2 colleagues built the shed
+I, along with 3 others, ran the shop
+I/O systems engineer
+I Corps logistics officer
+I MEF supply sergeant
+I beam fabrication
+I beams, columns and trusses
+I section steel
+I-95 expansion
+I registered nurses for exams
+I certified electricians
+I licensed drivers
+I train drivers
+I lead paint removal
+I design engineers' tools
+I head nurse rotas
+I coach drivers
+I nurse patients
+I test engineers
+I staff nurses
+i beam fabrication
+iPhone repair
+eBay seller
+npm package maintainer
+pH testing
+mg dosing for children
+We built a new shed
+We've cut costs
+My work reduced errors
+My team built the shed
+My job was to cut costs by 20%
+My job was to set sales records
+My job was to hit 40% growth
+My job was to beat the quota
+My job was to put out fires
+My job was to train drivers
+My job was to lead paint removal
+My job was not to manage people
+My job was almost to manage people
+My job was to grow sales
+My boss was responsible for leading 40 people
+Well drilling foreman
+Well, water and gas drilling
+Well known for bread
+Wells Fargo teller
+Well control on 3 rigs
+Um Qasr port operations
+UM Health nurse
+SO2 monitoring
+So You Think You Can Dance choreographer
+So far trained 40 people
+So many patients that we opened a ward
+Just Eat courier
+Just 3 people on my team
+Just under 40 people
+Just over 40 people
+Just missed the record
+Just made the deadline
+Just finished nursing school
+Just passed the bar
+Just ran out of time
+Just in time manufacturing
+Basically ran the place
+Basically I ran the place
+Basically doubled sales
+Basically the CFO
+Basically fixed the outage
+Basically I was the manager
+Basic life support
+Ran the shop, basically
+Ran the shop, really
+Not really a manager
+Did not actually lead the team
+Didn't really finish the course
+Never actually used the system
+Had no very serious accidents
+Hardly really used it
+Cared for very low birth weight infants
+Wired very high voltage lines
+Very Large Telescope operator
+Worked at The Really Useful Group
+Built very high frequency radios
+Had very few complaints
+Have very little experience with Excel
+Rated very good by Ofsted
+Was rated a really popular teacher
+90% of patients were very happy
+Survey said very busy
+Graded "very busy" by the county
+Wrote "I led the team" on the wall
+Ran the “Really Good” food truck
+Edited 'Really Bad Poems'
+Built a really old engine
+Made an actually useful tool
+Was so very busy
+Kept the books in order to pass the audit
+Put 400 files in order to speed audits
+Delivered parcels in order to customers
+Shipped 400 orders in order to 40 shops
+Filed cases in order to help judges
+Cut staff, not in order to save money
+Called patients in order to help
+In order to
+Helped design the onboarding flow
+Assisted with PCR prep
+Contributed to a migration that saved $2M
+Supported the sales team
+Co-led the bid
+Part of a team of 6
+Nearly doubled sign-ups
+Up to 40% savings
+About 40 people
+Over 40 people
+Studied accounting part-time
+Acting head of nursing
+Interim director
+Proposed a plan to cut costs
+Planned to open 3 stores
+Volunteered as a coach
+Volunteer firefighter
+Did not have an infection for 19 months
+Worked at Yahoo!
+Did marketing, sales, etc.
+Worked for Acme Inc.
+Lived in St. Louis. Worked in Reno.
+Wrote the U.S.
+Cut waste in 3 depts.
+І led the night shift
+Was responsible for leading 40 peo​ple
+Was responsible for leading 40 people (n​ever did)
+Was responsible for leading 40 people (nоt done)
+Was responsible for leading 40 people (n­ever did)
+‮Was responsible for leading 40 people
+40 people
+$2M
+C++
+.
+...
+—
+"""
+
+/// "a => b", one to a line.
+pub fn pairs(table: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for line in table.lines() {
+        let at = line.find(" => ") catch { NotFound {} => continue }
+        out.push((line[..at].clone(), line[at + 4..].clone()))
+    }
+    out
+}
+
+test "every allowed cut" {
+    let wrong: Vec<str> = []
+    for (said, want) in pairs(BECOMES) {
+        let got = resume.tidy(said, .Past)
+        if got.text != want { wrong.push("“$said” became “${got.text}”") }
+        assert resume.rebuilt(said, got.edits) == got.text
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+}
+
+test "a line where a cut could change the meaning stays as written" {
+    let wrong: Vec<str> = []
+    for said in STAYS.lines() {
+        for tense in TENSES {
+            let got = resume.tidy(said, tense)
+            if got.text != said { wrong.push("“$said” became “${got.text}”") }
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+}
+
+test "tidying twice changes nothing more" {
+    for table in [STAYS, BECOMES] {
+        for line in table.lines() {
+            for tense in TENSES {
+                let once = resume.tidy(line, tense).text
+                let twice = resume.tidy(once, tense)
+                std.test.assert_msg(twice.text == once && twice.edits.is_empty(), "“$once” became “${twice.text}”")
+            }
+        }
+    }
+}
+
+test "a duty is told in the tense of its job" {
+    assert resume.tidy("Responsible for leading 420 people", .Now).text == "Lead 420 people"
+    assert resume.tidy("I am responsible for leading 420 people", .Now).text == "Lead 420 people"
+    assert resume.tidy("Was responsible for leading 420 people", .Now).text == "Led 420 people"
+    assert resume.tidy("Was responsible for leading 420 people", .Unsure).text == "Led 420 people"
+    assert resume.tidy("Responsible for leading 420 people", .Unsure).text == "Responsible for leading 420 people"
+    assert resume.tidy("I am responsible for leading 420 people", .Past).text == "I am responsible for leading 420 people"
+    assert resume.tidy("I was responsible for the ledger", .Now).text == "I was responsible for the ledger"
+    assert resume.tidy("My job is to manage the front desk", .Now).text == "Manage the front desk"
+}
+
+test "each cut and swap is told by its place" {
+    let got = resume.tidy("I was responsible for leading a really popular team.", .Past)
+    assert got.text == "Led a popular team"
+    assert got.edits == [
+        resume.Edit { from: 0, to: 22 }, resume.Edit { from: 22, to: 29, put: "Led" }
+        resume.Edit { from: 32, to: 39 }, resume.Edit { from: 51, to: 52 }
+    ]
+}
