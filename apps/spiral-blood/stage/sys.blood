@@ -42,6 +42,8 @@ pub shareable extern service Sys {
     @objc("numberWithDouble:") priv fn float(c: mac.Class, n: f64) -> mac.Obj
     priv fn source(u: mac.Obj, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageSourceCreateWithURL"
     priv fn first(s: mac.Obj, i: u64, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageSourceCreateImageAtIndex"
+    priv fn facts(s: mac.Obj, i: u64, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageSourceCopyPropertiesAtIndex"
+    @objc("integerValue") priv fn integer(n: mac.Obj) -> i64
     priv fn space_of(i: mac.Obj) -> mac.Obj = "CGImageGetColorSpace"
     priv fn surface(plan: mac.Obj) -> Option<mac.Obj> = "IOSurfaceCreate"
     priv fn describe(s: mac.Obj, key: mac.Obj, value: mac.Obj) = "IOSurfaceSetValue"
@@ -51,7 +53,8 @@ pub shareable extern service Sys {
     priv fn row(s: mac.Obj) -> u64 = "IOSurfaceGetBytesPerRow"
     priv fn space_plan(space: mac.Obj) -> mac.Obj = "CGColorSpaceCopyPropertyList"
     priv fn bitmap(pixels: std.ffi.MutPtr<u8>, w: u64, h: u64, bits: u64, row: u64, space: mac.Obj, info: u32) -> Option<mac.Obj> = "CGBitmapContextCreate"
-    priv fn snapshot(c: mac.Obj) -> Option<mac.Obj> = "CGBitmapContextCreateImage"
+    priv fn feed(info: Option<mac.Obj>, pixels: std.ffi.MutPtr<u8>, len: u64, done: Option<mac.Obj>) -> Option<mac.Obj> = "CGDataProviderCreateWithData"
+    priv fn image(w: u64, h: u64, bits: u64, each: u64, row: u64, space: mac.Obj, info: u32, feed: mac.Obj, map: Option<mac.Obj>, smooth: bool, intent: i32) -> Option<mac.Obj> = "CGImageCreate"
     priv fn destination(u: mac.Obj, kind: mac.Obj, count: u64, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageDestinationCreateWithURL"
     priv fn add_image(d: mac.Obj, i: mac.Obj, options: mac.Obj) = "CGImageDestinationAddImage"
     priv fn finalize(d: mac.Obj) -> bool = "CGImageDestinationFinalize"

@@ -20,10 +20,8 @@ pub fn decoded(into: mac.Obj, _frame: Option<mac.Obj>, _status: i32, _how: u32, 
 }
 
 priv fn straight(path: str) -> Option<Straight> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs } {
-    let .Some(source) = Sys.source(mac.Ns.file_url_with(mac.Ns.url_class(), mac.string(path)), .None) else { return .None }
-    defer mac.Cf.release(source)
-    // Only what it is: nothing is decoded before it is drawn, and it is not.
-    let .Some(image) = Sys.first(source, 0, .None) else { return .None }
+    // Only for what it is: it is never drawn, so never decoded.
+    let .Some(image) = upright(path) else { return .None }
     defer mac.Cf.release(image)
     let width = mac.PictureSys.image_width(image)
     let height = mac.PictureSys.image_height(image)
@@ -36,6 +34,11 @@ priv fn straight(path: str) -> Option<Straight> needs { Sys, mac.Cf, mac.Ns, mac
     Sys.describe(s, mac.string("IOSurfaceColorSpace"), said)
     mac.Cf.release(said)
     .Some(Straight { surface: s, width, height })
+}
+
+/// The decoder takes 60 ms to start, once. Any thread.
+pub fn warm(path: str) needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs } {
+    mac.with_pool() { if straight(path) is .Some(s) { mac.Cf.release(s.surface) } }
 }
 
 priv fn decode_all(file: [u8], width: u64, height: u64) -> Option<mac.Obj> needs { Sys, mac.Cf, mac.Ns } {
