@@ -42,12 +42,12 @@ pub fn find_all(root: str, asks: std.sync.Channel<Ask>, tell: (move Done) -> () 
     let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(std.path.join(folder, "shelf.bin"))) catch { std.sys.IoError { .. } => return none(ask, asks, tell) }
     let shelf = find.Shelf.open(move map) catch { std.Malformed { .. } => return none(ask, asks, tell) }
     defer shelf.close()
-    let here = Here.look(root)
-    let browse = browse(shelf, here)
     let words: Option<find.Words> = .None
     loop {
+        // Pictures have come since the last search.
+        let here = Here.look(root)
         if find.split(ask.text).is_empty() {
-            tell(.Found { turn: ask.turn, shots: if ask.text.trim().is_empty() { browse.clone() } else { [] } })
+            tell(.Found { turn: ask.turn, shots: if ask.text.trim().is_empty() { browse(shelf, here) } else { [] } })
         } else if words is .Some(w) {
             let way = w.read(ask.text) ?? []
             let hits = near_enough(way, shelf.near(way, HITS * 2))

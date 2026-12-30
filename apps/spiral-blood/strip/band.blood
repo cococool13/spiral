@@ -54,10 +54,13 @@ pub struct Band {
     pub onward: bool = true
 }
 
-priv fn Band.whole(b: Band) -> f64 { b.lefts[b.shots.len()] }
+pub fn Band.whole(b: Band) -> f64 { b.lefts[b.shots.len()] }
 /// Goes round when there is more than fills the window. Fewer stand still in the middle.
 pub fn Band.round(b: Band) -> bool { b.whole() > b.wide + TALL * 2.0 }
-priv fn Band.start(b: Band) -> f64 { b.base + std.num.min((b.whole() - GAP - b.wide) / 2.0, 0.0) }
+pub fn Band.start(b: Band) -> f64 { b.base + std.num.min((b.whole() - GAP - b.wide) / 2.0, 0.0) }
+
+/// How far into its own length the window has moved.
+pub fn Band.gone(b: Band) -> f64 { if b.round() { b.offset - b.base - std.f64.floor((b.offset - b.base) / b.whole()) * b.whole() } else { 0.0 } }
 
 priv fn Band.lay(mut b: Band, move shots: Vec<Shot>) {
     b.shots = shots
@@ -245,10 +248,19 @@ pub fn mixed(move shots: Vec<Shot>, most: u64) -> Vec<Shot> {
     out
 }
 
-/// What a picture is called, without what only a file needs.
+/// What a picture is called, without what only a file needs: its ending, a number in front, and its
+/// maker, who is named beside it.
 pub fn Shot.name(s: Shot) -> str {
     let stem = match try std.text.rsplit_once(s.title, ".") { .Ok(p) => p.before.clone(), .Err(_) => s.title.clone() }
-    core.plain_text(stem.replace("_", " "), 72)
+    let whole = stem.replace("_", " ").trim().clone()
+    let named = whole.clone()
+    for mark in [" Photo by ", " photo by ", " (Photo by "] { if (try named.find(mark)) is .Ok(at) { named = named[..at].clone() } }
+    let bare = named.clone()
+    if (try named.find(" ")) is .Ok(at) {
+        let number: Option<u64> = try std.num.parse_u64(named[..at])
+        if at == 3 && number.is_some() { bare = named[at + 1..].clone() }
+    }
+    core.plain_text(if bare.is_empty() { whole } else { bare }, 72)
 }
 
 pub fn Shot.maker(s: Shot) -> str { "${core.plain_text(if s.by.is_empty() { "Unknown" } else { s.by.clone() }, 60)}, ${s.licence}" }

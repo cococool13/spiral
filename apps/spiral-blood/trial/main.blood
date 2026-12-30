@@ -50,6 +50,14 @@ priv layer guard.License.Paid: guard.License {
     fn provider_key(_p: guard.Provider) -> Option<str> { .None }
 }
 
+/// `OFFLINE=1`: a Mac without a connection.
+priv layer mac.Http.Cut(off: bool): mac.Http needs { mac.Http } {
+    fn send(r: mac.Request) -> mac.Response fails { mac.HttpError } {
+        if off { fail .Offline }
+        mac.Http.send(r)?
+    }
+}
+
 priv layer words.Keys.Empty: words.Keys {
     fn get(_provider: str) -> Option<std.Redacted<str>> { .None }
     fn set(_provider: str, _key: std.Redacted<str>) fails { words.Error } { fail words.Error { message: "No keys here." } }
@@ -139,10 +147,10 @@ pub fn main() -> u8 {
         let .Some(bell) = mac.Bell.open() else { return 2 }
         let code: u8 = 1
         provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Memory(.Off, false), guard.Vault.Memory, words.Llama.Live, ui.desktop.Host.Memory, desk.Signal.Live(bell), guard.License.Paid, words.Keys.Empty } {
-            provide { engine.Net.Live(root.clone()), app.Visitor.Script(folder.clone()) } {
+            provide { mac.Http.Cut(std.sys.Env.var("OFFLINE") is .Some(_)) } { provide { engine.Net.Live(root.clone()), app.Visitor.Script(folder.clone()) } {
                 app.run(h, bell)
                 code = Verdict.code()
-            }
+            } }
         }
         bell.close()
         code

@@ -220,14 +220,14 @@ priv fn search_field() -> mac.Obj needs { Sys, mac.Cf, mac.Ns } {
     f
 }
 
-/// White with a dark edge, as macOS writes under the icons on a desktop, because any picture may be behind.
+/// White on a little dark, because any picture, or a white window, may be behind.
 priv fn words(scale: f64) -> mac.Obj needs { Sys, mac.Cf, mac.Ns } {
     let t = Sys.new(Sys.text_class())
     Sys.sharp(t, scale)
     Sys.cut(t, mac.string("end"))
-    Sys.shade(t, 0.8)
-    Sys.shade_size(t, 2.0)
-    Sys.shade_at(t, move mac.Extent { width: 0.0, height: -1.0 })
+    Sys.ground(t, Sys.cg(color(kit.brand.room(), 0.6)))
+    Sys.round(t, 6.0)
+    Sys.hide(t, true)
     Sys.z(t, 100.0)
     t
 }
@@ -359,7 +359,7 @@ priv fn set(app: mac.Obj, key: str, other: f64) -> f64 needs { Sys, mac.Cf, mac.
 /// True when a click where the pointer is would go to the Dock.
 pub fn on_dock() -> bool needs { Sys, mac.Cf, mac.Ns } {
     mac.with_pool() {
-        let n = Sys.window_at(Sys.event_class(), Sys.mouse(Sys.event_class()), 0)
+        let n = Sys.window_at(Sys.any_window_class(), Sys.mouse(Sys.event_class()), 0)
         if n <= 0 { return false }
         let list = Sys.windows(8, n.to_u32())
         defer mac.Cf.release(list)
@@ -474,7 +474,7 @@ pub fn Sheet.credit(mut s: Sheet, shot: Option<Shot>, x: f64, strong: bool) need
     let .Some(p) = shot else {
         if !s.noted.is_empty() {
             s.noted = ""
-            Sys.string(s.credit, .None)
+            Sys.hide(s.credit, true)
         }
         return
     }
@@ -483,11 +483,15 @@ pub fn Sheet.credit(mut s: Sheet, shot: Option<Shot>, x: f64, strong: bool) need
     if key != s.noted {
         s.noted = key
         let white = color(kit.brand.on_glass(), 1.0)
-        let all = rich("${p.name()}   ", 13.0, 0.3, white, false)
+        let all = rich("  ${p.name()}   ", 13.0, 0.3, white, false)
         let maker = rich(p.maker(), 13.0, if strong { 0.3 } else { 0.0 }, white, true)
         Sys.append(all, maker)
+        let end = rich("  ", 13.0, 0.0, white, false)
+        Sys.append(all, end)
+        mac.Cf.release(end)
         s.credit_wide = std.num.min(std.f64.ceil(Sys.size(all).width) + 2.0, room)
         Sys.string(s.credit, .Some(all))
+        Sys.hide(s.credit, false)
         mac.Cf.release(maker)
         mac.Cf.release(all)
     }
@@ -501,10 +505,11 @@ pub fn Sheet.on_credit(s: Sheet, p: mac.Point) -> bool {
 
 /// One sentence where the pictures would be, or nothing.
 pub fn Sheet.say(s: Sheet, what: str) needs { Sys, mac.Cf, mac.Ns } {
-    if what.is_empty() { Sys.string(s.line, .None); return }
-    let t = rich(what, 15.0, 0.23, color(kit.brand.on_glass(), 1.0), false)
+    if what.is_empty() { Sys.hide(s.line, true); return }
+    let t = rich("   $what   ", 15.0, 0.23, color(kit.brand.on_glass(), 1.0), false)
     let wide = std.num.min(std.f64.ceil(Sys.size(t).width) + 2.0, s.desk.free.size.width - EDGE * 2.0)
     Sys.string(s.line, .Some(t))
+    Sys.hide(s.line, false)
     mac.Cf.release(t)
     Sys.place(s.line, move mac.rect(std.f64.round((s.desk.free.size.width - wide) / 2.0), FOOT + TALL / 2.0 - 10.0, wide, 21.0))
 }

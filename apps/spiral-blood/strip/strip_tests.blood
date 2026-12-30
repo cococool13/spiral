@@ -124,6 +124,8 @@ test "only a wide picture every Mac reads" {
 test "credit names the picture, its maker, its licence and its page" {
     let s = Shot { title: "Heron_taking off.jpg", ..shot(3, "Ada") }
     assert s.name() == "Heron taking off"
+    assert Shot { title: "146 Lilac-breasted roller Photo by Giles Laurent.jpg", ..s.clone() }.name() == "Lilac-breasted roller"
+    assert Shot { title: "2012 in Paris.jpg", ..s.clone() }.name() == "2012 in Paris"
     assert s.maker() == "Ada, CC0"
     assert s.credit().page == .Some("https://commons.wikimedia.org/wiki/File:Heron_taking_off.jpg")
 }
