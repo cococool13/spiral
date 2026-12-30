@@ -1,0 +1,50 @@
+/// What was clicked, until the desktop has as good a copy of it as the screen can show.
+namespace strip
+
+@derive(Eq, Show)
+pub struct Keep {
+    /// With copies of its own: the search it came from may be gone by the time the last one is here.
+    pub shot: Shot
+    pub clicked: u64 = 0
+    /// How good the copy on the desktop is, or nothing while the glass alone shows it.
+    pub on: Option<Grade> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Next {
+    Wait
+    /// Put the best copy on the desktop. `last` when no better one is to come.
+    Cut { last: bool }
+    /// What is on the desktop stays.
+    Enough
+}
+
+/// How long a click waits for the copy that fills the screen before a smaller one goes up in its place.
+priv const SHARP_WAIT: u64 = 2_000_000_000
+
+pub fn rank(g: Grade) -> u64 { match g { .Small => 0, .Large => 1, .Huge => 2 } }
+pub fn width_of(g: Grade) -> u64 { match g { .Small => core.commons.SMALL, .Large => core.commons.LARGE, .Huge => core.commons.HUGE } }
+
+pub fn best(s: Shot, most: Grade) -> (str, Grade) {
+    if most is .Huge && !s.huge.is_empty() { return (s.huge.clone(), .Huge) }
+    if !(most is .Small) && !s.large.is_empty() { return (s.large.clone(), .Large) }
+    (s.small.clone(), .Small)
+}
+
+/// The best copy still worth waiting for. `fills` is the one that fills the biggest screen.
+pub fn Keep.hope(k: Keep, fills: Grade, refused: [(u64, u64)]) -> Grade {
+    let no = refused.to_vec()
+    if fills is .Huge && !no.contains((k.shot.at, core.commons.HUGE)) { return .Huge }
+    if !(fills is .Small) && !no.contains((k.shot.at, core.commons.LARGE)) { .Large } else { .Small }
+}
+
+/// `out` when Commons cannot be asked now.
+pub fn Keep.next(k: Keep, hope: Grade, out: bool, now: u64) -> Next {
+    let (file, grade) = best(k.shot, .Huge)
+    if file.is_empty() { return .Wait }
+    let last = rank(grade) >= rank(hope)
+    match k.on {
+        .Some(g) => if rank(g) >= rank(hope) || last && rank(grade) <= rank(g) { .Enough } else if last { .Cut { last } } else { .Wait }
+        .None => if last || out || now - k.clicked > SHARP_WAIT { .Cut { last } } else { .Wait }
+    }
+}

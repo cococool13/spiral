@@ -16,7 +16,11 @@ pub struct Ask { pub turn: u64, pub text: str }
 pub enum Grade { Small, Large, Huge }
 
 @derive(Copy, Eq, Show)
-pub enum Cutting { Look, Sharpen, Keep }
+pub enum Cutting {
+    Look, Sharpen, Keep
+    /// Kept again, from a better copy.
+    Finish
+}
 
 pub enum Job {
     /// The picture for the band, fetched first when it is not here.
@@ -63,7 +67,7 @@ pub fn find_all(root: str, asks: std.sync.Channel<Ask>, tell: (move Done) -> () 
         if find.split(ask.text).is_empty() { tell(.Found { turn: ask.turn, shots: lay_out(ask, shelf, here) }) } else if words is .Some(w) {
             let way = w.read(ask.text) ?? []
             let hits = near_enough(way, shelf.near(way, HITS * 2))
-            tell(.Found { turn: ask.turn, shots: gather(shelf, here, hits.map({ h => h.at }), HITS) })
+            tell(.Found { turn: ask.turn, shots: pick(shelf, here, hits.map({ h => h.at }), HITS) })
         }
         ask = newest(asks) catch { std.sync.ChannelClosed { .. } => { open = false; ask } }
     }
@@ -141,8 +145,11 @@ priv fn names(folder: str, after: str) -> Map<str, str> needs { std.sys.Fs } {
 priv fn browse(shelf: find.Shelf, here: Here) -> Vec<Shot> {
     let all: Vec<u64> = []
     for at in 0..std.num.min(shelf.count, MOST * 3) { all.push(at) }
-    mixed(gather(shelf, here, all, MOST * 2), MOST)
+    pick(shelf, here, all, MOST)
 }
+
+/// What a band is made of, whichever way it was found.
+priv fn pick(shelf: find.Shelf, here: Here, all: [u64], most: u64) -> Vec<Shot> { mixed(gather(shelf, here, all, most * 2), most) }
 
 priv fn gather(shelf: find.Shelf, here: Here, all: [u64], most: u64) -> Vec<Shot> {
     let out: Vec<Shot> = []
@@ -161,7 +168,9 @@ priv fn Shot.item(s: Shot, width: u64) -> core.Item {
     core.Item { id: s.id.clone(), resolution: "${s.width}x${s.height}", thumb_small: url.clone(), thumb_large: url.clone(), full: url, title: .Some(s.name()), credit: .Some(s.credit()) }
 }
 
-pub fn Shot.picture(s: Shot, preview: str) -> stage.Picture { stage.Picture { preview: preview.clone(), width: s.width, height: s.height } }
+pub fn Shot.picture(s: Shot, preview: str) -> stage.Picture { 
+    stage.Picture { preview: preview.clone(), width: s.width, height: s.height, maker: s.by.clone(), licence: s.licence.clone(), page: core.commons.page_url(s.title) }
+}
 
 /// One job, on any thread but the main one.
 pub fn work(root: str, move job: Job) -> Option<Done> needs { engine.Net, stage.Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock } {

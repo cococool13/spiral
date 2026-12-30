@@ -154,3 +154,25 @@ test "a copy that made room for a newer one is not counted on, and the others st
         assert best(x, .Huge) == (large.clone(), Grade.Large)
     }
 }
+
+test "a band clicked away while it glides has nothing left to move once it is gone" {
+    for still in [false, true] {
+        let b = band(12)
+        for _i in 0..200 { b.step(0.008, .Some(999.0), false) }
+        b.scroll(300.0, false)
+        b.shown = false
+        let turns: u64 = 0
+        while !b.away() { b.step(0.008, .None, still); turns += 1; assert turns < 400 }
+        assert !b.moving()
+    }
+}
+
+test "the ends do not glide by themselves for someone who asked for less motion" {
+    let b = band(12)
+    for _i in 0..60 { b.step(0.008, .Some(999.0), true) }
+    assert b.offset == b.start() && !b.moving()
+}
+
+test "a picture that grows stays clear of the ones beside it" {
+    for width in [1400u64, 3840, 12000] { assert Shot { width, ..shot(1, "Ada") }.wide() * GROW < GAP }
+}
