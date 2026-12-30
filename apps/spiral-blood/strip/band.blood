@@ -7,12 +7,17 @@ pub struct Shot {
     /// Its place on the shelf.
     pub at: u64
     pub id: str
-    /// Its name on Commons, which its addresses are worked out from.
+    /// Its file on Commons, which its addresses are worked out from.
     pub title: str
+    /// What to call it, or empty.
+    pub name: str = ""
     pub by: str
     pub licence: str
     pub width: u64
     pub height: u64
+    /// Where its subject is, from 0 to 1.
+    pub focus_x: f64 = 0.5
+    pub focus_y: f64 = 0.5
     /// Files on disk, or empty.
     pub small: str = ""
     pub large: str = ""
@@ -257,23 +262,7 @@ pub fn mixed(move shots: Vec<Shot>, most: u64) -> Vec<Shot> {
     out
 }
 
-/// What a picture is called, without what only a file needs: its ending, a number or a day in front,
-/// and its maker, who is named beside it.
-pub fn Shot.name(s: Shot) -> str {
-    let stem = match try std.text.rsplit_once(s.title, ".") { .Ok(p) => p.before.clone(), .Err(_) => s.title.clone() }
-    let whole = stem.replace("_", " ").trim().clone()
-    let named = whole.clone()
-    for mark in [" Photo by ", " photo by ", " (Photo by "] { if (try named.find(mark)) is .Ok(at) { named = named[..at].clone() } }
-    let bare = named.clone()
-    if (try named.find(" ")) is .Ok(at) {
-        let number: Option<u64> = try std.num.parse_u64(named[..at])
-        let digits = named[..at].clone().replace("-", "")
-        let date: Option<u64> = try std.num.parse_u64(digits)
-        let day = at == 10 && digits.len() == 8 && date.is_some()
-        if at == 3 && number.is_some() || day { bare = named[at + 1..].clone() }
-    }
-    core.plain_text(if bare.is_empty() { whole } else { bare }, 72)
-}
-
 pub fn Shot.maker(s: Shot) -> str { "${core.plain_text(if s.by.is_empty() { "Unknown" } else { s.by.clone() }, 60)}, ${s.licence}" }
+/// All of its credit in one line, as VoiceOver says it.
+pub fn Shot.spoken(s: Shot) -> str { if s.name.is_empty() { s.maker() } else { "${s.name}, ${s.maker()}" } }
 pub fn Shot.credit(s: Shot) -> core.Credit { core.Credit { line: s.by.clone(), licence: s.licence.clone(), page: .Some(core.commons.page_url(s.title)) } }

@@ -338,7 +338,7 @@ priv fn Strip.point(mut s: Strip, i: u64) needs { Sys, mac.Cf, mac.Ns, std.sys.C
     s.aim = .Some(at)
     s.rested = std.sys.Clock.now()
     s.band.reveal(i, s.still)
-    s.sheet.speak("${s.band.shots[i].name()}, ${s.band.shots[i].maker()}")
+    s.sheet.speak(s.band.shots[i].spoken())
 }
 
 priv fn Strip.open_credit(s: Strip, at: u64) needs { Sys, mac.Cf, mac.Ns } {

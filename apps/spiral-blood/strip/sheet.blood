@@ -567,7 +567,7 @@ pub fn Sheet.credit(mut s: Sheet, shot: Option<Shot>, x: f64, strong: bool) need
     if key != s.noted {
         s.noted = key
         let white = color(kit.brand.on_glass(), 1.0)
-        let all = rich("  ${p.name()}   ", 13.0, 0.3, white, false)
+        let all = rich(if p.name.is_empty() { "  " } else { "  ${p.name}   " }, 13.0, 0.3, white, false)
         let maker = rich(p.maker(), 13.0, if strong { 0.3 } else { 0.0 }, white, true)
         Sys.append(all, maker)
         let end = rich("  ", 13.0, 0.0, white, false)
@@ -604,7 +604,7 @@ pub fn Sheet.list(s: Sheet, shots: [(Shot, f64)]) needs { Sys, mac.Cf, mac.Ns } 
         let all = Sys.new(Sys.list_class())
         defer mac.Cf.release(all)
         Sys.push(all, s.glass)
-        for p in shots { s.tell_of(all, "AXButton", "${p.0.name()}, ${p.0.maker()}", "${p.0.at}", move mac.rect(p.1, FOOT, p.0.wide(), TALL)) }
+        for p in shots { s.tell_of(all, "AXButton", p.0.spoken(), "${p.0.at}", move mac.rect(p.1, FOOT, p.0.wide(), TALL)) }
         if !s.noted.is_empty() { s.tell_of(all, "AXLink", "Picture's page on Wikimedia Commons", "", move mac.rect(s.credit_x, CREDIT_Y, s.credit_wide, CREDIT_TALL)) }
         Sys.set_children(s.view, all)
     }

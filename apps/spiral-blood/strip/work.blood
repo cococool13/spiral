@@ -158,18 +158,18 @@ priv fn gather(shelf: find.Shelf, here: Here, all: [u64], most: u64) -> Vec<Shot
         let .Some(e) = shelf.entry(at) else { continue }
         if !fits(e) { continue }
         let id = "c-${e.id}"
-        out.push(Shot { at, small: here.small.get_str(id) ?? "", large: here.large.get_str(id) ?? "", huge: here.huge.get_str(id) ?? "", id, title: e.title, by: e.by, licence: e.licence, width: e.width, height: e.height })
+        out.push(Shot { at, small: here.small.get_str(id) ?? "", large: here.large.get_str(id) ?? "", huge: here.huge.get_str(id) ?? "", id, title: e.title, name: core.plain_text(e.name, 72), by: e.by, licence: e.licence, width: e.width, height: e.height, focus_x: e.focus_x, focus_y: e.focus_y })
     }
     out
 }
 
 priv fn Shot.item(s: Shot, width: u64) -> core.Item {
     let url = core.commons.file_url(s.title, width, s.width)
-    core.Item { id: s.id.clone(), resolution: "${s.width}x${s.height}", thumb_small: url.clone(), thumb_large: url.clone(), full: url, title: .Some(s.name()), credit: .Some(s.credit()) }
+    core.Item { id: s.id.clone(), resolution: "${s.width}x${s.height}", thumb_small: url.clone(), thumb_large: url.clone(), full: url, title: if s.name.is_empty() { .None } else { .Some(s.name.clone()) }, credit: .Some(s.credit()) }
 }
 
-pub fn Shot.picture(s: Shot, preview: str) -> stage.Picture { 
-    stage.Picture { preview: preview.clone(), width: s.width, height: s.height, maker: s.by.clone(), licence: s.licence.clone(), page: core.commons.page_url(s.title) }
+pub fn Shot.picture(s: Shot, preview: str) -> stage.Picture {
+    stage.Picture { preview: preview.clone(), width: s.width, height: s.height, focus_x: s.focus_x, focus_y: s.focus_y, maker: s.by.clone(), licence: s.licence.clone(), page: core.commons.page_url(s.title) }
 }
 
 /// One job, on any thread but the main one.

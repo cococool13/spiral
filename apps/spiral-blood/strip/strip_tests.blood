@@ -121,17 +121,19 @@ test "only a wide picture every Mac reads" {
     assert !fits(entry("A.jpg", 12000, 2000))
 }
 
-test "credit names the picture, its maker, its licence and its page" {
-    let s = Shot { title: "Heron_taking off.jpg", ..shot(3, "Ada") }
-    assert s.name() == "Heron taking off"
-    assert Shot { title: "146 Lilac-breasted roller Photo by Giles Laurent.jpg", ..s.clone() }.name() == "Lilac-breasted roller"
-    assert Shot { title: "2013-08-17 Lago di Fusine.jpg", ..s.clone() }.name() == "Lago di Fusine"
-    assert Shot { title: "2012 in Paris.jpg", ..s.clone() }.name() == "2012 in Paris"
-    // Ten bytes long like a day, with letters of two bytes where its dashes would be cut.
-    assert Shot { title: "Bodé éééa Rock.jpg", ..s.clone() }.name() == "Bodé éééa Rock"
-    assert Shot { title: "Abcéééa Rock.jpg", ..s.clone() }.name() == "Abcéééa Rock"
-    assert s.maker() == "Ada, CC0"
+test "credit names the picture, its maker, its licence and its page, and no file name when it has no name" {
+    let s = Shot { title: "Heron_taking off.jpg", name: "Heron taking off", ..shot(3, "Ada") }
+    assert s.spoken() == "Heron taking off, Ada, CC0"
+    assert Shot { name: "", ..s.clone() }.spoken() == "Ada, CC0"
     assert s.credit().page == .Some("https://commons.wikimedia.org/wiki/File:Heron_taking_off.jpg")
+}
+
+test "the subject stays in view in the band and on the desktop" {
+    let s = Shot { focus_x: 0.95, focus_y: 0.1, ..shot(3, "Ada") }
+    for size in [(504u64, 336u64), (436, 336), (3440, 1440), (1080, 1920)] {
+        let c = s.picture("").crop(size.0, size.1)
+        assert c.x <= 0.95 && c.x + c.width >= 0.95 && c.y <= 0.1 && c.y + c.height >= 0.1
+    }
 }
 
 test "a search that matches nothing shows nothing, and a weak tail is left out" {
