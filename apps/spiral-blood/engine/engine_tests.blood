@@ -900,3 +900,16 @@ test "pictures fetched ahead are kept by width, the newest few, under their own 
         }
     }
 }
+
+test "a source in trouble is not mistaken for a picture that is no good" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for status in [500i64, 502, 503, 403] {
+            let t = std.test.TempDir.with_prefix("spiral")?
+            defer std.test.TempDir.close_quiet(move t)
+            provide { mac.Http.Table([("https://w.wallhaven.cc", answer(status, ""))]) } { provide { engine.Net.Live(t.path()) } {
+                let code = try { let _ = Net.asset("https://w.wallhaven.cc/f.jpg", "download", "w-abc")?; "ok" } catch { core.UserError { code, .. } => code }
+                assert code == "unavailable"
+            } }
+        }
+    }
+}
