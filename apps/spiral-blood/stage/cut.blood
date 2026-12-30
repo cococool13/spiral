@@ -121,12 +121,16 @@ priv fn paint(surface: mac.Obj, width: u64, height: u64, f: (mac.Obj) -> () from
 
 priv const QUALITY: f64 = 0.95
 
+/// The picture's id, whichever copy it is cut from.
+priv fn name_for(file: str) -> str {
+    let name = std.path.file_name(file) ?? "picture"
+    "${name.split(".")[0]}.heic"
+}
+
 /// `wallpapers/<change>-<screen>/<name>.heic`: no two changes or screens share a file, and its name is
 /// still the picture's id.
 priv fn write(job: Job, folder: str, s: Place, surface: mac.Obj) -> str needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs } fails { Failed } {
-    let name = std.path.file_name(job.file) ?? "picture"
-    let stem = match try std.text.rsplit_once(name, ".") { .Ok(p) => p.before.clone(), .Err(_) => name.clone() }
-    let path = std.path.join(folder, "$stem.heic")
+    let path = std.path.join(folder, name_for(job.file))
     std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { .. } => fail .Disk }
     let url = mac.Ns.file_url_with(mac.Ns.url_class(), mac.string("$path.part"))
     let .Some(file) = Sys.destination(url, mac.string("public.heic"), 1, .None) else { fail .Disk }

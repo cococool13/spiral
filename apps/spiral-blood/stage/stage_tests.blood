@@ -407,3 +407,8 @@ test "the next picture shows from its preview even when the last one was sharp" 
     begin(mut s, Picture { preview: "b.jpg", width: 3, height: 2 })
     assert s.glass is .Preview
 }
+
+test "every copy of one picture is kept under one name, so a better one later is the same step back" {
+    assert name_for("/x/thumbs/c-12.lg.jpg") == "c-12.heic"
+    assert name_for("/x/staging/3840/c-12.jpg") == name_for("/x/thumbs/c-12.lg.jpg")
+}
