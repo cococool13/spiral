@@ -50,6 +50,15 @@ priv layer guard.License.Paid: guard.License {
     fn provider_key(_p: guard.Provider) -> Option<str> { .None }
 }
 
+/// A keychain that says nothing until asked, so the licence above is the only answer and the big window
+/// does not open first to ask for one.
+priv layer guard.Vault.Shut: guard.Vault {
+    fn get(_service: str, _account: str, _ask: guard.Ask) -> Option<str> fails { guard.VaultError } { fail .Locked }
+    fn exists(_service: str, _account: str) -> guard.Presence fails { guard.VaultError } { .Locked }
+    fn set(_service: str, _account: str, _secret: str, _ask: guard.Ask) fails { guard.VaultError } { fail .Locked }
+    fn remove(_service: str, _account: str) -> guard.Removal fails { guard.VaultError } { .Locked }
+}
+
 /// `OFFLINE=1`: a Mac without a connection.
 priv layer mac.Http.Cut(off: bool): mac.Http needs { mac.Http } {
     fn send(r: mac.Request) -> mac.Response fails { mac.HttpError } {
@@ -146,7 +155,7 @@ pub fn main() -> u8 {
         }
         let .Some(bell) = mac.Bell.open() else { return 2 }
         let code: u8 = 1
-        provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Memory(.Off, false), guard.Vault.Memory, words.Llama.Live, ui.desktop.Host.Memory, desk.Signal.Live(bell), guard.License.Paid, words.Keys.Empty } {
+        provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Memory(.Off, false), guard.Vault.Shut, words.Llama.Live, ui.desktop.Host.Memory, desk.Signal.Live(bell), guard.License.Paid, words.Keys.Empty } {
             provide { mac.Http.Cut(std.sys.Env.var("OFFLINE") is .Some(_)) } { provide { engine.Net.Live(root.clone()), app.Visitor.Script(folder.clone()) } {
                 app.run(h, bell)
                 code = Verdict.code()

@@ -1,12 +1,12 @@
 """Uses Spiral's band the way a person does, with the real pointer and keys, and looks at it only from
 outside: its windows, its captures and the wallpaper macOS says is chosen. Run it through smoke.sh.
 
-  visit.py <program> <folder> [visit | motion | states | flashes | keys | launches]
+  visit.py <program> <folder> [visit | motion | states | flashes | keys | weight | launches]
 
 It moves the pointer, so it starts only after two minutes without anyone at the Mac, and lets go the
 moment someone is back. The desktop ends as it began.
 """
-import ctypes, json, os, plistlib, re, signal, subprocess, sys, time
+import ctypes, os, plistlib, re, signal, subprocess, sys, threading, time
 
 cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
 cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
@@ -31,6 +31,7 @@ image_of = c(cg, "CGWindowListCreateImage", P, Rect, U, U, U)
 source, copy_data = c(cg, "CGImageGetDataProvider", P, P), c(cg, "CGDataProviderCopyData", P, P)
 bytes_at, length = c(cf, "CFDataGetBytePtr", P, P), c(cf, "CFDataGetLength", ctypes.c_long, P)
 row, tall = c(cg, "CGImageGetBytesPerRow", ctypes.c_size_t, P), c(cg, "CGImageGetHeight", ctypes.c_size_t, P)
+lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
 KEYS = {n: P.in_dll(cg, "kCGWindow" + n) for n in ("OwnerPID", "Number", "Bounds", "Layer", "Alpha")}
 LOCK = "/tmp/spiral-desktop.lock"
 STORE = os.path.expanduser("~/Library/Application Support/com.apple.wallpaper/Store/Index.plist")
@@ -340,6 +341,39 @@ def flashes(h):
     back, ms = h.until(h.band); h.check(f"the edge brought the band back after {ms:.0f} ms", back)
     h.move(mid, band["y"] - 200, 8); h.key(Z, CMD); same, ms = h.until(h.same, 8)
     h.check(f"Command+Z put the old desktop back after {ms:.0f} ms", same)
+
+
+def footprint(pid):
+    """Private memory now and at its most ever, in MB, as Activity Monitor counts it."""
+    b = (ctypes.c_uint64 * 60)(); lib.proc_pid_rusage(pid, 4, b); return b[9] / 1048576, b[30] / 1048576
+
+
+def weight(h):
+    """Memory every 2 ms from launch on, and how long each of 14 rests takes to change the desktop. A
+    second run on the same folder has the large copies here."""
+    rows, going = [], [True]
+    def watch():
+        while going[0]: rows.append((time.time(), footprint(h.app.pid)[0])); time.sleep(.002)
+    threading.Thread(target=watch, daemon=True).start()
+    def most(name, since):
+        mine = sorted(m for t, m in rows if t >= since)
+        print(f"{name}: {mine[len(mine) // 2]:.0f} MB, at most {mine[-1]:.0f}"); return time.time()
+    band, _ = h.until(h.band, 10); h.where = band; time.sleep(3)
+    t = most("opening", h.began); time.sleep(2); t = most("open", t)
+    mid, y = band["x"] + band["w"] / 2, band["y"] + band["h"] - 14 - 84
+    h.move(mid, band["y"] - 200); time.sleep(.1)
+    times, looks = [], []
+    for i in list(range(7)) + list(range(6, -1, -1)):
+        d = next(w for w in windows(h.app.pid) if w["layer"] < 0)
+        spot = (d["x"] + 200, d["y"] + 200, 64, 1, d["id"])
+        h.move(mid - 1290 + i * 430 + (0 if len(times) < 7 else -430 if i else 430), y, 6, .004); began = time.time(); was = pixels(*spot); n = 1
+        while pixels(*spot) == was and time.time() - began < 1: n += 1
+        times.append((time.time() - began) * 1000); looks.append(times[-1] / n); time.sleep(.9)
+    h.shoot("weight"); print("front", front() == h.app.pid, "band", bool(h.band()), [w for w in windows(h.app.pid)])
+    t = most("looking", t)
+    print("rest to a new desktop, ms:", *(f"{x:.0f}" for x in times), f"(seen every {sum(looks) / len(looks):.0f})")
+    h.move(mid, band["y"] - 300, 6); time.sleep(3); most("after", time.time() - 1); going[0] = False
+    print(f"at most ever {footprint(h.app.pid)[1]:.0f} MB")
 
 
 def keys(h):
