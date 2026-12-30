@@ -130,7 +130,7 @@ priv fn Region.lay(mut to: Region, r: Region, x: f64, y: f64, width: f64) {
 }
 
 /// A table being read, a row at a time.
-priv struct Grid { widths: Vec<f64> = [], cells: Vec<(Region, u64)> = [] }
+priv struct Grid { widths: Vec<f64> = [], cells: Vec<(Region, u64)> = [], heads: Vec<(Region, u64)> = [] }
 
 /// What the reader is inside of: the page, a cell or a text box.
 priv struct Inside { page: Region = Region {}, grid: Grid = Grid {}, table: bool = false, span: u64 = 1, box: bool = false, kept: Option<Para> = .None }
@@ -384,6 +384,19 @@ priv fn closed(move f: Inside) -> Region {
 
 priv fn end_row(mut f: Inside) {
     let cells = std.mem.take(mut f.grid.cells)
+    let heads = std.mem.take(mut f.grid.heads)
+    // A row of headings, each over the cell below it.
+    if heads.is_empty() && cells.len() >= 2 && cells.all({ c => c.0.pieces.len() == 1 && resume.known_heading(c.0.pieces[0].text) }) {
+        f.grid.heads = cells
+        return
+    }
+    if heads.len() == cells.len() {
+        for i in 0..cells.len() {
+            let own = std.mem.take(mut cells[i].0)
+            cells[i].0 = std.mem.take(mut heads[i].0)
+            cells[i].0.stack(own, 0.0, 0.0)
+        }
+    } else if !heads.is_empty() { lay_row(mut f.page, f.grid.widths, heads) }
     if !cells.is_empty() { lay_row(mut f.page, f.grid.widths, cells) }
 }
 

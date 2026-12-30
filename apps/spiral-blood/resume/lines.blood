@@ -199,7 +199,8 @@ pub fn number_marker(line: str) -> Option<u64> {
     while at < line.len() && at < digits + 2 && resume.chars.is_digit(line.byte(at)) { at += 1 }
     if at == digits || at >= line.len() || (line.byte(at) != '.' && line.byte(at) != ')') { return .None }
     let end = at + 1 + resume.chars.start_without(line[at + 1..], { c => resume.chars.is_space(c) })
-    if end == at + 1 { .None } else { .Some(end) }
+    // "(31) 5550-0164".
+    if end == at + 1 || !resume.chars.has_text(line[end..]) && resume.contact.phone(line) is .Some(_) { .None } else { .Some(end) }
 }
 
 /// Drops the "__" pairs that mark bold text. They sit on the edges of words; the ones inside

@@ -949,6 +949,10 @@ priv fn breaks_a_place(first: str, second: str) -> bool {
     if resume.chars.word_count(second) > 3 { return false }
     let opens = ["South", "North", "New", "San", "Los", "Las", "El", "Santa", "Saint", "St.", "Fort", "United", "Côte", "Costa", "Buenos", "Rio", "São", "Hong"].any({ w => resume.chars.last_word(first) == w })
     if opens && first.contains(",") && resume.chars.word_count(second) == 1 && resume.chars.starts(second, { c => resume.chars.is_upper(c) }) { return true }
+    // "2025–2027 | Chapel" over "Hill, NC".
+    let tail = resume.chars.trim(first[std.num.max((first.rfind("|") ?? 0), (first.rfind("·") ?? 0))..])
+    let town = resume.chars.trim_start_by(tail, { c => c == '|' || c == 0xB7 || resume.chars.is_space(c) })
+    if town.len() < tail.len() && resume.chars.word_count(town) <= 2 && resume.kinds.place(town) == 1 && second.contains(",") && resume.kinds.place(second) >= 4 && resume.kinds.place(second[..second.find(",") ?? 0]) < 3 && resume.kinds.title(town) < 3 && !town.contains(",") { return true }
     if !opens && resume.chars.trim_by(resume.chars.first_word(second), { c => c == ',' }) != "City" { return false }
     let from: u64 = 0
     for mark in ["|", "·", "•", "  "] { from = std.num.max(from, (first.rfind(mark) ?? 0)) }
@@ -1000,6 +1004,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     if !resume.wrap.dangles(above.text()) && opens_with_a_range(l.cells[0].text) { return .None }
     // "RECENT PROJECTS" over "forecastkit".
     if !whole.bullet && whole.y == above.y && whole.page == above.page && resume.headings.heading_of(above.text()) is .Some(_) && (l.bold != above.bold || (l.size - above.size).abs() > 0.3 || resume.chars.any(above.text(), { c => resume.chars.is_upper(c) }) && !resume.chars.any(above.text(), { c => resume.chars.is_lower(c) })) && resume.headings.heading_of("${above.text()} ${l.cells[0].text}") is .None { return .None }
+    // "education & credentials", in small letters, back at the margin under a list.
+    if whole.bullet && !near(l.x, whole.x, l.size) && l.x < whole.x && l.gap > 1.5 && !resume.wrap.dangles(above.text()) && resume.headings.heading_of(l.cells[0].text) is .Some(_) { return .None }
     // "$41 million in" over "revenue": whatever the room between them, only a sentence goes on so.
     if whole.bullet && l.page == above.page && l.gap < 2.6 && l.x > whole.left - l.size && l.x < whole.x + l.size * 2.0 && !resume.wrap.ends_a_sentence(above.text()) && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) && resume.chars.word_count(above.text()) > 3 { return .Some(whole.cells.len() - 1) }
     if above.text().ends_with("-") && !above.text().contains(" ") && l.gap < 1.9 && resume.chars.first_word(l.cells[0].text).contains("@") { return .Some(whole.cells.len() - 1) }
@@ -1028,6 +1034,10 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
         }
         return .None
     }
+    // "Polymer Separation Letters." over "2023;15(4):301–312.", "Java SE" over "11, 2020": no line of its own
+    // is all numbers.
+    let bare = !resume.chars.any(text, { c => resume.chars.is_letter(c) })
+    if within is .Some(.More) && l.gap < 1.6 && (near(l.x, whole.x, l.size) || near(l.x, whole.left, l.size)) && !has_year(whole.text()) && has_year(text) && l.bold == above.bold && (bare && resume.dates.find(text) is .None || bare && resume.dates.find(text) is .Some(d) && d.rest != "" || resume.wrap.is_sentence(whole.text()) && resume.wrap.ends_a_sentence(text) && text.char_count() * 10 < above.text().char_count() * 7) { return .Some(0) }
     // "Labor relations, Public" over "speaking".
     if listing && !whole.bullet && near(l.x, whole.x, l.size) && l.gap < 1.9 && above.text().count(",") >= 2 && !above.text().ends_with(",") && goes_on_small(text) && !resume.wrap.ends_a_sentence(above.text()) { return .Some(0) }
     // "Textile History Quarterly 51, no." over "2 (2020): 144–169.": a reference with its end still to come.
@@ -1043,7 +1053,7 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     // "Accounting - Kutztown Hills" over "University".
     if hangs && l.gap < 1.9 && !whole.bullet && resume.chars.word_count(text) == 1 && resume.kinds.school(text) >= 3 && resume.kinds.school(resume.chars.last_word(above.text())) < 3 && !resume.chars.any(resume.chars.last_word(above.text()), { c => c >= '0' && c <= '9' }) && !said_ends(above) { return .Some(0) }
     // "Groundwater modeling" over "(MODFLOW)".
-    if hangs && l.gap < 1.6 && text.starts_with("(") && text.ends_with(")") && resume.dates.find(text) is .None && !said_ends(above) { return .Some(0) }
+    if hangs && l.gap < 1.9 && text.starts_with("(") && text.ends_with(")") && resume.dates.find(text) is .None && !said_ends(above) { return .Some(0) }
     if (above.right + l.size > m.right || above.text().ends_with("-") && l.gap < 3.0) && resume.wrap.breaks_an_address(above.text(), text) { return .Some(0) }
     if hangs && breaks_a_date(whole.cells[0].text, text) { return .Some(0) }
     // "Selective layers from recycled polyesters." over "Polymer Letters.": no reference is over before its year.

@@ -372,7 +372,7 @@ pub fn find(line: str) -> Option<Range> {
         if f.open || f.weak { continue }
         let after: view str = line[f.to..]
         // "Since 2019", "2019 -": still running.
-        let word = resume.chars.last_word(line[..f.from])
+        let word = resume.chars.trim_start_by(resume.chars.last_word(line[..f.from]), { c => c == '(' || c == '[' })
         let since = resume.chars.listed(SINCE, std.text.lower(word))
         let dash = resume.chars.has_nonspace(after) && !resume.chars.has_text(after) && resume.chars.any(after, { c => is_dash(c) }) && !after.contains(",")
         if since || dash {

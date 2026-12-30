@@ -134,8 +134,8 @@ pub fn join(mut first: str, second: str) {
 
 /// Halves of words that keep the hyphen between them. Any other hyphen at the end of a line was put
 /// there to break the word.
-const FIRST_HALVES: [str; 93] = [
-    "above", "after", "all", "anti", "award", "best", "bi", "brand", "build", "built", "client", "co", "coil", "cost", "cross", "customer", "cutting", "day", "decision", "detail", "double", "early", "eight", "employee", "end", "even", "evidence", "ex", "face", "family", "fast", "first", "five", "follow", "four", "front", "full", "future", "goal", "go", "go-to", "half", "hands", "hard", "heavy", "high", "home", "industry", "just", "large", "late", "lead", "life", "long", "low", "market", "mid", "mission", "multi", "near", "new", "nine", "non", "off", "on", "one", "open", "patient", "peer", "post", "problem", "product", "re", "real", "results", "risk", "second", "self", "semi", "seven", "short", "single", "six", "small", "state", "store", "team", "three", "time", "top", "two", "user", "well"
+const FIRST_HALVES: [str; 92] = [
+    "above", "after", "all", "anti", "award", "best", "bi", "brand", "build", "built", "client", "co", "coil", "cost", "cross", "customer", "cutting", "day", "decision", "detail", "double", "early", "eight", "employee", "end", "even", "evidence", "ex", "face", "family", "fast", "first", "five", "follow", "four", "front", "full", "future", "goal", "go", "go-to", "half", "hands", "hard", "heavy", "high", "home", "industry", "just", "large", "late", "lead", "life", "long", "low", "market", "mid", "mission", "multi", "near", "new", "nine", "non", "off", "on", "one", "open", "patient", "peer", "post", "problem", "product", "real", "results", "risk", "second", "self", "semi", "seven", "short", "single", "six", "small", "state", "store", "team", "three", "time", "top", "two", "user", "well"
 ]
 const SECOND_HALVES: [str; 38] = ["class", "depth", "flight", "store", "based", "born", "building", "bound", "driven", "end", "facing", "focused", "free", "friendly", "house", "in", "led", "level", "making", "month", "of", "off", "on", "oriented", "out", "party", "person", "quality", "ready", "scale", "side", "speaking", "term", "time", "to", "up", "wide", "year"]
 
@@ -149,6 +149,8 @@ priv fn is_compound(first: str, next: str) -> bool {
     if resume.chars.trim_end_by(word, { c => !resume.chars.is_alnum(c) }).contains(".") { return true }
     // "lead-" over "ership".
     if ["ership", "ing", "ings", "ment", "ments", "tion", "tions", "ion", "ions", "ity", "ive", "al", "ally", "ed", "er", "ers", "es", "ly", "able", "ary", "ory"].any({ end => end == second }) { return false }
+    // "re-engineered", but "re-search".
+    if low == "re" { return second.starts_with("e") }
     // "quarter-over-quarter".
     if second.contains("-") { return true }
     let last = low[(low.rfind("-") ?? 0)..]

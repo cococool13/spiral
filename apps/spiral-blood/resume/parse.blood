@@ -302,6 +302,11 @@ priv fn parts_of(flows: [resume.layout.Flow], seen: bool, mut header: Vec<resume
             if seen && found is .None && under_way && i > 0 && i + 1 < lines.len() && usual is .Some(u) && is_seen_as_heading(l, lines[i + 1], (parts.len() > 0 && parts[parts.len() - 1].section == .Skills) || (i + 2 < lines.len() && !lines[i + 1].bullet && lines[i + 2].dated()), u, room) { found = .Some(resume.headings.kind_of(l.said)) }
             // In a picture the room above a heading is all that shows of how it is set.
             if seen && found is .None && parts.len() > 0 && !parts[parts.len() - 1].lines.is_empty() && i + 1 < lines.len() && has_room_above(l, lines[i + 1], edges) { found = .Some(resume.headings.kind_of(l.said)) }
+            // The name of the person, set larger than all else, over the column beside the one read first.
+            if open && found is .None && i > 0 && !l.bullet && l.size > body * 1.5 && !flows.any({ f => f.lines.any({ q => q.size > l.size * 1.02 }) }) && !header.any({ q => q.size > l.size * 0.98 }) && !parts.any({ p => p.lines.any({ q => q.size > l.size * 0.98 }) }) {
+                open = false
+                named = false
+            }
             if found is .Some(section) {
                 parts.push(Part { section, title: resume.chars.trim_end_by(l.said[resume.headings.number_before(l.said)..], { c => c == ':' || resume.chars.is_space(c) }).to_owned() })
                 open = true
@@ -360,7 +365,7 @@ priv fn opened(l: resume.layout.Line, above: Option<resume.layout.Line>, next: O
             if l.placed && !alike(u.0, look_of(l)) && next is .Some(n) && n.only_dates() && u.0.size > l.size * 1.07 { return .None }
             if l.placed && section == .More && next is .Some(n) && n.dated() && !alike(u.0, look_of(l)) && u.0.size > l.size * 1.07 { return .None }
             // A group of skills has a name as well.
-            if within == .Skills && (section == .More || section == .Skills) && u.0.size > l.size * 1.07 { return .None }
+            if within == .Skills && (section == .More || section == .Skills || section == .Leadership) && u.0.size > l.size * 1.07 { return .None }
         }
         return .Some(section)
     }
@@ -774,7 +779,10 @@ priv fn counts_pages(line: str) -> bool {
 
 /// "Ada Lovelace – Page 1", "Ada Lovelace · 2".
 priv fn is_page_after(line: str, name: str) -> bool {
-    let rest = resume.chars.trim_by(std.text.lower(line.replace(name, "")).replace("page", ""), { c => !resume.chars.is_alnum(c) })
+    let low = std.text.lower(line.replace(name, ""))
+    // "Ada Lovelace, Curriculum Vitae, page 1 of 5".
+    if low.contains("page ") && resume.chars.starts(low[(low.find("page ") ?? 0) + 5..], { c => c >= '0' && c <= '9' }) { return true }
+    let rest = resume.chars.trim_by(low.replace("page", ""), { c => !resume.chars.is_alnum(c) })
     rest.len() > 0 && rest.len() <= 2 && !resume.chars.any(rest, { c => c < '0' || c > '9' })
 }
 
