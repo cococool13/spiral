@@ -19,7 +19,7 @@ priv fn Hand.goes(mut h: Hand, spot: str, byte: u64) { h.page.at = press.At { sp
 priv fn Hand.line(h: Hand, k: u64) -> str { h.page.doc.experience[0].bullets[k].text.clone() }
 
 priv fn trying(f: (mut Hand) -> ()) needs { press.Sys, mac.Cf, ui.WindowHost, std.sys.Fs } fails { press.NoFaces } {
-    let p = open(resume.Doc {}, [], resume.Cut {}, "2026-01-01")
+    let p = open(resume.Doc {}, [], resume.Cut {}, "2026-01-01", press.LETTER)
     p.join_file(resume.Source { id: "file-0", name: "old.pdf", text: CAREER })
     let h = Hand { page: move p, press: press.Press.open("press/fonts")?, window: ui.Window.headless(.Dark) }
     h.does([])
@@ -160,7 +160,7 @@ test "a doubt stands where it belongs, comes back with the save, and ends when t
         let doc = resume.parse(CAREER)
         let flags = [("experience.0.title", "Swapped?"), ("experience.1.bullets.0", "Hard to read"), ("contact.phone", "Hard to read"), ("education", "Hard to read"), ("skills", "Nothing there")]
         let source = resume.Source { id: "file-0", name: "old.pdf", text: CAREER, read: doc.clone(), flags: [resume.Flag { place: f.0.clone(), why: f.1.clone() } for f in flags] }
-        let p = open(resume.Doc {}, [], resume.Cut {}, "2026-01-01")
+        let p = open(resume.Doc {}, [], resume.Cut {}, "2026-01-01", press.LETTER)
         p.join_file(move source)
         assert [f.spot.clone() for f in p.flags] == ["exp-0.what", "exp-1-b-0", "phone", "edu-0.what"]
         let h = Hand { page: move p, press: press.Press.open("press/fonts")?, window: ui.Window.headless(.Dark) }
@@ -171,7 +171,7 @@ test "a doubt stands where it belongs, comes back with the save, and ends when t
         assert h.page.flags.len() == 2
         h.does([.Key { key: .Undo }])
         assert [f.spot.clone() for f in h.page.flags] == ["exp-0.what", "exp-1-b-0", "edu-0.what"] && h.page.doubts.len() >= 3
-        let again = open(h.page.doc.clone(), h.page.sources.clone(), resume.Cut {}, "2026-01-02")
+        let again = open(h.page.doc.clone(), h.page.sources.clone(), resume.Cut {}, "2026-01-02", press.LETTER)
         assert again.flags.len() == 3
         // A second file has ids of its own, and its doubts follow its lines.
         let more = CAREER.replace("- Halved staff turnover, from 44% to 21%", "- Won the Lille contract")

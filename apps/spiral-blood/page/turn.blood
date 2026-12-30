@@ -118,7 +118,7 @@ fn Page.beside(p: Page, mut pr: press.Press, f: press.Fitted, look: press.Layout
     let size = if blank && p.answering is .None { l.type_size } else { l.size }
     let wide = pr.aside_width(text, look, ASKING, size)
     let x = l.x + l.width + if l.width > 1.0 { CLEAR } else { 3.0 }
-    if x + wide > press.PAGE_WIDTH - EDGE { return .None }
+    if x + wide > p.paper.width - EDGE { return .None }
     .Some(pr.aside(text, look, ASKING, size, l.sheet, x, l.y))
 }
 
@@ -223,7 +223,7 @@ pub fn Page.drawn(p: Page, at: u64) -> Vec<press.Ghost> {
 fn Page.act(mut p: Page, pr: press.Press, w: ui.Window, f: press.Fitted, m: Msg) needs { press.Sys, ui.WindowHost } {
     match m {
         .Press { x, y, clicks, extend } => {
-            let (sheet, py) = on_sheet(y.to_f64())
+            let (sheet, py) = p.on_sheet(y.to_f64())
             if p.aside is .Some(a) && p.ask is .Some(_) && a.sheet == sheet && x.to_f64() >= a.x - 4.0 && x.to_f64() <= a.x + a.width + 4.0 && (py - a.y + a.size * 0.3).abs() < a.height * 0.6 {
                 p.answer()
                 return
@@ -247,7 +247,7 @@ fn Page.act(mut p: Page, pr: press.Press, w: ui.Window, f: press.Fitted, m: Msg)
             }
         }
         .Drag { x, y } => if p.held {
-            let (sheet, py) = on_sheet(y.to_f64())
+            let (sheet, py) = p.on_sheet(y.to_f64())
             if pr.hit(f, sheet, x.to_f64(), py) is .Some(at) { p.go(at, true) }
         }
         .Release => p.held = false
@@ -384,8 +384,8 @@ fn Page.line_end(p: Page, pr: press.Press, f: press.Fitted, right: bool) -> Opti
 pub const APART: f64 = 14.0
 
 /// Which sheet a point is on, and how far down it.
-fn on_sheet(y: f64) -> (u64, f64) {
-    let each = press.PAGE_HEIGHT + APART
+fn Page.on_sheet(p: Page, y: f64) -> (u64, f64) {
+    let each = p.paper.height + APART
     let n = (y / each).floor().max(0.0)
     (n.to_u64(), y - n * each)
 }
@@ -395,7 +395,7 @@ pub fn Page.level(p: Page, spot: str) -> Option<f64> {
     let f = p.fitted?
     for l in f.lines {
         let b: view press.Block = f.blocks[l.block]
-        if b.prints(spot) || (b.id == spot && b.name == "head") { return .Some(l.sheet.to_f64() * (press.PAGE_HEIGHT + APART) + l.y - l.type_size) }
+        if b.prints(spot) || (b.id == spot && b.name == "head") { return .Some(l.sheet.to_f64() * (p.paper.height + APART) + l.y - l.type_size) }
     }
     .None
 }

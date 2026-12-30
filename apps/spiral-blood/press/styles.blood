@@ -26,6 +26,7 @@ struct Voice { cast: Cast = .Roman, scale: f64 = 1.0, track: f64 = 0.0, caps: bo
 pub struct Layout {
     pub id: str
     pub name: str
+    pub paper: Paper = LETTER
     /// Which typeface, as `FAMILIES` numbers them.
     pub family: u64
     /// Width of the column on the left, as body sizes. Zero for none.

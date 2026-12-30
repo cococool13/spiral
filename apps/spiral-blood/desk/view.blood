@@ -43,9 +43,9 @@ pub fn dome(s: State, mut v: ui.View<Msg>) {
 /// The page before there is anything on it, in the place it will have.
 priv fn blank(s: State, mut v: ui.View<Msg>) {
     v.col("blank", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: kit.TOP } }) { mut v =>
-        let zoom = s.zoom_of(press.PAGE_HEIGHT).to_f32()
+        let zoom = s.zoom_of(s.paper_size.height).to_f32()
         let paper = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), radius: 2.0, shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.35 })
-        v.col("sheet", ui.Box { style: paper, w: .Fixed(press.PAGE_WIDTH.to_f32() * zoom), h: .Fixed(press.PAGE_HEIGHT.to_f32() * zoom), pad: ui.Insets.all(56.0 * zoom), gap: 10.0 }) { mut v =>
+        v.col("sheet", ui.Box { style: paper, w: .Fixed(s.paper_size.width.to_f32() * zoom), h: .Fixed(s.paper_size.height.to_f32() * zoom), pad: ui.Insets.all(56.0 * zoom), gap: 10.0 }) { mut v =>
             let ink = ui.Color.from_rgb(0x1a1210, 1.0)
             let title = v.style(kit.ink(34.0 * zoom, ui.FACE_SEMIBOLD, if s.over { kit.brand.glass_500() } else { ink }))
             let words = if !s.reading.is_empty() { "Reading ${s.reading}" } else if s.over { "Let go" } else { "Drop your old resume here" }
@@ -74,16 +74,17 @@ priv fn held(mut v: ui.View<Msg>) {
     v.col("held", ui.Box { style: shade, h: .Fill, align: .Center, justify: .Center }) { mut v => kit.heading(mut v, "words", "Let go to open this resume", 28.0) }
 }
 
-priv fn length_name(h: f64) -> str {
-    if h < 200.0 { "A few lines" } else if h < 330.0 { "A third of a page" } else if h < 460.0 { "Half a page" }
-    else if h < 791.0 { "Under a page" } else if h < 793.0 { "One page" } else if h < 1583.0 { "Over a page" } else { "Two pages" }
+fn length_name(h: f64, paper: press.Paper) -> str {
+    let pages = h / paper.height
+    if h < 200.0 { "A few lines" } else if pages < 0.42 { "A third of a page" } else if pages < 0.58 { "Half a page" }
+    else if pages < 0.999 { "Under a page" } else if pages < 1.001 { "One page" } else if pages < 1.999 { "Over a page" } else { "Two pages" }
 }
 
 /// What the page came to, under its edge.
 priv fn length(s: State, p: page.Page, mut v: ui.View<Msg>) {
     v.row("length", ui.Box { w: .Hug, h: .Fixed(34.0), gap: 6.0, align: .Center }) { mut v =>
         let st = v.style(kit.ink(12.5, ui.FACE_REGULAR, kit.brand.room_mute()))
-        v.text("name", length_name(p.cut.height), st)
+        v.text("name", length_name(p.cut.height, p.paper), st)
         let n = p.unprinted().len()
         if n > 0 { kit.link(mut v, "rest", if s.panel is .Rest { "Done" } else if n == 1 { "1 line left off" } else { "$n lines left off" }, .Open { panel: .Rest }) }
     }
@@ -143,9 +144,9 @@ priv fn note(s: State, p: page.Page, mut v: ui.View<Msg>) {
 
 /// How large the cards are so that all of them fit.
 priv fn State.card(s: State) -> f32 {
-    let n = styles().len().to_f32()
+    let n = press.STYLES.len.to_f32()
     let room = (s.room.h - kit.TOP - 96.0 - (n - 1.0) * 10.0) / n
-    (room * 612.0 / 792.0).min(THUMB).max(30.0)
+    (room * (s.paper_size.width / s.paper_size.height).to_f32()).min(THUMB).max(30.0)
 }
 
 /// The person's own page in every style, and the colours.
@@ -153,8 +154,8 @@ priv fn rail(s: State, p: page.Page, mut v: ui.View<Msg>) {
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     v.row("rail", ui.Box { style: over, w: .Hug, gap: 14.0, pad: ui.Insets { left: kit.EDGE, top: kit.TOP } }) { mut v =>
         let w = s.card()
-        let h = w * 792.0 / 612.0
-        let all = styles()
+        let h = w * (s.paper_size.height / s.paper_size.width).to_f32()
+        let all = styles(s.paper_size)
         let on = press.style(p.cut.style).id
         v.col("styles", ui.Box { w: .Fixed(w), gap: 10.0 }) { mut v =>
             for i in 0..all.len() {

@@ -34,7 +34,7 @@ pub fn Press.pdf(mut p: Press, f: Fitted, doc: resume.Doc) -> Vec<u8> needs { Sy
     defer mac.Cf.release(to)
     let about = cf_dictionary(["kCGPDFContextTitle", "kCGPDFContextAuthor", "kCGPDFContextCreator"], [cf_text(title_of(doc)), cf_text(doc.contact.name), cf_text("Spiral")])
     defer mac.Cf.release(about)
-    let first = mac.rect(0.0, 0.0, PAGE_WIDTH, sheet_height(f.height, 0))
+    let first = mac.rect(0.0, 0.0, f.paper.width, f.paper.sheet(f.height, 0))
     let .Some(c) = Sys.pdf(to, mut first, .Some(about)) else { return [] }
     defer mac.Cf.release(c)
     let spoken = cf_dictionary(["CGPDFTagPropertyLanguageText"], [cf_text(language(f))])
@@ -43,9 +43,9 @@ pub fn Press.pdf(mut p: Press, f: Fitted, doc: resume.Doc) -> Vec<u8> needs { Sy
     let twins: Vec<Twin> = []
     defer for t in twins { mac.Cf.release(t.face) }
     for sheet in 0..f.sheets {
-        let tall = sheet_height(f.height, sheet)
+        let tall = f.paper.sheet(f.height, sheet)
         let box: Vec<u8> = []
-        for side in [0.0f64, 0.0, PAGE_WIDTH, tall] { box.push_u64_le(side.to_bits()) }
+        for side in [0.0f64, 0.0, f.paper.width, tall] { box.push_u64_le(side.to_bits()) }
         let size = cf_dictionary(["MediaBox"], [mac.Cf.data(.None, box)])
         Sys.pdf_begin(c, .Some(size))
         mac.Cf.release(size)

@@ -154,10 +154,10 @@ test "saving writes both files and never touches one that is there" {
         let doc = resume.parse(ADA)
         let stem = std.path.join(dir, file_stem(doc))
         put("$stem.docx")?
-        let order = page.open(doc.clone(), [], resume.Cut {}, "").printing()
-        assert (try write(FONTS, doc, resume.Cut {}, order, dir)) is .Ok(files) && files == ["$stem 2.pdf", "$stem 2.docx"]
+        let order = page.open(doc.clone(), [], resume.Cut {}, "", press.LETTER).printing()
+        assert (try write(FONTS, doc, resume.Cut {}, order, press.LETTER, dir)) is .Ok(files) && files == ["$stem 2.pdf", "$stem 2.docx"]
         assert mine("$stem.docx") && !std.sys.Fs.exists("$stem.pdf")? && std.sys.Fs.exists("$stem 2.docx")?
-        assert (try write(FONTS, doc, resume.Cut {}, order, std.path.join(dir, "gone"))) is .Err(e) && e.why.contains("no longer there")
+        assert (try write(FONTS, doc, resume.Cut {}, order, press.LETTER, std.path.join(dir, "gone"))) is .Err(e) && e.why.contains("no longer there")
     }
 }
 
@@ -208,4 +208,13 @@ test "the file name is the name and cannot leave the folder" {
     assert stem_of("Seán O'Brien-Ní") == "Seán O'Brien-Ní Resume"
     assert stem_of("../../etc/passwd .. \u{7}") == "etcpasswd Resume"
     assert stem_of(" -- ") == "Resume"
+}
+
+test "a page is called what it is on either paper" {
+    for paper in [press.LETTER, press.A4] {
+        let at = paper.stops()
+        assert length_name(at[0], paper) == "A few lines" && length_name(at[1], paper) == "Half a page"
+        assert length_name(at[2], paper) == "One page" && length_name(at[3], paper) == "Two pages"
+        assert length_name(at[2] - 8.0, paper) == "Under a page" && length_name(at[2] + 8.0, paper) == "Over a page"
+    }
 }

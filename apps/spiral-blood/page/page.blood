@@ -60,6 +60,7 @@ pub struct Page {
     pub at: press.At = press.At { spot: "", byte: 0 }
     pub anchor: u64 = 0
     pub focused: bool = false
+    pub paper: press.Paper = press.LETTER
     composing: str = ""
     undo: Vec<Moment> = []
     redo: Vec<Moment> = []
@@ -95,18 +96,16 @@ pub struct Page {
 
 const KEPT: u64 = 200
 
-/// Heights worth stopping at: three lines, half a page, one page, two.
-pub const STOPS: [f64; 4] = [116.0, 396.0, 792.0, 1584.0]
 pub const SHORTEST: f64 = 96.0
-pub const TALLEST: f64 = 1584.0
 
 /// How far down the screen page a height reaches, with the space between sheets.
-fn on_screen(height: f64) -> f64 { if height > press.PAGE_HEIGHT { height + APART } else { height } }
+fn Page.on_screen(p: Page) -> f64 { if p.cut.height > p.paper.height { p.cut.height + APART } else { p.cut.height } }
 
 /// A save older than sources gets its words kept as the person's own.
-pub fn open(move doc: resume.Doc, move sources: Vec<resume.Source>, move cut: resume.Cut, today: str) -> Page {
+pub fn open(move doc: resume.Doc, move sources: Vec<resume.Source>, move cut: resume.Cut, today: str, paper: press.Paper) -> Page {
+    cut.height = paper.meant(cut.height)
     resume.adopt(mut doc, mut sources, today)
-    let p = Page { doc: move doc, sources: move sources, cut: move cut, today: today.clone() }
+    let p = Page { doc: move doc, sources: move sources, cut: move cut, today: today.clone(), paper }
     p.doubt()
     p
 }
@@ -232,18 +231,19 @@ fn Page.join(mut p: Page) -> bool {
 /// Takes one message. What needs the page's geometry or the clipboard waits for `turn`, in order.
 pub fn Page.take(mut p: Page, move m: Msg) {
     match move m {
-        .Grab => { p.remember(); p.pulled = true; p.pulled_from = on_screen(p.cut.height) }
+        .Grab => { p.remember(); p.pulled = true; p.pulled_from = p.on_screen() }
         .Pull { by } => {
             let y = p.pulled_from + by
-            let h = (if y > press.PAGE_HEIGHT + APART { y - APART } else { y.min(press.PAGE_HEIGHT) }).max(SHORTEST).min(TALLEST)
-            for s in STOPS { if (h - s).abs() < 9.0 { h = s } }
+            let h = (if y > p.paper.height + APART { y - APART } else { y.min(p.paper.height) }).max(SHORTEST).min(p.paper.height * 2.0)
+            for s in p.paper.stops() { if (h - s).abs() < 9.0 { h = s } }
             if h != p.cut.height { p.cut.height = h; p.changed() }
         }
         .Drop => p.pulled = false
         .Nudge { longer } => {
             let next = p.cut.height
-            for i in 0..STOPS.len {
-                let s = if longer { STOPS[STOPS.len - 1 - i] } else { STOPS[i] }
+            let stops = p.paper.stops()
+            for i in 0..4u64 {
+                let s = if longer { stops[3 - i] } else { stops[i] }
                 if (longer && s > p.cut.height + 0.5) || (!longer && s < p.cut.height - 0.5) { next = s }
             }
             if next != p.cut.height { p.remember(); p.cut.height = next; p.changed() }

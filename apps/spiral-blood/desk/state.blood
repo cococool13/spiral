@@ -12,7 +12,7 @@ pub enum Job {
     Parse { text: str }
     Keep { stored: resume.Stored }
     /// Writes the page into `dir` as a PDF and a Word file under a name nothing there has.
-    Write { doc: resume.Doc, sources: Vec<resume.Source>, cut: resume.Cut, order: Vec<str>, dir: str }
+    Write { doc: resume.Doc, sources: Vec<resume.Source>, cut: resume.Cut, order: Vec<str>, paper: press.Paper, dir: str }
 }
 
 /// A worker's answer.
@@ -86,6 +86,8 @@ pub struct State {
     room: ui.Size = ui.Size { w: 1280.0, h: 940.0 }
     scale: f32 = 2.0
     zoom: f64 = 0.0
+    /// What this Mac prints on.
+    pub paper_size: press.Paper = press.LETTER
     drawn_at: u64 = 0
     clock: u64 = 0
     press: Option<press.Press> = .None
@@ -106,7 +108,10 @@ pub struct State {
 }
 
 /// The styles, in the order they are shown.
-pub fn styles() -> Vec<press.Layout> { [press.style(id) for id in press.STYLES] }
+pub fn styles(paper: press.Paper) -> Vec<press.Layout> { [on(paper, id) for id in press.STYLES] }
+
+/// A style on the paper this Mac prints on.
+fn on(paper: press.Paper, id: str) -> press.Layout { press.Layout { paper, ..press.style(id) } }
 
 fn State.stored(s: State) -> Option<resume.Stored> {
     let .Some(o) = s.now else { return .None }
@@ -149,7 +154,7 @@ fn State.swap(mut s: State, move next: page.Page) {
     s.read_error = ""
     s.panel = .None
     s.noted = 0
-    s.thumbs_left = styles().len()
+    s.thumbs_left = press.STYLES.len
     s.keep()
 }
 
@@ -180,13 +185,13 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Page { m } => {
             if m is .Press { .. } | .Grab { s.panel = .None }
-            if m is .Style { .. } | .Accent { .. } { s.thumbs_left = styles().len() }
+            if m is .Style { .. } | .Accent { .. } { s.thumbs_left = press.STYLES.len }
             if s.now is .Some(_) { with_page(mut s, { mut p => p.take(m.clone()) }) }
         }
         .OpenFile => if s.ready() { s.wish = .Open }
         .Paste => if s.ready() { s.wish = .Paste }
         .Scratch => {
-            let p = page.open(resume.scratch(), [], resume.Cut {}, s.today)
+            let p = page.open(resume.scratch(), [], resume.Cut {}, s.today, s.paper_size)
             p.at = press.At { spot: "name", byte: 0 }
             p.focused = true
             s.swap(move p)
@@ -212,7 +217,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Pause { edit } => if edit == s.edits() {
             with_page(mut s, { mut p => { let _ = p.check() } })
             s.keep()
-            s.thumbs_left = styles().len()
+            s.thumbs_left = press.STYLES.len
         }
     }
     s.watch(mut cmds)
@@ -241,7 +246,7 @@ fn State.write(mut s: State, dir: str) {
     let .Some(o) = s.now else { return }
     s.writing = true
     s.toast = .None
-    s.outbox.push(.Write { doc: o.doc.clone(), sources: o.sources.clone(), cut: o.cut.clone(), order: o.printing(), dir: dir.clone() })
+    s.outbox.push(.Write { doc: o.doc.clone(), sources: o.sources.clone(), cut: o.cut.clone(), order: o.printing(), paper: s.paper_size, dir: dir.clone() })
 }
 
 /// The paper, which takes the keys.

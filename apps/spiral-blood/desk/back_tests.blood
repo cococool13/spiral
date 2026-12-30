@@ -11,8 +11,10 @@ test "both files of every style read back as the resume that was printed" {
         let p = press.Press.open("press/fonts")?
         let doc = resume.parse(PRINTED)
         let order: Vec<str> = ["contact", "summary", "exp-0", "exp-0-b-0", "exp-0-b-1", "exp-1", "exp-1-b-0", "edu-0", "skills"]
-        for id in press.STYLES {
-            let f = p.fit(doc, order, press.style(id), press.accent("navy"), 792.0)
+        for n in 0..press.STYLES.len * 2 {
+            let id = press.STYLES[n / 2]
+            let on = if n % 2 == 0 { press.LETTER } else { press.A4 }
+            let f = p.fit(doc, order, press.Layout { paper: on, ..press.style(id) }, press.accent("navy"), on.height)
             for (kind, file) in [("PDF", p.pdf(f, doc)), ("Word", p.word(f, doc))] {
                 let r = paper.resume_in(file, .None)?
                 let has = words_in(r.text)

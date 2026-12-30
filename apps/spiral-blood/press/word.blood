@@ -69,15 +69,15 @@ priv fn xml(text: str) -> str { let out = ""; push_xml(mut out, text); out }
 fn Placed.top(l: Placed) -> f64 { l.y - l.height * 0.5 - l.type_size * 0.33 }
 
 /// Everything the document says, before any of it is written down.
-priv struct Draft { side: f64, paragraphs: Vec<Paragraph>, faces: Vec<Face>, flipped: bool }
+priv struct Draft { wide: f64, side: f64, paragraphs: Vec<Paragraph>, faces: Vec<Face>, flipped: bool }
 
 priv fn Press.drafted(p: Press, f: Fitted, flipped: bool) -> Draft needs { Sys, mac.Cf, std.sys.Fs } {
     let k = keys()
     defer k.free()
-    let side = PAGE_WIDTH
+    let side = f.paper.width
     for l in f.lines { side = side.min(l.x) }
-    side = side.min(PAGE_WIDTH - side)
-    let out = Draft { side, paragraphs: [], faces: [], flipped }
+    side = side.min(f.paper.width - side)
+    let out = Draft { wide: f.paper.width, side, paragraphs: [], faces: [], flipped }
     let beside: Vec<Piece> = []
     let sheet: u64 = 0
     // How far down the sheet the paragraphs so far reach.
@@ -129,7 +129,7 @@ priv fn Press.drafted(p: Press, f: Fitted, flipped: bool) -> Draft needs { Sys, 
 }
 
 /// A place for a tab, never past the right margin, where text would wrap.
-priv fn Draft.stop(d: Draft, x: f64) -> i64 { std.num.min(twips(x - d.side), twips(PAGE_WIDTH) - twips(d.side) * 2) }
+priv fn Draft.stop(d: Draft, x: f64) -> i64 { std.num.min(twips(x - d.side), twips(d.wide) - twips(d.side) * 2) }
 
 /// Stands for a tab with a line through it, which draws the line after a heading.
 priv const LINE: str = "\u{b}"
@@ -145,7 +145,7 @@ priv const HAIR: i64 = 20
 
 /// Where the first thing on a sheet starts.
 priv fn first_top(f: Fitted, sheet: u64) -> f64 {
-    let over = PAGE_HEIGHT
+    let over = f.paper.height
     for l in f.lines {
         if l.sheet != sheet { continue }
         if f.blocks[l.block].rule is .Over { over = over.min(l.y + l.rule_y - 1.0) }
@@ -184,7 +184,7 @@ priv fn Press.join(p: Press, f: Fitted, b: Piece, k: Keys, mut d: Draft, mut to:
         let wide: f64 = 0.0
         for i in b.from..b.to { wide = wide.max(f.lines[i].width) }
         let room = twips(wide) + 30
-        let at = if d.flipped { twips(PAGE_WIDTH - l.x) - room } else if block.place is .Edge { twips(l.x) - 30 } else { twips(l.x) }
+        let at = if d.flipped { twips(d.wide - l.x) - room } else if block.place is .Edge { twips(l.x) - 30 } else { twips(l.x) }
         let shape = Measures { before: to.shape.before, pitch: twips(l.height), side: if block.place is .Edge { .Right } else { .Left }, keep: true }
         d.paragraphs.push(Paragraph { part, sheet: b.sheet, shape, runs: move runs, rtl: p.measured[l.para].rtl, frame: .Some(Frame { x: at, width: room }) })
     }
@@ -210,7 +210,7 @@ priv fn Press.narrowed(p: Press, f: Fitted, piece: Piece, side: f64, left: f64, 
         for m in p.measured[l.para].seams { if m.at > l.to { next = std.num.min(next, m.at); break } }
         most = most.min((Sys.offset(p.measured[l.para].whole, next, .None).abs() - l.start) * k)
     }
-    let room = PAGE_WIDTH - side - left
+    let room = f.paper.width - side - left
     if room > least + 0.5 && room < most - 0.5 { return 0 }
     let want = if most > least { least + ((most - least) / 2.0).min(6.0) } else { least + 0.5 }
     twips(room - want)
@@ -306,13 +306,13 @@ priv fn relationships(items: str) -> str { "$HEAD<Relationships xmlns=\"$PACKED/
 pub fn Press.word(p: Press, f: Fitted, doc: resume.Doc) -> Vec<u8> needs { Sys, mac.Cf, std.sys.Fs } {
     // Word measures from the side a page is read from, so one that reads from the right is turned around first.
     let flipped = reads_left(doc.contact.name)
-    let d = if flipped { p.drafted(Fitted { blocks: f.blocks.clone(), lines: [mirrored(l) for l in f.lines], ..f.clone() }, true) } else { p.drafted(f, false) }
+    let d = if flipped { p.drafted(Fitted { blocks: f.blocks.clone(), lines: [mirrored(l, f.paper.width) for l in f.lines], ..f.clone() }, true) } else { p.drafted(f, false) }
     let links: Vec<str> = []
     let body = ""
     let sheet: u64 = 0
     // Two sheets of one size that start at one height are one section. Any other pair is two.
     let last = f.sheets - 1
-    let even = sheet_height(f.height, last) == sheet_height(f.height, 0) && twips(first_top(f, last)) == twips(first_top(f, 0))
+    let even = f.paper.sheet(f.height, last) == f.paper.sheet(f.height, 0) && twips(first_top(f, last)) == twips(first_top(f, 0))
     let set = styles()
     let bullet: Option<(Run, Measures)> = .None
     for g in d.paragraphs { if g.mark is .Some(m) { bullet = .Some((m.clone(), g.shape)); break } }
@@ -417,14 +417,14 @@ pub fn Press.word(p: Press, f: Fitted, doc: resume.Doc) -> Vec<u8> needs { Sys, 
 /// The paper of the section that ends with sheet `at`. The foot is a line shallower than on screen, so a
 /// word that runs over in some other version of Word stays on its page.
 priv fn section(f: Fitted, d: Draft, at: u64) -> str {
-    let tall = sheet_height(f.height, at)
+    let tall = f.paper.sheet(f.height, at)
     let top = twips(first_top(f, at))
     let side = twips(d.side)
     let left = tall
-    for l in f.lines { if sheet_height(f.height, l.sheet) == tall { left = left.min(tall - l.top() - l.height * 2.0) } }
+    for l in f.lines { if f.paper.sheet(f.height, l.sheet) == tall { left = left.min(tall - l.top() - l.height * 2.0) } }
     let foot = std.num.max(std.num.min(top, twips(left)), 0)
     let edge = std.num.min(top, 360)
-    "<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"${twips(tall)}\"/><w:pgMar w:top=\"$top\" w:right=\"$side\" w:bottom=\"$foot\" w:left=\"$side\" w:header=\"$edge\" w:footer=\"${std.num.min(foot, edge)}\" w:gutter=\"0\"/></w:sectPr>"
+    "<w:sectPr><w:pgSz w:w=\"${twips(d.wide)}\" w:h=\"${twips(tall)}\"/><w:pgMar w:top=\"$top\" w:right=\"$side\" w:bottom=\"$foot\" w:left=\"$side\" w:header=\"$edge\" w:footer=\"${std.num.min(foot, edge)}\" w:gutter=\"0\"/></w:sectPr>"
 }
 
 /// The table of typefaces, where each one's file is, and which faces come along.

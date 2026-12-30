@@ -20,8 +20,8 @@ pub fn work(root: str, fonts: str, move job: Job) -> Option<Done> needs { std.ta
         .Keep { stored } => {
             try { write_down(root, stored)?; .Kept } catch { std.sys.IoError { kind, .. } => .NotKept { why: "Could not save the resume: ${kind.message()}." } }
         }
-        .Write { doc, sources, cut, order, dir } => {
-            try { .Written { files: write(fonts, page.arranged(page.proven(doc, sources), cut, order), cut, order, dir)? } } catch { NotWritten { why } => .NotWritten { why } }
+        .Write { doc, sources, cut, order, paper, dir } => {
+            try { .Written { files: write(fonts, page.arranged(page.proven(doc, sources), cut, order), cut, order, paper, dir)? } } catch { NotWritten { why } => .NotWritten { why } }
         }
     })
 }
@@ -46,11 +46,11 @@ priv fn write_down(root: str, d: resume.Stored) needs { std.sys.Fs, std.sys.Cloc
 priv struct NotWritten { why: str }
 
 /// Both files, or neither. A file already there is never touched: the new ones take the next number.
-priv fn write(fonts: str, doc: resume.Doc, cut: resume.Cut, order: Vec<str>, dir: str) -> Vec<str> needs { mac.Cf, press.Sys, std.sys.Fs } fails { NotWritten } {
+priv fn write(fonts: str, doc: resume.Doc, cut: resume.Cut, order: Vec<str>, paper: press.Paper, dir: str) -> Vec<str> needs { mac.Cf, press.Sys, std.sys.Fs } fails { NotWritten } {
     if !is_folder(dir) { fail NotWritten { why: "The folder is no longer there." } }
     let pr = press.Press.open(fonts) catch { press.NoFaces {} => fail NotWritten { why: NO_FONTS } }
     defer pr.close()
-    let fitted = pr.fit(doc, order, press.style(cut.style), press.accent(cut.accent), cut.height)
+    let fitted = pr.fit(doc, order, on(paper, cut.style), press.accent(cut.accent), cut.height)
     let built = [pr.pdf(fitted, doc), pr.word(fitted, doc)]
     let stem = file_stem(doc)
     let names: Vec<str> = []
@@ -94,6 +94,7 @@ priv fn is_folder(dir: str) -> bool needs { std.sys.Fs } {
 /// Reads the last record and the typefaces, and opens straight onto its page.
 pub fn open(root: str, fonts: str) -> State needs { std.sys.Fs, std.sys.Clock, press.Sys, mac.Cf } {
     let s = State { fonts: fonts.clone(), outbox: [.Start], today: std.time.format_rfc3339(std.sys.Clock.wall()) }
+    s.paper_size = press.paper_here()
     s.press = try { .Some(press.Press.open(fonts)?) } catch { press.NoFaces {} => .None }
     let stored = resume.load(root) catch { resume.Unreadable { message } => {
         // Nothing is written over a file nobody has seen.
@@ -105,11 +106,11 @@ pub fn open(root: str, fonts: str) -> State needs { std.sys.Fs, std.sys.Clock, p
         let cut = if last.cuts.is_empty() { resume.Cut { style: last.template.clone(), accent: last.accent.clone() } } else { last.cuts[0].clone() }
         s.folder = last.folder.clone()
         if has_words(last.doc) {
-            let p = page.open(last.doc.clone(), last.sources.clone(), move cut, s.today)
+            let p = page.open(last.doc.clone(), last.sources.clone(), move cut, s.today, s.paper_size)
             let _ = p.check()
             s.now = .Some(move p)
             s.asked = s.stored()
-            s.thumbs_left = styles().len()
+            s.thumbs_left = styles(s.paper_size).len()
         }
     }
     s
@@ -152,7 +153,7 @@ pub fn act(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, ui.des
     }
     let now = std.sys.Clock.now()
     o.still = mac.still()
-    let look = press.style(o.cut.style)
+    let look = on(s.paper_size, o.cut.style)
     let ink = press.accent(o.cut.accent)
     let changed = o.waits() && o.turn(mut pr, w, look, ink, now)
 
@@ -165,7 +166,7 @@ pub fn act(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, ui.des
         more = true
     }
     s.clock = now
-    let wide = (press.PAGE_WIDTH * s.zoom * s.scale.to_f64()).round().to_u64()
+    let wide = (s.paper_size.width * s.zoom * s.scale.to_f64()).round().to_u64()
     // On the move, letters are drawn at a few sizes and scaled, since a new size a frame draws every one again.
     if s.zoom != want || o.pulled { wide = (wide + STEP - 1) / STEP * STEP }
     if changed || wide != s.drawn_at {
@@ -184,10 +185,10 @@ pub fn act(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, ui.des
 
 /// One style card a turn, so they never hold up a key.
 fn State.thumb(mut s: State, p: page.Page, mut pr: press.Press, mut w: ui.Window, ink: u32) needs { ui.WindowHost, press.Sys, mac.Cf } {
-    let all = styles()
+    let all = styles(s.paper_size)
     let at = all.len() - s.thumbs_left
     while s.thumbs.len() <= at { s.thumbs.push(ui.ImageId.none()) }
-    let f = pr.fit(p.doc, p.printing(), all[at], ink, press.PAGE_HEIGHT)
+    let f = pr.fit(p.doc, p.printing(), all[at], ink, s.paper_size.height)
     let pic = pr.sheet(f, 0, (THUMB * s.scale).round().to_u64())
     s.thumbs[at] = w.replace_image(s.thumbs[at], pic.rgba, pic.width, pic.height)
     s.thumbs_left -= 1
@@ -199,11 +200,11 @@ priv const FOOT: f32 = 76.0
 priv const SIDE: f32 = 232.0
 
 /// One sheet fills the room. While the edge is pulled past it, the whole page stays in sight.
-fn State.zoom_for(s: State, p: page.Page) -> f64 { s.zoom_of(if p.pulled && p.cut.height > press.PAGE_HEIGHT { p.cut.height + page.APART } else { press.PAGE_HEIGHT }) }
+fn State.zoom_for(s: State, p: page.Page) -> f64 { s.zoom_of(if p.pulled && p.cut.height > s.paper_size.height { p.cut.height + page.APART } else { s.paper_size.height }) }
 
 fn State.zoom_of(s: State, tall: f64) -> f64 {
     let h = (s.room.h - kit.TOP - FOOT).max(200.0).to_f64()
-    let wide = ((s.room.w - SIDE * 2.0).max(280.0) / press.PAGE_WIDTH.to_f32()).to_f64()
+    let wide = ((s.room.w - SIDE * 2.0).max(280.0) / s.paper_size.width.to_f32()).to_f64()
     (h / tall).min(wide).min(1.6)
 }
 
@@ -285,7 +286,7 @@ pub fn close(root: str, mut s: State) -> bool needs { std.sys.Fs, std.sys.Clock,
 fn State.take_file(mut s: State, move read: resume.Intake, name: str) {
     let source = resume.Source { id: "", name: name.clone(), at: s.today.clone(), text: read.text.clone(), read: read.doc.clone(), flags: read.flags.clone() }
     if s.now is .Some(o) && has_words(o.doc) {
-        let next = page.open(o.doc.clone(), o.sources.clone(), o.cut.clone(), s.today)
+        let next = page.open(o.doc.clone(), o.sources.clone(), o.cut.clone(), s.today, s.paper_size)
         let same = same_person(o.doc.contact.name, read.doc.contact.name)
         source.id = "file-${o.sources.len()}"
         if same {
@@ -296,14 +297,14 @@ fn State.take_file(mut s: State, move read: resume.Intake, name: str) {
             s.tell(Toast { text: if more == 0 { "Nothing new in $name" } else if more == 1 { "Added 1 line from $name" } else { "Added $more lines from $name" }, undo: more > 0 })
             return
         }
-        let fresh = page.open(resume.Doc {}, [], resume.Cut { height: o.cut.height, style: o.cut.style.clone(), accent: o.cut.accent.clone() }, s.today)
+        let fresh = page.open(resume.Doc {}, [], resume.Cut { height: o.cut.height, style: o.cut.style.clone(), accent: o.cut.accent.clone() }, s.today, s.paper_size)
         fresh.join_file(move source)
         s.swap(move fresh)
         s.tell(Toast { text: "This replaced the resume that was open", undo: true })
         return
     }
     source.id = "file-0"
-    let first = page.open(resume.Doc {}, [], resume.Cut {}, s.today)
+    let first = page.open(resume.Doc {}, [], resume.Cut {}, s.today, s.paper_size)
     first.join_file(move source)
     s.swap(move first)
 }

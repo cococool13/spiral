@@ -1,9 +1,6 @@
 /// The bundled faces and every paragraph measured so far. Keep one for the life of the window.
 namespace press
 
-pub const PAGE_WIDTH: f64 = 612.0
-pub const PAGE_HEIGHT: f64 = 792.0
-
 priv const FACES: [str; 20] = [
     "SourceSerif4-Regular", "SourceSerif4-It", "SourceSerif4-Semibold", "SourceSerif4Display-Regular"
     "SchibstedGrotesk-Regular", "SchibstedGrotesk-Italic", "SchibstedGrotesk-SemiBold", "SchibstedGrotesk-Bold"

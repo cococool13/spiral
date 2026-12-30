@@ -77,7 +77,7 @@ test "every block on the page is in both files" {
         let seen: Set<str> = Set.new()
         for id in press.STYLES {
             for h in HEIGHTS {
-                let f = p.fit(doc, order, press.style(id), press.accent("navy"), h)
+                let f = p.fit(doc, order, press.Layout { paper: if h == 300.0 || h == 1584.0 { press.A4 } else { press.LETTER }, ..press.style(id) }, press.accent("navy"), h)
                 let files = [("PDF", squashed(paper.read(p.pdf(f, doc), .None)?)), ("Word", squashed(paper.read(p.word(f, doc), .None)?))]
                 for b in f.blocks {
                     // The reader writes every mark as a bullet, whatever the page draws.

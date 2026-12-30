@@ -15,8 +15,9 @@ priv struct Visit {
     missed: u64 = 0
     last: u64 = 0
     turns: Vec<u64> = []
-    /// `ONLY=resume` goes straight to the page.
+    /// `ONLY=resume` goes straight to the page, and `PAPER=a4` prints on the other paper.
     resume_only: bool = false
+    paper: press.Paper = press.LETTER
     career: str = ""
     drops: Option<trial.drops.Drops> = .None
 }
@@ -56,7 +57,7 @@ priv fn Visit.report(m: Visit, name: str) needs { std.sys.Stdio } {
 
 priv service Verdict { fn code() -> u8 }
 
-priv layer app.Visitor.Script(move folder: str, only: str, career: str, move drops: Option<trial.drops.Drops>): app.Visitor, Verdict needs { std.sys.Fs,  ui.WindowHost, mac.Desktop, std.sys.Clock, std.sys.Stdio } {
+priv layer app.Visitor.Script(move folder: str, only: str, career: str, move drops: Option<trial.drops.Drops>): app.Visitor, Verdict needs { std.sys.Env, std.sys.Fs, ui.WindowHost, mac.Desktop, std.sys.Clock, std.sys.Stdio } {
     let visit: std.sync.Mutex<Visit> = first_look(folder, only, career, move drops)
     fn here() -> bool { true }
     fn step(mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>) { visit.with({ mut m => m.step(mut s, mut r) }) }
@@ -81,6 +82,7 @@ priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.M
     if m.since == 0 {
         m.since = now
         m.before = mac.Desktop.capture()
+        s.desk.paper_size = m.paper
     }
     let waited = now - m.since
     if waited < SETTLE_NS { return }
@@ -245,4 +247,4 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn first_look(folder: str, only: str, career: str, move drops: Option<trial.drops.Drops>) -> std.sync.Mutex<Visit> { std.sync.Mutex.new(Visit { folder: folder.clone(), resume_only: only == "resume", career: career.clone(), drops: move drops }) }
+priv fn first_look(folder: str, only: str, career: str, move drops: Option<trial.drops.Drops>) -> std.sync.Mutex<Visit> needs { std.sys.Env } { std.sync.Mutex.new(Visit { folder: folder.clone(), paper: if std.sys.Env.var("PAPER") == .Some("a4") { press.A4 } else { press.LETTER }, resume_only: only == "resume", career: career.clone(), drops: move drops }) }

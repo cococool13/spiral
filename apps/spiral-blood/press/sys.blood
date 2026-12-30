@@ -77,4 +77,7 @@ pub shareable extern service Sys {
     /// Two numbers for each glyph, across and up.
     priv fn places(r: mac.Obj, move at: mac.Range, @ptr mut into: [f64]) = "CTRunGetPositions"
     priv fn draw_glyphs(font: mac.Obj, @ptr glyphs: [u16], @ptr places: [f64], count: u64, c: mac.Obj) = "CTFontDrawGlyphs"
+    priv fn locale() -> mac.Obj = "CFLocaleCopyCurrent"
+    priv fn locale_name(l: mac.Obj) -> mac.Obj = "CFLocaleGetIdentifier"
+    priv fn text_bytes(s: mac.Obj, @ptr mut into: [u8], size: i64, encoding: u32) -> bool = "CFStringGetCString"
 }

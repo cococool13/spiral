@@ -11,7 +11,7 @@ priv fn Layout.at(l: Layout, t: f64, height: f64) -> Air {
     let a = l.air[i]
     let b = l.air[i + 1]
     let k = t - i.to_f64()
-    let small = (height / PAGE_HEIGHT).min(1.0)
+    let small = (height / l.paper.height).min(1.0)
     Air { size: between(a.size, b.size, k), lead: between(a.lead, b.lead, k), gap: between(a.gap, b.gap, k), side: between(a.side, b.side, k), top: between(17.0, between(a.top, b.top, k), small) }
 }
 
@@ -53,6 +53,7 @@ pub struct Fitted {
     /// Points left under the last line of the last sheet.
     pub spare: f64
     pub height: f64
+    pub paper: Paper
 }
 
 fn Block.scale(b: Block) -> f64 {
@@ -78,8 +79,8 @@ priv fn pitch_of(b: Block, a: Air) -> f64 {
 fn Press.set(p: Press, blocks: Vec<Block>, paras: Vec<u64>, rail_ems: f64, look: Layout, a: Air, height: f64, place: bool, mut out: Vec<Placed>) -> Landing {
     let rail = rail_ems * a.size
     let body_x = a.side + if rail > 0.0 { rail + look.gutter * a.size } else { 0.0 }
-    let right = PAGE_WIDTH - a.side
-    let pages = height > PAGE_HEIGHT
+    let right = look.paper.width - a.side
+    let pages = height > look.paper.height
     // Only the first sheet starts low.
     let foot = a.top.min(look.air[1].top)
     let left: Vec<f64> = []
@@ -158,10 +159,10 @@ fn Press.set(p: Press, blocks: Vec<Block>, paras: Vec<u64>, rail_ems: f64, look:
         y = body_end
         if ruled is .Under { y += a.size * 0.7 }
         i = end + 1
-        if measuring && y > PAGE_HEIGHT - foot + 0.01 && from_y > top + 0.01 {
+        if measuring && y > look.paper.height - foot + 0.01 && from_y > top + 0.01 {
             // It does not fit here, so all of it starts the next sheet.
             while out.len() > 0 && out[out.len() - 1].block >= start { let _ = out.try_pop() }
-            left.push(PAGE_HEIGHT - foot - from_y.max(from_side))
+            left.push(look.paper.height - foot - from_y.max(from_side))
             top = foot
             y = top
             side_end = 0.0
@@ -188,9 +189,9 @@ fn Press.shape(mut p: Press, doc: resume.Doc, look: Layout, accent: u32, height:
     let ems = p.wide([name_say(doc, look, most)], look, accent) / most
     // However open the page gets, a long name stays on one line.
     let narrow = std.f64.INFINITY
-    for a in look.air { narrow = narrow.min((PAGE_WIDTH - a.side * 2.0) / a.size - 0.1) }
+    for a in look.air { narrow = narrow.min((look.paper.width - a.side * 2.0) / a.size - 0.1) }
     let called = if ems > 0.0 { (look.wide / ems).min(most).max(1.8).min((narrow / ems).max(1.3)) } else { most }
-    let room = (PAGE_WIDTH - look.air[2].side * 2.0) / look.air[2].size
+    let room = (look.paper.width - look.air[2].side * 2.0) / look.air[2].size
     let unlinked = slip && p.wide(contact_says(doc, look, true), look, accent) > room
     let beside = slip && look.align is .Left && ems * called + p.wide(contact_says(doc, look, !unlinked), look, accent) + 3.0 < room
     Shape { slip, called, beside, unlinked, words: tongue(doc) }
@@ -209,25 +210,25 @@ fn Press.fits(p: Press, y: Try, t: f64) -> bool {
     let none: Vec<Placed> = []
     let a = y.look.at(t, y.height)
     let l = p.set(y.blocks, y.paras, y.rail, y.look, a, y.height, false, mut none)
-    let most: u64 = if y.height > PAGE_HEIGHT { 2 } else { 1 }
+    let most: u64 = if y.height > y.look.paper.height { 2 } else { 1 }
     l.sheets < most || (l.sheets == most && l.y <= y.end(a) + 0.01)
 }
 
 /// How far down the last sheet lines may go.
-fn Try.end(y: Try, a: Air) -> f64 { if y.height > PAGE_HEIGHT { y.height - PAGE_HEIGHT - a.top.min(y.look.air[1].top) } else { y.height - a.top.min(y.look.air[2].top) } }
+fn Try.end(y: Try, a: Air) -> f64 { if y.height > y.look.paper.height { y.height - y.look.paper.height - a.top.min(y.look.air[1].top) } else { y.height - a.top.min(y.look.air[2].top) } }
 
 /// The page `height` points tall that says the most of `order`, whose ids run from the most important.
 pub fn Press.fit(mut p: Press, doc: resume.Doc, order: Vec<str>, look: Layout, accent: u32, height: f64) -> Fitted needs { Sys, mac.Cf } {
     if p.measured.len() > KEPT { p.forget() }
     let shape = p.shape(doc, look, accent, height)
-    let all = p.try_on(doc, order, order.len(), look, shape, accent, height.min(PAGE_HEIGHT))
+    let all = p.try_on(doc, order, order.len(), look, shape, accent, height.min(look.paper.height))
     // A second sheet has to be needed, and tall enough to hold something.
-    let two = height >= PAGE_HEIGHT + SECOND && !p.fits(all, 1.0)
+    let two = height >= look.paper.height + SECOND && !p.fits(all, 1.0)
     if two {
         shape.split = true
         all = p.try_on(doc, order, order.len(), look, shape, accent, height)
     }
-    let tall = if two { height } else { height.min(PAGE_HEIGHT) }
+    let tall = if two { height } else { height.min(look.paper.height) }
     all.height = tall
     let shown = order.len()
     if !p.fits(all, 0.0) {
@@ -253,8 +254,8 @@ pub fn Press.fit(mut p: Press, doc: resume.Doc, order: Vec<str>, look: Layout, a
     let land = p.set(all.blocks, all.paras, all.rail, look, a, tall, true, mut placed)
     let spare = all.end(a) - land.y
     settle(mut placed, all.blocks, land, a, if two { 0.0 } else if shape.slip { spare.max(0.0) * 0.5 } else { 0.0 })
-    if reads_left(doc.contact.name) { for i in 0..placed.len() { placed[i] = mirrored(placed[i]) } }
-    Fitted { blocks: std.mem.take(mut all.blocks), lines: move placed, sheets: land.sheets, shown, spare, height }
+    if reads_left(doc.contact.name) { for i in 0..placed.len() { placed[i] = mirrored(placed[i], look.paper.width) } }
+    Fitted { blocks: std.mem.take(mut all.blocks), lines: move placed, sheets: land.sheets, shown, spare, height, paper: look.paper }
 }
 
 /// Spreads what is left of a full sheet over the spaces between its entries, so its last line sits on
@@ -277,9 +278,9 @@ priv fn settle(mut lines: Vec<Placed>, blocks: Vec<Block>, land: Landing, a: Air
 }
 
 /// The same line on a page that reads from the right.
-priv fn mirrored(l: Placed) -> Placed {
-    let x = PAGE_WIDTH - l.x - l.width
-    Placed { x, rule_x: PAGE_WIDTH - l.x - l.rule_x - l.rule_width - x, ..l }
+priv fn mirrored(l: Placed, wide: f64) -> Placed {
+    let x = wide - l.x - l.width
+    Placed { x, rule_x: wide - l.x - l.rule_x - l.rule_width - x, ..l }
 }
 
 priv fn on_page(order: Vec<str>, n: u64) -> Set<str> {
@@ -296,12 +297,9 @@ priv const RULE: u32 = 0x8C8C8C
 @derive(Copy)
 pub struct Ghost { pub line: Placed, pub x: f64, pub y: f64, pub size: f64, pub fade: f64 }
 
-/// How tall sheet `at` is. The last one ends where the page was dragged to.
-pub fn sheet_height(height: f64, at: u64) -> f64 { (height - at.to_f64() * PAGE_HEIGHT).min(PAGE_HEIGHT).max(0.0) }
-
-/// Draws `lines` on a sheet `tall` points high, as a picture `width` pixels wide.
-pub fn Press.paint(mut p: Press, lines: Vec<Ghost>, tall: f64, width: u64) -> mac.Picture needs { Sys, mac.Cf } {
-    let k = width.to_f64() / PAGE_WIDTH
+/// Draws `lines` on a sheet `wide` by `tall` points, as a picture `width` pixels wide.
+pub fn Press.paint(mut p: Press, lines: Vec<Ghost>, wide: f64, tall: f64, width: u64) -> mac.Picture needs { Sys, mac.Cf } {
+    let k = width.to_f64() / wide
     let height = (tall * k).round().max(1.0).to_u64()
     let rgba = Vec.filled<u8>(width * height * 4, 255)
     let name = cf_text("kCGColorSpaceSRGB")
@@ -339,4 +337,4 @@ fn Press.draw_line(mut p: Press, c: mac.Obj, g: Ghost, tall: f64) needs { Sys, m
 pub fn Fitted.still(f: Fitted, at: u64) -> Vec<Ghost> { [Ghost { line: l, x: l.x, y: l.y, size: l.size, fade: 1.0 } for l in f.lines if l.sheet == at] }
 
 /// A finished sheet.
-pub fn Press.sheet(mut p: Press, f: Fitted, at: u64, width: u64) -> mac.Picture needs { Sys, mac.Cf } { p.paint(f.still(at), sheet_height(f.height, at), width) }
+pub fn Press.sheet(mut p: Press, f: Fitted, at: u64, width: u64) -> mac.Picture needs { Sys, mac.Cf } { p.paint(f.still(at), f.paper.width, f.paper.sheet(f.height, at), width) }

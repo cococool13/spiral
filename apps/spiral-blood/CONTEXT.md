@@ -38,6 +38,7 @@ Where a term names code, the file is given. Keep the two in step. Limits and hos
 | **Tidying** | The short fixed list of edits in `resume/tidy.blood`. `resume/trace.blood` proves each fact still comes from the person. |
 | **Fit to a job** | Orders and picks the person's lines by a pasted job. It never adds the job's words and never gives a score. |
 | **Cut** | One page made from the record: style, accent and height. |
+| **Paper** | Letter or A4, taken from the Mac's region. A cut made on one opens as the same length on the other. |
 
 ## Network and disk
 
