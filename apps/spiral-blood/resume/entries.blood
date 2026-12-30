@@ -477,6 +477,14 @@ priv fn head_of(lines: [resume.layout.Line], some: [u64]) -> Head {
             if whole && (cells.len() < 2 || range.rest != "") { continue }
             h.start = range.start.clone()
             h.end = range.end.clone()
+            // "Curso de mediación (2010) Instituto Ibérico, Madrid": the dates divide two names.
+            let raw = if range.start.raw != "" { range.start.raw.clone() } else { range.end.raw.clone() }
+            let from = cells[k].0.find("($raw") ?? 0
+            let to = cells[k].0.find("${range.end.raw})") ?? 0
+            if from > 0 && to >= from && range.end.raw != "" && resume.chars.word_count(cells[k].0[..from]) >= 2 && resume.chars.word_count(cells[k].0[to + range.end.raw.len() + 1..]) >= 2 {
+                let after = resume.chars.trim(cells[k].0[to + range.end.raw.len() + 1..]).to_owned()
+                range.rest = "${resume.chars.trim(cells[k].0[..from])} | $after"
+            }
             cells[k].0 = range.rest.clone()
             h.dates_at = cells[k].1
             found = true
@@ -667,7 +675,7 @@ priv fn guess_place(mut h: Head, usual: u64, needs: u64, ends: bool) {
         }
     }
     // Beside the dates, under the names.
-    if h.atoms.len() > 2 || (h.atoms.len() == 2 && is_town_shaped(h.atoms[1].text) && !h.atoms[1].text.contains("-")) {
+    if h.atoms.len() > 2 {
         let i = h.atoms.len() - 1
         if h.atoms[i].line == h.dates_at && h.start.raw != "" && !h.atoms.any({ a => a.line == h.dates_at && a.slot != h.atoms[i].slot }) && h.atoms[i].line > h.atoms[i - 1].line && could_be_place(h.atoms[i].text) {
             h.take(i)
@@ -701,7 +709,7 @@ priv fn guess_place(mut h: Head, usual: u64, needs: u64, ends: bool) {
         }
         let name = resume.chars.trim(text[if above > 0 { above + 1 } else { 0 }..at])
         let plain = std.num.max(resume.kinds.employer(name), resume.kinds.school(name)) >= 4 || (ends && above == 0 && h.atoms.len() >= 2)
-        if !plain || resume.kinds.title(name) >= 3 || resume.kinds.degree(name) >= 3 || resume.kinds.is_state_university(name) { continue }
+        if !plain || resume.kinds.title(name) >= 3 && resume.kinds.school(name) < 4 || resume.kinds.degree(name) >= 3 || resume.kinds.is_state_university(name) { continue }
         h.place = resume.chars.trim(text[at + 1..]).to_owned()
         h.atoms[k].text = resume.chars.trim(text[..at]).to_owned()
         return
@@ -945,7 +953,8 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
     let under = false
     // The entries whose two names only a comma divides.
     let commas: Vec<str> = []
-    for e in all {
+    for nth in 0..all.len() {
+        let e: view Entry = all[nth]
         let i = out.len()
         let at = "$place.$i"
         let role = resume.Role { id: resume.entry_id(section, i) }
@@ -956,7 +965,7 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
         let n = e.names.clone()
         // Under an employer's own line every job is one name, whatever commas it has.
         under = under && e.head.atoms.len() == 1 || waiting is .Some(_)
-        if under && e.head.atoms.len() == 1 && lean(.Job, e.head.atoms[0].text) > 0 { n = Names { first: e.head.atoms[0].text.clone() } }
+        if under && e.head.atoms.len() == 1 && (lean(.Job, e.head.atoms[0].text) > 0 || resume.kinds.title(e.head.atoms[0].text) >= 4) { n = Names { first: e.head.atoms[0].text.clone() } }
         if n.second != "" {
             // A project is named first, and then who it was for: "Open source" is no name of one.
             let who_first = n.sides <= -6 && resume.kinds.title(n.second) < 3
@@ -976,7 +985,9 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
             over_place = role.location.clone()
         } else if n.first != "" {
             let weight = if section == "proj" { 6 } else { lean(.Job, n.first) }
-            let names_employer = weight < 0 || (weight == 0 && e.body.is_empty() && over == "" && role.start.raw == "")
+            // "Sierra Foothill Consultants, 1998 – 2011" right over "Senior Associate, 2003 – 2011".
+            let next_is_job = nth + 1 < all.len() && role.start.raw != "" && all[nth + 1].head.start.raw != "" && all[nth + 1].head.atoms.len() == 1 && all[nth + 1].head.place == "" && resume.kinds.title(all[nth + 1].names.first) >= 3
+            let names_employer = weight < 0 || (weight == 0 && e.body.is_empty() && role.location != "" && next_is_job) || (weight == 0 && e.body.is_empty() && over == "" && role.start.raw == "")
             if names_employer && e.body.is_empty() {
                 // Nothing stood under the one before.
                 if waiting is .Some(left) {
@@ -1096,7 +1107,8 @@ pub fn schools_of(lines: [resume.layout.Line], place: str, mut notes: Notes) -> 
             let said = lines[k].said.clone()
             // "BS Biology, minor in Statistics. GPA 3.7" under the school.
             if s.credential == "" && s.institution != "" && s.notes.is_empty() && !lines[k].bullet {
-                let stop = said.find(". ") ?? said.len()
+                let stop = said.len()
+                for k in 0..said.len() { if stop == said.len() && said.matches_at(k, ". ") && resume.wrap.ends_a_sentence(said[..k + 1]) { stop = k } }
                 if resume.kinds.degree(said[..stop]) >= 3 {
                     s.credential = said[..stop].clone()
                     said = resume.chars.trim(said[std.num.min(stop + 2, said.len())..]).to_owned()

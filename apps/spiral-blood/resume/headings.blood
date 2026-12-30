@@ -1869,8 +1869,14 @@ priv fn composed(key: Key) -> Option<Section> {
     let whole: Option<Section> = .None
     let found: Option<Section> = .None
     let names: u64 = 0
+    let which = false
     for word in std.text.split("${key.text} and", " ") {
         if word == "and" || word == "e" || word == "et" || word == "en" || word == "y" || word == "und" || word == "i" || word == "og" || word == "och" {
+            // "Board and Community Service": two words that say which, before what it is.
+            if found is .None && whole is .None && which && names == 0 {
+                which = false
+                continue
+            }
             // One side of an "and" said what it is.
             let Option.Some(side) = found else { return .None }
             if whole is .None || whole == found { whole = .Some(side) } else if (whole == .Some(.Leadership) && side == .More) || (whole == .Some(.More) && side == .Leadership) { whole = .Some(.Leadership) } else { return .None }
@@ -1881,6 +1887,7 @@ priv fn composed(key: Key) -> Option<Section> {
         for n in NAMES { if n.0 == word { name = .Some(n.1) } }
         if name is .None {
             if !resume.chars.listed(WHICH, word) { return .None }
+            which = true
             continue
         }
         names += 1
@@ -1889,6 +1896,9 @@ priv fn composed(key: Key) -> Option<Section> {
     }
     if names == 0 { .None } else { whole }
 }
+
+/// Whether a heading is one of the names Spiral has written down, and not only made of words it knows.
+pub fn is_listed(line: str) -> bool { composed(key_of(line)) is .None }
 
 /// Where the name starts in "II. EXPERIENCE", "3. Projects" or "B) Education".
 pub fn number_before(line: str) -> u64 {

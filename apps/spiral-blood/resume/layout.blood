@@ -220,7 +220,9 @@ priv fn prepared(given: Sheet) -> Sheet {
             if step < a.size * 0.8 || !under || a.bold != b.bold || (a.size - b.size).abs() > a.size * 0.1 || b.text.char_count() > 24 { continue }
             if resume.headings.heading_of(a.text) is .Some(_) && resume.headings.heading_of(b.text) is .Some(_) { continue }
             let whole = "${a.text} ${b.text}"
-            if resume.headings.heading_of(whole) is .None { continue }
+            // "Work Experience and" over "Accomplishments".
+            let open = (a.text.ends_with(" and") || a.text.ends_with(" &")) && a.bold && resume.headings.kind_of(whole) != .More && resume.headings.heading_of(b.text) is .Some(_)
+            if resume.headings.heading_of(whole) is .None && !open { continue }
             s.pieces[i].x1 = a.x1.max(b.x1)
             s.pieces[i].text = whole
             s.pieces[j].text = ""
@@ -1009,6 +1011,10 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     // "$41 million in" over "revenue": whatever the room between them, only a sentence goes on so.
     if whole.bullet && l.page == above.page && l.gap < 2.6 && l.x > whole.left - l.size && l.x < whole.x + l.size * 2.0 && !resume.wrap.ends_a_sentence(above.text()) && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) && resume.chars.word_count(above.text()) > 3 { return .Some(whole.cells.len() - 1) }
     if above.text().ends_with("-") && !above.text().contains(" ") && l.gap < 1.9 && resume.chars.first_word(l.cells[0].text).contains("@") { return .Some(whole.cells.len() - 1) }
+    // "linkedin.com/in/meilin-abernethy-" over "example".
+    if above.cells.len() == whole.cells.len() && (l.page == above.page && l.gap < 3.0) && l.text().char_count() < 40 && above.text().ends_with("-") && resume.wrap.breaks_an_address(above.text(), l.text()) { return .Some(whole.cells.len() - 1) }
+    // "Greensboro, NC" over "| 1998–2002".
+    if !whole.bullet && above.cells.len() == whole.cells.len() && l.gap < 1.9 && near(l.x, whole.x, l.size) && (l.text().starts_with("| ") || l.text().starts_with("· ")) { return .Some(whole.cells.len() - 1) }
     if (l.size - above.size).abs() > l.size * 0.16 { return .None }
     if l.page == above.page && (l.gap > MOST_LEADING || l.gap < 0.6) { return .None }
     let text: view str = l.cells[0].text

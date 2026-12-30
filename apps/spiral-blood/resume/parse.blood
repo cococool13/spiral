@@ -350,6 +350,8 @@ priv fn opened(l: resume.layout.Line, above: Option<resume.layout.Line>, next: O
     if l.titled { return .Some(resume.headings.kind_of(l.said)) }
     if resume.headings.heading_of(l.said) is .Some(section) {
         if above is .Some(a) && resume.wrap.is_wrapped_word(a, l.said) { return .None }
+        // "Major Projects Leadership", known only by its words, and set like the lines around it.
+        if usual is .Some(u) && u.1 >= 2 && l.placed && !alike(u.0, look_of(l)) && !l.bold && !is_caps(l.said) && !l.ruled && l.size < u.0.size * 0.95 && !resume.headings.is_listed(l.said) { return .None }
         // "Personal Projects" under "Projects", set smaller, is the first of them.
         if usual is .Some(u) && u.1 >= 2 && section == within && l.size < u.0.size * 0.95 { return .None }
         // One word in the middle of an entry, set like the rest of it.
@@ -365,7 +367,7 @@ priv fn opened(l: resume.layout.Line, above: Option<resume.layout.Line>, next: O
             if l.placed && !alike(u.0, look_of(l)) && next is .Some(n) && n.only_dates() && u.0.size > l.size * 1.07 { return .None }
             if l.placed && section == .More && next is .Some(n) && n.dated() && !alike(u.0, look_of(l)) && u.0.size > l.size * 1.07 { return .None }
             // A group of skills has a name as well.
-            if within == .Skills && (section == .More || section == .Skills || section == .Leadership) && u.0.size > l.size * 1.07 { return .None }
+            if within == .Skills && (section == .More || section == .Skills || section == .Leadership) && (u.0.size > l.size * 1.07 || u.0.caps && !is_caps(l.said)) { return .None }
         }
         return .Some(section)
     }
@@ -442,6 +444,7 @@ priv fn understood(flows: [resume.layout.Flow], seen: bool) -> Intake {
     }
     for p in 0..parts.len() { if by_content(parts, p) is .Some(section) { parts[p].section = section } }
     set_skills_apart(mut parts)
+    set_prose_apart(mut parts)
     if seen && set_jobs_apart(mut parts) { notes.say("experience", "The heading over these jobs was not found") }
     if !placed { header = resume.wrap.rejoin(header, .None) }
     resume.contact.read(header, seen, mut doc, mut notes)
@@ -746,6 +749,20 @@ priv fn set_jobs_apart(mut parts: Vec<Part>) -> bool {
         }
     }
     false
+}
+
+/// "Transport policy specialist with thirty years in government." under a list of skills is the summary.
+priv fn set_prose_apart(mut parts: Vec<Part>) {
+    if parts.any({ p => p.section == .Summary }) { return }
+    let prose: Vec<resume.layout.Line> = []
+    for p in mut parts {
+        if p.section != .Skills || !prose.is_empty() || p.lines.len() < 4 { continue }
+        let l: view resume.layout.Line = p.lines[p.lines.len() - 1]
+        if l.bullet || l.cells.len() != 1 || resume.chars.word_count(l.said) < 12 || !resume.wrap.is_sentence(l.said) || !resume.wrap.ends_a_sentence(l.said) || resume.entries.labelled(l.said) is .Some(_) || is_list(l) { continue }
+        prose.push(p.lines[p.lines.len() - 1].clone())
+        p.lines.truncate(p.lines.len() - 1)
+    }
+    if !prose.is_empty() { parts.push(Part { section: .Summary, title: "", lines: prose }) }
 }
 
 /// "Education & Skills" holds schools and a list: the list goes to the skills.

@@ -281,7 +281,7 @@ priv fn unmarkdown_edges(line: str) -> str {
 
 /// What the page printed and nobody wrote: a page number, or a rule drawn out of underscores. A bare
 /// "2019" is a date on a degree, and dropping it would delete a fact.
-pub fn is_furniture(line: str) -> bool { !resume.chars.has_text(line) || is_page_number(line) || resume.headings.is_notice(line) }
+pub fn is_furniture(line: str) -> bool { (!resume.chars.has_text(line) && resume.contact.phone(line) is .None) || is_page_number(line) || resume.headings.is_notice(line) }
 
 priv fn is_dash(c: std.text.Char) -> bool { c == '-' || c == 0x2013 || c == 0x2014 }
 
