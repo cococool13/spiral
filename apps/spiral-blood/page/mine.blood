@@ -5,9 +5,9 @@ namespace page
 priv fn proof_name(spot: str) -> str {
     if spot.ends_with(".who") { return "${spot[..spot.len() - 4]}.org" }
     if spot.ends_with(".what") { return "${spot[..spot.len() - 5]}.title" }
-    for list in ["link", "award", "interest", "skills"] {
-        if !spot.starts_with("$list-") { continue }
-        let rest = spot[list.len() + 1..].clone()
+    for (named, list) in [("link", "link"), ("awards", "award"), ("interests", "interest"), ("skills", "skills")] {
+        if !spot.starts_with("$named-") { continue }
+        let rest = spot[named.len() + 1..].clone()
         let dash = rest.find("-") ?? rest.len()
         return "$list.${rest[..dash]}"
     }

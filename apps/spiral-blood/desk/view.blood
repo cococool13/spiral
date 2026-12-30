@@ -155,7 +155,7 @@ priv fn rail(s: State, p: page.Page, mut v: ui.View<Msg>) {
         let w = s.card()
         let h = w * 792.0 / 612.0
         let all = styles()
-        let on = style_of(p.cut.style).id
+        let on = press.style(p.cut.style).id
         v.col("styles", ui.Box { w: .Fixed(w), gap: 10.0 }) { mut v =>
             for i in 0..all.len() {
                 let rim = v.style(ui.Style {
@@ -171,17 +171,17 @@ priv fn rail(s: State, p: page.Page, mut v: ui.View<Msg>) {
             }
         }
         v.col("colours", ui.Box { w: .Fixed(24.0) }) { mut v =>
-            let now = if p.cut.accent.is_empty() { "ink" } else { p.cut.accent.clone() }
-            for i in 0..paper.ACCENTS.len {
-                let id = paper.ACCENTS[i].0
+            let now = press.accent(p.cut.accent)
+            for i in 0..press.ACCENTS.len {
+                let id = press.ACCENTS[i].0
                 v.stack_at("colour", i, ui.Box.fixed(24.0, 24.0)) { mut v =>
                     let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, 0) })
                     v.button_box("hit", id, .Fill, .Fill, clear, .Page { m: .Accent { id: id.clone() } })
-                    v.describe_radio(id == now)
+                    v.describe_radio(press.accent(id) == now)
                     let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets.all(5.0) })
                     v.col("dot", ui.Box { style: place, w: .Fixed(24.0), h: .Fixed(24.0) }) { mut v =>
                         v.decorative()
-                        let dot = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(accent(id), 1.0)), radius: 7.0, border_w: 1.5, border: .Some(kit.brand.room_paper().with_alpha(if id == now { 1.0 } else { 0.28 })) })
+                        let dot = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(press.accent(id), 1.0)), radius: 7.0, border_w: 1.5, border: .Some(kit.brand.room_paper().with_alpha(if press.accent(id) == now { 1.0 } else { 0.28 })) })
                         v.rect("ink", ui.Box { style: dot, w: .Fixed(14.0), h: .Fixed(14.0) })
                     }
                 }

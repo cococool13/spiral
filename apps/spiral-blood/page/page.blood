@@ -321,7 +321,7 @@ fn Page.add(mut p: Page, what: New) {
         }
         .Award => {
             d.awards.push("")
-            "award-${d.awards.len() - 1}"
+            "awards-${d.awards.len() - 1}"
         }
         .Section => {
             let id = resume.next_entry_id("more", [x.id.clone() for x in d.extras])

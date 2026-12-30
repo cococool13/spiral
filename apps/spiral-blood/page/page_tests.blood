@@ -67,8 +67,8 @@ test "a shorter page leaves lines off, a kept line stays, and nothing is lost" {
             assert h.page.unprinted().len() == 1 && h.page.unprinted()[0].id == "exp-0-b-0"
             h.does([.Keep { id: "exp-0-b-0" }])
             assert h.page.unprinted().is_empty()
-            h.does([.Grab, .Pull { by: -580.0 }, .Drop])
-            assert h.page.cut.height < 230.0 && !h.page.unprinted().is_empty()
+            h.does([.Grab, .Pull { by: -690.0 }, .Drop])
+            assert h.page.cut.height < 110.0 && !h.page.unprinted().is_empty()
             assert !h.page.unprinted().any({ b => b.id == "exp-0-b-0" })
             h.does([.Key { key: .Undo }])
             assert h.page.cut.height == 792.0 && h.page.doc == doc

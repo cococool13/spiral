@@ -30,7 +30,7 @@ fn Page.order(mut p: Page) -> Vec<str> {
             p.ranked.push(r.id.clone())
             // A list is on the page as a whole.
             let dot = r.id.find(".") ?? r.id.len()
-            if dot < r.id.len() { p.ranked.push(r.id[..dot].clone()) }
+            match r.id[..dot] { "skills" => p.ranked.push("skills"), "award" => p.ranked.push("awards"), "interest" => p.ranked.push("interests"), _ => {} }
         }
     }
     let out: Vec<str> = []

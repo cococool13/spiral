@@ -103,12 +103,7 @@ pub struct State {
 }
 
 /// The styles, in the order they are shown.
-pub fn styles() -> Vec<press.Layout> { [press.folio()] }
-
-pub fn style_of(id: str) -> press.Layout {
-    for l in styles() { if l.id == id { return l.clone() } }
-    press.folio()
-}
+pub fn styles() -> Vec<press.Layout> { [press.style(id) for id in press.STYLES] }
 
 fn State.stored(s: State) -> Option<resume.Stored> {
     let .Some(o) = s.now else { return .None }

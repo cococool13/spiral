@@ -55,7 +55,7 @@ priv fn write(fonts: str, doc: resume.Doc, cut: resume.Cut, order: Vec<str>, dir
     if !is_folder(dir) { fail NotWritten { why: "The folder is no longer there." } }
     let pr = press.Press.open(fonts) catch { press.NoFaces {} => fail NotWritten { why: NO_FONTS } }
     defer pr.close()
-    let fitted = pr.fit(doc, order, style_of(cut.style), accent(cut.accent), cut.height)
+    let fitted = pr.fit(doc, order, press.style(cut.style), press.accent(cut.accent), cut.height)
     let built = [pr.pdf(fitted, doc), pr.word(fitted, doc)]
     let stem = paper.export_stem(doc)
     let names: Vec<str> = []
@@ -77,11 +77,6 @@ priv fn is_folder(dir: str) -> bool needs { std.sys.Fs } {
     let real = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => return false }
     let stat = std.sys.Fs.stat(real) catch { std.sys.IoError { .. } => return false }
     stat.kind is .Dir
-}
-
-pub fn accent(id: str) -> u32 {
-    for a in paper.ACCENTS { if a.0 == id { return (try std.num.parse_u64_radix(a.1, 16)).ok().unwrap_or(0).to_u32() } }
-    0x111111
 }
 
 /// Reads the last record and the typefaces, and opens straight onto its page.
@@ -142,8 +137,8 @@ pub fn act(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, ui.des
     }
     let now = std.sys.Clock.now()
     o.still = mac.still()
-    let look = style_of(o.cut.style)
-    let ink = accent(o.cut.accent)
+    let look = press.style(o.cut.style)
+    let ink = press.accent(o.cut.accent)
     let changed = o.waits() && o.turn(mut pr, w, look, ink, now)
 
     let want = s.zoom_for(o)

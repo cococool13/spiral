@@ -26,8 +26,8 @@ priv fn touch(mut d: resume.Doc, spot: str, f: (mut str) -> ()) -> bool {
         if spot == "skills-$i.label" { f(mut d.skills[i].label); return true }
         for k in 0..d.skills[i].items.len() { if spot == "skills-$i-$k" { f(mut d.skills[i].items[k]); return true } }
     }
-    for i in 0..d.awards.len() { if spot == "award-$i" { f(mut d.awards[i]); return true } }
-    for i in 0..d.interests.len() { if spot == "interest-$i" { f(mut d.interests[i]); return true } }
+    for i in 0..d.awards.len() { if spot == "awards-$i" { f(mut d.awards[i]); return true } }
+    for i in 0..d.interests.len() { if spot == "interests-$i" { f(mut d.interests[i]); return true } }
     if in_roles(mut d.experience, spot, f) || in_roles(mut d.projects, spot, f) || in_roles(mut d.leadership, spot, f) { return true }
     for i in 0..d.education.len() {
         let id = d.education[i].id.clone()
