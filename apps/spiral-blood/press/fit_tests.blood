@@ -231,6 +231,21 @@ test "a project opens with its own name in every style" {
     }
 }
 
+test "an entry with one name opens in bold, and one line under it is no list" {
+    let doc = full()
+    doc.extras = [resume.Extra { id: "more-0", title: "Community", entries: [resume.Role { id: "more-0-e-0", title: "Skills Network", bullets: [resume.Bullet { id: "more-0-e-0-b-0", text: "Coach a robotics team." }] }] }]
+    let on: Set<str> = Set.new()
+    for id in ["more-0-e-0", "more-0-e-0-b-0"] { let _ = on.insert(id.clone()) }
+    for id in press.STYLES {
+        let bold = false
+        for b in press.compose_in(doc, on, press.style(id), press.Shape {}) {
+            std.test.assert_msg(!(b.place is .Mark), "$id marks a single line")
+            for s in b.says { if s.text == "Skills Network" { bold = s.cast is .Strong } }
+        }
+        std.test.assert_msg(bold, "$id sets a lone name plain")
+    }
+}
+
 test "two offices of one employer keep their own places" {
     let doc = full()
     doc.experience[0].organization = "British Embassy"; doc.experience[0].location = "Jakarta"

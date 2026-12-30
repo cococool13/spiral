@@ -2,7 +2,7 @@
 /// to open an entry; the words and their order are the same in all of them.
 ///
 /// Folio     A book page: dates hang in the margin, no bullets, old-style figures.
-/// Swiss     A grid: headings in the left column, dates at the right edge, everything on two lines.
+/// Swiss     A grid: headings and dates down the left edge, everything on two lines.
 /// Counsel   Centred and formal, employer first, for law, finance and the academy.
 /// Register  Narrow type across the whole page, one line to a job, for long careers.
 /// Plain     One column with nothing beside it, for application forms that read files.
@@ -46,8 +46,6 @@ pub struct Layout {
     title_wide: bool = false
     rule: Rule = .None
     weight: f64 = 0.0
-    /// A thin line under the ways to reach the person.
-    header_rule: f64 = 0.0
     /// What opens an entry, and what comes second.
     title_first: bool = true
     first: Voice = Voice { cast: .Strong }
@@ -87,7 +85,7 @@ fn swiss() -> Layout {
         called: Voice { cast: .Strong, scale: 3.3, track: -0.022 }, wide: 30.0
         headline: Voice { scale: 1.3, track: -0.006 }, contact: Voice { scale: 0.95, ink: .Quiet }
         title: Voice { cast: .Strong, ink: .Accent }, title_wide: true, rule: .Over, weight: 0.5
-        second: Voice { ink: .Quiet }, stacked: true, when_at: .Edge, when: Voice { ink: .Quiet }
+        second: Voice { ink: .Quiet }, stacked: true, when: Voice { ink: .Quiet }, mark: "•", hang: 1.1
         air: [
             Air { size: 9.2, lead: 1.42, gap: 15.0, side: 48.0, top: 44.0 }, Air { size: 9.2, lead: 1.54, gap: 25.0, side: 48.0, top: 54.0 }
             Air { size: 10.0, lead: 1.6, gap: 29.0, side: 50.0, top: 62.0 }, Air { size: 10.6, lead: 1.64, gap: 40.0, side: 58.0, top: 108.0 }
@@ -100,11 +98,11 @@ fn counsel() -> Layout {
         id: "counsel", name: "Counsel", family: 2, align: .Center
         called: Voice { scale: 2.35, caps: true, track: 0.07 }, wide: 21.0
         headline: Voice { cast: .Italic, scale: 1.15 }, contact: Voice { scale: 0.96 }
-        title: Voice { scale: 1.12, caps: true, track: 0.09, ink: .Accent }, header_rule: 0.5
+        title: Voice { cast: .Strong, scale: 1.12, caps: true, track: 0.09, ink: .Accent }, rule: .Under, weight: 0.5
         title_first: false, second: Voice { cast: .Italic }, stacked: true, when_at: .Edge, when: Voice {}
         mark: "•", hang: 1.15
         air: [
-            Air { size: 11.2, lead: 1.2, gap: 13.0, side: 68.0, top: 48.0 }, Air { size: 11.2, lead: 1.32, gap: 23.0, side: 68.0, top: 60.0 }
+            Air { size: 11.2, lead: 1.2, gap: 10.0, side: 68.0, top: 48.0 }, Air { size: 11.2, lead: 1.32, gap: 23.0, side: 68.0, top: 60.0 }
             Air { size: 12.3, lead: 1.38, gap: 27.0, side: 72.0, top: 70.0 }, Air { size: 13.0, lead: 1.42, gap: 36.0, side: 92.0, top: 124.0 }
         ]
     }
@@ -141,7 +139,7 @@ fn plain() -> Layout {
 fn poster() -> Layout {
     Layout {
         id: "poster", name: "Poster", family: 5, rail: 11.0, gutter: 1.4
-        called: Voice { cast: .Strong, scale: 7.4, track: -0.022, ink: .Accent }, wide: 50.0
+        called: Voice { cast: .Strong, scale: 7.4, ink: .Accent }, wide: 50.0
         headline: Voice { cast: .Strong, scale: 1.5 }, contact: Voice {}
         summary: Voice { scale: 1.25 }, title: Voice { cast: .Strong, scale: 1.9, track: -0.01, ink: .Accent }, title_wide: true
         first: Voice { cast: .Strong, scale: 1.35 }, first_wide: true, stacked: true, groups: false, when: Voice {}
