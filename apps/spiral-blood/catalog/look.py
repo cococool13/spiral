@@ -1,7 +1,8 @@
 """Looks at every listed picture once: fetches its small copy, turns it into numbers a search can
 compare, and keeps a smaller copy of the promising ones for judging by eye.
 
-    look.py IN.jsonl FOLDER BEAUTY.npz [--follow]     FOLDER gets NNNN.npz (ids, vectors) and small/ID.jpg
+    look.py IN.jsonl FOLDER BEAUTY.npz [--follow]     FOLDER gets NNNN.npz (ids, vectors), small/ID.jpg
+                                               and, for the good ones, copies/ID.webp for the app
 
 Two pictures at a time, as Wikimedia asks. Stop it and start it whenever: it goes on from where it was. It
 stops by itself when the disk is nearly full.
@@ -12,6 +13,7 @@ from PIL import Image
 from transformers import AutoImageProcessor, SiglipVisionModel
 sys.path.insert(0, os.path.dirname(__file__))
 from commons import AGENT
+from copies import save as copy
 
 MODEL = "google/siglip2-so400m-patch16-256"
 SIDE, BATCH, SHARD = 288, 32, 1024
@@ -35,7 +37,7 @@ def fetch(todo, done):
 
 def main(src, folder, beauty, follow):
     taste = dict(np.load(beauty))
-    os.makedirs(folder + "/small", exist_ok=True)
+    for d in ("small", "copies"): os.makedirs(f"{folder}/{d}", exist_ok=True)
     seen = {int(i) for f in glob.glob(folder + "/[0-9]*.npz") for i in np.load(f)["ids"]}
     model = SiglipVisionModel.from_pretrained(MODEL, dtype=torch.float16).to("mps").eval(); prepare = AutoImageProcessor.from_pretrained(MODEL)
     todo, done = queue.Queue(256), queue.Queue(256)
@@ -58,8 +60,9 @@ def main(src, folder, beauty, follow):
             x = prepare(images=[i for _, i in batch], return_tensors="pt")["pixel_values"].to("mps", torch.float16)
             o = model(pixel_values=x).pooler_output.float(); o = (o / o.norm(dim=-1, keepdim=True)).cpu().numpy()
         vs.append(o.astype(np.float16)); ids.extend(r["id"] for r, _ in batch)
-        for (r, i), fair in zip(batch, o @ taste["way"] + taste["off"] >= 1.2):
-            if not fair: continue
+        for (r, i), worth in zip(batch, o @ taste["way"] + taste["off"]):
+            if worth < 1.2: continue
+            if worth >= 1.5: copy(i, f"{folder}/copies/{r['id']}.webp")
             i.thumbnail((SIDE, SIDE)); i.save(f"{folder}/small/{r['id']}.jpg", quality=72)
         batch.clear()
     def save():
