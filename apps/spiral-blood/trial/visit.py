@@ -341,6 +341,7 @@ def flashes(h):
     back, ms = h.until(h.band); h.check(f"the edge brought the band back after {ms:.0f} ms", back)
     h.move(mid, band["y"] - 200, 8); h.key(Z, CMD); same, ms = h.until(h.same, 8)
     h.check(f"Command+Z put the old desktop back after {ms:.0f} ms", same)
+    print("memory now %.0f MB, at most ever %.0f, a click and all" % footprint(h.app.pid))
 
 
 def footprint(pid):
@@ -366,9 +367,14 @@ def weight(h):
     for i in list(range(7)) + list(range(6, -1, -1)):
         d = next(w for w in windows(h.app.pid) if w["layer"] < 0)
         spot = (d["x"] + 200, d["y"] + 200, 64, 1, d["id"])
-        h.move(mid - 1290 + i * 430 + (0 if len(times) < 7 else -430 if i else 430), y, 6, .004); began = time.time(); was = pixels(*spot); n = 1
+        x = mid - 1290 + i * 430 + (0 if len(times) < 7 else -430 if i else 430)
+        # Not on the gap between two, and not while the last one still fades in.
+        while not all(a > 200 for a in pixels(x - 12, y, 24, 1, band["id"])[3::4]): x += 12
+        still = pixels(*spot)
+        while time.sleep(.2) or still != (still := pixels(*spot)): h.mine()
+        h.move(x, y, 6, .004); began = time.time(); was = still; n = 1
         while pixels(*spot) == was and time.time() - began < 1: n += 1
-        times.append((time.time() - began) * 1000); looks.append(times[-1] / n); time.sleep(.9)
+        times.append((time.time() - began) * 1000); looks.append(times[-1] / n); time.sleep(.5)
     h.shoot("weight"); print("front", front() == h.app.pid, "band", bool(h.band()), [w for w in windows(h.app.pid)])
     t = most("looking", t)
     print("rest to a new desktop, ms:", *(f"{x:.0f}" for x in times), f"(seen every {sum(looks) / len(looks):.0f})")

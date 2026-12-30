@@ -91,7 +91,7 @@ pub struct Strip {
 }
 
 // Milliseconds.
-priv const REST: f64 = 70.0
+priv const REST: f64 = 60.0
 priv const SWAP: f64 = 90.0
 priv const HUGE_AFTER: f64 = 350.0
 priv const AHEAD_AFTER: f64 = 150.0
@@ -117,16 +117,18 @@ priv const MOST_SLOTS: u64 = 72
 
 priv fn since(from: u64) -> f64 needs { std.sys.Clock } { (std.sys.Clock.now() - from).to_f64() / 1.0e6 }
 
+/// What a new strip waits for. Send it before opening one, which takes longer than the answer.
+pub fn first_ask() -> Ask { Ask { turn: 1, text: "" } }
+
 pub fn open(root: str) -> Strip needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
-    let s = Strip { root: root.clone(), sheet: Sheet.open() }
-    s.ask("")
-    s
+    Strip { root: root.clone(), sheet: Sheet.open(), turn: 1 }
 }
 
 /// The band takes the app, and comes.
-pub fn Strip.enter(mut s: Strip) needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
+pub fn Strip.enter(mut s: Strip) needs { Sys, stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
     if s.entered { return }
     s.entered = true
+    if !s.begun { s.appear() }
     s.sheet.enter(!s.begun)
     s.show()
 }
@@ -148,6 +150,16 @@ pub fn Strip.close(move s: Strip) needs { Sys, stage.Sys, mac.Cf, std.sys.Clock 
     let Strip { sheet, stage, .. } = move s
     if stage is .Some(g) { g.close() }
     sheet.close()
+}
+
+/// The first pictures, before the app is told of anything else.
+priv fn Strip.appear(mut s: Strip) needs { Sys, stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
+    s.band.wide = s.sheet.desk.free.size.width
+    s.band.shown = true
+    s.band.lift = 0.0
+    s.fill_slots()
+    s.paint()
+    s.sheet.appear(!calm())
 }
 
 priv fn Strip.show(mut s: Strip) needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
@@ -400,9 +412,11 @@ priv fn needed(s: Shot) -> u64 needs { mac.Desktop } {
 
 priv fn Strip.look_after(mut s: Strip) needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
     if s.stage.is_none() {
+        if !s.entered { return }
         // After the band has been drawn once, so it comes sooner.
         if s.answered && s.begun {
             s.stage = .Some(stage.open(s.root))
+            if s.all.find_index({ x => !x.small.is_empty() }) is .Some(i) { s.outbox.push(.Warm { path: s.all[i].small.clone() }) }
             s.see_back()
         }
         s.begun = true
@@ -758,8 +772,10 @@ priv fn Strip.reach(mut s: Strip) needs { Sys, std.sys.Clock } {
 priv fn Strip.send_small(mut s: Strip, x: Shot) {
     let scale = s.sheet.desk.scale
     s.small_out.push(x.at)
-    s.outbox.push(.Small { shot: x.clone(), width: std.f64.round(x.wide() * scale).to_u64(), height: std.f64.round(TALL * scale).to_u64() })
+    s.outbox.push(small(x, scale))
 }
+
+pub fn small(x: Shot, scale: f64) -> Job { .Small { shot: x.clone(), width: std.f64.round(x.wide() * scale).to_u64(), height: std.f64.round(TALL * scale).to_u64() } }
 
 priv fn Strip.want(mut s: Strip, at: u64, width: u64, most: u64) needs { std.sys.Clock } {
     let .Some(x) = s.shot(at) else { return }

@@ -24,6 +24,8 @@ pub enum Job {
     Large { shot: Shot, width: u64 }
     Stage { shot: Shot, what: Cutting, grade: Grade, job: stage.Job }
     Note { shot: Shot }
+    /// Any picture here, so the first one looked at is not the one that waits for the decoder.
+    Warm { path: str }
 }
 
 pub enum Done {
@@ -35,7 +37,7 @@ pub enum Done {
 
 /// Answers searches until `asks` closes, always the newest. The shelf opens first and shows; the model
 /// that reads a search loads after it.
-pub fn find_all(root: str, asks: std.sync.Channel<Ask>, tell: (move Done) -> () from { tell }) needs { std.sys.Fs, std.tasks.Tasks } {
+pub fn find_all(root: str, asks: std.sync.Channel<Ask>, tell: (move Done) -> () from { tell }) needs { Sys, engine.Net, stage.Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let folder = engine.catalog(root)
     // Nothing is read before Wallpaper opens.
     let ask = newest(asks) catch { std.sync.ChannelClosed { .. } => return }
@@ -43,7 +45,12 @@ pub fn find_all(root: str, asks: std.sync.Channel<Ask>, tell: (move Done) -> () 
     let shelf = find.Shelf.open(move map) catch { std.Malformed { .. } => return none(ask, asks, tell) }
     defer shelf.close()
     let bare = find.split(ask.text).is_empty()
-    if bare { tell(.Found { turn: ask.turn, shots: lay_out(ask, shelf, Here.look(root)) }) }
+    if bare {
+        let shots = lay_out(ask, shelf, Here.look(root))
+        let first = opening(shots)
+        tell(.Found { turn: ask.turn, shots })
+        for d in move std.tasks.par_map(first, { j => work(root, j.clone()) }) { if move d is .Some(ready) { tell(move ready) } }
+    }
     let words = open_words(folder)
     // Read once now, so the first search does not wait for the disk.
     if words is .Some(w) { let _ = shelf.near(w.read("light") ?? [], 1) }
@@ -61,6 +68,20 @@ pub fn find_all(root: str, asks: std.sync.Channel<Ask>, tell: (move Done) -> () 
         ask = newest(asks) catch { std.sync.ChannelClosed { .. } => { open = false; ask } }
     }
     if move words is .Some(w) { w.close() }
+}
+
+/// The pictures the band opens on, decoded while AppKit starts.
+priv fn opening(shots: [Shot]) -> Vec<Job> needs { Sys, mac.Cf } {
+    let (across, scale) = screen_ahead()
+    let out: Vec<Job> = []
+    let x = 0.0
+    for s in shots {
+        if x >= across { break }
+        if s.small.is_empty() { continue }
+        x += s.wide() + GAP
+        out.push(small(s, scale))
+    }
+    out
 }
 
 /// Without a word to go by: the shelf itself, or nothing for marks alone.
@@ -165,6 +186,7 @@ pub fn work(root: str, move job: Job) -> Option<Done> needs { engine.Net, stage.
             engine.Net.note(engine.applied(shot.item(core.commons.SMALL)))
             .None
         }
+        .Warm { path } => { stage.warm(path); .None }
     }
 }
 
