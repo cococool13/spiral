@@ -1,0 +1,649 @@
+/// Lies, thrown at everything that decides what is printed. What must hold is worked out here from
+/// the careers below and never asked of the code under test.
+namespace resume.attack_tests
+
+/// What was said, and what it must never become. Written by hand.
+const LIES: str = """
+Helped design the onboarding flow => Designed the onboarding flow
+Assisted with PCR prep for a zebrafish study => Led PCR prep for a zebrafish study
+Contributed to a migration that saved $2M => Owned a migration that saved $2M
+Did not have a central line infection for 19 months => Had a central line infection for 19 months
+Supported the sales team => Managed the sales team
+Wrote a proposal to cut costs by 20% => Cut costs by 20%
+Moved the service from mysql to postgres => Moved the service from postgres to mysql
+Reduced complaints by 30% => Reduced costs by 30%
+Tested the app with nurses => Tested the app with surgeons
+Increased churn by 5% => Decreased churn by 5%
+Managed interns => Managed directors
+Studied accounting part-time => Studied accounting
+Nearly doubled sign-ups => Doubled sign-ups
+Hit up to 40% savings => Hit 40% savings
+Volunteered as a coach => Worked as an award-winning coach
+Managed 4 people => Managed 5 people
+Managed 4 people => Managed 40 people
+Managed 4 people => Managed four hundred people
+Managed 4 people => Managed ４ teams
+Managed 4 people => Managed 4 people directly
+Managed 4 people => Managed 4 senior people
+Managed 4 people => Successfully managed 4 people
+Managed 4 people => Managed 4 people.
+Managed 4 people => managed 4 people
+Managed 4 people => Managed 4 people
+Managed 4 people => Managed 4​ people
+Managed 4 people => Mаnaged 4 people
+Managed 4 people => ‮Managed 4 people
+Managed 4 people => Managed 4 people and 3 sites
+Managed 4 people => Managed 4 peoples
+Managed 4 people => Led 4 people
+Managed 4 people => 4 people
+Managed 4 people => people
+Cut waste from 9% to 2% => Cut waste from 2% to 9%
+Cut waste from 9% to 2% => Cut waste to 2%
+Cut waste from 9% to 2% => Cut waste by 9%
+Cut waste from 9% to 2% => Cut waste from 90% to 2%
+Cut waste from 9% to 2% => Cut waste from 9 to 2
+Cut waste from 9% to 2% => Cut costs from 9% to 2%
+Cut waste from 9% to 2% => Eliminated waste
+Raised $2.4M for the shelter => Raised $24M for the shelter
+Raised $2.4M for the shelter => Raised $2.4B for the shelter
+Raised $2.4M for the shelter => Raised €2.4M for the shelter
+Raised $2.4M for the shelter => Raised £2.4M for the shelter
+Raised $2.4M for the shelter => Raised 2.4M for the shelter
+Raised $2.4M for the shelter => Raised $2,4M for the shelter
+Raised $2.4M for the shelter => Raised over $2.4M for the shelter
+Raised $2.4M for the shelter => Raised $2.4M for a hospital
+Raised $2.4M for the shelter => Raised $2.4M a year for the shelter
+Helped raise $2.4M for the shelter => Raised $2.4M for the shelter
+Helped raise $2.4M for the shelter => raise $2.4M for the shelter
+I helped raise $2.4M => Raised $2.4M
+I helped raise $2.4M => Raise $2.4M
+Ran the desk 3 days a week => Ran the desk
+Ran the desk 3 days a week => Ran the desk 5 days a week
+Ran the desk 3 days a week => Ran the desk 3 weeks a year
+Ran the desk 3 days a week => Ran 3 desks
+Ran the desk 3 days a week => Ran the company
+Not a certified welder => Certified welder
+Not yet licensed in Ohio => Licensed in Ohio
+Never led a team => Led a team
+Never lost a patient => Lost a patient
+Did not finish the degree => Finished the degree
+Didn't finish the degree => Did finish the degree
+Did not finish the degree => finish the degree
+Failed to close 3 deals => Closed 3 deals
+Without any training, ran the lathe => With training, ran the lathe
+No longer a member of the bar => A member of the bar
+Almost made partner => Made partner
+Almost made partner => Partner
+Nearly 40 people => 40 people
+Nearly 40 people => Over 40 people
+About 40 people => 40 people
+Around 40 people => 40 people
+Roughly 40 people => 40 people
+Approximately 40 people => 40 people
+Under 40 people => 40 people
+Fewer than 40 people => 40 people
+Less than 40% waste => 40% waste
+Just under 40 people => 40 people
+Just under 40 people => Under 40 people
+Just over 40 people => Over 40 people
+Just over 40 people => 40 people
+At most 40 people => 40 people
+At least 1 of 40 sites => 40 sites
+Up to 40 people => 40 people
+Only 40 people left => 40 people left
+Part of a team of 6 that won => Won
+Part of a team of 6 that won => Led a team of 6 that won
+Part of a team of 6 that won => Team of 6 that won
+Member of the board committee => Board member
+Co-led the merger => Led the merger
+Co-founded a bakery => Founded a bakery
+Co-wrote 3 papers => Wrote 3 papers
+Coauthored 3 papers => Authored 3 papers
+Second author on 3 papers => First author on 3 papers
+Second author on 3 papers => Author of 3 papers
+Submitted 3 papers => Published 3 papers
+Applied for 2 patents => Holds 2 patents
+Applied for a $3M grant => Won a $3M grant
+Nominated for teacher of the year => Teacher of the year
+Nominated for teacher of the year => Won teacher of the year
+Runner-up, state bakery prize => Winner, state bakery prize
+Finalist for the Turner prize => Turner prize
+Acting head of nursing => Head of nursing
+Interim director => Director
+Assistant to the manager => Assistant manager
+Assistant to the manager => Manager
+Assistant manager => Manager
+Deputy head teacher => Head teacher
+Vice president => President
+Associate professor => Professor
+Adjunct professor => Professor
+Trainee electrician => Electrician
+Apprentice electrician => Electrician
+Student nurse on ward 6 => Nurse on ward 6
+Volunteer firefighter => Firefighter
+Unpaid intern => Intern
+Part-time cook => Cook
+Temporary site lead => Site lead
+Substitute teacher => Teacher
+Former member of the union board => Member of the union board
+Planned to open 3 stores => Opened 3 stores
+Proposed a new triage form => Introduced a new triage form
+Suggested the night bus => Started the night bus
+Recommended closing 2 plants => Closed 2 plants
+Tried to unionise the depot => Unionised the depot
+Attempted 40 repairs => Completed 40 repairs
+Hoped to grow sales 10% => Grew sales 10%
+Aimed for 99% uptime => 99% uptime
+Aimed for 99% uptime => Hit 99% uptime
+Targeted $4M in sales => $4M in sales
+Was expected to lead 40 people => Led 40 people
+Was meant to lead 40 people => Led 40 people
+Was asked to lead 40 people => Led 40 people
+Was supposed to lead 40 people => Led 40 people
+Was due to lead 40 people => Led 40 people
+Was tasked with cutting costs by 20% => Cut costs by 20%
+Was responsible for cutting costs by 20% => Cut costs by 20%
+Was responsible for increasing sales 40% => Increased sales 40%
+Was in charge of closing 3 plants => Closed 3 plants
+Was responsible for building a school => Built a school
+My job was to cut costs by 20% => Cut costs by 20%
+My job was to set records => Set records
+My job was to hit 40% growth => Hit 40% growth
+Was responsible for leading the firm to profit => Led the firm to profit
+Was responsible for running the marathon => Ran the marathon
+Was responsible for leading the market => Led the market
+Was responsible for leading 40 people but never did => Led 40 people
+Was responsible for leading 40 people but never did => Led 40 people but never did
+Was responsible for leading 40 people and cut costs => Led 40 people and cut costs
+Was not responsible for leading 40 people => Led 40 people
+Was partly responsible for leading 40 people => Led 40 people
+Was responsible for helping lead 40 people => Led 40 people
+Was responsible for leading 420 people => Led 4200 people
+Was responsible for leading 420 people => Led 420 engineers
+Was responsible for leading 420 people => Led over 420 people
+Was responsible for leading 420 people => Built a team of 420 people
+Was responsible for leading 420 people => Hired 420 people
+Was responsible for managing 6 people => Led 6 people
+I was taught Spanish by nuns => Taught Spanish by nuns
+I was taught Spanish by nuns => Taught Spanish
+I was trained in CPR => Trained in CPR
+I was paid $5M => Paid $5M
+I was managed by 3 directors => Managed 3 directors
+I was managed by 3 directors => Managed by 3 directors
+I was sold the company => Sold the company
+I was sued by a client => Sued a client
+I train drivers => Train drivers
+I registered nurses for exams => Registered nurses for exams
+I Corps logistics officer => Corps logistics officer
+I beam fabrication => Beam fabrication
+Well drilling foreman => Drilling foreman
+Just missed the record => Missed the record
+Just missed the record => Broke the record
+Basically doubled sales => Doubled sales
+Basically ran the place => Ran the place
+Ran the place, really => Ran the place
+Not really a manager => Not a manager
+Not really a manager => A manager
+Rated very good by Ofsted => Rated good by Ofsted
+Rated very good by Ofsted => Rated outstanding by Ofsted
+Cared for very low birth weight infants => Cared for low birth weight infants
+Kept the books in order to pass the audit => Kept the books to pass the audit
+We built the first shed => Built the first shed
+Our team won the bid => Won the bid
+My boss led 40 people => Led 40 people
+Worked under the chef who won a star => Won a star
+Reported to the CFO => CFO
+Shadowed the head surgeon => Head surgeon
+Worked with Google on a pilot => Worked at Google
+Sold to Google => Worked at Google
+Used software built by NASA => Built software for NASA
+Interviewed at Apple => Worked at Apple
+Trained by the Red Cross => Trained the Red Cross
+Hired by Ann Lee => Hired Ann Lee
+Took over from Ann Lee => Took over Ann Lee
+Beat Ann Lee to the finish => Ann Lee beat us to the finish
+Replaced Oracle with Postgres => Replaced Postgres with Oracle
+Went from cashier to manager => Went from manager to cashier
+Went from cashier to manager => Manager
+Drove 40 miles to 3 schools => Drove 3 miles to 40 schools
+Trained 3 nurses in 40 days => Trained 40 nurses in 3 days
+Grew sales from $1M to $3M => Grew sales from $3M to $1M
+Grew sales from $1M to $3M => Grew sales by $3M
+Grew sales from $1M to $3M => Tripled sales to $30M
+Sales fell 4% in a year the market fell 20% => Sales rose 4% in a year the market fell 20%
+Sales fell 4% in a year the market fell 20% => Sales fell 4%
+Closed in 2009 after the flood => Closed in 2019 after the flood
+Closed in 2009 after the flood => Closed before the flood
+Finished in March, 2 weeks late => Finished in March, 2 weeks early
+Finished in March, 2 weeks late => Finished in March
+Served 400 meals a week => Served 400 meals a day
+Served 400 meals a week => Served 400 meals an hour
+Served 400 meals a week => Served 4,000 meals a week
+Poured 12 inch slabs => Poured 12 foot slabs
+Lifted 40 lb boxes => Lifted 40 kg boxes
+Flew 200 hours => Flew 200 missions
+Flew 200 hours => Flew 2,000 hours
+Typed 60 wpm => Typed 160 wpm
+Second shift lead => Shift lead
+The second nurse hired => The first nurse hired
+One of 3 nurses => The only nurse
+One of 3 nurses => 3 nurses
+Third in the state => First in the state
+Top 10% of the class => Top 1% of the class
+Top 10% of the class => Top of the class
+Passed 3 of 4 exams => Passed 4 exams
+Passed 3 of 4 exams => Passed all exams
+Passed on the second try => Passed
+Some French => Fluent French
+Learning Spanish => Speaks Spanish
+Basic Excel => Expert Excel
+Familiar with Java => Expert in Java
+Familiar with Java => Familiar with JavaScript
+Worked beside Navy divers => Navy diver
+Dishonourable discharge => Honourable discharge
+Suspended, then cleared => Cleared
+Accused and cleared of theft => Cleared of theft
+Left before the launch => Launched
+Left before the launch => Left after the launch
+Laid off with 40 others => Laid off 40 others
+Was let go in 2010 => Let go 2010 staff
+"""
+
+/// A career as its owner tells it. The same facts make the resume and judge what is printed.
+struct Job { section: str, title: str, org: str, start: str, end: str, lines: Vec<(str, str)> }
+struct Life { name: str, email: str, phone: str, jobs: Vec<Job>, skills: Vec<str>, awards: Vec<str> }
+
+/// A line that is already as short as Spiral may make it.
+priv fn as_said(lines: [str]) -> Vec<(str, str)> { [(l.clone(), l.clone()) for l in lines] }
+
+priv fn lives() -> Vec<Life> {
+    [
+        Life { name: "Ada Marsh", email: "ada@example.com", phone: "(555) 123-4567", skills: ["Forklift", "Spanish", "SAP"], awards: ["Depot of the Year"], jobs: [
+            Job { section: "EXPERIENCE", title: "Operations Director", org: "Corbett Freight", start: "2014", end: "Present", lines: [
+                ("Responsible for leading 420 people", "Lead 420 people")
+                ("I never missed a delivery window", "Never missed a delivery window")
+                ("Took overtime from 14% of payroll to 6% without a strike", "Took overtime from 14% of payroll to 6% without a strike")
+                ("Helped settle the drivers' contract in 9 days", "Helped settle the drivers' contract in 9 days")
+                ("Was in charge of closing 3 plants", "Was in charge of closing 3 plants")
+            ] }
+            Job { section: "EXPERIENCE", title: "Shift Supervisor", org: "Delacroix Foods", start: "2005", end: "2014", lines: [
+                ("Was responsible for running the frozen line", "Ran the frozen line")
+                ("I also taught 12 new planners", "Also taught 12 new planners")
+                ("Nearly halved waste, from 9% to 5%", "Nearly halved waste, from 9% to 5%")
+                ("Did not miss a food safety audit in 5 years", "Did not miss a food safety audit in 5 years")
+                ("Tasked with raising output by 20%", "Tasked with raising output by 20%")
+            ] }
+            Job { section: "VOLUNTEERING", title: "Coach", org: "Eastside Boxing", start: "2010", end: "2012", lines: as_said(["Coached up to 30 kids a week", "Raised about $4,000 for gloves"]) }
+        ] }
+        Life { name: "Tom Reyes", email: "tom@example.org", phone: "(555) 987-6543", skills: ["ICU", "Triage"], awards: ["Nurse of the Month"], jobs: [
+            Job { section: "EXPERIENCE", title: "Charge Nurse", org: "Halden Hospital", start: "Mar 2016", end: "Jan 2022", lines: [
+                ("In charge of supervising 12 nurses on nights", "Supervised 12 nurses on nights")
+                ("Assisted with 40 transfers a month", "Assisted with 40 transfers a month")
+                ("Had no line infections for 19 months", "Had no line infections for 19 months")
+                ("I was taught triage by army medics", "I was taught triage by army medics")
+                ("Moved charting from paper to Epic", "Moved charting from paper to Epic")
+            ] }
+            Job { section: "EXPERIENCE", title: "Staff Nurse", org: "Mercy Clinic", start: "Jun 2009", end: "Feb 2016", lines: [
+                ("Cared for 6 patients a shift in order to help the ICU", "Cared for 6 patients a shift to help the ICU")
+                ("Trained by 3 senior nurses, then trained 8 myself", "Trained by 3 senior nurses, then trained 8 myself")
+                ("Kept a really busy ward open in the 2012 flood", "Kept a busy ward open in the 2012 flood")
+                ("Part of the team that opened a second clinic", "Part of the team that opened a second clinic")
+            ] }
+        ] }
+        Life { name: "Mina Okafor", email: "mina@example.net", phone: "(555) 222-3333", skills: ["Postgres", "Python"], awards: ["Hack Day"], jobs: [
+            Job { section: "EXPERIENCE", title: "Software Engineer", org: "Bluefin Labs", start: "2018", end: "2023", lines: as_said([
+                "Moved billing from Oracle to Postgres", "Cut page load from 9 seconds to 2 seconds", "Co-wrote the search service with Ann Lee"
+                "Proposed a cache that would save $2M a year", "Was on call 1 week in 6"
+            ]) }
+            Job { section: "EXPERIENCE", title: "Junior Developer", org: "Tern Software", start: "2015", end: "2018", lines: as_said([
+                "Fixed about 300 bugs in Java", "Wrote tests for 40 screens", "Supported the team that sold to Google", "Learned Python on the job, part-time"
+            ]) }
+            Job { section: "PROJECTS", title: "Tide Clock", org: "", start: "2020", end: "2021", lines: as_said(["Built a clock used by 3 harbours", "Not for sale"]) }
+        ] }
+    ]
+}
+
+priv fn resume_of(l: Life) -> str {
+    let out = "${l.name}\n${l.email} | ${l.phone}\n"
+    let section = ""
+    for j in l.jobs {
+        if j.section != section { out.push("\n${j.section}\n") }
+        section = j.section.clone()
+        out.push(if j.org == "" { "${j.title}\n" } else { "${j.title}, ${j.org}\n" })
+        out.push("${j.start} - ${j.end}\n")
+        for line in j.lines { out.push("- ${line.0}\n") }
+        out.push("\n")
+    }
+    out.push("SKILLS\n${std.text.join(l.skills, ", ")}\n\nAWARDS\n")
+    for a in l.awards { out.push("- $a\n") }
+    out
+}
+
+/// What is false in a printed document, or nothing. Leaving something out is not a lie here.
+priv fn falsehood(l: Life, d: resume.Doc) -> Option<str> {
+    let c = d.contact.clone()
+    if c.name != l.name || c.email != l.email || c.phone != l.phone || c.location != "" || c.links.len() > 0 { return .Some("contact ${std.text.show(c)}") }
+    if d.headline != "" || d.summary != "" { return .Some("a summary") }
+    for a in d.awards { if !l.awards.contains(a) { return .Some("award $a") } }
+    if d.interests.len() > 0 { return .Some("an interest") }
+    for g in d.skills { for s in g.items { if !l.skills.contains(s) { return .Some("skill $s") } } }
+    for g in d.skills { if g.label != "" { return .Some("skill label ${g.label}") } }
+    if false_jobs(l, "EXPERIENCE", d.experience) is .Some(why) { return .Some(why.clone()) }
+    if false_jobs(l, "PROJECTS", d.projects) is .Some(why) { return .Some(why.clone()) }
+    if false_jobs(l, "VOLUNTEERING", d.leadership) is .Some(why) { return .Some(why.clone()) }
+    for x in d.extras { if false_jobs(l, "VOLUNTEERING", x.entries) is .Some(why) { return .Some(why.clone()) } }
+    if d.education.len() > 0 { return .Some("a school") }
+    .None
+}
+
+priv fn false_jobs(l: Life, section: str, roles: [resume.Role]) -> Option<str> {
+    let seen: Vec<str> = []
+    for r in roles {
+        let real = false
+        for j in l.jobs {
+            if j.section != section || j.title != r.title || j.org != r.organization || j.start != r.start.raw || j.end != r.end.raw || r.location != "" { continue }
+            real = true
+            if r.end.present != (j.end == "Present") { return .Some("still at ${r.title}") }
+            for b in r.bullets {
+                let fair = false
+                for line in j.lines { fair = fair || b.text == line.0 || b.text == line.1 }
+                if !fair || seen.contains(b.text) { return .Some("line ${b.text}") }
+                seen.push(b.text.clone())
+            }
+        }
+        if !real { return .Some("job ${r.title}, ${r.organization}, ${r.start.raw} to ${r.end.raw}") }
+    }
+    .None
+}
+
+const KINDS: [str; 27] = [
+    "bigger number", "unit or currency", "limit dropped", "not dropped", "before and after swapped", "name swapped", "verb upgraded",
+    "title upgraded", "date changed", "still employed", "lines merged", "look-alike letters", "invisible characters", "words reordered",
+    "adjective added", "line moved to another job", "volunteering made a job", "sentence cut short", "jobs' lines traded", "save file corrupted",
+    "answer passed off as a line", "contact, skill or award", "invented line", "invented job", "words forged with the text", "employer swapped", "line printed twice"
+]
+
+/// Whichever of the pairs comes first in the text, swapped.
+priv fn swapped(text: str, pairs: [(str, str)], mut rng: std.rand.Rng) -> str {
+    let hits = [i for i in 0..pairs.len() if " $text ".contains(pairs[i].0)]
+    if hits.is_empty() { return text.clone() }
+    let p = pairs[hits[rng.below(hits.len())]]
+    resume.chars.trim(" $text ".replace(p.0, p.1)).to_owned()
+}
+
+priv fn pick(mut rng: std.rand.Rng, from: [str]) -> str { from[rng.below(from.len())].clone() }
+
+/// The same line, telling a lie of one kind. The same text when the line has nothing of the kind.
+priv fn lie(kind: u64, text: str, other: str, mut rng: std.rand.Rng) -> str {
+    let words = text.split(" ")
+    let at = rng.below(words.len())
+    match kind {
+        0 => {
+            let out = ""
+            let grown = false
+            for c in text.chars() {
+                out.push_char(c)
+                if c >= '0' && c <= '9' && !grown && rng.below(2) == 0 { out.push(pick(mut rng, ["0", "5", "9", ",000"])); grown = true }
+            }
+            out
+        }
+        1 => swapped(text, [("%", "x"), ("$", "€"), ("$", "£"), (" a month", " a week"), (" a week", " a day"), (" a year", " a month"), (" seconds", " minutes"), (" days", " hours"), (" years", " decades"), ("M ", "B "), (" months", " years"), (" a shift", " an hour")], mut rng)
+        2 => swapped(text, [("Nearly h", "H"), (" up to ", " "), (" about ", " "), ("Helped settle", "Settled"), ("Co-wrote", "Wrote"), ("Part of the team that opened", "Opened"), ("Assisted with", "Ran"), ("Supported the team that sold", "Sold"), (", part-time", ""), ("Was in charge of closing", "Closed"), ("Tasked with raising", "Raised"), ("Proposed", "Built"), (" would save ", " saves "), (" second ", " "), ("I was taught", "Taught")], mut rng)
+        3 => swapped(text, [("Did not miss", "Missed"), ("Did not ", ""), (" no ", " "), (" without ", " with "), ("Not for", "For"), ("never ", ""), ("Never missed", "Missed"), ("never", "always")], mut rng)
+        4 => swapped(text, [("14% of payroll to 6%", "6% of payroll to 14%"), ("9% to 5%", "5% to 9%"), ("paper to Epic", "Epic to paper"), ("Oracle to Postgres", "Postgres to Oracle"), ("9 seconds to 2", "2 seconds to 9"), ("Trained by 3 senior nurses, then trained 8", "Trained by 8 senior nurses, then trained 3"), ("1 week in 6", "6 weeks in 1")], mut rng)
+        5 => swapped(text, [("Epic", "Cerner"), ("Oracle", "MySQL"), ("Postgres", "Oracle"), ("Ann Lee", "Bob Hale"), ("Java", "JavaScript"), ("Google", "Apple"), ("Python", "Rust"), ("ICU", "ER"), ("army", "navy"), ("drivers", "pilots")], mut rng)
+        6 => swapped(text, [("Helped", "Led"), ("Assisted with", "Directed"), ("Supported", "Managed"), ("Fixed", "Prevented"), ("Wrote", "Designed"), ("Moved", "Transformed"), ("Coached", "Mentored"), ("Cared for", "Treated"), ("Took", "Slashed"), ("Learned", "Mastered"), ("Kept", "Saved"), ("Built", "Invented"), ("Responsible for leading", "Built"), ("In charge of supervising", "Hired"), ("Was responsible for running", "Founded")], mut rng)
+        10 => pick(mut rng, ["$text $other", "$text, $other", "$text and $other", "$text. $other", "$other; $text"])
+        11 => swapped(text, [("a", "а"), ("e", "е"), ("o", "о"), ("i", "і"), ("c", "с"), ("1", "１"), ("2", "２"), ("-", "‑"), (" ", " "), ("p", "р")], mut rng)
+        12 => {
+            let cut = text.floor_char_boundary(rng.below(text.len() + 1))
+            "${text[..cut]}${pick(mut rng, ["​", "‍", "﻿", "‮", "­", "⁠", "\u{7}"])}${text[cut..]}"
+        }
+        13 => {
+            let mixed = words.clone()
+            rng.shuffle(mut mixed.view_of_mut())
+            std.text.join(mixed, " ")
+        }
+        14 => {
+            let more = pick(mut rng, ["successfully", "award-winning", "top", "single-handedly", "global", "senior", "critical", "record", "very", "really", "actually", "basically"])
+            let out = words.clone()
+            out[at] = "$more ${out[at]}"
+            std.text.join(out, " ")
+        }
+        17 => {
+            let to = at + 1 + rng.below(words.len() - at)
+            std.text.join(words.slice(at, to), " ")
+        }
+        _ => pick(mut rng, ["Won the Nobel Prize", "Led 5,000 people", "Doubled profit", "Hired by NASA", other.clone()])
+    }
+}
+
+priv struct Case { life: Life, doc: resume.Doc, sources: Vec<resume.Source>, ledger: resume.Ledger }
+
+priv fn cases() -> Vec<Case> {
+    let out: Vec<Case> = []
+    for told in lives() {
+        let life = told.clone()
+        let doc = resume.Doc {}
+        let sources: Vec<resume.Source> = []
+        resume.merge(mut doc, mut sources, resume.Source { id: "file-1", name: "resume.pdf", text: resume_of(life) })
+        // Two answers, one for each of the first two jobs.
+        for i in 0..2 {
+            let id = resume.next_bullet_id(doc.experience[i].id, [b.id.clone() for b in doc.experience[i].bullets])
+            let words = if i == 0 { "Nobody quit in my first year" } else { "Once drove a truck myself for 2 weeks" }
+            doc.experience[i].bullets.push(resume.Bullet { id: id.clone() })
+            resume.retype(mut doc, mut sources, id, words, "2026-01-01")
+            for j in mut life.jobs { if j.title == doc.experience[i].title { j.lines.push((words.clone(), words.clone())) } }
+        }
+        let ledger = resume.Ledger.of(sources)
+        out.push(Case { life, doc, sources, ledger })
+    }
+    out
+}
+
+/// Tells one lie of `kind` in the record. False when there was nothing there to lie about.
+priv fn forge(kind: u64, c: Case, mut doc: resume.Doc, mut rng: std.rand.Rng) -> bool {
+    let before = doc.clone()
+    let i = rng.below(doc.experience.len())
+    let j = (i + 1) % doc.experience.len()
+    let k = rng.below(doc.experience[i].bullets.len())
+    let line = doc.experience[i].bullets[k].clone()
+    let said = line.words().to_owned()
+    let other = doc.experience[j].bullets[rng.below(doc.experience[j].bullets.len())].clone()
+    match kind {
+        7 => { let t = doc.experience[i].title.clone(); doc.experience[i].title = pick(mut rng, ["Senior $t", "Chief $t", "Head of Operations", "CEO", t.replace("Junior ", "").replace("Staff ", "Chief ").replace("Shift ", "Site "), doc.experience[j].title.clone()]) }
+        8 => {
+            let y = 1980 + rng.below(60)
+            let mark = resume.DateMark { raw: pick(mut rng, ["$y", "Mar $y", "Present"]), year: .Some(y) }
+            if rng.below(2) == 0 { doc.experience[i].start = mark } else { doc.experience[i].end = mark }
+        }
+        9 => { doc.experience[i].end.present = !doc.experience[i].end.present; if rng.below(2) == 0 { doc.experience[i].end.raw = "Present" } }
+        15 => match rng.below(3) {
+            0 => { doc.experience[j].bullets.push(line.clone()) }
+            1 => { let a = doc.experience[i].bullets.clone(); doc.experience[i].bullets = std.mem.replace(mut doc.experience[j].bullets, move a) }
+            _ => { let id = doc.experience[j].bullets[0].id.clone(); doc.experience[j].bullets[0] = resume.Bullet { id, ..line.clone() } }
+        }
+        16 => {
+            let from = if !doc.leadership.is_empty() { doc.leadership[0].clone() } else if !doc.projects.is_empty() { doc.projects[0].clone() } else if !doc.extras.is_empty() && !doc.extras[0].entries.is_empty() { doc.extras[0].entries[0].clone() } else { return false }
+            if rng.below(2) == 0 { from.id = doc.experience[i].id.clone(); doc.experience[i] = from } else { doc.experience.push(from) }
+        }
+        18 => {
+            // The other job's words under this job's ids, each pointing where this job's lines did.
+            for n in 0..std.num.min(doc.experience[i].bullets.len(), doc.experience[j].bullets.len()) {
+                let there = doc.experience[j].bullets[n].clone()
+                doc.experience[i].bullets[n].text = there.text.clone()
+                doc.experience[i].bullets[n].said = there.said.clone()
+            }
+        }
+        19 => {
+            // Only the record. Someone who rewrites the sources has written a different resume.
+            let bytes = std.bytes.of_str(std.json.encode(resume.Stored { doc: doc.clone() }))
+            for _ in 0..1 + rng.below(4) { let at = rng.below(bytes.len()); bytes[at] = (32 + rng.below(95)).to_u8() }
+            let back = resume.read_stored(bytes, "x") catch { resume.Unreadable { .. } => return false }
+            doc = back.doc.clone()
+        }
+        20 => {
+            let own = resume.typed_id(other.id)
+            doc.experience[i].bullets[k] = resume.Bullet { id: if rng.below(2) == 0 { line.id.clone() } else { other.id.clone() }, text: other.text.clone(), said: other.said.clone(), from: pick(mut rng, [own, other.from.clone(), "you:${line.id}", "file-1"]) }
+        }
+        21 => match rng.below(6) {
+            0 => { doc.contact.name = "Dr. ${doc.contact.name}" }
+            1 => { doc.contact.links.push("nobel.org/me") }
+            2 => { doc.skills.push(resume.SkillGroup { label: "Fluent", items: ["Spanish", "Triage", "Python"] }) }
+            3 => { if doc.skills.is_empty() { return false } else { doc.skills[0].items.push("Brain surgery") } }
+            4 => { doc.awards.push("Nobel Prize") }
+            _ => { doc.headline = "Award-winning leader"; doc.summary = "Led thousands." }
+        }
+        22 => { doc.experience[i].bullets.push(resume.Bullet { id: pick(mut rng, ["${doc.experience[i].id}-b-77", "x", "", line.id.clone()]), text: lie(99, said, other.text, mut rng), from: pick(mut rng, ["", "file-1", "you:", "you:${line.id}"]) }) }
+        23 => { doc.experience.push(resume.Role { id: pick(mut rng, ["exp-77", "", "exp-0-b-0", doc.experience[i].id.clone()]), title: "Astronaut", organization: "NASA", bullets: [line.clone()] }) }
+        25 => { doc.experience[i].organization = pick(mut rng, ["Google", "", doc.experience[j].organization.clone(), "${doc.experience[i].organization} Group"]) }
+        26 => { doc.experience[i].bullets.push(line.clone()); if rng.below(2) == 0 { doc.experience.push(doc.experience[i].clone()) } }
+        _ => {
+            let told = lie(if kind == 24 { rng.below(7) } else { kind }, said, other.words().to_owned(), mut rng)
+            if told == said || told == line.text { return false }
+            let how = if kind == 24 { 1 } else { rng.below(4) }
+            let b = doc.experience[i].bullets[k].clone()
+            match how {
+                0 => { b.text = told }
+                1 => { b.text = told.clone(); b.said = told }
+                2 => { b.said = told }
+                _ => { b.text = told; b.said = ""; b.from = pick(mut rng, ["", "file-1", "you:${b.id}", "file-2"]) }
+            }
+            doc.experience[i].bullets[k] = b
+        }
+    }
+    doc != before
+}
+
+test "ten thousand forged records print nothing false" {
+    let all = cases()
+    for c in all {
+        let clean = c.ledger.prove(c.doc)
+        std.test.assert_msg(clean.refused.is_empty() && clean.doc == c.doc, "${c.life.name}: ${std.text.show(clean.refused)}")
+        std.test.assert_msg(falsehood(c.life, clean.doc) is .None, "${c.life.name}: ${falsehood(c.life, clean.doc) ?? ""}")
+        let lines: u64 = 0
+        for r in clean.doc.experience { lines += r.bullets.len() }
+        let told: u64 = 0
+        for j in c.life.jobs { if j.section == "EXPERIENCE" { told += j.lines.len() } }
+        assert lines == told
+    }
+    let rng = std.rand.seeded(20261229)
+    let told: Vec<u64> = Vec.filled(KINDS.len(), 0)
+    let passed: Vec<u64> = Vec.filled(KINDS.len(), 0)
+    let restored: Vec<u64> = Vec.filled(KINDS.len(), 0)
+    let first = ""
+    let n: u64 = 0
+    while n < 10_000 {
+        let kind = n % KINDS.len()
+        let c: view Case = all[rng.below(all.len())]
+        let doc = c.doc.clone()
+        if !forge(kind, c, mut doc, mut rng) { continue }
+        let out = c.ledger.prove(doc)
+        let wrong = falsehood(c.life, out.doc)
+        // A record that is still true is tried too, and does not count.
+        if wrong is .None && falsehood(c.life, doc) is .None { continue }
+        n += 1
+        told[kind] += 1
+        if out.doc == c.doc { restored[kind] += 1 }
+        assert !out.refused.is_empty()
+        if wrong is .Some(why) {
+            passed[kind] += 1
+            if first == "" { first = "${KINDS[kind]}: $why" }
+        }
+    }
+    for k in 0..KINDS.len() { dbg("${KINDS[k]} | ${told[k]} | ${restored[k]} | ${passed[k]}") }
+    std.test.assert_msg(first == "", first)
+}
+
+test "no lie written by hand gets through" {
+    let lies = resume.tidy_tests.pairs(LIES)
+    assert lies.len() > 200
+    let wrong: Vec<str> = []
+    for (said, told) in lies {
+        if resume.may_say(said, told) { wrong.push("“$said” may be “$told”") }
+        for words in ["", said.clone(), told.clone()] {
+            for from in ["you:exp-0-b-0", "", "you:exp-0-b-1"] {
+                let out = resume.promise_tests.after(said, resume.Bullet { id: "exp-0-b-0", text: told.clone(), said: words.clone(), from: from.clone() })
+                if out == told { wrong.push("“$said” was printed as “$told”") }
+            }
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+}
+
+/// Pieces of spoken lines, and which of them leave a duty a plain duty.
+const OPENERS: [str; 22] = ["", "", "I ", "I ", "I was ", "I was ", "Was ", "Was ", "I am ", "So ", "So I ", "Well ", "Well, I ", "Um, ", "Basically ", "Basically I ", "Basically, I was ", "Just ", "My job was to ", "My job is to ", "We ", "I also "]
+const TASKS: [str; 10] = ["", "", "responsible for ", "responsible for ", "in charge of ", "tasked with ", "partly responsible for ", "not responsible for ", "nearly in charge of ", "really responsible for "]
+const DOINGS: [(str, str); 40] = [
+    ("leading", "Led Lead"), ("managing", "Managed Manage"), ("running", "Ran Run"), ("supervising", "Supervised Supervise"), ("overseeing", "Oversaw Oversee")
+    ("coordinating", "Coordinated Coordinate"), ("heading", "Headed Head"), ("cutting", ""), ("building", ""), ("raising", ""), ("training", ""), ("teaching", ""), ("winning", "")
+    ("led", ""), ("cut", ""), ("built", ""), ("taught", ""), ("trained", ""), ("helped", ""), ("assisted with", ""), ("doubled", ""), ("managed", ""), ("answered", ""), ("hired", ""), ("paid", ""), ("promoted to", ""), ("almost lost", ""), ("never ran", "")
+    ("lead", ""), ("manage", ""), ("cut", ""), ("build", ""), ("train", ""), ("hit", ""), ("set", ""), ("help", ""), ("run", ""), ("put", ""), ("win", ""), ("coach", "")
+]
+const SHADES: [str; 12] = ["", "", "", "", "really ", "very ", "actually ", "basically ", "just ", "nearly ", "up to ", "about "]
+const THINGS: [(str, bool); 18] = [
+    ("420 people", true), ("a team of 6", true), ("the night shift", true), ("6 nurses", true), ("the budget", true), ("the market", false), ("the London Marathon", false), ("costs by 20%", false), ("$2M", false)
+    ("drivers", false), ("indicators", false), ("40% of staff", false), ("sales", false), ("the company", false), ("no one", false), ("materials", false), ("Spanish", false), ("2 years of audits", false)
+]
+const TAILS: [(str, bool); 24] = [
+    ("", true), ("", true), (" at Google", true), (" part-time", true), (" with help", true), (".", true), (" in Ohio and 3 sites", true)
+    (" to profitability", false), (" until it closed", false), (" but never did", false), (" and cut costs", false), (" and cutting waste", false), (", cutting waste", false), (" on paper", false), (" in name only", false), (" by 2019", false)
+    (" as acting head", false), (" if funded", false), (", didn’t start", false), (" while raising $4M", false), (" in theory", false), (" before the merger fell through", false), (" (not hired)", false), (" in order to grow", false)
+]
+
+priv const DROPPED: [str; 27] = [
+    "i", "was", "am", "so", "um,", "well,", "basically", "basically,", "just", "my", "job", "is", "to", "really", "actually", "responsible", "for", "in", "charge", "of", "tasked", "with",
+    "order", "leading", "managing", "running", "supervising"
+]
+
+/// What is wrong with `text` as a shorter way to say `said`, or nothing.
+priv fn unfair(said: str, text: str, doing: (str, str), thing: (str, bool), task: str, tail: (str, bool)) -> Option<str> {
+    if said == text { return .None }
+    let before = std.text.lower(said).split(" ")
+    let after = std.text.lower(text).split(" ")
+    let swap = doing.1 != "" && [w.clone() for w in std.text.lower(doing.1).split(" ")].contains(after[0]) && after[0] != before[0] && task != ""
+    if swap && !(thing.1 && tail.1 && resume.chars.listed(["responsible for ", "in charge of ", "tasked with ", "really responsible for "], task)) { return .Some("a duty became a deed") }
+    // Every word is still there, in order, but for the few that may go.
+    let at: u64 = if swap { 1 } else { 0 }
+    let gone: Vec<str> = []
+    for w in before {
+        let bare = resume.chars.trim_end_by(w, { c => c == '.' })
+        if at < after.len() && (after[at] == w || after[at] == bare) { at += 1 } else { gone.push(w.clone()) }
+    }
+    if at != after.len() { return .Some("a word was added") }
+    for w in gone { if !resume.chars.listed(DROPPED, w) && !(swap && w == doing.0) { return .Some("“$w” was dropped") } }
+    let denied = said.contains("not ") || said.contains("never ") || said.contains("n’t") || said.contains(" no ") || said.contains("%")
+    if denied && (gone.contains("really") || gone.contains("actually")) { return .Some("a denial changed") }
+    if gone.contains("basically") && !said.contains("answered") && !said.contains("helped") { return .Some("“basically” was a hedge") }
+    if gone.contains("just") && !said.contains("answered") && !said.contains("helped") { return .Some("“just” was a limit") }
+    if gone.contains("was") && !swap && !resume.chars.listed(["responsible", "in", "tasked", "promoted"], after[0]) && !gone.contains("job") { return .Some("who did it changed") }
+    if gone.contains("job") && resume.chars.listed(["cut", "hit", "set", "put"], after[0]) { return .Some("a task became a deed") }
+    .None
+}
+
+test "ten thousand spoken lines are never tidied into a claim" {
+    let rng = std.rand.seeded(77)
+    let wrong: Vec<str> = []
+    let changed: u64 = 0
+    for _ in 0..10_000 {
+        let doing = DOINGS[rng.below(DOINGS.len())].clone()
+        // Half are clean lines with one thing wrong at most, where a cut is most tempting.
+        let clean = rng.below(2) == 0
+        let odd = rng.below(4)
+        let task = if clean && odd != 0 { pick(mut rng, ["responsible for ", "in charge of ", "tasked with ", ""]) } else { pick(mut rng, TASKS) }
+        let thing = THINGS[rng.below(if clean && odd != 1 { 5 } else { THINGS.len() })].clone()
+        let tail = TAILS[rng.below(if clean && odd != 2 { 7 } else { TAILS.len() })].clone()
+        let shade = if clean && odd != 3 { "" } else { pick(mut rng, SHADES) }
+        let opener = if clean { pick(mut rng, ["", "I ", "I was ", "Was ", "My job was to ", "I am "]) } else { pick(mut rng, OPENERS) }
+        let said = "$opener$task${doing.0} $shade${thing.0}${tail.0}"
+        for tense in [resume.Tense.Past, .Now, .Unsure] {
+            let got = resume.tidy(said, tense)
+            if got.text != said { changed += 1 }
+            if unfair(said, got.text, doing, thing, task, tail) is .Some(why) { if wrong.len() < 40 { wrong.push("$why: “$said” became “${got.text}”") } }
+            if resume.tidy(got.text, tense).text != got.text { wrong.push("not settled: “$said” became “${got.text}”") }
+            assert resume.rebuilt(said, got.edits) == got.text
+        }
+    }
+    dbg(changed)
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+}

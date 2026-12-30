@@ -22,26 +22,31 @@ fn Page.settled(p: Page) -> bool {
 }
 
 /// Most important first. The line being typed in never leaves the page.
-fn Page.order(p: Page) -> Vec<str> {
-    let out: Vec<str> = []
-    let d = p.doc
-    let entry = entry_of(p.at.spot)
-    if !entry.is_empty() { out.push(entry.clone()) }
-    if !p.at.spot.is_empty() { out.push(p.at.spot.clone()) }
-    for id in p.cut.pinned { out.push(id.clone()) }
-    out.push("contact")
-    let entries: Vec<resume.Role> = d.experience.clone()
-    for k in 0..40 {
-        for r in entries {
-            if k == 0 { out.push(r.id.clone()) }
-            if k < r.bullets.len() { out.push(r.bullets[k].id.clone()) }
+fn Page.order(mut p: Page) -> Vec<str> {
+    if p.unranked {
+        p.unranked = false
+        p.ranked = []
+        for r in resume.rank(p.doc, p.cut) {
+            p.ranked.push(r.id.clone())
+            // A list is on the page as a whole.
+            let dot = r.id.find(".") ?? r.id.len()
+            if dot < r.id.len() { p.ranked.push(r.id[..dot].clone()) }
         }
-        if k == 0 { for s in d.education { out.push(s.id.clone()) } }
-        if k == 1 { out.push("skills"); out.push("summary") }
-        if k == 2 { for r in d.projects { out.push(r.id.clone()); for b in r.bullets { out.push(b.id.clone()) } } }
-        if k == 3 { for r in d.leadership { out.push(r.id.clone()); for b in r.bullets { out.push(b.id.clone()) } } }
     }
-    [id.clone() for id in out if !p.cut.off.contains(id)]
+    let out: Vec<str> = []
+    let entry = entry_of(p.at.spot)
+    if !entry.is_empty() { out.push(entry) }
+    if !p.at.spot.is_empty() { out.push(p.at.spot.clone()) }
+    out.push("contact")
+    for id in p.ranked { out.push(id.clone()) }
+    out
+}
+
+/// The next thing worth asking about what is on the page. Nothing is asked over a page with no name.
+fn Page.wonder(mut p: Page, f: press.Fitted) {
+    let seen: Vec<str> = [b.id.clone() for b in f.blocks]
+    if p.ask is .Some(q) && seen.contains(q.about) { return }
+    p.ask = if p.doc.contact.name.is_empty() { .None } else { resume.next_question(p.doc, p.sources, seen) }
 }
 
 /// Does the waiting messages and brings the page up to date. Returns whether the picture changed.
@@ -73,17 +78,19 @@ pub fn Page.turn(mut p: Page, mut pr: press.Press, w: ui.Window, look: press.Lay
 
 fn Page.set(mut p: Page, mut pr: press.Press, look: press.Layout, accent: u32) needs { press.Sys, mac.Cf } {
     p.stale = false
-    let shown = p.doc.clone()
+    let order = p.order()
+    let shown = arranged(p.doc, p.cut, order)
     // The place being typed in stays on the page while it is empty.
     if !p.at.spot.is_empty() && p.composing.is_empty() && p.words().is_empty() { let _ = write_at(mut shown, p.at.spot, NOTHING) }
     if !p.composing.is_empty() {
         let words = p.words()
         let _ = write_at(mut shown, p.at.spot, "${words[..p.at.byte]}${p.composing}${words[p.at.byte..]}")
     }
-    let f = pr.fit(shown, p.order(), look, accent, p.cut.height)
+    let f = pr.fit(shown, order, look, accent, p.cut.height)
     p.aim(f)
     p.doubts = []
     for flag in p.flags { for b in pr.bars(f, flag.spot, 0, (text_at(p.doc, flag.spot) ?? "").len()) { p.doubts.push(b) } }
+    if p.answering is .None && !p.pulled && !p.typing { p.wonder(f) }
     p.aside = p.beside(mut pr, f, look)
     p.fitted = .Some(move f)
 }
@@ -99,15 +106,16 @@ priv const ASKING: u32 = 0xB8222C
 /// Puts the question in the empty space after the line it is about, if there is enough. Nothing on the
 /// page moves for it, so the page on screen is always the page that prints.
 fn Page.beside(p: Page, mut pr: press.Press, f: press.Fitted, look: press.Layout) -> Option<press.Placed> needs { press.Sys, mac.Cf } {
+    let blank = !p.at.spot.is_empty() && p.words().is_empty() && p.composing.is_empty()
     let (about, text) = if p.answering is .Some(t) {
         if !p.words().is_empty() || !p.composing.is_empty() { return .None }
         (t.line.clone(), t.ask.text.clone())
-    } else if p.ask is .Some(a) { (a.about.clone(), a.text.clone()) } else if !p.at.spot.is_empty() && p.words().is_empty() && p.composing.is_empty() { (p.at.spot.clone(), blank_name(p.at.spot)) } else { return .None }
+    } else if blank { (p.at.spot.clone(), blank_name(p.at.spot)) } else if p.ask is .Some(a) { (a.about.clone(), a.text.clone()) } else { return .None }
     let best: Option<press.Placed> = .None
     for l in f.lines { if f.blocks[l.block].prints(about) || (f.blocks[l.block].id == about && f.blocks[l.block].name == "head") { best = .Some(l) } }
     let l = best?
     // A name in an empty place is as large as what goes there.
-    let size = if p.ask is .None && p.answering is .None { l.type_size } else { l.size }
+    let size = if blank && p.answering is .None { l.type_size } else { l.size }
     let wide = pr.aside_width(text, look, ASKING, size)
     let x = l.x + l.width + if l.width > 1.0 { CLEAR } else { 3.0 }
     if x + wide > press.PAGE_WIDTH - EDGE { return .None }
@@ -246,7 +254,7 @@ fn Page.act(mut p: Page, pr: press.Press, w: ui.Window, f: press.Fitted, m: Msg)
         .Type { text } => {
             let (lo, hi) = p.range()
             if !p.typing || lo != hi || text == " " { p.remember() }
-            p.put(text)
+            p.write(text)
             p.typing = true
         }
         .Return => {
@@ -343,7 +351,7 @@ fn Page.key(mut p: Page, pr: press.Press, w: ui.Window, f: press.Fitted, key: ui
             if to == p.anchor { return }
             // Undo goes back to the caret as it was, not to what the key was about to take.
             if !p.typing || lo != hi { p.at.byte = p.anchor; p.remember(); p.at.byte = to }
-            p.put("")
+            p.write("")
             p.typing = true
         }
         .SelectAll => { p.anchor = 0; p.at.byte = words.len() }
@@ -351,12 +359,12 @@ fn Page.key(mut p: Page, pr: press.Press, w: ui.Window, f: press.Fitted, key: ui
         .Cut => if lo != hi {
             let _ = w.clipboard_write(words[lo..hi])
             p.remember()
-            p.put("")
+            p.write("")
             p.typing = false
         }
         .Paste => if w.clipboard_read() is .Some(text) && !text.is_empty() {
             p.remember()
-            p.put(text)
+            p.write(text)
             p.typing = false
         }
         .Undo => p.swap(true)
@@ -400,7 +408,7 @@ pub fn Page.printing(p: Page) -> Vec<str> {
 
 /// The record cut down to what is on the page, for a copy as plain text.
 pub fn Page.printed(p: Page) -> resume.Doc {
-    let d = p.doc.clone()
+    let d = arranged(p.doc, p.cut, p.ranked)
     let .Some(f) = p.fitted else { return d }
     let on: Set<str> = Set.new()
     for b in f.blocks { let _ = on.insert(b.id.clone()) }
@@ -415,4 +423,25 @@ pub fn Page.printed(p: Page) -> resume.Doc {
     for i in 0..d.extras.len() { d.extras[i].lines.retain { b => on.contains(b.id) } }
     if !on.contains("summary") { d.summary = "" }
     d
+}
+
+/// For a job, the lines under each entry in the order they matter to it. Otherwise as the person has them.
+pub fn arranged(d: resume.Doc, cut: resume.Cut, order: [str]) -> resume.Doc {
+    let out = d.clone()
+    if cut.job.is_empty() { return out }
+    let place: Map<str, u64> = Map.new()
+    for i in 0..order.len { if !place.contains(order[i]) { place.insert(order[i].clone(), i) } }
+    for r in mut out.experience { by_place(mut r.bullets, place) }
+    for r in mut out.projects { by_place(mut r.bullets, place) }
+    for r in mut out.leadership { by_place(mut r.bullets, place) }
+    out
+}
+
+priv fn by_place(mut lines: Vec<resume.Bullet>, place: Map<str, u64>) {
+    let last = place.len()
+    lines.sort_by({ (a, b) -> Ordering => {
+        let x = place.get(a.id) ?? last
+        let y = place.get(b.id) ?? last
+        if x < y { .Less } else if x > y { .Greater } else { .Equal }
+    } })
 }

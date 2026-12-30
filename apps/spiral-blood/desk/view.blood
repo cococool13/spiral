@@ -15,16 +15,16 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 v.row("content", ui.Box { pad: ui.Insets { top: kit.TOP } }) { mut v =>
                     v.spacer("left", .Fill, .Fixed(1.0))
                     v.col("place", ui.Box { w: .Hug, align: .Center }) { mut v =>
-                        v.scope("page", { move m => .Page { m } }) { mut v => page.draw(o.page, s.sheets, s.zoom.to_f32(), mut v) }
-                        length(s, o.page, mut v)
+                        v.scope("page", { move m => .Page { m } }) { mut v => page.draw(o, s.sheets, s.zoom.to_f32(), mut v) }
+                        length(s, o, mut v)
                     }
                     v.col("right", ui.Box { pad: ui.Insets { left: 24.0, right: kit.EDGE } }) { mut v =>
-                        if s.panel is .Rest { left_off(o.page, mut v) } else { note(s, o, mut v) }
+                        if s.panel is .Rest { left_off(o, mut v) } else { note(s, o, mut v) }
                     }
                 }
             }
-            rail(s, o.page, mut v)
-            tools(s, o.page, mut v)
+            rail(s, o, mut v)
+            tools(s, o, mut v)
         } else {
             v.key(.Char { ch: 'v' }, ui.Mods { cmd: true }, .Paste)
             blank(s, mut v)
@@ -106,8 +106,7 @@ priv fn left_off(p: page.Page, mut v: ui.View<Msg>) {
 }
 
 /// What can be done about the line in hand, level with it.
-priv fn note(s: State, o: Opened, mut v: ui.View<Msg>) {
-    let p: view page.Page = o.page
+priv fn note(s: State, p: page.Page, mut v: ui.View<Msg>) {
     if p.pulled { return }
     let spot = p.at.spot.clone()
     let y = if spot.is_empty() { if p.ask is .Some(a) { p.level(a.about) } else { Option.None<f64> } } else { p.level(spot) }
@@ -118,7 +117,8 @@ priv fn note(s: State, o: Opened, mut v: ui.View<Msg>) {
         if spot.is_empty() {
             // On the page when there is room beside the line. Here when there is not.
             if p.ask is .Some(a) && p.aside is .None {
-                v.text_box("ask", a.text, .Fill, .Hug, words)
+                let red = v.style(kit.ink(13.0, ui.FACE_REGULAR, kit.brand.room_red_text()))
+                v.text_box("ask", a.text, .Fill, .Hug, red)
                 plain(mut v, "answer", "Answer", .Page { m: .Answer })
             }
             plain(mut v, "skip", "Ask me something else", .Page { m: .Skip })
@@ -132,7 +132,7 @@ priv fn note(s: State, o: Opened, mut v: ui.View<Msg>) {
         let .Some(b) = page.line(p.doc, spot) else { return }
         if b.text.is_empty() { return }
         if !b.said.is_empty() && b.said != b.text {
-            for src in o.sources { if src.id == b.from { v.text_box("from", src.name, .Fill, .Hug, quiet) } }
+            for src in p.sources { if src.id == b.from { v.text_box("from", src.name, .Fill, .Hug, quiet) } }
             v.text_box("said", b.said, .Fill, .Hug, words)
             plain(mut v, "exact", "Use these words", .Page { m: .Exact { id: spot.clone() } })
         }

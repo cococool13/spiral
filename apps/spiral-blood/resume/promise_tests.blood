@@ -1,8 +1,8 @@
 /// The one hard rule of the product: no fact on a resume ever changes. Every kind of fact goes through
-/// everything here that can alter wording.
+/// everything here that touches wording or keeps a record.
 namespace resume.promise_tests
 
-/// A sentence around a fact, how a tightened line may put it, and the same with that fact moved.
+/// A fact, and the same with it moved.
 struct Kind { name: str, fact: str, moved: Vec<str> }
 
 const KINDS: [Kind; 22] = [
@@ -30,39 +30,48 @@ const KINDS: [Kind; 22] = [
     Kind { name: "accented name", fact: "sales at Nestlé", moved: ["sales at Nestor", "sales at Danone"] }
 ]
 
-test "the gate refuses every kind of changed fact and passes it unchanged" {
-    for k in KINDS {
-        let source = "Was responsible for managing ${k.fact}"
-        let kept = "Managed ${k.fact}"
-        std.test.assert_msg(resume.gate.check(source, kept) == .Accepted(kept.clone()), "${k.name}: a kept fact was refused")
-        std.test.assert_msg(resume.gate.check(source, source) is .Unchanged, "${k.name}: the same words were not seen as the same")
-        for m in k.moved {
-            std.test.assert_msg(resume.gate.check(source, "Managed $m") is .Rejected(_), "${k.name}: “${k.fact}” became “$m”")
-        }
-    }
+/// The record of one line said in one job that is over.
+pub fn record(said: str) -> (resume.Doc, Vec<resume.Source>) {
+    let doc = resume.Doc { experience: [resume.Role { id: "exp-0", title: "Clerk", end: resume.DateMark { raw: "2019", year: .Some(2019) }, bullets: [resume.Bullet { id: "exp-0-b-0", text: said.clone() }] }] }
+    let sources: Vec<resume.Source> = []
+    resume.adopt(mut doc, mut sources, "2026-01-01")
+    (doc, sources)
 }
 
-test "tightening keeps every kind of fact, and the gate agrees" {
-    for opener in ["", "Responsible for ", "Was responsible for managing ", "I helped to manage ", "Duties included writing ", "manage ", "Worked on "] {
-        for k in KINDS {
-            for running in [true, false] {
-                let source = "$opener${k.fact}"
-                let own = resume.tighten_bullet(source, running).text
-                // The first letter of a sentence may become a capital.
-                std.test.assert_msg(own.ends_with(k.fact[1..]), "${k.name}: “$source” became “$own”")
-                std.test.assert_msg(std.text.lower(own).contains(std.text.lower(k.fact)), "${k.name}: “$source” became “$own”")
-                std.test.assert_msg(resume.gate.numbers_of(own) == resume.gate.numbers_of(source), "${k.name}: a number moved in “$own”")
+/// What is printed for that line when the record says something else.
+pub fn after(said: str, forged: resume.Bullet) -> str {
+    let (doc, sources) = record(said)
+    doc.experience[0].bullets[0] = forged.clone()
+    let out = resume.Ledger.of(sources).prove(doc).doc
+    if out.experience.is_empty() || out.experience[0].bullets.is_empty() { "" } else { out.experience[0].bullets[0].text.clone() }
+}
+
+test "no kind of fact can be moved, wherever in the record the change is made" {
+    for k in KINDS {
+        for opener in ["Was responsible for managing ", "I helped with ", "Wrote ", ""] {
+            let said = "$opener${k.fact}"
+            let own = resume.tidy(said, .Past).text
+            assert after(said, resume.Bullet { id: "exp-0-b-0", text: own.clone(), said: said.clone(), from: "you:exp-0-b-0" }) == own
+            assert std.text.lower(own).ends_with(std.text.lower(k.fact))
+            for m in k.moved {
+                for lie in ["$opener$m", "Managed $m", m.clone()] {
+                    std.test.assert_msg(!resume.may_say(said, lie), "“$said” became “$lie”")
+                    for words in ["", lie.clone(), said.clone()] {
+                        let out = after(said, resume.Bullet { id: "exp-0-b-0", text: lie.clone(), said: words.clone(), from: "you:exp-0-b-0" })
+                        std.test.assert_msg(out == "" || out == said || out == own, "“$said” became “$out”")
+                    }
+                }
             }
         }
     }
 }
 
-/// A resume with every fact in it, and an opener in front of each that the rules take off.
+/// A resume with every fact in it, and a line of each kind.
 priv fn full() -> resume.Doc {
     let start = resume.DateMark { raw: "Jan 2021", year: .Some(2021), month: .Some(1) }
     let end = resume.DateMark { raw: "manage 2022", year: .Some(2022) }
     let lines: Vec<resume.Bullet> = []
-    for k in KINDS { lines.push(resume.Bullet { id: "line ${k.name}", text: "  was responsible for  managing ${k.fact}" }) }
+    for k in KINDS { lines.push(resume.Bullet { id: "line ${k.name}", text: "Worked on ${k.fact}" }) }
     let role = resume.Role { id: "exp-0", title: "responsible for audits", organization: "managed  Care", location: "helped to, KY", start: start.clone(), end: end.clone(), bullets: lines }
     let school = resume.School { id: "edu-0", institution: "worked on College", credential: "write  BA", location: "I Leeds", start, end, notes: [resume.Bullet { id: "n", text: "responsible for  GPA 3.9" }] }
     resume.Doc {
@@ -73,34 +82,19 @@ priv fn full() -> resume.Doc {
     }
 }
 
-priv fn without_bullets(doc: resume.Doc) -> resume.Doc {
-    let out = doc.clone()
-    for r in mut out.experience { r.bullets = [] }
-    for r in mut out.projects { r.bullets = [] }
-    for r in mut out.leadership { r.bullets = [] }
-    out
-}
-
-test "tightening a resume touches nothing but its bullets" {
+test "tidying a resume touches nothing but the lines under its jobs" {
     let doc = full()
-    let own = resume.tighten(doc)
-    assert own != doc
-    assert without_bullets(own) == without_bullets(doc)
-    own.each_role({ r =>
-        assert r.bullets.len() == KINDS.len()
-        for i in 0..KINDS.len() { assert r.bullets[i].id == "line ${KINDS[i].name}" && r.bullets[i].text.ends_with(KINDS[i].fact[1..]) }
-    })
-    for change in resume.review(doc) {
-        let kept = false
-        for k in KINDS { kept = kept || ("line ${k.name}" == change.bullet && change.text.ends_with(k.fact[1..])) }
-        std.test.assert_msg(kept, change.text)
-    }
+    doc.experience[0].bullets[0].text = "Was responsible for leading 6 engineers"
+    let own = resume.tidied(doc)
+    assert own.experience[0].bullets[0].text == "Led 6 engineers" && own.experience[0].bullets[0].said == "Was responsible for leading 6 engineers"
+    own.experience[0].bullets[0] = doc.experience[0].bullets[0].clone()
+    assert own == doc
 }
 
 test "saving, loading and comparing change nothing" {
     let doc = full()
     provide { std.sys.MemFs } {
-        resume.save("/r", resume.Stored { doc: doc.clone(), tighten: true })?
+        resume.save("/r", resume.Stored { doc: doc.clone() })?
         let back = resume.load("/r")? ?? resume.Stored {}
         assert back.doc == doc
         for row in resume.compare_facts(doc, back.doc) { assert row.state is .Unchanged }

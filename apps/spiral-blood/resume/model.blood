@@ -94,6 +94,9 @@ pub struct Source {
     pub name: str = ""
     pub at: str = ""
     pub text: str = ""
+    /// What the reader made of `text` that day. A later reader may see it differently, and a page made
+    /// from this must still find its lines. Empty for an answer, and in a save older than this.
+    pub read: Doc = Doc {}
 }
 
 /// One page cut from the record. `height` is in points: 792 is a full page, 1584 is two.

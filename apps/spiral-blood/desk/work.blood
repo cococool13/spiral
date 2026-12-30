@@ -25,8 +25,8 @@ pub fn work(root: str, fonts: str, move job: Job) -> Option<Done> needs { mac.Cf
         .Keep { stored } => {
             try { write_down(root, stored)?; .Kept } catch { std.sys.IoError { kind, .. } => .NotKept { why: "Could not save the resume: ${kind.message()}." } }
         }
-        .Write { doc, cut, order, dir } => {
-            try { .Written { files: write(fonts, doc, cut, order, dir)? } } catch { NotWritten { why } => .NotWritten { why } }
+        .Write { doc, sources, cut, order, dir } => {
+            try { .Written { files: write(fonts, page.arranged(page.proven(doc, sources), cut, order), cut, order, dir)? } } catch { NotWritten { why } => .NotWritten { why } }
         }
     })
 }
@@ -85,8 +85,8 @@ pub fn accent(id: str) -> u32 {
 }
 
 /// Reads the last record and the typefaces, and opens straight onto its page.
-pub fn open(root: str, fonts: str) -> State needs { std.sys.Fs, press.Sys, mac.Cf } {
-    let s = State { fonts: fonts.clone(), outbox: [.Start] }
+pub fn open(root: str, fonts: str) -> State needs { std.sys.Fs, std.sys.Clock, press.Sys, mac.Cf } {
+    let s = State { fonts: fonts.clone(), outbox: [.Start], today: std.time.format_rfc3339(std.sys.Clock.wall()) }
     s.press = try { .Some(press.Press.open(fonts)?) } catch { press.NoFaces {} => .None }
     let stored = resume.load(root) catch { resume.Unreadable { message } => {
         // Nothing is written over a file nobody has seen.
@@ -98,7 +98,9 @@ pub fn open(root: str, fonts: str) -> State needs { std.sys.Fs, press.Sys, mac.C
         let cut = if last.cuts.is_empty() { resume.Cut { style: last.template.clone(), accent: last.accent.clone() } } else { last.cuts[0].clone() }
         s.folder = last.folder.clone()
         if has_words(last.doc) {
-            s.now = .Some(Opened { page: page.open(last.doc.clone(), move cut), sources: last.sources.clone() })
+            let p = page.open(last.doc.clone(), last.sources.clone(), move cut, s.today)
+            let _ = p.check()
+            s.now = .Some(move p)
             s.asked = s.stored()
             s.thumbs_left = styles().len()
         }
@@ -139,13 +141,13 @@ pub fn act(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, ui.des
         return more
     }
     let now = std.sys.Clock.now()
-    o.page.still = mac.still()
-    let look = style_of(o.page.cut.style)
-    let ink = accent(o.page.cut.accent)
-    let changed = o.page.waits() && o.page.turn(mut pr, w, look, ink, now)
+    o.still = mac.still()
+    let look = style_of(o.cut.style)
+    let ink = accent(o.cut.accent)
+    let changed = o.waits() && o.turn(mut pr, w, look, ink, now)
 
-    let want = s.zoom_for(o.page)
-    if s.zoom == 0.0 || o.page.still { s.zoom = want }
+    let want = s.zoom_for(o)
+    if s.zoom == 0.0 || o.still { s.zoom = want }
     if s.zoom != want {
         let dt = if s.clock == 0 { 0.008 } else { ((now - s.clock).to_f64() / 1_000_000_000.0).min(0.033) }
         s.zoom += (want - s.zoom) * (1.0 - std.f64.exp(0.0 - SETTLE * dt))
@@ -155,14 +157,14 @@ pub fn act(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, ui.des
     s.clock = now
     let wide = (press.PAGE_WIDTH * s.zoom * s.scale.to_f64()).round().to_u64()
     if changed || wide != s.drawn_at {
-        o.page.paint(mut pr, mut s.sheets, mut w, wide)
+        o.paint(mut pr, mut s.sheets, mut w, wide)
         s.drawn_at = wide
         more = true
-    } else if s.thumbs_left > 0 && !o.page.waits() {
-        s.thumb(o.page, mut pr, mut w, ink)
+    } else if s.thumbs_left > 0 && !o.waits() {
+        s.thumb(o, mut pr, mut w, ink)
         more = true
     }
-    if o.page.waits() { more = true }
+    if o.waits() { more = true }
     s.press = .Some(move pr)
     s.now = .Some(move o)
     more
@@ -216,7 +218,7 @@ fn State.grant(mut s: State, w: ui.Window) -> bool needs { ui.WindowHost, ui.des
             if picked is .Some(dir) { s.folder = dir.clone(); s.write(dir) }
         }
         .Show { path } => { let _ = try ui.desktop.Host.reveal_file(path) }
-        .Copy => if s.now is .Some(o) { if w.clipboard_write(resume.plain_text(o.page.printed())) { s.tell(Toast { text: "Copied as text" }) } }
+        .Copy => if s.now is .Some(o) { if w.clipboard_write(resume.plain_text(o.printed())) { s.tell(Toast { text: "Copied as text" }) } }
     }
     true
 }
@@ -233,10 +235,7 @@ pub fn settle(move answer: Done, mut s: State) {
         .Read { doc, name, text } => {
             s.reading = ""
             if !has_words(doc) { s.read_error = "Spiral found no words in $name."; return }
-            let cut = if s.now is .Some(o) { resume.Cut { height: o.page.cut.height, style: o.page.cut.style.clone(), accent: o.page.cut.accent.clone() } } else { resume.Cut {} }
-            let replaced = s.now is .Some(o) && has_words(o.page.doc)
-            s.swap(Opened { page: page.open(move doc, move cut), sources: [resume.Source { id: "s1", name, text }] })
-            if replaced { s.tell(Toast { text: "This replaced the resume that was open", undo: true }) }
+            s.take_file(move doc, name, text)
         }
         .Unread { why } => { s.reading = ""; s.read_error = move why }
         .Kept => { s.saving = false; s.save_error = ""; s.pump() }
@@ -265,4 +264,46 @@ pub fn close(root: str, mut s: State) -> bool needs { std.sys.Fs, std.sys.Clock,
     let .Some(now) = s.stored() else { return true }
     if !has_words(now.doc) || (s.asked == .Some(now.clone()) && s.to_save is .None && !s.saving) { return true }
     try { write_down(root, now)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// A file from the same person adds to the record. Anyone else's opens in its place. Undo takes back either.
+fn State.take_file(mut s: State, move doc: resume.Doc, name: str, text: str) {
+    let source = resume.Source { id: "", name: name.clone(), at: s.today.clone(), text: text.clone(), read: doc.clone() }
+    if s.now is .Some(o) && has_words(o.doc) {
+        let next = page.open(o.doc.clone(), o.sources.clone(), o.cut.clone(), s.today)
+        let same = same_person(o.doc.contact.name, doc.contact.name)
+        source.id = "file-${o.sources.len()}"
+        if same {
+            let before = lines_in(next.doc)
+            next.join_file(move source)
+            let more = lines_in(next.doc) - before
+            s.swap(move next)
+            s.tell(Toast { text: if more == 0 { "Nothing new in $name" } else if more == 1 { "Added 1 line from $name" } else { "Added $more lines from $name" }, undo: more > 0 })
+            return
+        }
+        let fresh = page.open(resume.Doc {}, [], resume.Cut { height: o.cut.height, style: o.cut.style.clone(), accent: o.cut.accent.clone() }, s.today)
+        fresh.join_file(move source)
+        s.swap(move fresh)
+        s.tell(Toast { text: "This replaced the resume that was open", undo: true })
+        return
+    }
+    source.id = "file-0"
+    let first = page.open(resume.Doc {}, [], resume.Cut {}, s.today)
+    first.join_file(move source)
+    s.swap(move first)
+}
+
+/// Whether two files are about one person: the same last name, or a name missing from either.
+priv fn same_person(a: str, b: str) -> bool {
+    let x = std.text.lower(resume.chars.trim(a).to_owned()).split(" ")
+    let y = std.text.lower(resume.chars.trim(b).to_owned()).split(" ")
+    let (n, m) = (x[x.len() - 1].clone(), y[y.len() - 1].clone())
+    n.is_empty() || m.is_empty() || (n == m && std.text.decode_char(x[0], 0).c == std.text.decode_char(y[0], 0).c)
+}
+
+priv fn lines_in(d: resume.Doc) -> u64 {
+    let n: u64 = 0
+    d.each_role({ r => n += r.bullets.len() })
+    for x in d.extras { n += x.lines.len(); for r in x.entries { n += r.bullets.len() } }
+    n + d.awards.len()
 }

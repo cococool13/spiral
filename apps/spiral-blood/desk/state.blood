@@ -10,7 +10,7 @@ pub enum Job {
     Parse { text: str }
     Keep { stored: resume.Stored }
     /// Writes the page into `dir` as a PDF and a Word file under a name nothing there has.
-    Write { doc: resume.Doc, cut: resume.Cut, order: Vec<str>, dir: str }
+    Write { doc: resume.Doc, sources: Vec<resume.Source>, cut: resume.Cut, order: Vec<str>, dir: str }
 }
 
 /// A worker's answer.
@@ -52,18 +52,15 @@ pub enum Wish { Nothing, Open, Paste, Job, Folder, Show { path: str }, Copy }
 /// Something finished that the page itself does not show.
 pub struct Toast { pub text: str, pub file: str = "", pub undo: bool = false }
 
-/// A page and the record behind it.
-pub struct Opened { pub page: page.Page, pub sources: Vec<resume.Source> }
-
 pub struct State {
     /// Where the shell draws the room, so the page can take focus.
     pub home: ui.Id = ui.Id.none()
     /// Pages saved since launch.
     pub exported: u64 = 0
 
-    pub now: Option<Opened> = .None
+    pub now: Option<page.Page> = .None
     /// What was open before this, for Undo.
-    before: Option<Opened> = .None
+    before: Option<page.Page> = .None
     /// The file being read.
     pub reading: str = ""
     pub read_error: str = ""
@@ -101,6 +98,8 @@ pub struct State {
 
     pub wish: Wish = .Nothing
     pub outbox: Vec<Job> = []
+    /// The date on what is given or typed.
+    today: str = ""
 }
 
 /// The styles, in the order they are shown.
@@ -113,7 +112,7 @@ pub fn style_of(id: str) -> press.Layout {
 
 fn State.stored(s: State) -> Option<resume.Stored> {
     let .Some(o) = s.now else { return .None }
-    .Some(resume.Stored { doc: o.page.doc.clone(), sources: o.sources.clone(), cuts: [o.page.cut.clone()], folder: s.folder.clone() })
+    .Some(resume.Stored { doc: o.doc.clone(), sources: o.sources.clone(), cuts: [o.cut.clone()], folder: s.folder.clone() })
 }
 
 /// Whether there is a word on the page. A blank one is not worth saving over the last resume.
@@ -145,10 +144,10 @@ fn State.tell(mut s: State, move t: Toast) {
 }
 
 /// Shows `next` and keeps what was open, so the change can be undone.
-fn State.swap(mut s: State, move next: Opened) {
+fn State.swap(mut s: State, move next: page.Page) {
     s.keep()
     let old = std.mem.replace(mut s.now, .Some(move next))
-    s.before = if old is .Some(o) && has_words(o.page.doc) { move old } else { .None }
+    s.before = if old is .Some(o) && has_words(o.doc) { move old } else { .None }
     s.read_error = ""
     s.panel = .None
     s.noted = 0
@@ -189,10 +188,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .OpenFile => if s.ready() { s.wish = .Open }
         .Paste => if s.ready() { s.wish = .Paste }
         .Scratch => {
-            let p = page.open(resume.scratch(), resume.Cut {})
+            let p = page.open(resume.scratch(), [], resume.Cut {}, s.today)
             p.at = press.At { spot: "name", byte: 0 }
             p.focused = true
-            s.swap(Opened { page: move p, sources: [] })
+            s.swap(move p)
             cmds.focus(s.paper())
         }
         .UndoSwap => if std.mem.replace(mut s.before, .None) is .Some(old) {
@@ -213,6 +212,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Unfit => with_page(mut s, { mut p => p.take(.Job { text: "" }) })
         .Open { panel } => s.panel = if s.panel == panel { .None } else { panel }
         .Pause { edit } => if edit == s.edits() {
+            with_page(mut s, { mut p => { let _ = p.check() } })
             s.keep()
             s.thumbs_left = styles().len()
         }
@@ -228,12 +228,12 @@ fn State.watch(mut s: State, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-fn State.edits(s: State) -> u64 { if s.now is .Some(o) { o.page.edits } else { 0 } }
+fn State.edits(s: State) -> u64 { if s.now is .Some(o) { o.edits } else { 0 } }
 
 /// Does `f` to the open page.
 pub fn with_page(mut s: State, f: (mut page.Page) -> ()) {
     let .Some(o) = std.mem.replace(mut s.now, .None) else { return }
-    f(mut o.page)
+    f(mut o)
     s.now = .Some(move o)
 }
 
@@ -243,7 +243,7 @@ fn State.write(mut s: State, dir: str) {
     let .Some(o) = s.now else { return }
     s.writing = true
     s.toast = .None
-    s.outbox.push(.Write { doc: o.page.doc.clone(), cut: o.page.cut.clone(), order: o.page.printing(), dir: dir.clone() })
+    s.outbox.push(.Write { doc: o.doc.clone(), sources: o.sources.clone(), cut: o.cut.clone(), order: o.printing(), dir: dir.clone() })
 }
 
 /// The paper, which takes the keys.

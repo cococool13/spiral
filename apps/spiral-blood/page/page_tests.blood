@@ -19,9 +19,14 @@ priv fn Hand.goes(mut h: Hand, spot: str, byte: u64) { h.page.at = press.At { sp
 priv fn Hand.line(h: Hand, k: u64) -> str { h.page.doc.experience[0].bullets[k].text.clone() }
 
 priv fn trying(f: (mut Hand) -> ()) needs { press.Sys, mac.Cf, ui.WindowHost, std.sys.Fs } fails { press.NoFaces } {
-    let h = Hand { page: open(resume.parse(CAREER), resume.Cut {}), press: press.Press.open("press/fonts")?, window: ui.Window.headless(.Dark) }
+    let p = open(resume.Doc {}, [], resume.Cut {}, "2026-01-01")
+    p.join_file(resume.Source { id: "file-0", name: "old.pdf", text: CAREER })
+    let h = Hand { page: move p, press: press.Press.open("press/fonts")?, window: ui.Window.headless(.Dark) }
     h.does([])
     f(mut h)
+    // Whatever the hands did, every word can be looked up and what prints is what shows.
+    assert h.page.check().is_empty()
+    assert proven(h.page.doc, h.page.sources) == h.page.doc
     h.press.close()
 }
 
@@ -75,13 +80,13 @@ test "a question opens a line for its answer, and silence leaves no line" {
     provide { std.sys.Host, press.Sys, mac.Cf, ui.WindowHost } {
         trying({ mut h =>
             let doc = h.page.doc.clone()
-            h.page.ask = .Some(Ask { id: "q", about: "exp-0-b-2", text: "How many people was that?" })
+            h.page.ask = .Some(resume.Question { id: "size/exp-0-b-2", about: "exp-0-b-2", text: "How many people was that?" })
             h.does([.Answer])
             assert h.page.doc.experience[0].bullets.len() == 4 && h.page.aside is .Some(_)
             h.does([.Return])
-            assert h.page.doc == doc && h.page.told.is_empty() && h.page.ask is .Some(_)
+            assert h.page.doc == doc && h.page.sources.len() == 1 && h.page.ask is .Some(_)
             h.does([.Answer, .Type { text: "All 63 kept a job" }, .Return])
-            assert h.line(3) == "All 63 kept a job" && h.page.told.len() == 1 && h.page.told[0].words == "All 63 kept a job"
+            assert h.line(3) == "All 63 kept a job" && h.page.sources[1].text == "All 63 kept a job" && h.page.sources[1].name == "How many people was that?"
         })?
     }
 }
@@ -93,6 +98,59 @@ test "with less motion the lines go straight to their places" {
             h.page.take(.LeaveOff { id: "exp-0-b-0" })
             let _ = h.page.turn(mut h.press, h.window, press.folio(), 0, 9_000_000_000)
             assert !h.page.waits()
+        })?
+    }
+}
+
+test "a fact nobody gave is put back" {
+    provide { std.sys.Host, press.Sys, mac.Cf, ui.WindowHost } {
+        trying({ mut h =>
+            let doc = h.page.doc.clone()
+            h.page.doc.experience[0].bullets[0].text = "Led 4,200 people across 9 depots in 4 countries"
+            h.page.doc.experience[0].title = "Chief Executive"
+            assert h.page.check().len() == 2 && h.page.doc == doc
+        })?
+    }
+}
+
+test "typing over any kind of fact makes it the person's own" {
+    provide { std.sys.Host, press.Sys, mac.Cf, ui.WindowHost } {
+        trying({ mut h =>
+            for spot in ["name", "email", "phone", "location", "exp-0.who", "exp-0.what", "exp-0.start", "exp-0.end", "exp-1-b-0", "edu-0.who", "edu-0.what", "edu-0.end"] {
+                h.goes(spot, 0)
+                h.does([.Key { key: .SelectAll }, .Type { text: "2009" }])
+                assert text_at(h.page.doc, spot) == .Some("2009")
+            }
+            for what in [New.Job, .School, .Skills, .Award, .Section] { h.does([.Add { what }, .Type { text: "New" }]) }
+            assert h.page.check().is_empty()
+            assert h.page.doc.awards == ["New"] && h.page.doc.skills[0].items == ["New"] && h.page.doc.extras[0].title == "New"
+            // What is empty is not part of what prints. The rest is.
+            h.page.doc = proven(h.page.doc, h.page.sources)
+            assert h.page.doc.awards == ["New"] && h.page.doc.experience[0].organization == "New"
+        })?
+    }
+}
+
+test "a job puts the lines that matter to it first and changes no word" {
+    provide { std.sys.Host, press.Sys, mac.Cf, ui.WindowHost } {
+        trying({ mut h =>
+            let doc = h.page.doc.clone()
+            h.does([.Job { text: "Operations director. You will close depots and handle redundancy with care." }])
+            assert h.page.printed().experience[0].bullets[0].text == "Closed two depots without a single forced redundancy"
+            assert h.page.doc == doc
+            h.does([.Job { text: "" }])
+            assert h.page.printed() == doc
+        })?
+    }
+}
+
+test "a question is waiting on a page with room for it" {
+    provide { std.sys.Host, press.Sys, mac.Cf, ui.WindowHost } {
+        trying({ mut h =>
+            assert h.page.ask is .Some(q) && !q.text.is_empty()
+            let first = if h.page.ask is .Some(q) { q.id.clone() } else { "" }
+            h.does([.Skip])
+            assert h.page.ask is .Some(q) && q.id != first
         })?
     }
 }

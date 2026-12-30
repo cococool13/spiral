@@ -21,11 +21,19 @@ priv fn opened() -> State {
 }
 
 priv fn rename(mut s: State, name: str) {
-    with_page(mut s, { mut p => { p.doc.contact.name = name.clone(); p.edits += 1 } })
+    with_page(mut s, { mut p => { p.at = press.At { spot: "name", byte: 0 }; p.anchor = p.doc.contact.name.len(); p.write(name) } })
     rest(mut s)
 }
 
-priv fn name(s: State) -> str { if s.now is .Some(o) { o.page.doc.contact.name.clone() } else { "" } }
+priv fn name(s: State) -> str { if s.now is .Some(o) { o.doc.contact.name.clone() } else { "" } }
+
+/// Whether every word is as the person wrote it.
+priv fn same(d: resume.Doc) -> bool {
+    let was = resume.parse(ADA)
+    let now = d.clone()
+    for r in mut now.experience { for b in mut r.bullets { if !b.said.is_empty() { b.text = b.said.clone() } } }
+    resume.plain_text(now) == resume.plain_text(was)
+}
 
 priv fn saves(mut s: State) -> Vec<resume.Stored> {
     let out: Vec<resume.Stored> = []
@@ -40,7 +48,7 @@ test "what was read is saved once with the words it came from, and typing once i
     settle(.Kept, mut s)
     rest(mut s)
     assert saves(mut s).is_empty()
-    with_page(mut s, { mut p => { p.doc.contact.name = "Ada King"; p.edits += 2 } })
+    with_page(mut s, { mut p => { p.at = press.At { spot: "name", byte: 0 }; p.anchor = p.doc.contact.name.len(); p.write("Ada"); p.write(" King") } })
     tell(mut s, .Pause { edit: 1 })
     assert saves(mut s).is_empty()
     rest(mut s)
@@ -79,7 +87,7 @@ test "a blank page is not saved over the last resume, and Undo brings back what 
     let _ = saves(mut s)
     settle(.Kept, mut s)
     tell(mut s, .UndoSwap)
-    assert name(s) == "Ada Lovelace" && s.toast is .None && saves(mut s)[0].doc == resume.parse(ADA)
+    assert name(s) == "Ada Lovelace" && s.toast is .None && same(saves(mut s)[0].doc)
 }
 
 test "nothing is written over a file that could not be read until the person says so" {
@@ -136,7 +144,7 @@ test "saving writes both files and never touches one that is there" {
         let doc = resume.parse(ADA)
         let stem = std.path.join(dir, paper.export_stem(doc))
         put("$stem.docx")?
-        let order = page.open(doc.clone(), resume.Cut {}).printing()
+        let order = page.open(doc.clone(), [], resume.Cut {}, "").printing()
         assert (try write(FONTS, doc, resume.Cut {}, order, dir)) is .Ok(files) && files == ["$stem 2.pdf", "$stem 2.docx"]
         assert mine("$stem.docx") && !std.sys.Fs.exists("$stem.pdf")? && std.sys.Fs.exists("$stem 2.docx")?
         assert (try write(FONTS, doc, resume.Cut {}, order, std.path.join(dir, "gone"))) is .Err(e) && e.why.contains("no longer there")
@@ -158,7 +166,7 @@ test "a resume saved by an earlier version opens on its page, and only its build
         for k in kept { assert mine(std.path.join(root, k)) }
         assert !std.sys.Fs.exists(std.path.join(root, "cache/build"))?
         let s = open(root, FONTS)
-        assert s.load_error.is_empty() && s.now is .Some(o) && o.page.doc == resume.parse(ADA) && o.page.cut.accent == "navy" && o.page.cut.height == 792.0
+        assert s.load_error.is_empty() && s.now is .Some(o) && same(o.doc) && o.cut.accent == "navy" && o.cut.height == 792.0
         rename(mut s, "Ada King")
         assert close(root, mut s)
         let back = open(root, FONTS)
@@ -166,3 +174,19 @@ test "a resume saved by an earlier version opens on its page, and only its build
         assert close(root, mut back)
     }
 }
+
+test "a second file from the same person adds to the record, and Undo takes it out" {
+    let s = opened()
+    let before = if s.now is .Some(o) { o.doc.clone() } else { resume.Doc {} }
+    settle(.Read { doc: resume.parse(MORE), name: "older.pdf", text: MORE }, mut s)
+    assert s.toast is .Some(t) && t.undo && t.text == "Added 2 lines from older.pdf"
+    assert s.now is .Some(o) && o.doc.experience.len() == 3 && o.sources.len() == 2 && o.doc.contact.email == "ada@example.com"
+    settle(.Read { doc: resume.parse(MORE), name: "same.pdf", text: MORE }, mut s)
+    assert s.toast is .Some(t) && !t.undo && t.text == "Nothing new in same.pdf"
+    let s = opened()
+    settle(.Read { doc: resume.parse(MORE), name: "older.pdf", text: MORE }, mut s)
+    tell(mut s, .UndoSwap)
+    assert s.now is .Some(o) && o.doc == before
+}
+
+const MORE: str = "Ada Lovelace\nada@old.example.com\n\nEXPERIENCE\nIntern, Difference Works\nJun 2020 - Dec 2020\n- Checked 400 tables of logarithms\n- Found 12 errors in them\n\nTutor, London School\n2015 - 2016\n- Taught 30 pupils algebra\n"

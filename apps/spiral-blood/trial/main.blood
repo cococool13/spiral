@@ -105,14 +105,10 @@ priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.M
             s.desk.outbox.push(.Parse { text: m.career.clone() })
             return
         }
-        5 => if s.desk.now is .Some(o) && !o.page.waits() {
-            say("resume of ${o.page.doc.contact.name}, ${o.page.unprinted().len()} lines left off")
+        5 => if s.desk.now is .Some(o) && !o.waits() {
+            say("resume of ${o.doc.contact.name}, ${o.unprinted().len()} lines left off")
             m.next(now, "page", mut r)
-            desk.with_page(mut s.desk, { mut p => {
-                p.doc.experience[0].bullets[1].said = "Was responsible for helping to cut late deliveries from 1 in 9 to 1 in 40 within two years"
-                p.doc.experience[0].bullets[1].from = "s1"
-            } })
-            touch(mut s, mut r, .Press { x: 200.0, y: 163.0, clicks: 1, extend: false })
+            touch(mut s, mut r, .Press { x: 200.0, y: 148.0, clicks: 1, extend: false })
             touch(mut s, mut r, .Release)
             press(mut s, mut r, .Desk { m: .Open { panel: .Add } })
             return
@@ -120,7 +116,6 @@ priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.M
         6 => {
             m.next(now, "line", mut r)
             touch(mut s, mut r, .Leave)
-            desk.with_page(mut s.desk, { mut p => p.ask = .Some(page.Ask { id: "q", about: "exp-1-b-1", text: "How much money was that?" }) })
             press(mut s, mut r, .Desk { m: .Open { panel: .Rest } })
             touch(mut s, mut r, .Nudge { longer: false })
             return
