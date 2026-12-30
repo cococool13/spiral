@@ -83,7 +83,7 @@ priv fn names(jobs: [Job]) -> str {
 priv fn name_job(j: Job) -> str {
     match j {
         .Art => "art", .Peek => "peek", .Check => "check", .Retry => "retry", .UseOld { .. } => "old", .Activate { .. } => "activate", .SendCode { .. } => "send"
-        .Redeem { .. } => "redeem", .Forget => "forget", .Cache => "cache"
+        .Redeem { .. } => "redeem", .Forget => "forget", .Cache => "cache", .Models => "models", .TrashModels => "models-trash"
         .ClearCache => "clear", .PinState => "pin", .PinOn { .. } => "pin-on", .PinOff => "pin-off", .PinKeep { .. } => "keep", .Copies { .. } => "copies"
         .Rename { .. } => "rename", .Trash { .. } => "trash", .CheckUpdate { quiet } => if quiet { "look" } else { "ask" }, .Install { .. } => "install", .Count { .. } => "count", .Tidy => "tidy"
     }
@@ -464,4 +464,17 @@ test "cache sizes read in megabytes" {
     assert cache_line(.None) == "The cap is 200 MB."
     assert cache_line(.Some(0)) == "0.0 MB stored. The cap is 200 MB."
     assert cache_line(.Some(12_900_000)) == "12.3 MB stored. The cap is 200 MB."
+}
+
+test "old models are offered for the Trash once, and only when there are any" {
+    provide { std.sys.MemFs } {
+        let s = fresh(.Some(good()))
+        s.outbox = []
+        send(mut s, .TrashModels)
+        assert names(s.outbox) == ""
+        s.take(.Models { bytes: 5_700_000_000 })
+        send(mut s, .TrashModels)
+        send(mut s, .TrashModels)
+        assert names(s.outbox) == "models-trash" && s.models == 0
+    }
 }

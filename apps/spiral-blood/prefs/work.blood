@@ -137,6 +137,8 @@ pub fn work(here: Here, move job: Job) -> Option<Done> needs { guard.License, gu
         }
         .Cache => .Cache { bytes: engine.Net.thumbs_size() }
         .ClearCache => try { engine.Net.clear_thumbs()?; .Cache { bytes: engine.Net.thumbs_size() } } catch { _ => .CacheStuck }
+        .Models => .Models { bytes: guard.old_models(here.places.root) }
+        .TrashModels => try { guard.trash_models(here.places.root)?; .Models { bytes: guard.old_models(here.places.root) } } catch { why => .BundleFailed { line: why.text() } }
         .PinState => .Pin { state: pin.state() }
         .PinOn { picture, fit } => try { .Pin { state: pin.pin(picture, fit)? } } catch { why => .PinFailed { line: why.text(), state: pin.state() } }
         .PinOff => try { .Pin { state: pin.unpin()? } } catch { why => .PinFailed { line: why.text(), state: pin.state() } }

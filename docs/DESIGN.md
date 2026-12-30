@@ -130,9 +130,8 @@ The capsule is placed, not animated, on first paint. After that it springs to th
 
 **Type.**
 - UI is the system face. Body and controls are 13–14 px.
-- Bodoni Moda (`--font-serif`, 400) appears only at display moments: the picker heading,
-  the drop title ("Drop a *resume*", the one italic word), the quick-look size, and the
-  editor heading. It is never used in controls.
+- Bodoni Moda (`--font-serif`, 400) appears only at display moments: the picker heading and
+  the quick-look size. It is never used in controls.
 - **Label rule.** Labels and table heads use sentence case, 12 px, weight 600,
   `--room-mute`.
 - **Mono rule.** Mono is only for keys, times, paths and licence keys. It is never used for
@@ -148,10 +147,11 @@ The capsule is placed, not animated, on first paint. After that it springs to th
   Undo puts back the wallpaper Spiral set before this one, in this session only.
 - **Activity drawer.** A log in plain language. It names every network call.
 
-**Resume.** One drop zone (file, paste, scratch). Two panes: facts left, typeset page right.
-The page fits its pane at the US Letter ratio. The selected template gets a glass ring and a
-lift. Parse flags offer one-click fixes. A fix moves focus and never types a value. The
-Facts tab shows the locked diff. Export is one action.
+**Resume.** The page is the whole tool. A file, a photo or pasted text goes in, and the finished
+page stands in the red room. Click a line to edit it where it is; the words it came from show beside
+it. One red question at a time sits on the page, under the line it is about. Drag the bottom edge
+for any length, from three lines to two pages; lines that leave are listed and can come back. Lines
+the reader was unsure of are marked. Everything can be undone, so nothing asks to confirm.
 
 **Keyboard map.**
 
@@ -167,8 +167,8 @@ Facts tab shows the locked diff. Export is one action.
 | `/` | Wallpaper | Focus search |
 | `[` `]` | Wallpaper | Step through recent wallpapers |
 | ⌘O | Resume | Open a resume |
-| ⌘1–⌘9 | Resume editor | Pick a template (takes these keys from the shell) |
-| ⌘E | Resume editor | Export |
+| ⌘S, ⌘E | Resume | Save as PDF and Word |
+| ⌥↑ ⌥↓ | Resume | Make the page shorter or longer |
 
 ## Motion
 

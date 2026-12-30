@@ -67,6 +67,7 @@ pub enum Msg {
     Pin
     Keep
     ClearCache
+    TrashModels
     Rename
     KeepName
     Trash
@@ -92,6 +93,8 @@ pub enum Job {
     Forget
     Cache
     ClearCache
+    Models
+    TrashModels
     PinState
     PinOn { picture: str, fit: live.Fit }
     PinOff
@@ -117,6 +120,7 @@ pub enum Done {
     Forgot { failed: bool, view: guard.LicenseView }
     Cache { bytes: u64 }
     CacheStuck
+    Models { bytes: u64 }
     Pin { state: guard.PinState }
     PinFailed { line: str, state: guard.PinState }
     Copies { rename: bool, other: str }
@@ -185,6 +189,8 @@ pub struct State {
     pub general_error: str = ""
     pub busy: bool = false
     pub cache: Option<u64> = .None
+    /// What AI models from an older Spiral still take up.
+    pub models: u64 = 0
     pub pin: Option<guard.PinState> = .None
     pub pinning: Pinning = .Idle
     pub pin_error: str = ""
@@ -307,6 +313,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.outbox.push(.PinKeep { on: !p.keep_after_restart })
         }
         .ClearCache => { s.general_error = ""; s.outbox.push(.ClearCache) }
+        .TrashModels => if s.models > 0 { s.models = 0; s.general_error = ""; s.outbox.push(.TrashModels) }
         .Rename => if !s.busy { s.start(.Rename { choice: s.settings.rename_choice() }) }
         .KeepName => if !s.busy { s.general_error = ""; s.wishes.push(.KeepName) }
         .Trash => if !s.busy && !s.other_copy.is_empty() { s.start(.Trash { choice: s.settings.rename_choice(), path: s.other_copy.clone() }) }
@@ -378,6 +385,7 @@ priv fn State.enter(mut s: State, tab: Tab) {
     match tab {
         .General => {
             s.outbox.push(.Cache)
+            s.outbox.push(.Models)
             s.outbox.push(.PinState)
             look_for_copies(mut s)
         }
@@ -430,6 +438,7 @@ pub fn State.take(mut s: State, move answer: Done) {
             }
         }
         .Cache { bytes } => s.cache = .Some(bytes)
+        .Models { bytes } => s.models = bytes
         .CacheStuck => s.general_error = "Spiral could not clear the cache. Try again."
         .Pin { state } => {
             s.pinning = .Idle

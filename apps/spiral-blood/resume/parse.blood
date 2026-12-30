@@ -2,7 +2,7 @@
 /// file always gives one document.
 ///
 /// A confident wrong guess is worse than a blank, so every place where the page left two readings open
-/// carries a flag the check screen can show.
+/// carries a flag the page can show.
 namespace resume
 
 /// A field a person should look at: where it is, `experience.0.title` or `contact`, and why.

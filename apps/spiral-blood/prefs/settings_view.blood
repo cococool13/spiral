@@ -110,6 +110,9 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
     }
     if s.pin is .Some(p) { if p.available { pin(s, p, mut v) } }
     row(mut v, "cache", "Thumbnail cache", [cache_line(s.cache)]) { mut v => kit.quiet(mut v, "clear", "Clear", .ClearCache) }
+    if s.models > 0 {
+        row(mut v, "models", "Old AI models", ["${megabytes(s.models)} MB from an older Spiral. Nothing uses them now."]) { mut v => kit.quiet(mut v, "models-trash", "Move to Trash", .TrashModels) }
+    }
     if s.rename {
         row(mut v, "rename", "App name", ["This copy is named Spiral Wallpaper."]) { mut v =>
             v.row("actions", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
@@ -126,8 +129,12 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
 /// "12.3 MB stored. The cap is 200 MB."
 pub fn cache_line(bytes: Option<u64>) -> str {
     let .Some(n) = bytes else { return "The cap is 200 MB." }
-    let tenths = (n * 10 + 524_288) / 1_048_576
-    "${tenths / 10}.${tenths % 10} MB stored. The cap is 200 MB."
+    "${megabytes(n)} MB stored. The cap is 200 MB."
+}
+
+priv fn megabytes(bytes: u64) -> str {
+    let tenths = (bytes * 10 + 524_288) / 1_048_576
+    "${tenths / 10}.${tenths % 10}"
 }
 
 pub fn pin_line(p: guard.PinState, doing: Pinning) -> str {
