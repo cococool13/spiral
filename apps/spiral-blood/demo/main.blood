@@ -5,6 +5,10 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let mode = if args.len() > 0 { args[0].clone() } else { "strip" }
         let art = if args.len() > 1 { args[1].clone() } else { "build/demo/art" }
+        if mode == "ask" {
+            ask(art, args[2]) catch { _ => say("could not read the model or the shelf") }
+            return 0
+        }
         mac.with_pool() {
             if mode == "sun" { sun(art); return }
             let from = std.sys.Clock.now()
