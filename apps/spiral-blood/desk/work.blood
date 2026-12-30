@@ -247,7 +247,10 @@ pub fn settle(move answer: Done, mut s: State) {
         .Read { read, name } => {
             s.reading = ""
             if !has_words(read.doc) { s.read_error = "Spiral found no words in $name."; return }
+            let rough = read.rough
             s.take_file(move read, name)
+            // The Mac's careful reader takes some gigabytes to set up, and tries again only at the next launch.
+            if rough { s.tell(Toast { text: "This Mac could only read that scan roughly, so check every line. To read it better, free 5 GB, open Spiral again and drop it again.", undo: s.toast is .Some(t) && t.undo }) }
         }
         .Unread { why } => { s.reading = ""; s.read_error = move why }
         .Kept => { s.saving = false; s.save_error = ""; s.pump() }
