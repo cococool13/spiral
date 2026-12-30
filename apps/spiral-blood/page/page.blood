@@ -18,8 +18,36 @@ pub enum Msg {
     /// The edge is this many points of screen page from where it was grabbed.
     Pull { by: f64 }
     Drop
+    /// The question beside a line was clicked.
+    Answer
+    Skip
+    /// The reader had this right.
+    Right { spot: str }
+    /// Off this page, or always on it.
+    LeaveOff { id: str }
+    Keep { id: str }
+    Exact { id: str }
+    Style { id: str }
+    Accent { id: str }
+    Job { text: str }
+    Add { what: New }
     Nudge { longer: bool }
 }
+
+/// What the Add button adds.
+@derive(Copy, Eq)
+pub enum New { Job, School, Skills, Award, Section }
+
+/// Something worth knowing about one line or one job, asked beside it.
+@derive(Eq)
+pub struct Ask { pub id: str, pub about: str, pub text: str }
+
+@derive(Eq)
+pub struct Flag { pub spot: str, pub why: str }
+
+/// An answer in the person's own words, on its way into the record.
+@derive(Eq)
+pub struct Told { pub line: str, pub ask: Ask, pub words: str }
 
 struct Moment { doc: resume.Doc, cut: resume.Cut, at: press.At, anchor: u64 }
 
@@ -48,6 +76,17 @@ pub struct Page {
     pub caret: Option<press.Bar> = .None
     /// Lines on their way to where they belong.
     pub inks: Vec<Moving> = []
+    /// What to ask, chosen by whoever knows the record; and where it landed, if there was room.
+    pub ask: Option<Ask> = .None
+    pub aside: Option<press.Placed> = .None
+    /// The line being written as an answer, and answers nobody has taken yet.
+    answering: Option<Told> = .None
+    pub told: Vec<Told> = []
+    /// Places the reader was not sure of, and why. Typing there, or saying it is right, settles one.
+    pub flags: Vec<Flag> = []
+    pub doubts: Vec<press.Bar> = []
+    /// Questions passed over.
+    pub skipped: Vec<str> = []
     clock: u64 = 0
 }
 
@@ -115,6 +154,8 @@ fn Page.put(mut p: Page, text: str) {
     let clean = text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ").replace("\t", " ")
     let was = p.words()
     let _ = write_at(mut p.doc, p.at.spot, "${was[..lo]}$clean${was[hi..]}")
+    let here = p.at.spot.clone()
+    p.flags.retain { f => f.spot != here }
     p.at.byte = lo + clean.len()
     p.anchor = p.at.byte
     p.composing = ""
@@ -188,9 +229,89 @@ pub fn Page.take(mut p: Page, move m: Msg) {
         .Climb { down, extend } => p.todo.push(.Climb { down, extend })
         .Tab { back } => p.todo.push(.Tab { back })
         .Return => p.todo.push(.Return)
-        .Leave => { p.focused = false; p.at = press.At { spot: "", byte: 0 }; p.anchor = 0 }
+        .Leave => { p.focused = false; p.at = press.At { spot: "", byte: 0 }; p.anchor = 0; p.stale = true }
+        .Answer => p.answer()
+        .Skip => if p.ask is .Some(a) { p.skipped.push(a.id.clone()); p.ask = .None; p.edits += 1; p.stale = true }
+        .LeaveOff { id } => { p.remember(); p.cut.pinned.retain { x => x != id }; p.cut.off.push(id.clone()); p.at = press.At { spot: "", byte: 0 }; p.anchor = 0; p.changed() }
+        .Keep { id } => { p.remember(); p.cut.off.retain { x => x != id }; if !p.cut.pinned.contains(id) { p.cut.pinned.push(id.clone()) }; p.changed() }
+        .Exact { id } => {
+            p.remember()
+            let _ = with_line(mut p.doc, id, { mut lines, k, _entry => if !lines[k].said.is_empty() { lines[k].text = lines[k].said.clone(); lines[k].said = "" } })
+            if p.at.spot == id { p.at.byte = p.words().len(); p.anchor = p.at.byte }
+            p.changed()
+        }
+        .Right { spot } => { p.flags.retain { f => f.spot != spot }; p.edits += 1; p.stale = true }
+        .Style { id } => { p.remember(); p.cut.style = move id; p.changed() }
+        .Accent { id } => { p.remember(); p.cut.accent = move id; p.changed() }
+        .Job { text } => { p.remember(); p.cut.job = move text; p.changed() }
+        .Add { what } => p.add(what)
         .Compose { text } => { p.composing = move text; p.stale = true }
     }
+}
+
+/// Opens a line under the question for its answer.
+fn Page.answer(mut p: Page) {
+    let .Some(a) = std.mem.replace(mut p.ask, .None) else { return }
+    p.remember()
+    let made = with_line(mut p.doc, a.about, { mut lines, k, entry => line_after(mut lines, k + 1, entry) })
+    if made is .None { made = with_entry(mut p.doc, a.about, { mut lines, entry => { let end = lines.len(); line_after(mut lines, end, entry) } }) }
+    let .Some(id) = made else { return }
+    p.at = press.At { spot: id.clone(), byte: 0 }
+    p.anchor = 0
+    p.focused = true
+    p.answering = .Some(Told { line: id.clone(), ask: a.clone(), words: "" })
+    p.changed()
+}
+
+/// Ends an answer once the caret has left it: words go to the record, silence takes the line away.
+fn Page.finish(mut p: Page) {
+    let .Some(t) = p.answering.clone() else { return }
+    if t.line == p.at.spot { return }
+    p.answering = .None
+    let words = text_at(p.doc, t.line) ?? ""
+    if resume.chars.has_nonspace(words) {
+        p.told.push(Told { line: t.line.clone(), ask: t.ask.clone(), words })
+        p.edits += 1
+    } else {
+        drop_line(mut p.doc, t.line)
+        p.ask = .Some(t.ask.clone())
+        p.stale = true
+    }
+}
+
+fn Page.add(mut p: Page, what: New) {
+    p.remember()
+    let d = p.doc.clone()
+    let spot = match what {
+        .Job => {
+            let id = resume.next_entry_id("exp", [r.id.clone() for r in d.experience])
+            let _ = (try d.experience.insert(0, resume.Role { id: id.clone(), bullets: [resume.Bullet { id: resume.next_bullet_id(id, []) }] })).ok()
+            "$id.who"
+        }
+        .School => {
+            let id = resume.next_entry_id("edu", [r.id.clone() for r in d.education])
+            d.education.push(resume.School { id: id.clone() })
+            "$id.who"
+        }
+        .Skills => {
+            d.skills.push(resume.SkillGroup { items: [""] })
+            "skills-${d.skills.len() - 1}-0"
+        }
+        .Award => {
+            d.awards.push("")
+            "award-${d.awards.len() - 1}"
+        }
+        .Section => {
+            let id = resume.next_entry_id("more", [x.id.clone() for x in d.extras])
+            d.extras.push(resume.Extra { id: id.clone(), lines: [resume.Bullet { id: resume.next_bullet_id(id, []) }] })
+            "$id.title"
+        }
+    }
+    p.doc = move d
+    p.at = press.At { spot, byte: 0 }
+    p.anchor = 0
+    p.focused = true
+    p.changed()
 }
 
 pub fn Page.waits(p: Page) -> bool { p.stale || !p.todo.is_empty() || !p.settled() }

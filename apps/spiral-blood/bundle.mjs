@@ -72,7 +72,7 @@ function assemble() {
   blood("live.main", join(helper, "Contents/MacOS/Spiral Live"));
 
   const resources = join(app, "Contents/Resources");
-  cpSync(join(root, "paper/fonts"), join(resources, "fonts"), { recursive: true });
+  cpSync(join(root, "press/fonts"), join(resources, "fonts"), { recursive: true });
   cpSync(join(root, "prefs/art"), join(resources, "art"), { recursive: true });
 
   plist(join(app, "Contents/Info.plist"), {

@@ -95,6 +95,7 @@ pub fn main() -> u8 {
                     work.push(std.sys.Clock.now() - a)
                 })
                 r.invalidate_all()
+                r.wake_now()
             }
         }
         pr.close()

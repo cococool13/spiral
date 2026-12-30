@@ -116,6 +116,8 @@ pub struct Stored {
     pub sources: Vec<Source> = []
     /// The page in use comes first.
     pub cuts: Vec<Cut> = []
+    /// Where the person last saved a page.
+    pub folder: str = ""
     @std.Json(rename: "savedAt") pub saved_at: str = ""
     pub template: str = ""
     pub format: str = ""

@@ -26,6 +26,8 @@ priv fn touch(mut d: resume.Doc, spot: str, f: (mut str) -> ()) -> bool {
         if spot == "skills-$i.label" { f(mut d.skills[i].label); return true }
         for k in 0..d.skills[i].items.len() { if spot == "skills-$i-$k" { f(mut d.skills[i].items[k]); return true } }
     }
+    for i in 0..d.awards.len() { if spot == "award-$i" { f(mut d.awards[i]); return true } }
+    for i in 0..d.interests.len() { if spot == "interest-$i" { f(mut d.interests[i]); return true } }
     if in_roles(mut d.experience, spot, f) || in_roles(mut d.projects, spot, f) || in_roles(mut d.leadership, spot, f) { return true }
     for i in 0..d.education.len() {
         let id = d.education[i].id.clone()
@@ -39,6 +41,7 @@ priv fn touch(mut d: resume.Doc, spot: str, f: (mut str) -> ()) -> bool {
     }
     for i in 0..d.extras.len() {
         for k in 0..d.extras[i].lines.len() { if d.extras[i].lines[k].id == spot { f(mut d.extras[i].lines[k].text); return true } }
+        if spot == "${d.extras[i].id}.title" { f(mut d.extras[i].title); return true }
         if in_roles(mut d.extras[i].entries, spot, f) { return true }
     }
     false
@@ -82,6 +85,30 @@ priv fn with_line<R>(mut d: resume.Doc, id: str, f: (mut Vec<resume.Bullet>, u64
     for i in 0..d.education.len() { if line_in(d.education[i].notes, id) is .Some(k) { return .Some(f(mut d.education[i].notes, k, d.education[i].id)) } }
     for i in 0..d.extras.len() { if line_in(d.extras[i].lines, id) is .Some(k) { return .Some(f(mut d.extras[i].lines, k, d.extras[i].id)) } }
     .None
+}
+
+/// The lines of the entry called `id`.
+priv fn with_entry<R>(mut d: resume.Doc, id: str, f: (mut Vec<resume.Bullet>, str) -> R) -> Option<R> {
+    for i in 0..d.experience.len() { if d.experience[i].id == id { return .Some(f(mut d.experience[i].bullets, id)) } }
+    for i in 0..d.projects.len() { if d.projects[i].id == id { return .Some(f(mut d.projects[i].bullets, id)) } }
+    for i in 0..d.leadership.len() { if d.leadership[i].id == id { return .Some(f(mut d.leadership[i].bullets, id)) } }
+    for i in 0..d.education.len() { if d.education[i].id == id { return .Some(f(mut d.education[i].notes, id)) } }
+    .None
+}
+
+/// Makes room for a new line at `at` and says what it is called.
+priv fn line_after(mut lines: Vec<resume.Bullet>, at: u64, entry: str) -> str {
+    let id = resume.next_bullet_id(entry, [b.id.clone() for b in lines])
+    let _ = (try lines.insert(at, resume.Bullet { id: id.clone() })).ok()
+    id
+}
+
+fn drop_line(mut d: resume.Doc, id: str) { let _ = with_line(mut d, id, { mut lines, k, _entry => { let _ = (try lines.remove(k)).ok() } }) }
+
+/// The line called `id`, wherever it is.
+pub fn line(d: resume.Doc, id: str) -> Option<resume.Bullet> {
+    let copy = d.clone()
+    with_line(mut copy, id, { mut lines, k, _entry => lines[k].clone() })
 }
 
 priv fn line_in(lines: Vec<resume.Bullet>, id: str) -> Option<u64> {
