@@ -1,0 +1,99 @@
+/// How the entries of one section are written. A person who set one job as "Title / Employer / City" set
+/// the next one so too, and that says more than the words of any one of them.
+namespace resume.manner
+
+@derive(Copy, Eq)
+pub enum Role { Title, Organization, Place, Dates }
+
+/// What the entries of a section have in common.
+pub struct Manner {
+    /// The marks that divide their names, besides the ones that always do.
+    pub marks: Vec<str> = []
+    /// The words that stand between what somebody was and where: "Adviser for Larkspur Foundation".
+    pub words: Vec<str> = []
+    /// "Employer: Tynedale Eyecare" over "Position: Practice Manager".
+    pub labels: bool = false
+}
+
+/// Names of the parts of an entry in the languages of a resume. Small letters without accents.
+priv const LABELS: [(str, Role); 82] = [
+    ("position", .Title), ("role", .Title), ("title", .Title), ("job title", .Title), ("job", .Title), ("designation", .Title), ("function", .Title), ("post", .Title), ("occupation", .Title), ("position held", .Title)
+    ("poste", .Title), ("fonction", .Title), ("puesto", .Title), ("cargo", .Title), ("stelle", .Title), ("funktion", .Title), ("ruolo", .Title), ("posizione", .Title), ("funcao", .Title), ("functie", .Title), ("stanowisko", .Title), ("tatigkeit", .Title), ("befattning", .Title)
+    ("qualification", .Title), ("degree", .Title), ("course", .Title), ("programme", .Title), ("program", .Title), ("diploma", .Title), ("award", .Title), ("abschluss", .Title), ("titulo", .Title), ("diplome", .Title), ("titolo", .Title), ("kierunek", .Title), ("titulacion", .Title), ("opleiding", .Title)
+    ("employer", .Organization), ("company", .Organization), ("organisation", .Organization), ("organization", .Organization), ("firm", .Organization), ("client", .Organization), ("company name", .Organization), ("arbeitgeber", .Organization), ("firma", .Organization), ("empresa", .Organization), ("entreprise", .Organization), ("employeur", .Organization), ("azienda", .Organization), ("datore di lavoro", .Organization), ("werkgever", .Organization), ("pracodawca", .Organization), ("arbetsgivare", .Organization)
+    ("school", .Organization), ("institution", .Organization), ("university", .Organization), ("college", .Organization), ("institute", .Organization), ("schule", .Organization), ("hochschule", .Organization), ("escuela", .Organization), ("centro", .Organization), ("ecole", .Organization), ("etablissement", .Organization), ("istituto", .Organization), ("uczelnia", .Organization)
+    ("place", .Place), ("location", .Place), ("city", .Place), ("town", .Place), ("lieu", .Place), ("lugar", .Place), ("ort", .Place), ("luogo", .Place), ("miejsce", .Place), ("plaats", .Place)
+    ("period", .Dates), ("dates", .Dates), ("date", .Dates), ("duration", .Dates), ("zeitraum", .Dates)
+]
+priv const MORE_DATES: [str; 9] = ["periodo", "periode", "okres", "tenure", "years", "year", "from", "fechas", "datum"]
+
+/// The part of an entry "Employer: Tynedale Eyecare" gives, and where its text starts.
+pub fn role_of(line: str) -> Option<(Role, u64)> {
+    let colon = line.find(":") ?? return .None
+    if colon == 0 || colon > 24 || !resume.chars.has_text(line[colon + 1..]) { return .None }
+    let name = resume.headings.plain(resume.chars.trim(line[..colon]))
+    for (label, role) in LABELS { if label == name { return .Some((role, colon + 1)) } }
+    if MORE_DATES.any({ d => d == name }) { .Some((Role.Dates, colon + 1)) } else { .None }
+}
+
+/// Marks that stand between names on some pages, and inside a name on others.
+priv const MARKS: [str; 5] = [" / ", " > ", " ~ ", " : ", ": "]
+
+/// What the lines of a section show of how its entries are written.
+pub fn manner_of(lines: [resume.layout.Line]) -> Manner {
+    let m = Manner {}
+    let names: u64 = 0
+    let who: u64 = 0
+    let what: u64 = 0
+    for l in lines {
+        if l.bullet || resume.chars.word_count(l.said) > 24 { continue }
+        if role_of(l.said) is .Some(r) {
+            if r.0 == .Organization { who += 1 }
+            if r.0 == .Title { what += 1 }
+        }
+    }
+    m.labels = who > 0 && what > 0
+    if m.labels { return m }
+    // Lines that could name an entry: beside dates, or right over or under a line that has them.
+    let near: Vec<bool> = [!l.bullet && resume.chars.word_count(l.said) <= 24 for l in lines]
+    let dated: Vec<bool> = [near[i] && has_date(lines[i]) for i in 0..lines.len()]
+    let entries = [true for d in dated if d].len()
+    for i in 0..lines.len() { near[i] = near[i] && (dated[i] || i > 0 && dated[i - 1] || i + 1 < lines.len() && dated[i + 1] || i + 2 < lines.len() && !lines[i + 1].bullet && dated[i + 2]) }
+    for mark in MARKS {
+        let once: u64 = 0
+        let sure = false
+        let named = false
+        for i in 0..lines.len() {
+            if !near[i] || mark == ": " && !dated[i] { continue }
+            let said: view str = lines[i].cells[0].text
+            let times = said.count(mark)
+            if times == 0 { continue }
+            // "Title / Employer / City": it ends in a place, or starts with one.
+            let ends = std.num.max(resume.kinds.place(said[..said.find(mark) ?? 0]), resume.kinds.place(said[(said.rfind(mark) ?? 0) + mark.len()..]))
+            if ends >= 3 || times >= 2 && ends >= 1 { sure = true }
+            once += 1
+            // "Batik Aisyah: Founder", and not "Red Thread: Cochineal and Trade".
+            let after: view str = said[(said.find(mark) ?? 0) + mark.len()..]
+            named = named || std.num.max(resume.kinds.title(after), resume.kinds.degree(after)) >= 3
+        }
+        if mark == ": " && !named { continue }
+        if sure && once * 10 >= entries * 3 || once >= 2 && once * 10 >= entries * 6 { m.marks.push(mark.clone()) }
+    }
+    for word in [" with ", " for "] {
+        let once: u64 = 0
+        let sure = false
+        for i in 0..lines.len() {
+            if !near[i] { continue }
+            let said: view str = lines[i].cells[0].text
+            let at = said.find(word) ?? continue
+            let what: view str = said[..at]
+            if what.contains(" at ") || resume.kinds.title(what) < 3 && resume.kinds.degree(what) < 3 || !resume.chars.starts(said[at + word.len()..], { c => resume.chars.is_upper(c) }) { continue }
+            once += 1
+            sure = sure || resume.kinds.place(said[(said.rfind(" in ") ?? at) + 4..]) >= 3
+        }
+        if sure && once * 10 >= entries * 3 || once >= 2 && once * 10 >= entries * 6 { m.words.push(word.clone()) }
+    }
+    m
+}
+
+priv fn has_date(l: resume.layout.Line) -> bool { l.cells.any({ c => resume.dates.find(c.text) is .Some(_) }) }

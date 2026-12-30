@@ -36,12 +36,15 @@ pub fn items_of(line: str) -> Vec<str> {
     let deep: u64 = 0
     let from: u64 = 0
     let at: u64 = 0
+    // "Borescope | Rigging | AMM, SRM and IPC use": where a stronger mark divides, commas belong to an item.
+    let strong = false
+    for m in ["|", ";", "·", "•"] { if line.count(m) >= 2 { strong = true } }
     while at <= line.len() {
         let d = if at < line.len() { std.text.decode_char(line, at) } else { std.text.decode_char(",", 0) }
         if d.c == '(' { deep += 1 }
         if d.c == ')' && deep > 0 { deep -= 1 }
         let ends = at == line.len()
-        if ends || (deep == 0 && (d.c == ',' || d.c == ';' || d.c == '|' || d.c == 0xB7 || d.c == 0x2022 || d.c == 0x3001)) {
+        if ends || (deep == 0 && (d.c == ',' && !(strong && in_a_series(line, at)) || d.c == ';' || d.c == '|' || d.c == 0xB7 || d.c == 0x2022 || d.c == 0x3001)) {
             let item = resume.lines.unmarked(line[from..at])
             if resume.chars.has_nonspace(item) { out.push(item.to_owned()) }
             from = at + d.len
@@ -50,7 +53,26 @@ pub fn items_of(line: str) -> Vec<str> {
     }
     // A bracket nobody closed holds nothing together.
     if deep > 0 && line.contains("(") && !line.contains(")") { return items_of(line.replace("(", "")) }
-    out
+    // "Traction, hydraulic and MRL units" among items that all start with a capital is one of them.
+    let small = out.count({ s => resume.chars.starts(s, { c => resume.chars.is_lower(c) }) })
+    if small == 0 || small * 4 > out.len() { return out }
+    let whole: Vec<str> = []
+    for item in out {
+        if !whole.is_empty() && resume.chars.starts(item, { c => resume.chars.is_lower(c) }) && item.contains(" and ") {
+            let last = whole.len() - 1
+            whole[last].push(", ")
+            whole[last].push(item)
+        } else { whole.push(item.clone()) }
+    }
+    whole
+}
+
+/// Whether the comma at `at` stands in "AMM, SRM and IPC use", between two stronger marks.
+priv fn in_a_series(line: str, at: u64) -> bool {
+    let to = at
+    while to < line.len() && !(line.byte(to) == '|' || line.byte(to) == ';' || line.matches_at(to, "·") || line.matches_at(to, "•")) { to += 1 }
+    let rest: view str = line[at..to]
+    rest.contains(" and ") || rest.contains(" & ")
 }
 
 /// The label and the rest of "Technical: Rust, Python". The cap keeps a sentence with a colon in it
@@ -96,14 +118,33 @@ priv fn dash_label(line: str) -> Option<(str, str)> {
         let at = text.find(mark) ?? continue
         if at == 0 || resume.chars.word_count(text[..at]) > 4 || text[..at].contains(",") { return .None }
         let rest = resume.chars.trim(text[at + mark.len()..])
-        return if items_of(rest).len() >= 2 { .Some((text[..at].clone(), rest.to_owned())) } else { .None }
+        return .Some((text[..at].clone(), rest.to_owned()))
     }
     .None
 }
 
+/// The lines of a list, with the mark its writer put between the skills read as a bar. "Rust / Java / Go"
+/// line after line is a list; "CI/CD" and one "Word / Excel" among commas are names.
+priv fn with_plain_marks(body: [resume.layout.Line]) -> Vec<resume.layout.Line> {
+    let slashes: u64 = 0
+    let others: u64 = 0
+    for l in body {
+        slashes += l.said.count(" / ")
+        for m in [", ", "; ", " | ", " · ", " • "] { others += l.said.count(m) }
+    }
+    if slashes < 2 || slashes * 2 < others { return body.to_vec() }
+    let out = body.to_vec()
+    for l in mut out {
+        for c in mut l.cells { c.text = c.text.replace(" / ", " | ") }
+        l.said = l.text()
+    }
+    out
+}
+
 /// Skills come as one line with commas, several lines, bullets, or groups with a label. A list with no
 /// label is a group with an empty one, and comes first.
-pub fn skills_of(body: [resume.layout.Line], mut notes: Notes) -> Vec<resume.SkillGroup> {
+pub fn skills_of(given: [resume.layout.Line], mut notes: Notes) -> Vec<resume.SkillGroup> {
+    let body = with_plain_marks(given)
     let groups: Vec<resume.SkillGroup> = []
     let loose: Vec<str> = []
     // Whether the group open now was named on a line of its own.
@@ -113,11 +154,13 @@ pub fn skills_of(body: [resume.layout.Line], mut notes: Notes) -> Vec<resume.Ski
     let wide = [true for l in body if l.gap > 1.5].len()
     let grouped = wide >= 2 && wide * 3 <= body.len() && !commas && body.all({ l => !l.bullet && l.cells.len() == 1 && l.chars <= 34 })
     // "Marketing – SEO, Media buying" over "Tools – WordPress, HubSpot".
-    let dashed = body.len() >= 2 && body.all({ l => dash_label(l.said) is .Some(_) })
+    let dashes = [true for l in body if dash_label(l.said) is .Some(pair) && items_of(pair.1).len() >= 2].len()
+    let dashed = dashes >= 2 && dashes * 10 >= body.len() * 6
     for i in 0..body.len() {
         let l: view resume.layout.Line = body[i]
         if dashed && dash_label(l.said) is .Some(pair) {
             groups.push(resume.SkillGroup { label: pair.0.clone(), items: items_of(pair.1) })
+            open = true
             continue
         }
         let place = "skills.${groups.len()}"
@@ -211,7 +254,7 @@ pub fn list_of(body: [resume.layout.Line], commas_divide: bool) -> Vec<str> {
         let capitals = items.count({ s => resume.chars.starts(s, { c => !resume.chars.is_lower(c) }) })
         for item in items {
             // "Cleveland baseball, regrettably" among names that all start with a capital.
-            let aside = out.len() > 0 && capitals * 2 > items.len() && resume.chars.starts(item, { c => resume.chars.is_lower(c) })
+            let aside = out.len() > 0 && capitals * 2 > items.len() && resume.chars.starts(item, { c => resume.chars.is_lower(c) }) && (resume.chars.word_count(item) == 1 && item.ends_with("ly") || resume.chars.listed(["now", "still", "mostly", "sometimes", "usually", "though", "when", "but", "once", "formerly", "and"], resume.chars.first_word(item)))
             if out.len() > 0 && (aside || is_year(item)) {
                 let last = out.len() - 1
                 out[last].push(", ")
@@ -244,6 +287,7 @@ priv fn is_labelled_detail(line: str) -> bool {
 /// "3.86 GPA, Honors College", "GPA 3.71/4.00".
 priv fn is_grade(line: str) -> bool {
     let words = resume.kinds.words_of(line)
+    if !words.is_empty() && (words[0] == "gpa" || words[0] == "cgpa") { return true }
     for w in words { if w == "gpa" || w == "cgpa" { return words.len() <= 8 } }
     false
 }
@@ -282,7 +326,7 @@ priv fn is_body(l: resume.layout.Line) -> bool {
     if is_labelled_detail(l.said) || resume.contact.is_detail_line(l.said) || names_links(l.said) { return true }
     if resume.wrap.ends_a_sentence(l.said) && words >= 4 { return true }
     // "Career Center · Machinist Certificate, 8,000 hours · Brecksville, OH".
-    let parts = divided(l.said)
+    let parts = divided(l.said, [], [])
     if parts.len() >= 3 && !parts.any({ p => resume.chars.word_count(p.0) > 8 }) && parts.any({ p => resume.kinds.place(p.0) >= 2 }) { return false }
     if parts.len() == 2 && words <= 12 && resume.kinds.place(parts[1].0) >= 3 { return false }
     let shaped = resume.wrap.is_heading_shaped(l.said)
@@ -316,11 +360,23 @@ pub fn is_school(head: [resume.layout.Line]) -> bool {
     (degree >= 3 && school >= 4) || (school >= 4 && title == 0) || (degree >= 3 && title < 3)
 }
 
+/// How much more an entry reads as a degree than as a job.
+pub fn schooling(head: [resume.layout.Line]) -> i64 {
+    let degree: i64 = 0
+    let title: i64 = 0
+    for l in head { for c in l.cells {
+        degree = std.num.max(degree, resume.kinds.degree(c.text))
+        title = std.num.max(title, resume.kinds.title(c.text))
+    } }
+    if degree >= 3 && degree >= title { 2 } else if title >= 3 { -2 } else { 1 }
+}
+
 /// Where each entry starts and what belongs to it. A run of heading lines after the lines of one entry
 /// opens the next. A run with the dates of several entries is divided where the page leaves more room,
 /// or where the other entries of the section keep their dates.
 pub fn blocks_of(lines: [resume.layout.Line]) -> Vec<Block> {
     let body: Vec<bool> = [is_body(l) for l in lines]
+    if resume.manner.manner_of(lines).labels { return labelled_blocks(lines, body) }
     // A name over a line of dates, however it is spelled: "Art Director at Various productions".
     for i in 0..lines.len() {
         if !body[i] || i + 1 >= lines.len() || lines[i].bullet || lines[i].chars > 90 || resume.wrap.ends_a_sentence(lines[i].said) { continue }
@@ -417,6 +473,20 @@ pub fn blocks_of(lines: [resume.layout.Line]) -> Vec<Block> {
     out
 }
 
+/// Entries whose parts say what they are: one starts where the first of its labels comes again.
+priv fn labelled_blocks(lines: [resume.layout.Line], body: [bool]) -> Vec<Block> {
+    let out: Vec<Block> = []
+    let first: Option<resume.manner.Role> = .None
+    for i in 0..lines.len() {
+        let role: Option<resume.manner.Role> = if lines[i].bullet { .None } else if resume.manner.role_of(lines[i].said) is .Some(r) { .Some(r.0) } else { .None }
+        if first is .None { first = role }
+        if out.is_empty() || role is .Some(_) && role == first { out.push(Block {}) }
+        let last = out.len() - 1
+        if role is .Some(_) || !body[i] && out[last].body.is_empty() { out[last].head.push(i) } else { out[last].body.push(i) }
+    }
+    out
+}
+
 /// The line between two dated ones where the second entry starts.
 priv fn divide(lines: [resume.layout.Line], from: u64, to: u64, usual: u64) -> u64 {
     if to == from + 1 { return to }
@@ -434,7 +504,7 @@ priv fn divide(lines: [resume.layout.Line], from: u64, to: u64, usual: u64) -> u
 }
 
 /// A part of a heading: what stands between two wide gaps or two marks that divide.
-priv struct Atom { text: str, line: u64, bold: bool, italic: bool, slot: u64 = 0, nth: u64 = 0, joint: str = "" }
+priv struct Atom { text: str, line: u64, bold: bool, italic: bool, slot: u64 = 0, nth: u64 = 0, joint: str = "", role: Option<resume.manner.Role> = .None }
 
 /// The parts of an entry's heading once its dates and its place are taken out.
 priv struct Head {
@@ -446,6 +516,8 @@ priv struct Head {
     place_guessed: bool = false
     /// It stood at the end of a longer part, after a comma.
     place_ended: bool = false
+    /// Its own words say otherwise than the entries around it.
+    contrary: bool = false
     unsure: bool = false
     /// Where on the page the place stood: its line in the heading and its part of the line.
     slot: u64 = 0
@@ -455,14 +527,24 @@ priv struct Head {
     links: Vec<str> = []
 }
 
-const DIVIDERS: [str; 9] = [" — ", " – ", " - ", " | ", " • ", " · ", " @ ", " // ", " ‖ "]
+const DIVIDERS: [str; 13] = [" — ", " – ", " - ", " | ", " • ", " · ", " @ ", " // ", " ‖ ", " » ", " › ", " → ", " ◆ "]
 
-priv fn head_of(lines: [resume.layout.Line], some: [u64]) -> Head {
+priv fn head_of(lines: [resume.layout.Line], some: [u64], manner: resume.manner.Manner) -> Head {
     let h = Head {}
     let cells: Vec<(str, u64, u64)> = []
+    let given: Vec<Option<resume.manner.Role>> = []
     for i in some {
         h.unsure = h.unsure || lines[i].unsure
-        for c in 0..lines[i].cells.len() { cells.push((lines[i].cells[c].text.clone(), i, c)) }
+        for c in 0..lines[i].cells.len() {
+            let text = lines[i].cells[c].text.clone()
+            let role: Option<resume.manner.Role> = .None
+            if manner.labels && resume.manner.role_of(text) is .Some(r) {
+                role = .Some(r.0)
+                text = resume.chars.trim(text[r.1..]).to_owned()
+            }
+            cells.push((text, i, c))
+            given.push(role)
+        }
     }
     // The dates: a range anywhere before a lone date anywhere.
     let found = false
@@ -515,20 +597,25 @@ priv fn head_of(lines: [resume.layout.Line], some: [u64]) -> Head {
             found = true
         }
     }
-    for (text, line, c) in cells {
+    for k in 0..cells.len() {
+        let (text, line, c) = cells[k].clone()
+        if given[k] is .Some(role) {
+            if role == .Place && h.place == "" { h.place = text } else if role != .Dates && resume.chars.has_text(text) { h.atoms.push(Atom { text, line, bold: false, italic: false, slot: (line - some[0]) * 100 + 1, role: .Some(role) }) }
+            continue
+        }
         // "Hampton University, Hampton, VA: Bachelor of Science, Physical" over "Therapy".
         let open = h.atoms.len()
-        if open > 0 && h.atoms[open - 1].joint == ": " && h.atoms[open - 1].line + 1 == line && lines[line].cells.len() == 1 && resume.chars.word_count(text) <= 5 && !lines[line].dated() {
+        if open > 0 && h.atoms[open - 1].joint == ": " && h.atoms[open - 1].line + 1 == line && lines[line].cells.len() == 1 && resume.chars.word_count(text) <= 5 && !lines[line].dated() && resume.kinds.place(text) < 2 {
             resume.wrap.join(mut h.atoms[open - 1].text, resume.chars.trim(text))
             continue
         }
         let bold = lines[line].cells[c].bold
         let italic = lines[line].cells[c].italic
         let nth: u64 = 0
-        for (part, joint) in divided(text) {
+        for (part, joint) in divided(text, manner.marks, manner.words) {
             nth += 1000
             // "Acme Corp · Full-time" says how the job was held, not where.
-            let kept = resume.chars.trim_by(part, { c => c == ',' || c == '|' || c == 0xB7 || c == 0x2022 || c == ';' || resume.chars.is_space(c) })
+            let kept = resume.chars.trim_by(part, { c => c == ',' || c == '|' || c == 0xB7 || c == 0x2022 || c == ';' || c == '/' || c == 0x203A || c == 0xBB || c == 0x2192 || c == 0x25C6 || resume.chars.is_space(c) })
             if !resume.chars.has_text(kept) { continue }
             h.atoms.push(Atom { text: kept.to_owned(), line, bold, italic, slot: (line - some[0]) * 100 + c * 10 + 1, nth, joint: joint.clone() })
         }
@@ -537,18 +624,21 @@ priv fn head_of(lines: [resume.layout.Line], some: [u64]) -> Head {
 }
 
 /// A heading cut at the marks that divide its parts.
-priv fn divided(text: str) -> Vec<(str, str)> {
+priv fn divided(text: str, marks: [str], words: [str]) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     let rest = text.clone()
     let joint = ""
     // "Assistant — Software I | Ohio State University": the stronger mark divides, the other joins.
     let names: u64 = 0
     for part in std.text.split(text, " | ") { if resume.kinds.place(part) < 2 && resume.chars.has_text(part) && !(resume.dates.find(part) is .Some(d) && d.rest == "") { names += 1 } }
+    // The mark this section divides its names with, before any other.
+    let learned = marks.any({ d => text.contains(d) })
     while true {
         let cut = rest.len()
         let next = ""
-        for d in DIVIDERS {
-            if names >= 2 && d != " | " { continue }
+        let some: [str] = if learned { marks } else { DIVIDERS[..] }
+        for d in some {
+            if !learned && names >= 2 && d != " | " { continue }
             let at = rest.find(d) ?? rest.len()
             // Not inside brackets: "Forecast (Excel, SQL — Course Project)".
             if at < cut && rest[..at].count("(") <= rest[..at].count(")") {
@@ -565,6 +655,20 @@ priv fn divided(text: str) -> Vec<(str, str)> {
     // "Analyst at Acme", but not "University of Hawaii at Hilo".
     let whole: Vec<(str, str)> = []
     for (part, joint) in out {
+        // "Adviser for Larkspur Foundation in Washington, DC", as this section writes them.
+        if words.any({ w => part.contains(w) }) {
+            let word = words[0].clone()
+            for w in words { if part.contains(w) { word = w.clone() } }
+            let from = part.find(word) ?? 0
+            let who = part[from + word.len()..].clone()
+            whole.push((part[..from].clone(), joint.clone()))
+            let cut = who.rfind(" in ") ?? who.len()
+            if cut < who.len() && resume.kinds.place(who[cut + 4..]) >= 2 {
+                whole.push((who[..cut].clone(), word))
+                whole.push((who[cut + 4..].clone(), " in "))
+            } else { whole.push((who, word)) }
+            continue
+        }
         let at = part.len()
         for word in [" at ", " bei ", " chez "] { if at == part.len() { at = part.find(word) ?? part.len() } }
         let first = part[..at].clone()
@@ -601,8 +705,8 @@ priv fn divided(text: str) -> Vec<(str, str)> {
 priv fn place_before(part: str) -> Option<u64> {
     let at = part.find(", ") ?? return .None
     while at < part.len() {
-        let code = resume.chars.first_word(part[at + 2..])
-        let end = at + 2 + code.len()
+        let (from, end) = resume.chars.next_word(part, at + 2)
+        let code: view str = part[from..end]
         let rest = resume.chars.trim(part[end..])
         if resume.kinds.is_code(code) && resume.chars.starts(rest, { c => resume.chars.is_upper(c) }) && std.num.max(resume.kinds.title(rest), resume.kinds.degree(rest)) >= 3 && resume.kinds.place_at_end(", ${part[..end]}") is .Some(_) { return .Some(end) }
         at = at + 2 + (part[at + 2..].find(", ") ?? return .None)
@@ -652,7 +756,7 @@ priv fn is_town_shaped(s: str) -> bool {
 priv fn take_place(mut h: Head) {
     let best: Option<u64> = .None
     let sure: i64 = 1
-    if h.atoms.len() > 1 {
+    if h.atoms.len() > 1 && !h.atoms.any({ a => a.role is .Some(_) }) {
         for i in 0..h.atoms.len() {
             let p = resume.kinds.place(h.atoms[i].text)
             if p > sure {
@@ -677,6 +781,16 @@ priv fn take_place(mut h: Head) {
             h.place_ended = true
             return
         }
+    }
+    // "Milwaukee, WI, Lake Michigan Ledger".
+    for k in 0..h.atoms.len() {
+        let text = h.atoms[k].text.clone()
+        let first = text.find(", ") ?? continue
+        let second = first + 2 + (text[first + 2..].find(", ") ?? continue)
+        if resume.kinds.place(text[..second]) < 3 || resume.kinds.place(text[second + 2..]) >= 2 { continue }
+        h.place = text[..second].clone()
+        h.atoms[k].text = resume.chars.trim(text[second + 2..]).to_owned()
+        return
     }
 }
 
@@ -846,11 +960,27 @@ priv fn parts_by_line(kind: Kind, h: Head) -> Option<Vec<str>> {
 }
 
 /// The two names of an entry, in the order they are written, and what is left over.
-priv struct Names { first: str = "", second: str = "", more: Vec<str> = [], sides: i64 = 0, cut_by_guess: bool = false, by_comma: bool = false }
+priv struct Names { first: str = "", second: str = "", more: Vec<str> = [], sides: i64 = 0, plain: i64 = 0, cut_by_guess: bool = false, by_comma: bool = false }
 
 priv fn names_of(kind: Kind, h: Head, others_have_two: bool) -> Names {
     let n = Names {}
     if h.atoms.is_empty() { return n }
+    // The page says itself which is which.
+    if h.atoms.any({ a => a.role is .Some(_) }) {
+        for a in h.atoms { if a.role == .Some(.Title) && n.first == "" { n.first = a.text.clone() } else if a.role == .Some(.Organization) && n.second == "" { n.second = a.text.clone() } else { n.more.push(a.text.clone()) } }
+        if n.first == "" { n.first = std.mem.take(mut n.second) } else if n.second != "" {
+            n.sides = 40
+            n.plain = lean(kind, n.first) - lean(kind, n.second)
+            // The names stay in the order they are written.
+            if h.atoms.any({ a => a.role is .Some(_) && a.role == .Some(.Organization) && a.text == n.second }) && [a.role for a in h.atoms if a.role is .Some(_)][0] == .Some(.Organization) {
+                let first = std.mem.take(mut n.first)
+                n.first = std.mem.replace(mut n.second, first)
+                n.sides = -40
+                n.plain = -n.plain
+            }
+        }
+        return n
+    }
     let parts = parts_by_line(kind, h) ?? [a.text.clone() for a in h.atoms]
     if parts.len() == 1 {
         let s = parts[0].clone()
@@ -882,19 +1012,20 @@ priv fn names_of(kind: Kind, h: Head, others_have_two: bool) -> Names {
         for i in 0..parts.len() { if i != a && i != b { n.more.push(parts[i].clone()) } }
     }
     if n.second != "" { n.sides = lean(kind, n.first) - lean(kind, n.second) }
+    n.plain = n.sides
     n
 }
 
 /// One entry as read, before its names are told apart.
 priv struct Entry { head: Head, names: Names, body: Vec<u64>, said: str }
 
-priv fn entries_of(kind: Kind, lines: [resume.layout.Line]) -> Vec<Entry> {
+priv fn entries_of(kind: Kind, lines: [resume.layout.Line], main: bool) -> Vec<Entry> {
     let heads: Vec<(Head, Vec<u64>, str)> = []
     let two: u64 = 0
     let slots: Map<u64, u64> = Map.new()
+    let manner = resume.manner.manner_of(lines)
     for b in blocks_of(lines) {
-        let h = head_of(lines, b.head)
-        take_place(mut h)
+        let h = head_of(lines, b.head, manner)
         let k = h.atoms.len()
         while k > 0 {
             k -= 1
@@ -905,8 +1036,12 @@ priv fn entries_of(kind: Kind, lines: [resume.layout.Line]) -> Vec<Entry> {
             }
             if h.atoms.len() > 1 && resume.chars.listed(TERMS, std.text.lower(h.atoms[k].text)) { h.terms.push((try h.atoms.remove(k)).ok() ?? continue) }
         }
-        if h.slot > 0 { slots.insert(h.slot, (slots.lookup(h.slot) ?? 0) + 1) }
         heads.push((h, b.body.clone(), std.text.join([lines[i].said.clone() for i in b.head], ", ")))
+    }
+    if main && !manner.labels { settle_together(kind, mut heads) }
+    for h in mut heads {
+        if h.0.place == "" { take_place(mut h.0) }
+        if h.0.slot > 0 { slots.insert(h.0.slot, (slots.lookup(h.0.slot) ?? 0) + 1) }
     }
     let usual: u64 = 0
     for h in heads { if (slots.lookup(h.0.slot) ?? 0) > (slots.lookup(usual) ?? 0) { usual = h.0.slot } }
@@ -924,6 +1059,101 @@ priv fn entries_of(kind: Kind, lines: [resume.layout.Line]) -> Vec<Entry> {
         out.push(Entry { head: h.clone(), names, body: body.clone(), said: said.clone() })
     }
     out
+}
+
+/// Which parts of a heading are the job, the employer and the place.
+@derive(Copy, Eq)
+priv struct Seats { first: u64, second: u64, place: Option<u64> }
+
+/// How a part of a heading reads: as the first name or the second, and as a place.
+@derive(Copy)
+priv struct Weight { lean: i64, place: i64 }
+
+priv fn weights_of(kind: Kind, h: Head) -> Vec<Weight> {
+    [Weight { lean: std.num.clamp(lean(kind, a.text), -6, 6), place: resume.kinds.place(a.text) } for a in h.atoms]
+}
+
+/// How well one heading reads with its parts taken so.
+priv fn fit(w: [Weight], s: Seats) -> i64 {
+    let sum = w[s.first].lean - w[s.second].lean
+    for i in 0..w.len() {
+        if i == s.first || i == s.second { 
+            if w[i].place >= 3 { sum -= 4 }
+            continue
+        }
+        if s.place == .Some(i) {
+            sum += (if w[i].place >= 3 { 6 } else if w[i].place == 2 { 4 } else if w[i].place == 1 { 1 } else { -5 }) - std.num.max(w[i].lean.abs() - 2, 0)
+        } else { sum -= (if w[i].place >= 2 { 5 } else { 1 }) + w[i].lean.abs() / 2 }
+    }
+    sum
+}
+
+priv fn seatings(n: u64) -> Vec<Seats> {
+    let out: Vec<Seats> = []
+    for a in 0..n {
+        for b in 0..n {
+            if a == b { continue }
+            out.push(Seats { first: a, second: b, place: .None })
+            for p in 0..n { if p != a && p != b { out.push(Seats { first: a, second: b, place: .Some(p) }) } }
+        }
+    }
+    out
+}
+
+/// The entries of a section are written alike, so their parts are told from all of them together: the
+/// reading that suits every entry best holds for each, and the plain ones settle the others. Where two
+/// readings suit them about as well, nothing is settled here.
+priv fn settle_together(kind: Kind, mut heads: Vec<(Head, Vec<u64>, str)>) {
+    // The entries whose parts stand in the same places, the most there are.
+    let best: Vec<u64> = []
+    for i in 0..std.num.min(heads.len(), 60) {
+        let same: Vec<u64> = []
+        for j in 0..heads.len() { if set_out_alike(heads[i].0, heads[j].0) { same.push(j) } }
+        if same.len() > best.len() { best = same }
+    }
+    if best.len() < 2 || heads[best[0]].0.place != "" { return }
+    let n = heads[best[0]].0.atoms.len()
+    if n < 2 || n > 5 { return }
+    // "Product Manager — Core Platform" over "Acme Corp".
+    for i in best {
+        let h = heads[i].0.clone()
+        take_place(mut h)
+        if parts_by_line(kind, h) is .Some(_) { return }
+    }
+    let weights = [weights_of(kind, heads[i].0) for i in best]
+    // Both names in one part, and the place in the other.
+    if n == 2 { for p in 0..2 {
+        if weights.count({ w => w[p].place >= 2 && w[p].place > w[1 - p].place }) * 2 <= weights.len() { continue }
+        for i in best { heads[i].0.take(p) }
+        return
+    } }
+    if n == 2 { for p in 0..2 { if weights.all({ w => w[p].place >= 1 && w[p].lean.abs() <= 1 }) && best.all({ i => heads[i].0.atoms[1 - p].text.contains(",") }) { return } } }
+    let most: i64 = -1_000_000
+    let next: i64 = -1_000_000
+    let found = Seats { first: 0, second: 1, place: .None }
+    for s in seatings(n) {
+        let sum: i64 = 0
+        for w in weights { sum += fit(w, s) }
+        if sum > most {
+            next = most
+            most = sum
+            found = s
+        } else if sum > next { next = sum }
+    }
+    if most - next < 3 { return }
+    for k in 0..best.len() {
+        let contrary = weights[k][found.first].lean - weights[k][found.second].lean <= -4
+        take_seats(mut heads[best[k]].0, found, contrary)
+    }
+}
+
+priv fn set_out_alike(a: Head, b: Head) -> bool { a.atoms.len() == b.atoms.len() && a.place == b.place && [i for i in 0..a.atoms.len()].all({ i => a.atoms[i].slot == b.atoms[i].slot && a.atoms[i].nth == b.atoms[i].nth }) }
+
+priv fn take_seats(mut h: Head, s: Seats, contrary: bool) {
+    h.atoms[s.first].role = .Some(.Title)
+    h.atoms[s.second].role = .Some(.Organization)
+    h.contrary = contrary
+    if s.place is .Some(p) { h.take(p) }
 }
 
 /// Which of the two names comes first in this section: more than zero for the job or the degree.
@@ -949,15 +1179,15 @@ priv fn is_seat(s: str) -> bool { ["committee", "panel", "board", "jury", "task 
 
 /// The order every job of a section keeps, when at least two are plain about it.
 priv fn order_of(all: [Entry]) -> i64 {
-    let first = [e.names.sides for e in all if e.names.second != "" && e.names.sides >= 3].len()
-    let last = [e.names.sides for e in all if e.names.second != "" && e.names.sides <= -3].len()
+    let first = [true for e in all if e.names.second != "" && e.names.plain >= 3].len()
+    let last = [true for e in all if e.names.second != "" && e.names.plain <= -3].len()
     if first >= 2 && last == 0 { 4 } else if last >= 2 && first == 0 { -4 } else { 0 }
 }
 
 /// One role per entry. Experience, projects, leadership and what is kept under its own name have one
 /// shape. `section` starts the ids and `place` the flags.
 pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes: Notes) -> Vec<resume.Role> {
-    let all = entries_of(if section == "proj" { .Project } else { .Job }, lines)
+    let all = entries_of(if section == "proj" { .Project } else { .Job }, lines, section == "exp")
     let usual = usual_side(all)
     // One resume is set in one way: what the jobs show holds for the rest of it.
     if section == "exp" { notes.order = order_of(all) } else { usual += notes.order }
@@ -998,7 +1228,7 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
             let against = (n.sides > 0) != job_first && n.sides.abs() >= 4 && section != "proj" && notes.order == 0
             // Nothing said which is which, or the comma that divides them was one of several.
             let several = n.by_comma && notes.order == 0 && n.second.contains(",") && !lists_partners(n.second) && !is_form_of_firm(resume.chars.last_word(n.second))
-            if (section != "proj" && side.abs() < 2) || (several && section != "exp") || against {
+            if e.head.contrary || (section != "proj" && side.abs() < 2) || (several && section != "exp") || against {
                 notes.say("$at.title", "The job and the employer may be swapped")
                 notes.say("$at.organization", "The job and the employer may be swapped")
             }
@@ -1078,7 +1308,7 @@ priv fn add(mut to: Vec<resume.Bullet>, entry: str, move text: str) { to.push(re
 
 /// One school per entry.
 pub fn schools_of(lines: [resume.layout.Line], place: str, mut notes: Notes) -> Vec<resume.School> {
-    let all = entries_of(.School, lines)
+    let all = entries_of(.School, lines, true)
     // A degree first counts above zero here too.
     let usual = usual_side(all)
     let out: Vec<resume.School> = []
@@ -1103,7 +1333,7 @@ pub fn schools_of(lines: [resume.layout.Line], place: str, mut notes: Notes) -> 
             let degree_first = side > 0
             s.credential = if degree_first { n.first.clone() } else { n.second.clone() }
             s.institution = if degree_first { n.second.clone() } else { n.first.clone() }
-            if side.abs() < 2 {
+            if e.head.contrary || side.abs() < 2 {
                 notes.say("$at.institution", "The school and the degree may be swapped")
                 notes.say("$at.credential", "The school and the degree may be swapped")
             }
@@ -1167,7 +1397,7 @@ pub fn holds_entries(lines: [resume.layout.Line], title: str) -> bool {
     let named: u64 = 0
     for b in blocks {
         if b.head.is_empty() { continue }
-        let h = head_of(lines, b.head)
+        let h = head_of(lines, b.head, resume.manner.manner_of(lines))
         take_place(mut h)
         guess_place(mut h, 0, 2, false)
         let n = names_of(.Job, h, false)
