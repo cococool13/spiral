@@ -68,6 +68,7 @@ pub struct Strip {
     on: Option<u64> = .None
     grade: Grade = .Small
     looked: u64 = 0
+    raised: bool = false
     cutting: u64 = 0
     sharpening: bool = false
     keep: Option<Keep> = .None
@@ -92,6 +93,8 @@ pub struct Strip {
 
 // Milliseconds.
 priv const REST: f64 = 60.0
+/// Long enough that the pointer is not just passing, before the picture goes over other apps' windows.
+priv const RAISE: f64 = 250.0
 priv const SWAP: f64 = 90.0
 priv const HUGE_AFTER: f64 = 350.0
 priv const AHEAD_AFTER: f64 = 150.0
@@ -187,7 +190,7 @@ priv fn Strip.show(mut s: Strip) needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys, st
 }
 
 /// The band goes down. What was only looked at goes too; what was clicked stays.
-priv fn Strip.go(mut s: Strip) needs { Sys, stage.Sys, mac.Cf, mac.Ns } {
+priv fn Strip.go(mut s: Strip) needs { Sys, stage.Sys, mac.Cf, mac.Ns, std.sys.Clock } {
     s.band.shown = false
     s.aim = .None
     s.on_credit = false
@@ -204,7 +207,11 @@ priv fn Strip.staged(mut s: Strip, act: (mut stage.Stage) -> () from { act }) {
     }
 }
 
-priv fn Strip.unlook(mut s: Strip) needs { stage.Sys, mac.Cf, mac.Ns } {
+priv fn Strip.unlook(mut s: Strip) needs { stage.Sys, mac.Cf, mac.Ns, std.sys.Clock } {
+    if s.raised {
+        s.raised = false
+        s.staged({ g => g.lower() })
+    }
     // What was clicked is on the glass until it is on the desktop.
     if s.on.is_none() || s.waiting() { return }
     s.on = .None
@@ -459,6 +466,10 @@ priv fn Strip.look_after(mut s: Strip) needs { Sys, stage.Sys, stage.Choice, mac
     }
     if s.aim is .Some(at) && s.on != .Some(at) && s.band.shown && (s.armed || s.by_keys) && since(s.rested) >= REST {
         if s.held(at) is .Some(x) { s.look(x) }
+    }
+    if s.on.is_some() && s.on == s.aim && !s.raised && s.band.shown && since(s.rested) >= RAISE {
+        s.raised = true
+        s.staged({ g => g.raise(Sys.mouse(Sys.event_class())) })
     }
     if s.on is .Some(at) && !s.sharpening && s.cutting == 0 && !s.waiting() {
         if s.held(at) is .Some(x) {

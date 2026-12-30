@@ -412,3 +412,13 @@ test "every copy of one picture is kept under one name, so a better one later is
     assert name_for("/x/thumbs/c-12.lg.jpg") == "c-12.heic"
     assert name_for("/x/staging/3840/c-12.jpg") == name_for("/x/thumbs/c-12.lg.jpg")
 }
+
+test "a picture is raised only on a screen whose desktop some window hides" {
+    let first = Place { index: 0, name: "A", x: 0.0, y: 0.0, wide: 1440.0, tall: 900.0, width: 1440, height: 900 }
+    // To the right, its bottom 100 points higher.
+    let second = Place { index: 1, name: "B", x: 1440.0, y: 100.0, wide: 1000.0, tall: 800.0, width: 1000, height: 800 }
+    let there: [mac.Rect; 1] = [mac.rect(1600.0, 50.0, 700.0, 500.0)]
+    assert hidden(second, 900.0, there) && !hidden(first, 900.0, there)
+    let none: [mac.Rect; 2] = [mac.rect(100.0, 100.0, 180.0, 30.0), mac.rect(1300.0, 0.0, 200.0, 800.0)]
+    assert !hidden(first, 900.0, none) && !hidden(second, 900.0, none)
+}

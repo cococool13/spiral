@@ -1,7 +1,7 @@
 """Uses Spiral's band the way a person does, with the real pointer and keys, and looks at it only from
 outside: its windows, its captures and the wallpaper macOS says is chosen. Run it through smoke.sh.
 
-  visit.py <program> <folder> [visit | motion | states | flashes | keys | weight | launches | parting | slow | edge | words]
+  visit.py <program> <folder> [visit | motion | states | flashes | keys | weight | launches | parting | slow | edge | words | over]
 
 It moves the pointer, so it starts only after two minutes without anyone at the Mac, and lets go the
 moment someone is back. The desktop ends as it began.
@@ -408,6 +408,31 @@ def slow(h):
     light = [sum(f[1::4]) / (len(f) // 4) for _, f in frames]
     h.check(f"no flash in {len(frames)} frames, light {min(light):.0f} to {max(light):.0f}", max(light) - min(light) < 6)
     h.ours(); h.key(Z, CMD); ok, _ = h.until(h.same, 8); h.check("one Command+Z undoes it all", ok)
+
+
+COVER = """ObjC.import('AppKit'); const app = $.NSApplication.sharedApplication; app.setActivationPolicy(1);
+const w = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSScreen.mainScreen.visibleFrame, 0, 2, false);
+w.backgroundColor = $.NSColor.whiteColor; w.orderFrontRegardless; app.run"""
+
+
+def over(h):
+    """A window of another app over the whole desktop: resting shows the picture over it, passing by does not."""
+    band, mid, y = low(h); cover = subprocess.Popen(["osascript", "-l", "JavaScript", "-e", COVER])
+    try:
+        spot = (mid - 100, band["y"] - 400, 200, 1); white = lambda: min(pixels(*spot)) > 250
+        shown, _ = h.until(white, 6); h.check("another app's window hides the desktop", shown)
+        h.move(mid - 1200, band["y"] - 200); h.move(mid - 1200, y, 4)
+        still = True
+        for i in range(24): h.move(mid - 1200 + i * 60, y, 3); still = still and white()
+        h.check("passing over pictures raises none", still)
+        h.move(mid + 260, y, 4); up, ms = h.until(lambda: not white()); h.check(f"resting raises it after {ms:.0f} ms", up)
+        time.sleep(.6); subprocess.run(["screencapture", "-x", os.path.join(h.folder, "over.png")]); d = h.band()
+        h.check("the band stays on top", d and any(w["id"] == d["id"] for w in windows()[:12]))
+        h.move(mid, band["y"] - 300, 6); back, ms = h.until(white); h.check(f"moving off gives the window back in {ms:.0f} ms", back)
+        h.move(mid + 260, y, 6); h.until(lambda: not white()); time.sleep(.4); h.click()
+        back, ms = h.until(white); h.check(f"so does a click, in {ms:.0f} ms", back)
+        time.sleep(1.5); h.check("and it stays", white())
+    finally: cover.kill()
 
 
 def edge(h):

@@ -20,6 +20,9 @@ priv enum Glass { Clear, Preview, Sharp }
 pub struct Stage {
     root: str
     panes: Vec<Pane> = []
+    /// The same picture over other apps' windows, and when it began to leave, or 0. See `raise`.
+    over: Option<Pane> = .None
+    lowered: u64 = 0
     picture: Option<Picture> = .None
     /// Grows with each look, so a late answer for an earlier one is dropped.
     turn: u64 = 0
@@ -128,6 +131,7 @@ pub fn Stage.settle(mut s: Stage, move done: Done) needs { Sys, Choice, mac.Cf, 
 pub fn Stage.step(mut s: Stage) -> bool needs { Sys, Choice, mac.Cf, mac.Ns, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
     s.follow_screens()
     let now = std.sys.Clock.now()
+    if s.lowered != 0 && now - s.lowered > FADED_NS { drop_over(mut s) }
     match s.keeping {
         .No | .Cutting => {}
         .Set { at } => {
@@ -155,6 +159,7 @@ pub fn Stage.back(mut s: Stage) needs { Sys, Choice, mac.Cf, mac.Ns, mac.Picture
 pub fn Stage.close(move s: Stage) needs { Sys, mac.Cf, std.sys.Clock } {
     // The window has gone, so nobody waits for this; without it the old wallpaper could show for a moment.
     if s.keeping is .Set { .. } || s.keeping is .Taken { .. } { std.sys.Clock.sleep(std.time.millis(1000)) }
+    drop_over(mut s)
     drop_panes(s.panes)
 }
 
@@ -199,7 +204,7 @@ priv fn Stage.cover(mut s: Stage) needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, m
 }
 
 priv fn Stage.show(s: Stage, seconds: f64, cuts: [Cut]) needs { Sys, mac.Cf, mac.Ns } {
-    repaint(seconds, s.panes) { p =>
+    repaint(seconds, all_panes(s)) { p =>
         for c in cuts {
             if c.place != p.place { continue }
             Sys.contents(p.layer, .Some(c.surface))
@@ -215,7 +220,7 @@ priv fn Stage.clear(mut s: Stage, seconds: f64) needs { Sys, mac.Cf, mac.Ns } {
     s.turn += 1
     if s.glass is .Clear { return }
     s.glass = .Clear
-    repaint(seconds, s.panes) { p => Sys.contents(p.layer, .None) }
+    repaint(seconds, all_panes(s)) { p => Sys.contents(p.layer, .None) }
 }
 
 /// One change on every screen in the same frame, faded unless the person asked for less motion.
@@ -241,6 +246,7 @@ priv fn repaint(seconds: f64, panes: [Pane], f: (Pane) -> () from { f }) needs {
 /// Fresh, clear glass when a screen came, went, moved or changed size. The next look fills it.
 priv fn Stage.follow_screens(mut s: Stage) needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
     if s.panes.map({ p => p.place.clone() }) == places() { return }
+    drop_over(mut s)
     drop_panes(s.panes)
     s.panes = panes()
     s.glass = .Clear
@@ -264,15 +270,15 @@ priv fn places() -> Vec<Place> needs { mac.Cf, mac.Ns, mac.DesktopSys } {
 
 priv fn panes() -> Vec<Pane> needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
     let out: Vec<Pane> = []
-    for place in places() { out.push(pane(place)) }
+    for place in places() { out.push(pane(place, Sys.level_for(ABOVE_DESKTOP).to_i64() + 1, EVERY_SPACE)) }
     out
 }
 
-priv fn pane(place: Place) -> Pane needs { Sys, mac.Cf } {
+priv fn pane(place: Place, level: i64, spaces: u64) -> Pane needs { Sys, mac.Cf } {
     let window = Sys.init_window(Sys.alloc(Sys.window_class()), move mac.rect(place.x, place.y, place.wide, place.tall), 0, BUFFERED, false)
-    Sys.level(window, Sys.level_for(ABOVE_DESKTOP).to_i64() + 1)
+    Sys.level(window, level)
     Sys.ignore_mouse(window, true)
-    Sys.behave(window, EVERY_SPACE)
+    Sys.behave(window, spaces)
     Sys.opaque(window, false)
     Sys.ground(window, Sys.clear(Sys.color_class()))
     let view = Sys.view(window)

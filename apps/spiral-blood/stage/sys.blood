@@ -29,6 +29,12 @@ pub shareable extern service Sys {
     @objc("addSublayer:") priv fn add(l: mac.Obj, k: mac.Obj)
     @objc("setFrame:") priv fn place(l: mac.Obj, move r: mac.Rect)
     @objc("setContents:") priv fn contents(l: mac.Obj, i: Option<mac.Obj>)
+    @objc("contents") priv fn shown(l: mac.Obj) -> Option<mac.Obj>
+    @objc("contentsRect") priv fn shown_part(l: mac.Obj) -> mac.Rect
+    @objc("setAlphaValue:") priv fn alpha(w: mac.Obj, a: f64)
+    @objc("animator") priv fn animator(w: mac.Obj) -> mac.Obj
+    @objc("doubleValue") priv fn double(n: mac.Obj) -> f64
+    priv fn windows(which: u32, under: u32) -> mac.Obj = "CGWindowListCopyWindowInfo"
     @objc("setContentsRect:") priv fn part(l: mac.Obj, move r: mac.Rect)
     @objc("addAnimation:forKey:") priv fn animate(l: mac.Obj, a: mac.Obj, k: mac.Obj)
     @objc("setDuration:") priv fn lasts(a: mac.Obj, s: f64)
