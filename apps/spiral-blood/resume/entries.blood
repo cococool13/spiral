@@ -671,7 +671,6 @@ priv fn guess_place(mut h: Head, usual: u64, needs: u64, ends: bool) {
         if !plain || resume.kinds.title(name) >= 3 || resume.kinds.degree(name) >= 3 || resume.kinds.is_state_university(name) { continue }
         h.place = resume.chars.trim(text[at + 1..]).to_owned()
         h.atoms[k].text = resume.chars.trim(text[..at]).to_owned()
-        h.place_guessed = true
         return
     }
     // One part more than the entry has names for: the last that could be a town is one.
@@ -904,6 +903,7 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
     let usual = usual_side(all)
     // One resume is set in one way: what the jobs show holds for the rest of it.
     if section == "exp" { notes.order = order_of(all) } else { usual += notes.order }
+    let two = [true for e in all if e.names.second != ""].len()
     let out: Vec<resume.Role> = Vec.with_capacity(all.len())
     // The employer several jobs stand under, and its place.
     let over = ""
@@ -932,7 +932,9 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
             role.title = if job_first { n.first.clone() } else { n.second.clone() }
             role.organization = if job_first { n.second.clone() } else { n.first.clone() }
             let against = (n.sides > 0) != job_first && n.sides.abs() >= 4 && section != "proj" && notes.order == 0
-            if side.abs() < 3 || n.cut_by_guess || against {
+            // Nothing said which is which, or the comma that divides them was one of several.
+            let several = n.by_comma && notes.order == 0 && n.second.contains(",") && !lists_partners(n.second) && !is_form_of_firm(resume.chars.last_word(n.second))
+            if (section != "proj" && side.abs() < 2) || (several && section != "exp") || against {
                 notes.say("$at.title", "The job and the employer may be swapped")
                 notes.say("$at.organization", "The job and the employer may be swapped")
             }
@@ -959,7 +961,7 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
             if !names_employer && over != "" && section != "proj" {
                 role.organization = over.clone()
                 if role.location == "" { role.location = over_place.clone() }
-                if waiting is .None && i > 0 { notes.say("$at.organization", "Taken from the job above") }
+                if waiting is .None && i > 0 && two * 3 > all.len() * 2 { notes.say("$at.organization", "Taken from the job above") }
             } else if weight.abs() < 3 { notes.say(if names_employer { "$at.organization" } else { "$at.title" }, "Only one name stands over this entry") }
         }
         waiting = .None
@@ -973,8 +975,10 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
         }
         for link in links { if role.organization == "" && section != "exp" { role.organization = link.clone() } else { n.more.push(link.clone()) } }
         if e.head.unsure { notes.say(at, UNCLEAR) }
-        for text in n.more { add(mut role.bullets, role.id, text.clone()) }
-        if n.more.len() > 0 { for b in 0..n.more.len() { notes.say("$at.bullets.$b", "This stood beside the job’s name") } }
+        for b in 0..n.more.len() {
+            if section == "exp" || names_something(n.more[b]) { notes.say("$at.bullets.$b", "This stood beside the job’s name") }
+            add(mut role.bullets, role.id, n.more[b].clone())
+        }
         for k in body {
             if lines[k].unsure { notes.say("$at.bullets.${role.bullets.len()}", UNCLEAR) }
             add(mut role.bullets, role.id, lines[k].said.clone())
@@ -999,6 +1003,9 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
     }
     out
 }
+
+/// Whether a part left over could have been one of the names.
+priv fn names_something(s: str) -> bool { std.num.max(resume.kinds.title(s), resume.kinds.employer(s)) >= 4 || resume.kinds.school(s) >= 4 || resume.kinds.place(s) >= 2 || resume.dates.find(s) is .Some(_) }
 
 priv fn add(mut to: Vec<resume.Bullet>, entry: str, move text: str) { to.push(resume.Bullet { id: "$entry-b-${to.len()}", text }) }
 
@@ -1027,7 +1034,7 @@ pub fn schools_of(lines: [resume.layout.Line], place: str, mut notes: Notes) -> 
             let degree_first = side > 0
             s.credential = if degree_first { n.first.clone() } else { n.second.clone() }
             s.institution = if degree_first { n.second.clone() } else { n.first.clone() }
-            if side.abs() < 3 || n.cut_by_guess {
+            if side.abs() < 2 {
                 notes.say("$at.institution", "The school and the degree may be swapped")
                 notes.say("$at.credential", "The school and the degree may be swapped")
             }
@@ -1048,7 +1055,7 @@ pub fn schools_of(lines: [resume.layout.Line], place: str, mut notes: Notes) -> 
         if e.head.unsure { notes.say(at, UNCLEAR) }
         for link in e.head.links { add(mut s.notes, s.id, link.clone()) }
         for text in n.more {
-            notes.say("$at.notes.${s.notes.len()}", "This stood beside the school’s name")
+            if names_something(text) { notes.say("$at.notes.${s.notes.len()}", "This stood beside the school’s name") }
             add(mut s.notes, s.id, text.clone())
         }
         for k in e.body {

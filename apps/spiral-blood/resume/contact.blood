@@ -463,7 +463,7 @@ pub fn read(header: [resume.layout.Line], seen: bool, mut doc: resume.Doc, mut n
             doc.headline.push(parts[at].text)
             parts = without_part(parts, at)
         }
-        if resume.kinds.title(doc.headline) < 2 { notes.say("headline", "This stood under the name and may be something else") }
+        if resume.kinds.title(doc.headline) < 2 && (parts.len() > 0 || resume.chars.any(doc.headline, { c => c == ':' || c == '@' || c >= '0' && c <= '9' })) { notes.say("headline", "This stood under the name and may be something else") }
     }
     if doc.contact.location == "" && parts.len() > 0 {
         for i in 0..parts.len() {
@@ -474,11 +474,15 @@ pub fn read(header: [resume.layout.Line], seen: bool, mut doc: resume.Doc, mut n
             break
         }
     }
-    for p in parts { notes.say("contact", "“${p.text}” was not placed") }
+    for p in parts {
+        // "Contact Details" over them, or the name again with the number of the page.
+        if resume.headings.heading_of(p.text) is .Some(_) || resume.headings.says_contact(p.text) || doc.contact.name != "" && p.text.contains(doc.contact.name) { continue }
+        notes.say("contact", "“${p.text}” was not placed")
+    }
     if doc.contact.name == "" { notes.say("contact.name", "No name was found") }
     if prose != "" {
         doc.summary = prose
-        notes.say("summary", "These lines had no heading")
+        if seen { notes.say("summary", "These lines had no heading") }
     }
 }
 

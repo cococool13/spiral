@@ -456,8 +456,6 @@ priv fn understood(flows: [resume.layout.Flow], seen: bool) -> Intake {
             .Summary => {
                 doc.summary = prose_of(body)
                 if hard { notes.say("summary", resume.entries.UNCLEAR) }
-                // Taken for one by what it holds, and the name it had goes nowhere else.
-                for t in titles { if t != "" && resume.headings.heading_of(t) is .None { notes.say("summary", "It was headed “$t”") } }
             }
             .Skills => { doc.skills = resume.entries.skills_of(body, mut notes) }
             .Experience => { doc.experience.append_move(resume.entries.roles_of(body, "exp", "experience", mut notes)) }
@@ -504,8 +502,11 @@ priv fn understood(flows: [resume.layout.Flow], seen: bool) -> Intake {
     }
     if seen { doubt(doc, mut notes) }
     doubt_gaps(doc, seen, mut notes)
+    doubt_shapes(doc, mut notes)
+    if doc.experience.is_empty() { notes.say("experience", "No jobs were found") }
+    if doc.education.is_empty() { notes.say("education", "No school was found") }
     if doc.contact.email == "" { notes.say("contact.email", "No email was found") }
-    if doc.contact.phone == "" { notes.say("contact.phone", "No phone was found") }
+    if seen && doc.contact.phone == "" { notes.say("contact.phone", "No phone was found") }
     if doc.contact.location == "" { notes.say("contact.location", "No location was found") }
     Intake { doc, flags: notes.flags }
 }
@@ -575,9 +576,71 @@ priv fn doubt_gaps(doc: Doc, seen: bool, mut notes: resume.entries.Notes) {
     for i in 0..doc.skills.len() {
         for n in 0..doc.skills[i].items.len() {
             let item: view str = doc.skills[i].items[n]
-            if resume.chars.word_count(item) >= 6 && capitals(item) >= 4 { notes.say("skills.$i.items.$n", "This may be several skills") }
+            if seen && resume.chars.word_count(item) >= 6 && capitals(item) >= 4 { notes.say("skills.$i.items.$n", "This may be several skills") }
         }
     }
+}
+
+const CUT: str = "This may not be whole"
+const TWO: str = "This may hold more than one thing"
+
+/// Marks what is shaped like nothing a person writes: a bracket nobody closed, a name that ends in
+/// "and", dates inside a name, or a line that starts in the middle of a sentence.
+priv fn doubt_shapes(doc: Doc, mut notes: resume.entries.Notes) {
+    doubt_shapes_in("experience", doc.experience, mut notes)
+    doubt_shapes_in("projects", doc.projects, mut notes)
+    doubt_shapes_in("leadership", doc.leadership, mut notes)
+    for i in 0..doc.extras.len() {
+        doubt_shapes_in("extras.$i.entries", doc.extras[i].entries, mut notes)
+        let lower = [true for b in doc.extras[i].lines if opens_small(b.text)].len()
+        for n in 0..doc.extras[i].lines.len() {
+            let text: view str = doc.extras[i].lines[n].text
+            if is_cut(text) || (lower == 1 && doc.extras[i].lines.len() > 1 && opens_small(text)) { notes.say("extras.$i.lines.$n", CUT) } else if holds_an_entry(text) { notes.say("extras.$i.lines.$n", TWO) }
+        }
+    }
+    for i in 0..doc.education.len() {
+        let s: view School = doc.education[i]
+        for (field, text) in [("institution", s.institution.clone()), ("credential", s.credential.clone()), ("location", s.location.clone())] { if let_doubt(text) is .Some(why) { notes.say("education.$i.$field", why) } }
+        for n in 0..s.notes.len() { if holds_an_entry(s.notes[n].text) { notes.say("education.$i.notes.$n", TWO) } }
+    }
+    for i in 0..doc.skills.len() {
+        for n in 0..doc.skills[i].items.len() {
+            let item: view str = doc.skills[i].items[n]
+            if resume.chars.word_count(item) >= 9 || resume.wrap.ends_a_sentence(item) && resume.chars.word_count(item) >= 4 { notes.say("skills.$i.items.$n", "This may be no skill") }
+        }
+    }
+    for i in 0..doc.awards.len() { if is_cut(doc.awards[i]) { notes.say("awards.$i", CUT) } }
+}
+
+priv fn doubt_shapes_in(place: str, roles: [Role], mut notes: resume.entries.Notes) {
+    let dated = [true for r in roles if !is_blank(r.start) || !is_blank(r.end)].len()
+    for i in 0..roles.len() {
+        let r: view Role = roles[i]
+        for (field, text) in [("title", r.title.clone()), ("organization", r.organization.clone()), ("location", r.location.clone())] { if let_doubt(text) is .Some(why) { notes.say("$place.$i.$field", why) } }
+        if place != "experience" && dated >= 2 && dated * 3 >= roles.len() * 2 && is_blank(r.start) && is_blank(r.end) { notes.say("$place.$i", "The others have dates") }
+        let lower = [true for b in r.bullets if opens_small(b.text)].len()
+        for n in 0..r.bullets.len() {
+            let text: view str = r.bullets[n].text
+            if holds_an_entry(text) { notes.say("$place.$i.bullets.$n", TWO) } else if is_cut(text) || (lower == 1 && r.bullets.len() > 1 && opens_small(text)) { notes.say("$place.$i.bullets.$n", CUT) }
+        }
+    }
+}
+
+priv fn opens_small(s: str) -> bool { resume.chars.starts(s, { c => resume.chars.is_lower(c) }) }
+
+priv fn is_cut(s: str) -> bool { s.count("(") != s.count(")") && !resume.chars.starts(s, { c => c >= '0' && c <= '9' }) || resume.wrap.dangles(s) }
+
+/// "Budget of 3.8 M€ 2015 - 2019 | Harbour Foods": the next entry, taken in with a line.
+priv fn holds_an_entry(s: str) -> bool {
+    if resume.chars.word_count(s) < 6 || !(s.contains(" | ") || s.contains(" · ") || s.contains(" • ")) { return false }
+    resume.dates.split(s) is .Some(r) && r.start.year is .Some(_) && (r.end.present || r.end.year is .Some(_))
+}
+
+priv fn let_doubt(name: str) -> Option<str> {
+    if name == "" { return .None }
+    if is_cut(name) || opens_small(name) && name.contains(" ") && !name.starts_with("dir. ") { return .Some(CUT) }
+    if resume.chars.word_count(name) > 14 || name.contains(" | ") || resume.dates.split(name) is .Some(r) && r.start.year is .Some(_) && r.end.year is .Some(_) { return .Some(TWO) }
+    .None
 }
 
 priv fn is_blank(d: DateMark) -> bool { d.raw == "" && !d.present }

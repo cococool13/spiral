@@ -1985,6 +1985,12 @@ pub fn names_a_pastime(title: str) -> bool {
     low.contains("interest") || low.contains("interes") || SIGNS.any({ s => s.1 == .Interests && low.contains(s.0) })
 }
 
+/// "Contact Details", "Personal Information".
+pub fn says_contact(title: str) -> bool {
+    let words = std.text.split_whitespace(plain(title))
+    words.len() <= 4 && words.all({ w => resume.chars.listed(["contact", "contacts", "personal", "details", "information", "info", "kontakt", "kontaktdaten", "coordonnees", "contatti", "contacto", "address", "me", "in", "touch", "get", "find", "reach"], resume.chars.trim_by(w, { c => !resume.chars.is_alnum(c) })) })
+}
+
 /// Whether any word of a heading says what it holds.
 pub fn says_something(title: str) -> bool {
     let low = plain(title)
