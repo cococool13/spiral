@@ -27,5 +27,6 @@ Package {
         Dep { name: "core" }
         Dep { name: "live", allow_ffi: true }
         Dep { name: "mac", allow_ffi: true }
+        Dep { name: "stage", allow_ffi: true }
     ]
 }

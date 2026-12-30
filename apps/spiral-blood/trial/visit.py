@@ -1,7 +1,7 @@
 """Uses Spiral's band the way a person does, with the real pointer and keys, and looks at it only from
 outside: its windows, its captures and the wallpaper macOS says is chosen. Run it through smoke.sh.
 
-  visit.py <program> <folder> [visit | motion | states | flashes | keys | weight | launches]
+  visit.py <program> <folder> [visit | motion | states | flashes | keys | weight | launches | parting | slow | edge | words | over]
 
 It moves the pointer, so it starts only after two minutes without anyone at the Mac, and lets go the
 moment someone is back. The desktop ends as it began.
@@ -51,8 +51,13 @@ def idle():
     return int(re.search(r'"HIDIdleTime" = (\d+)', subprocess.check_output(["ioreg", "-c", "IOHIDSystem"], text=True)).group(1)) / 1e9
 
 
-def windows(pid):
-    """What the app has on screen, front first."""
+def locked():
+    """Behind the login window there is no desktop to try anything on."""
+    return plistlib.loads(subprocess.check_output(["ioreg", "-n", "Root", "-d1", "-a"])).get("IOConsoleLocked", False)
+
+
+def windows(pid=None):
+    """What the app, or every app, has on screen, front first."""
     out, all = [], windows_of(1, 0)
     for i in range(count(all)):
         d, r = at(all, i), (D * 4)()
@@ -60,7 +65,7 @@ def windows(pid):
         n = {}
         for k in ("OwnerPID", "Number", "Layer"):
             v = ctypes.c_int64(); number(value(d, KEYS[k]), 4, ctypes.byref(v)); n[k] = v.value
-        if n["OwnerPID"] == pid: out.append(dict(id=n["Number"], layer=n["Layer"], x=r[0], y=r[1], w=r[2], h=r[3]))
+        if pid in (None, n["OwnerPID"]): out.append(dict(id=n["Number"], layer=n["Layer"], x=r[0], y=r[1], w=r[2], h=r[3]))
     release(all)
     return out
 
@@ -93,6 +98,8 @@ def picture():
 class Hand:
     def __init__(self, program, folder, env={}):
         if idle() < 120: raise Back()
+        if locked(): sys.exit("this Mac is locked")
+        self.theirs = front()
         os.mkdir(LOCK)
         self.folder, self.last, self.sent, self.wrong = folder, None, time.time(), []
         self.home, self.before, self.plain = self.pointer(), chosen(), picture()
@@ -133,8 +140,12 @@ class Hand:
         self.mine()
         if not self.band() or front() != self.app.pid: raise RuntimeError(f"the band is not in front, {front()} is")
 
-    def click(self):
-        self.ours()
+    def click(self, on=None):
+        """On the band, or on another window of Spiral's that lies on top there."""
+        if on:
+            self.mine(); x, y = self.pointer(); top = next(w for w in windows() if w["x"] <= x < w["x"] + w["w"] and w["y"] <= y < w["y"] + w["h"] and w["layer"] < 1000)
+            if top["id"] != on["id"]: raise RuntimeError("something else lies over it")
+        else: self.ours()
         for kind in (1, 2): self.send(mouse_event(None, kind, Point(*self.last), 0)); time.sleep(.03)
 
     def wheel(self, by, exact=True):
@@ -150,7 +161,8 @@ class Hand:
     def type(self, text, gap=.09):
         for ch in text: self.key(0, text=ch); time.sleep(gap)
 
-    def band(self): return next((w for w in windows(self.app.pid) if w["layer"] == 3), None)
+    def band(self): return next((w for w in windows(self.app.pid) if w["layer"] == 3 and w["h"] > 100), None)
+    def parting(self): return next((w for w in windows(self.app.pid) if w["layer"] == 3 and w["h"] < 100), None)
     def desk(self):
         """The window the desktop is drawn on, when it shows anything."""
         w = next((w for w in windows(self.app.pid) if w["layer"] < 0), None)
@@ -257,18 +269,7 @@ def visit(h):
     h.key(Z, CMD)
     same, ms = h.until(lambda: chosen() == h.before, 8)
     h.check(f"Command+Z put the old desktop back after {ms:.0f} ms", same)
-    # Resume sits this far from the glass's right end, with or without its other words. The glass closes up
-    # once there is nothing more to put back.
-    def glass():
-        band = h.band(); line = pixels(band["x"], band["y"] + 20, band["w"], 1, band["id"])
-        return [x for x in range(len(line) // 4) if line[4 * x + 2] > 120 and line[4 * x + 1] < 70 and line[4 * x + 3] > 200]
-    red, since = glass(), time.time()
-    while time.time() - since < 1.5:
-        if (now := glass()) != red:
-            print(f"the glass went from {red[:1]}-{red[-1:]} to {now[:1]}-{now[-1:]}"); red, since = now, time.time()
-        h.mine(); time.sleep(.05)
-    if not h.check("the glass is there", red): return
-    band = h.band(); h.move(band["x"] + red[-1] - 115, band["y"] + 20, 8); h.click()
+    h.key(19, CMD, "2")
     try: h.check("Resume opened, read a resume, and Settings after it", h.app.wait(20) == 0)
     except subprocess.TimeoutExpired: h.check("Resume opened", False)
 
@@ -355,6 +356,102 @@ def flashes(h):
     h.move(mid, band["y"] - 200, 8); h.key(Z, CMD); same, ms = h.until(h.same, 8)
     h.check(f"Command+Z put the old desktop back after {ms:.0f} ms", same)
     print("memory now %.0f MB, at most ever %.0f, a click and all" % footprint(h.app.pid))
+
+
+def low(h):
+    """The band, its middle and the height of its pictures."""
+    band, _ = h.until(h.band, 10); h.where = band; time.sleep(1.5)
+    return band, band["x"] + band["w"] / 2, band["y"] + band["h"] - 14 - 84
+
+
+def pick(h, x, y, band):
+    """Rests on a picture and clicks it."""
+    h.move(x, band["y"] - 200); time.sleep(.3)
+    while not all(a > 200 for a in pixels(x - 12, y, 24, 1, band["id"])[3::4]): x += 12
+    h.move(x, y, 8, .004); h.until(h.desk); time.sleep(.2); h.click()
+
+
+def kept(h): return sorted(set(re.findall(re.escape(h.folder) + r"/data/wallpapers/[^'\"\\\s]+heic", str(chosen()))))
+
+
+def parting(h):
+    """What stays after a click, for how long, and that it leaves the keyboard alone."""
+    band, mid, y = low(h); was = h.theirs
+    pick(h, mid - 200, y, band)
+    came, ms = h.until(h.parting); at = time.time(); h.check(f"the way back is there {ms:.0f} ms after the click", came)
+    h.until(lambda: not h.band()); time.sleep(.4)
+    h.move(mid, band["y"] - 300, 8); h.shoot("parting")
+    h.check(f"the app in front has the keyboard again ({front()}, it was {was})", front() != h.app.pid)
+    h.until(lambda: not h.parting(), 9); stayed = time.time() - at; h.check(f"it left by itself after {stayed:.1f} s", 4.8 < stayed < 6.5)
+    h.move(mid - 900, band["y"] + band["h"] + 400, 6); back, _ = h.until(h.band); h.check("the edge brings the band back", back)
+    time.sleep(.5); pick(h, mid + 300, y, band); p, _ = h.until(h.parting)
+    h.until(lambda: len(kept(h)) and not h.band(), 8); time.sleep(.3); p = h.parting()
+    h.move(p["x"] + p["w"] / 2, p["y"] + 18, 8); time.sleep(7); h.check("it stays while pointed at", h.parting())
+    h.move(p["x"] + 40, p["y"] + 18, 4); h.click(p)
+    time.sleep(.3); left = kept(h); h.until(lambda: kept(h) != left or h.same(), 3)
+    gone, _ = h.until(lambda: not h.parting(), 2); h.check("Put back sends it away", gone)
+    # The first picture is one step before the second.
+    h.move(mid - 900, band["y"] + band["h"] + 400, 6); h.until(h.band); time.sleep(.4); h.move(mid, band["y"] - 200, 6)
+    h.check("and undid one click", not h.same()); h.key(Z, CMD); ok, _ = h.until(h.same, 8); h.check("Command+Z undoes the other", ok)
+
+
+def slow(h):
+    """`NET=slow`: a click on a picture only a small copy of is here, and the band back before the rest is."""
+    band, mid, y = low(h); pick(h, mid - 200, y, band); at = time.time()
+    h.until(lambda: not h.band()); h.move(mid - 900, band["y"] + band["h"] + 400, 6)
+    h.until(h.band, 3); h.move(mid, band["y"] - 300, 8)
+    small, _ = h.until(lambda: kept(h), 9); print(f"small copy kept {time.time() - at:.1f} s after the click, on the desktop meanwhile: {bool(h.desk())}")
+    h.check("the click was not lost", small)
+    d = next(w for w in windows(h.app.pid) if w["layer"] < 0)
+    frames = film(h, 9, d["x"] + 40, d["y"] + 300, 240, 150)
+    sharp = kept(h); h.check(f"the sharp copy took its place: {[p[-40:] for p in small]} to {[p[-40:] for p in sharp]}", sharp and sharp != small)
+    light = [sum(f[1::4]) / (len(f) // 4) for _, f in frames]
+    h.check(f"no flash in {len(frames)} frames, light {min(light):.0f} to {max(light):.0f}", max(light) - min(light) < 6)
+    h.ours(); h.key(Z, CMD); ok, _ = h.until(h.same, 8); h.check("one Command+Z undoes it all", ok)
+
+
+COVER = """ObjC.import('AppKit'); const app = $.NSApplication.sharedApplication; app.setActivationPolicy(1);
+const w = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSScreen.mainScreen.visibleFrame, 0, 2, false);
+w.backgroundColor = $.NSColor.whiteColor; w.orderFrontRegardless; app.run"""
+
+
+def over(h):
+    """A window of another app over the whole desktop: resting shows the picture over it, passing by does not."""
+    band, mid, y = low(h); cover = subprocess.Popen(["osascript", "-l", "JavaScript", "-e", COVER])
+    try:
+        spot = (mid - 100, band["y"] - 400, 200, 1); white = lambda: min(pixels(*spot)) > 250
+        shown, _ = h.until(white, 6); h.check("another app's window hides the desktop", shown)
+        h.move(mid - 1200, band["y"] - 200); h.move(mid - 1200, y, 4)
+        still = True
+        for i in range(24): h.move(mid - 1200 + i * 60, y, 3); still = still and white()
+        h.check("passing over pictures raises none", still)
+        h.move(mid + 260, y, 4); up, ms = h.until(lambda: not white()); h.check(f"resting raises it after {ms:.0f} ms", up)
+        time.sleep(.6); subprocess.run(["screencapture", "-x", os.path.join(h.folder, "over.png")]); d = h.band()
+        h.check("the band stays on top", d and any(w["id"] == d["id"] for w in windows()[:12]))
+        h.move(mid, band["y"] - 300, 6); back, ms = h.until(white); h.check(f"moving off gives the window back in {ms:.0f} ms", back)
+        h.move(mid + 260, y, 6); h.until(lambda: not white()); time.sleep(.4); h.click()
+        back, ms = h.until(white); h.check(f"so does a click, in {ms:.0f} ms", back)
+        time.sleep(1.5); h.check("and it stays", white())
+    finally: cover.kill()
+
+
+def edge(h):
+    """Escape and Command+Z's band with the pointer still at the bottom edge."""
+    band, mid, y = low(h); bottom = band["y"] + band["h"] + 400
+    h.move(mid, bottom, 8); time.sleep(.3); h.key(ESC); gone, _ = h.until(lambda: not h.band()); h.check("Escape hides the band", gone)
+    back, _ = h.until(h.band, 3); h.check("it stays away while the pointer stays at the edge", not back)
+    h.move(mid, band["y"] - 200, 6); time.sleep(.4); h.move(mid, bottom, 6)
+    back, ms = h.until(h.band, 3); h.check(f"it comes back {ms:.0f} ms after the pointer has left and returned", back)
+
+
+def words(h):
+    """`NET=off` or `down`: what a search says that has nothing to show, over the last pictures."""
+    band, mid, y = low(h); h.move(mid, band["y"] - 300); h.shoot("before"); row = pixels(band["x"], y, band["w"], 1)
+    for name, text in (("nothing", "zxcv qwpo"), ("away", "steam locomotive")):
+        h.type(text, .04); time.sleep(2); h.shoot(name); h.check(f"the last pictures stay for {text}", pixels(band["x"], y, band["w"], 1) == row)
+        h.key(ESC); time.sleep(.8)
+    asked = [l for l in open(os.path.join(h.folder, "data/activity.jsonl"))] if os.path.exists(os.path.join(h.folder, "data/activity.jsonl")) else []
+    print("requests in all:", len(asked))
 
 
 def footprint(pid):

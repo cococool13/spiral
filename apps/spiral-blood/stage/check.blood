@@ -124,7 +124,8 @@ pub fn main() -> u8 {
             defer std.test.TempDir.close_quiet(move t)
             let ok = try visit(t.path(), args[0], Picture { preview: args[1].clone(), width: size.0, height: size.1 }, args.len() > 2)
             if mac.Desktop.capture() != before {
-                if moving { let _ = try Choice.write(list) } else { let _ = try mac.Desktop.restore(before) }
+                // As a file, one of Apple's own would come back as a plain picture.
+                let _ = try Choice.write(list)
                 pump(1.0)
             }
             let same = mac.Desktop.capture() == before && match_lists(list, Choice.read() ?? [])
@@ -213,12 +214,21 @@ priv fn visit(root: str, full: str, picture: Picture, hold: bool) -> bool needs 
     say("back took ${ms(pressed)} ms")
     while s.step() { pump(0.01) }
     pump(0.6)
+    // As Spiral Live does on a Space that comes to the front.
+    let was = mac.Desktop.capture()
+    let pinned = pin(root, full, 1, mac.SCALE_PROPORTIONAL, true)
+    pump(0.6)
+    let up = pinned.changed == was.len() && mac.Desktop.capture() != was
+    s.back()?
+    while s.step() { pump(0.01) }
+    let unpinned = up && mac.Desktop.capture() == was && pins_ended(root) > 1
+    say(if unpinned { "a pin went up and came down, and the wallpaper is the one before it" } else { "THE PIN DID NOT COME DOWN" })
     s.settle(aside(s.look(picture)))?
     let missing = false
     if s.keep("/no/such.jpg") is .Some(job) { s.settle(aside(job)) catch { why => missing = why is .NotAPicture } }
     say("an unreadable picture ${if missing && !s.step() { "changes nothing" } else { "WAS NOT REFUSED" }}")
     s.close()
-    sound && missing && swept
+    sound && missing && swept && unpinned
 }
 
 /// True when macOS's own window already showed the picture before ours went, and nothing between was
@@ -238,7 +248,7 @@ priv fn handover(shots: [Shot]) -> bool needs { std.sys.Stdio } {
 }
 
 /// Does the job as the app does: on another thread, with the main loop still turning.
-priv fn aside(job: Job) -> Done needs { CheckSys, Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.tasks.Tasks } {
+priv fn aside(job: Job) -> Done needs { CheckSys, Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let answers: std.sync.Channel<Done> = std.sync.Channel.new(0)
     let done = scope {
         let worker = fork { let _ = answers.send(work(job)) }

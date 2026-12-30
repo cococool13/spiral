@@ -1,0 +1,85 @@
+/// Holds what is looked at over other apps' windows, which otherwise hide the desktop it is on. It is a
+/// second window with the same picture: the one on the desktop stays, so where no window is nothing changes
+/// while this one fades.
+namespace stage
+
+/// Over every ordinary window, and under the band.
+priv const ABOVE_WINDOWS: i64 = 2
+/// `EVERY_SPACE`, and beside full screen apps.
+priv const BESIDE_FULL: u64 = 337
+priv const FADED_NS: u64 = 400_000_000
+/// Smaller windows hide nothing worth raising a picture for.
+priv const HIDES: f64 = 200.0
+
+/// Raises it on the screen that holds `at`, when a window of another app hides some of that one.
+pub fn Stage.raise(mut s: Stage, at: mac.Point) needs { Sys, mac.Cf, mac.Ns } {
+    if s.glass is .Clear || s.over.is_some() && s.lowered == 0 { return }
+    let .Some(i) = s.panes.find_index({ p => at.x >= p.place.x && at.x <= p.place.x + p.place.wide && at.y >= p.place.y && at.y <= p.place.y + p.place.tall }) else { return }
+    let place = s.panes[i].place.clone()
+    if !hidden(place, s.panes[0].place.tall, windows()) { return }
+    if s.over is .Some(o) { if o.place != place { drop_over(mut s) } }
+    mac.with_pool() {
+        if s.over.is_none() {
+            let new = pane(place, ABOVE_WINDOWS, BESIDE_FULL)
+            Sys.alpha(new.window, 0.0)
+            Sys.contents(new.layer, Sys.shown(s.panes[i].layer))
+            Sys.part(new.layer, Sys.shown_part(s.panes[i].layer))
+            s.over = .Some(new)
+        }
+        s.lowered = 0
+        s.fade_over(1.0)
+    }
+}
+
+/// Lets the windows be seen again.
+pub fn Stage.lower(mut s: Stage) needs { Sys, mac.Cf, mac.Ns, std.sys.Clock } {
+    if s.over.is_none() || s.lowered != 0 { return }
+    s.lowered = std.sys.Clock.now()
+    mac.with_pool() { s.fade_over(0.0) }
+}
+
+priv fn Stage.fade_over(s: Stage, to: f64) needs { Sys } {
+    let .Some(o) = s.over else { return }
+    Sys.alpha(if Sys.calm(Sys.workspace(Sys.workspace_class())) { o.window } else { Sys.animator(o.window) }, to)
+}
+
+priv fn drop_over(mut s: Stage) needs { Sys, mac.Cf } {
+    if s.over.take() is .Some(o) { drop_panes([o]) }
+    s.lowered = 0
+}
+
+/// Every window the picture is in.
+priv fn all_panes(s: Stage) -> Vec<Pane> {
+    let all = s.panes.clone()
+    if s.over is .Some(o) { all.push(o.clone()) }
+    all
+}
+
+/// The ordinary windows on every screen, counted from the top left corner of the first one.
+priv fn windows() -> Vec<mac.Rect> needs { Sys, mac.Cf, mac.Ns } {
+    mac.with_pool() {
+        // On screen, without the desktop's own.
+        let list = Sys.windows(17, 0)
+        defer mac.Cf.release(list)
+        let out: Vec<mac.Rect> = []
+        for i in 0..mac.Ns.count(list) {
+            let w = mac.Ns.at(list, i)
+            if number(w, "kCGWindowLayer") != 0.0 || number(w, "kCGWindowAlpha") == 0.0 { continue }
+            let .Some(b) = mac.Ns.dict_get(w, mac.string("kCGWindowBounds")) else { continue }
+            out.push(mac.rect(number(b, "X"), number(b, "Y"), number(b, "Width"), number(b, "Height")))
+        }
+        out
+    }
+}
+
+priv fn number(d: mac.Obj, key: str) -> f64 needs { Sys, mac.Cf, mac.Ns } { match mac.Ns.dict_get(d, mac.string(key)) { .Some(n) => Sys.double(n), .None => 0.0 } }
+
+/// `first` is how tall the first screen is: screens count up from its bottom, and windows down from its top.
+priv fn hidden(p: Place, first: f64, windows: [mac.Rect]) -> bool {
+    let top = first - p.y - p.tall
+    windows.any({ w =>
+        let wide = std.num.min(w.origin.x + w.size.width, p.x + p.wide) - std.num.max(w.origin.x, p.x)
+        let tall = std.num.min(w.origin.y + w.size.height, top + p.tall) - std.num.max(w.origin.y, top)
+        wide >= HIDES && tall >= HIDES
+    })
+}

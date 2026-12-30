@@ -246,6 +246,8 @@ priv fn fetch(url: str) -> Vec<u8> needs { mac.Http } fails { core.UserError } {
         }
         if r.status >= 200 && r.status < 300 { return r.body }
         if r.status == 429 || r.status == 503 && !r.retry_after.is_empty() { fail core.UserError { code: "rate_limited", detail: r.retry_after } }
+        // The server, not this file.
+        if r.status >= 500 || r.status == 403 { fail core.UserError { code: "unavailable" } }
         if r.status == 404 { fail core.UserError { code: "missing" } }
         if r.status < 300 || r.status >= 400 || r.location.is_empty() { fail core.UserError { code: "download" } }
         let next = std.url.resolve(at, r.location) catch { std.Malformed { .. } => fail core.UserError { code: "download" } }

@@ -139,20 +139,30 @@ pub fn Pin.set_keep(p: Pin, keep: bool) -> PinState needs { std.sys.Fs, std.sys.
 pub fn Pin.resume(p: Pin) -> PinState needs { std.sys.Fs, std.sys.Clock, live.Helper } fails { PinError } {
     p.need_helper()?
     let .Some(job) = pinned_job(p.root) else { return p.state() }
-    if live.Helper.running() { return p.answer(job.seq)? }
+    if live.Helper.running() {
+        if !job.is_old() { return p.answer(job.seq)? }
+        // The helper from before an update. It ends itself at a job it does not know.
+        let seq = next_seq(.Some(job.clone()))
+        write_job(p.root, job.renewed(seq))?
+        live.Helper.tell()
+        let _ = wait(p.root, seq, false)
+    }
     // A new number, so what the last run wrote is not taken for an answer.
-    let seq = next_seq(.Some(job.clone()))
-    write_job(p.root, live.Job { seq, ..job.clone() })?
+    let seq = next_seq(live.read_job(p.root))
+    write_job(p.root, job.renewed(seq))?
     p.open()?
     write_line(p.root, "live", "resumed")
     p.answer(seq)?
 }
 
 /// After a new wallpaper is set while a pin is on, that one is pinned, so the helper does not put
-/// the old picture back on the next Space.
+/// the old picture back on the next Space. After Put back, which ended the pin, Spiral Live is told.
 pub fn Pin.follow(p: Pin, picture: str, fit: live.Fit) needs { std.sys.Fs, std.sys.Clock, live.Helper } {
     let before = pinned_job(p.root)
-    if before is .None { return }
+    if before is .None {
+        if live.pin_put_back(p.root) { let _ = (try p.unpin()).ok() }
+        return
+    }
     if (try write_pin(p.root, before, picture, fit)).is_ok() { live.Helper.tell() }
 }
 
@@ -219,19 +229,29 @@ priv fn is_still(path: str) -> bool {
 /// for the same picture reaches every Space too.
 priv fn write_pin(root: str, before: Option<live.Job>, picture: str, fit: live.Fit) -> live.Job needs { std.sys.Fs, std.sys.Clock } fails { PinError } {
     if !is_file(picture) || !is_still(picture) { fail PinError.NotStill }
-    let seq = next_seq(before)
+    // Put back may have ended a later number than the last job had.
+    let seq = std.num.max(next_seq(before), stage.pins_ended(root) + 1)
     let folder = std.path.join(pinned_folder(root), "$seq")
     errdefer drop_tree(folder)
-    let copy = std.path.join(folder, std.path.file_name(picture) ?? "picture")
-    try {
+    let name = std.path.file_name(picture) ?? "picture"
+    let copy = std.path.join(folder, name)
+    let whole: Vec<str> = [copy.clone()]
+    // A picture from a click is the same file, so the helper finds it on the screens and leaves them be,
+    // and brings each its own cut.
+    let cuts = stage.siblings(root, picture)
+    for c in cuts { whole.push(std.path.join(folder, stage.sibling_name(c.0, name))) }
+    if stage.ours(root, picture) && !picture.starts_with("${pinned_folder(root)}/") {
+        if !stage.link(picture, copy) { fail PinError.NotSaved }
+        for i in 0..cuts.len() { if !stage.link(cuts[i].1, whole[i + 1]) { fail PinError.NotSaved } }
+    } else { try {
         std.sys.Fs.make_dir_all(folder)?
         let _ = std.sys.Fs.copy_file(std.sys.Fs.resolve(picture)?, copy)?
-    } catch { std.sys.IoError { .. } => fail PinError.NotSaved }
+    } catch { std.sys.IoError { .. } => fail PinError.NotSaved } }
     let job = live.Job.pin(before, seq, copy, fit)
     write_job(root, job)?
     let keep = undo_files(root)
     if before is .Some(b) { if b.pinned() is .Some(still) { keep.push(still.path.clone()) } }
-    keep.push(copy.clone())
+    for w in whole { keep.push(w.clone()) }
     recycle(root, copy, keep)
     job
 }

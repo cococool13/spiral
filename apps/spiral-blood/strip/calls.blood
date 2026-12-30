@@ -1,0 +1,56 @@
+/// Whether Commons answers, and how long to leave it alone when it does not.
+namespace strip
+
+pub struct Calls {
+    /// Why nobody can be asked for pictures now, or empty.
+    pub why: str = ""
+    until: u64 = 0
+    /// Times in a row it could not answer, and pictures in a row that were no good.
+    misses: u64 = 0
+    odd: u64 = 0
+}
+
+priv const RETRY: u64 = 5_000_000_000
+priv const LONGEST: u64 = 300_000_000_000
+/// One bad picture is left out. This many in a row, it is not the pictures.
+priv const ODD: u64 = 3
+
+/// Takes in how one request went. True when the picture itself is no good and nobody should ask again.
+pub fn Calls.hear(mut c: Calls, code: str, now: u64) -> bool {
+    if code.is_empty() {
+        c.why = ""
+        c.misses = 0
+        c.odd = 0
+        return false
+    }
+    let whose = code == "offline" || code == "rate_limited" || code == "unavailable" || code == "disk"
+    if whose { c.trouble(code, now); return false }
+    c.odd += 1
+    if c.odd >= ODD { c.trouble("unavailable", now) }
+    true
+}
+
+priv fn Calls.trouble(mut c: Calls, code: str, now: u64) {
+    // Several were out when it began.
+    if c.why == code && now < c.until { return }
+    c.misses += 1
+    c.why = code.clone()
+    // Only a server in trouble has to be spared: a network that is back, or a rest that is over, shows at once.
+    c.until = now + (if code == "unavailable" { std.num.min(RETRY << std.num.min(c.misses - 1, 6), LONGEST) } else { RETRY })
+}
+
+/// How many requests may be out together, when `out` are already: one is enough to find out whether it is back.
+pub fn Calls.room(c: Calls, out: u64, now: u64) -> u64 {
+    if c.why.is_empty() { return std.u64.MAX }
+    if now < c.until || out > 0 { 0 } else { 1 }
+}
+
+pub fn Calls.line(c: Calls) -> str {
+    match c.why {
+        "" => ""
+        "offline" => "No connection"
+        "rate_limited" => "Wikimedia Commons asked for a short rest"
+        "disk" => "The disk is full"
+        _ => "Wikimedia Commons is not answering"
+    }
+}

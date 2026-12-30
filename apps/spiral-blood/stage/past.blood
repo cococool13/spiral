@@ -1,4 +1,9 @@
-/// Changing the system wallpaper and changing it back. `history.json` is shared with the gallery.
+/// Changing the system wallpaper and changing it back.
+///
+/// Each picture Spiral puts on a screen is a file of its own, with a record beside it of what that
+/// screen showed. So the picture on a screen names its own way back, on every Space and display, and
+/// no two of them can be mixed up. macOS has no supported way to tell Spaces apart; this needs none.
+/// A record is written before the desktop changes and is never written over by a later change.
 namespace stage
 
 /// Why the desktop is as it was.
@@ -13,11 +18,42 @@ pub enum Failed {
     Moving
     /// macOS would not take a picture for this screen.
     Refused { screen: str }
-    /// The Space in front shows nothing Spiral set, or no earlier picture still exists.
+    /// The Space in front shows nothing Spiral set, no earlier picture still exists, or this keep was cancelled.
     NothingToUndo
 }
 
+/// The one list Spiral 3.0 kept for the whole Mac. Read, and never added to.
 priv const HISTORY: str = "history.json"
+
+/// `<picture>.before`: what the screen showed when the picture went up.
+@derive(Eq, Show, std.Json)
+priv struct Before {
+    screen: core.Screen
+    /// macOS's own list at that moment, or nothing when it could not be read.
+    list: str = ""
+    /// Only the list brings it back whole: it moves, changes by itself, came with macOS, or hangs on
+    /// another Space.
+    exact: bool = false
+    /// A copy of the person's file, for when theirs is gone.
+    copy: str = ""
+    /// The number of the pin that put the picture up, or 0 for a click.
+    pin: u64 = 0
+}
+
+/// One screen's change.
+priv struct Put { was: mac.Screen, next: mac.Screen }
+
+/// The way back for the picture `kept`. `file` is what to set when the list is not needed.
+priv struct Way { kept: str, b: Before, file: str, listed: bool }
+
+/// True for a picture Spiral put on the desktop, by a click or a pin.
+pub fn ours(root: str, path: str) -> bool { path.starts_with("${engine.wallpapers(root)}/") || path.starts_with("${std.path.join(root, "live/pinned")}/") }
+
+priv fn beside(path: str) -> str { "$path.before" }
+priv fn before_of(root: str, path: str) -> Option<Before> needs { std.sys.Fs } {
+    if !path.starts_with("${engine.wallpapers(root)}/") { return .None }
+    try { .Some(std.json.decode_bytes<Before>(std.sys.Fs.read(beside(path))?)?) } catch { std.sys.IoError { .. } | std.json.Bad { .. } => .None }
+}
 
 priv fn to_core(s: mac.Screen) -> core.Screen {
     core.Screen { name: s.name.clone(), index: s.index, path: s.path.clone(), scaling: s.scaling, clipping: s.clipping }
@@ -26,125 +62,424 @@ priv fn to_mac(s: core.Screen) -> mac.Screen {
     mac.Screen { name: s.name.clone(), index: s.index, path: s.path.clone(), scaling: s.scaling, clipping: s.clipping }
 }
 
-/// Copies of macOS's own list, for the steps that replaced a moving wallpaper.
+/// Copies of macOS's own list, and of the person's own pictures.
 priv fn lists(root: str) -> str { std.path.join(root, "choices") }
+priv fn copies(root: str) -> str { std.path.join(root, "own") }
 
-/// Saves macOS's list and gives the line that points a step at it. Every reader of the history takes a
-/// screen with no scaling for a moving one and leaves it alone.
-priv fn save_list(root: str) -> core.Screen needs { Choice, mac.Cf, mac.Ns, Sys, std.sys.Fs, std.sys.Clock } fails { Failed } {
-    let .Some(list) = Choice.read() else { fail .Moving }
-    if files_in(list).is_none() { fail .Moving }
-    let path = std.path.join(lists(root), "${std.sys.Clock.wall().ns}.plist")
+/// A name no other change has, which also tells its age.
+priv fn stamp() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns }
+/// Where the picture for one screen goes in the change `at`.
+priv fn folder_for(root: str, at: i64, index: u64) -> str { std.path.join(engine.wallpapers(root), "$at-$index") }
+
+priv fn name_of(path: str) -> str { std.path.file_name(path) ?? "" }
+priv fn exists(path: str) -> bool needs { std.sys.Fs } { !path.is_empty() && (std.sys.Fs.exists(path) ?? false) }
+priv fn stat_of(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    if path.is_empty() { return .None }
+    try { .Some(std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?) } catch { std.sys.IoError { .. } => .None }
+}
+priv fn same_file(a: str, b: str) -> bool needs { std.sys.Fs } {
+    let (x, y) = (stat_of(a), stat_of(b))
+    if x is .Some(m) { if y is .Some(n) { return m.inode == n.inode && m.dev == n.dev } }
+    false
+}
+
+/// Opening a file here makes macOS ask the person first, or copies a whole disk's worth; the ones that
+/// come with macOS cannot be deleted.
+priv const LEAVE: [str; 9] = ["/Desktop/", "/Documents/", "/Downloads/", "/Library/Mobile Documents/", "/Library/CloudStorage/", "/Library/Containers/", "/Library/Group Containers/", "/Volumes/", "/System/"]
+priv const FULL: [i32; 2] = [28, 69]
+
+/// A copy of the person's file, which takes no room on the same disk until theirs changes.
+priv fn copied(root: str, at: i64, index: u64, path: str) -> str needs { std.sys.Fs } fails { Failed } {
+    if !exists(path) || LEAVE.any({ l => path.contains(l) }) { return "" }
+    let to = std.path.join(copies(root), "$at-$index-${std.path.file_name(path) ?? "picture"}")
     try {
-        std.sys.Fs.make_dir_all(lists(root))?
-        std.sys.Fs.write(path, list)?
+        std.sys.Fs.make_dir_all(copies(root))?
+        let _ = std.sys.Fs.copy_file(std.sys.Fs.resolve(path)?, to)?
+        to
+    } catch { std.sys.IoError { kind, .. } => {
+        if kind is .Other { code } { if FULL.any({ f => f == code }) { fail .Disk } }
+        ""
+    } }
+}
+
+/// macOS's list, when it can be read with certainty and written back.
+priv fn good_list() -> Option<Vec<u8>> needs { Choice, mac.Cf, mac.Ns, Sys } {
+    let list = Choice.read()?
+    if files_in(list).is_some() { .Some(move list) } else { .None }
+}
+
+/// Saves what each screen shows beside the picture about to replace it. Nothing on the desktop changes
+/// unless this did it all.
+priv fn record(root: str, at: i64, puts: [Put], pin: u64, list: Option<Vec<u8>>) needs { mac.Cf, mac.Ns, Sys, std.sys.Fs } fails { Failed } {
+    if list.is_none() && puts.any({ p => p.was.scaling.is_none() }) { fail .Moving }
+    let saved = ""
+    for p in puts {
+        let old = before_of(root, p.was.path)
+        // The same picture again, or a new pin over an old one, is no change of its own to undo.
+        if old is .Some(o) {
+            if pin != 0 && o.pin != 0 || name_of(p.was.path) == name_of(p.next.path) {
+                write_before(p.next.path, Before { pin, ..o.clone() })?
+                continue
+            }
+        }
+        let b = Before { screen: to_core(p.was), pin }
+        if list is .Some(l) {
+            if saved.is_empty() {
+                saved = std.path.join(lists(root), "$at.plist")
+                try {
+                    std.sys.Fs.make_dir_all(lists(root))?
+                    std.sys.Fs.write(saved, l.clone())?
+                } catch { std.sys.IoError { .. } => fail .Disk }
+            }
+            b.list = saved.clone()
+            let fills = p.was.scaling == .Some(mac.SCALE_PROPORTIONAL) && p.was.clipping == .Some(true)
+            b.exact = pin != 0 || !ours(root, p.was.path) && (!fills || !plain(l, p.was.path))
+        }
+        if old.is_none() && p.was.scaling.is_some() { b.copy = copied(root, at, p.was.index, p.was.path)? }
+        write_before(p.next.path, b)?
+    }
+}
+
+priv fn write_before(path: str, b: Before) needs { std.sys.Fs } fails { Failed } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.Fs.write(beside(path), std.bytes.of_str(std.json.encode(b)))?
     } catch { std.sys.IoError { .. } => fail .Disk }
-    core.Screen { name: "", index: 0, path }
 }
 
-/// True when macOS names a file for a screen that its list does not have: one of Apple's own pictures,
-/// which may change with the light. Set by that file, it would come back as a plain picture.
-priv fn stands_in(root: str, screens: [mac.Screen]) -> bool needs { Choice, mac.Cf, mac.Ns, Sys } {
-    let .Some(files) = files_in(Choice.read() ?? []) else { return false }
-    screens.any({ s => !s.path.starts_with("${engine.wallpapers(root)}/") && !files.contains(s.path) })
-}
-
-priv fn list_of(root: str, screens: [core.Screen]) -> Option<str> {
-    for s in screens { if s.path.starts_with("${lists(root)}/") { return .Some(s.path.clone()) } }
-    .None
-}
-
-/// macOS's list with every place Spiral changed since `path` was saved put back.
-priv fn list_before(root: str, path: str) -> Vec<u8> needs { Choice, mac.Cf, mac.Ns, Sys, std.sys.Fs } fails { Failed } {
-    let saved = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail .NothingToUndo }
-    let .Some(now) = Choice.read() else { fail .Refused { screen: "this Mac" } }
-    let .Some(list) = undone(saved, now, engine.wallpapers(root)) else { fail .NothingToUndo }
-    list
-}
-
-priv fn put_list(list: [u8]) needs { Choice } fails { Failed } {
-    Choice.write(list) catch { std.sys.IoError { .. } => fail .Refused { screen: "this Mac" } }
+/// Deletes pictures that are on no desktop, with their records.
+priv fn drop_pictures(paths: [str]) needs { std.sys.Fs } {
+    for p in paths { for f in [p.clone(), beside(p)] { std.sys.Fs.remove(f) catch { std.sys.IoError { .. } => {} } } }
 }
 
 /// Puts `next` on the screens. What was there is on disk first, and comes back if macOS refuses.
-/// `next` lists every screen: one whose wallpaper macOS will not name counts as moving.
+/// A screen in `next` that macOS will not name counts as moving.
 priv fn change(root: str, next: [mac.Screen]) needs { Choice, mac.Desktop, mac.Cf, mac.Ns, Sys, std.sys.Fs, std.sys.Clock } fails { Failed } {
-    let before = mac.Desktop.capture()
-    if before == next { return }
-    let step = before.map({ s => to_core(s) })
-    if before.len() < next.len() || before.any({ s => s.scaling.is_none() }) || stands_in(root, before) { step.push(save_list(root)?) }
-    let list = list_of(root, step)
-    let old = engine.load<core.History>(root, HISTORY) ?? core.History {}
-    let new = old.clone()
-    new.record(move step, engine.wallpapers(root))
-    engine.save(root, HISTORY, new) catch { std.sys.IoError { .. } => fail .Disk }
-    let _ = mac.Desktop.restore(next) catch {
+    let now = mac.Desktop.capture()
+    if now == next { return }
+    let target = now.clone()
+    let puts: Vec<Put> = []
+    let taken: Vec<u64> = []
+    for k in next {
+        let exact = now.find_index({ s => s.name == k.name && s.index == k.index })
+        let at = if exact.is_some() { exact } else { now.find_index({ s => s.name == k.name }) }
+        if at is .Some(i) {
+            if taken.contains(i) { continue }
+            taken.push(i)
+            puts.push(Put { was: now[i].clone(), next: k.clone() })
+            target[i] = mac.Screen { name: now[i].name.clone(), index: now[i].index, ..k.clone() }
+        } else {
+            puts.push(Put { was: mac.Screen { name: k.name.clone(), index: k.index, path: "" }, next: k.clone() })
+            target.push(k.clone())
+        }
+    }
+    let new = next.to_vec().map({ k => k.path.clone() })
+    record(root, stamp(), puts, 0, good_list()) catch { why => { drop_pictures(new); fail why } }
+    let _ = mac.Desktop.restore(target) catch {
         mac.Refused { screen } => {
-            let back = if list is .Some(path) {
-                // The screens that did change reach macOS's list a moment later.
-                std.sys.Clock.sleep(std.time.millis(300))
-                match try list_before(root, path) { .Ok(l) => (try put_list(l)).is_ok(), .Err(why) => why is .NothingToUndo }
-            } else { (try mac.Desktop.restore(before)).is_ok() }
-            // If even that is refused the step stays, so `back` can try again.
-            if back { engine.save(root, HISTORY, old) catch { std.sys.IoError { .. } => {} } }
+            let shown = mac.Desktop.capture()
+            let ways: Vec<Way> = []
+            for s in shown { if new.contains(s.path) { if way(root, s.path) is .Some(w) { ways.push(w) } } }
+            // If even that is refused the records stay, so `back` can try again.
+            let back = try {
+                let list = send_front(shown, ways)?
+                let _ = send_rest(shown, ways, list)?
+            }
+            if back.is_ok() { drop_pictures(new) }
             fail .Refused { screen }
         }
     }
 }
 
-/// Steps back to the last desktop that differs from this one and still has its files, and to the
-/// person's own once the steps run out. Gives what macOS will name on each screen when that takes a
-/// restart of its agent, for which `cover` runs first.
-priv fn step_back(root: str, cover: () -> () from { cover }) -> Option<Vec<str>> needs { Choice, mac.Desktop, mac.Cf, mac.Ns, Sys, std.sys.Fs } fails { Failed } {
+/// The person's file, or the copy of it once theirs is gone or is another picture.
+priv fn file_for(b: Before) -> str needs { std.sys.Fs } {
+    let copy = stat_of(b.copy)
+    if stat_of(b.screen.path) is .Some(s) {
+        let same = match copy { .Some(c) => c.len == s.len, .None => true }
+        if same { return b.screen.path.clone() }
+    }
+    if copy.is_some() { b.copy.clone() } else { "" }
+}
+
+priv fn Way.by_list(w: Way) -> bool { w.b.exact && w.listed }
+/// What `s` shows once this is done the supported way.
+priv fn Way.place(w: Way, s: mac.Screen) -> mac.Screen { mac.Screen { path: w.file.clone(), scaling: w.b.screen.scaling, clipping: w.b.screen.clipping, ..s.clone() } }
+
+/// The last thing before `path` that can still be shown.
+priv fn way(root: str, path: str) -> Option<Way> needs { mac.Cf, mac.Ns, Sys, std.sys.Fs } {
+    let at = path.clone()
+    loop {
+        let b = before_of(root, at)?
+        let file = file_for(b)
+        let list = std.sys.Fs.read(b.list) catch { std.sys.IoError { .. } => [] }
+        // A list that points at a file which is gone would bring back a bare desktop.
+        let named = files_in(list)
+        let listed = named.is_some() && (file == b.screen.path || !(named ?? []).contains(b.screen.path))
+        if b.exact && listed || !file.is_empty() && b.screen.scaling.is_some() { return .Some(Way { kept: path.clone(), b, file, listed }) }
+        at = b.screen.path.clone()
+    }
+}
+
+/// How often macOS's list is looked at for a change that was just made: it is written a moment later.
+priv const LOOKS: u64 = 10
+
+/// macOS's list with each picture in `ways` replaced by what was there, or nothing when it names none.
+priv fn list_without(now: [mac.Screen], ways: [Way]) -> Option<Vec<u8>> needs { Choice, mac.Cf, mac.Ns, Sys, std.sys.Fs, std.sys.Clock } {
+    let front: Vec<str> = []
+    for s in now { if ways.any({ w => w.kept == s.path && w.by_list() }) { front.push(s.path.clone()) } }
+    let list = Choice.read() ?? []
+    for _i in 0..LOOKS {
+        let named = files_in(list) ?? []
+        if front.all({ f => named.contains(f) }) { break }
+        std.sys.Clock.sleep(std.time.millis(100))
+        list = Choice.read() ?? []
+    }
+    let edited = false
+    let done: Vec<str> = []
+    for w in ways {
+        if !w.listed || done.contains(w.b.list) { continue }
+        done.push(w.b.list.clone())
+        let kept: Vec<str> = []
+        for o in ways { if o.listed && o.b.list == w.b.list { kept.push(o.kept.clone()) } }
+        let saved = std.sys.Fs.read(w.b.list) catch { std.sys.IoError { .. } => continue }
+        if undone(saved, list, kept) is .Some(l) { list = l; edited = true }
+    }
+    if edited { .Some(move list) } else { .None }
+}
+
+/// Takes each picture in `ways` down from the Space in front where macOS has a supported way, and gives
+/// the list that takes down the rest.
+priv fn send_front(now: [mac.Screen], ways: [Way]) -> Option<Vec<u8>> needs { Choice, mac.Desktop, mac.Cf, mac.Ns, Sys, std.sys.Fs, std.sys.Clock } fails { Failed } {
+    set_files(now, ways.to_vec().filter({ w => !w.by_list() }))?
+    if ways.any({ w => w.by_list() }) { list_without(now, ways) } else { .None }
+}
+
+/// The rest, wherever it hangs. Gives what macOS will name on each screen once its agent has started again.
+priv fn send_rest(now: [mac.Screen], ways: [Way], list: Option<Vec<u8>>) -> Option<Vec<str>> needs { Choice, mac.Desktop } fails { Failed } {
+    if !ways.any({ w => w.by_list() }) { return .None }
+    if list is .Some(l) {
+        if (try Choice.write(l)).is_ok() {
+            return .Some(now.to_vec().map({ s => match ways.find_index({ w => w.kept == s.path }) { .Some(i) => ways[i].b.screen.path.clone(), .None => s.path.clone() } }))
+        }
+    }
+    // Without the list, another Space waits until it is in front, and a picture that stands still comes
+    // back the supported way.
+    let left = mac.Desktop.capture()
+    if !left.any({ s => ways.any({ w => w.kept == s.path }) }) { return .None }
+    let still = ways.to_vec().filter({ w => w.by_list() && !w.file.is_empty() && w.b.screen.scaling.is_some() })
+    if !left.any({ s => still.any({ w => w.kept == s.path }) }) { fail if list.is_some() { Failed.Refused { screen: "this Mac" } } else { Failed.NothingToUndo } }
+    set_files(left, still)?
+    .None
+}
+
+/// Shows the file of each way on the screens that show its picture. The others are named as they are,
+/// and macOS leaves them alone.
+priv fn set_files(now: [mac.Screen], ways: [Way]) needs { mac.Desktop } fails { Failed } {
+    let target = now.to_vec().map({ s => match ways.find_index({ w => w.kept == s.path }) { .Some(i) => ways[i].place(s), .None => s.clone() } })
+    if target == now.to_vec() { return }
+    let _ = mac.Desktop.restore(target) catch { mac.Refused { screen } => fail .Refused { screen } }
+}
+
+/// Puts back what each screen of the Space in front showed before the picture on it now. While a pin is
+/// on it ends, and every Space gets its own wallpaper back at once.
+priv fn step_back(root: str, cover: () -> () from { cover }) -> Option<Vec<str>> needs { Choice, mac.Desktop, mac.Cf, mac.Ns, Sys, std.sys.Fs, std.sys.Clock } fails { Failed } {
     let now = mac.Desktop.capture()
-    let ours = now.any({ s => s.path.starts_with("${engine.wallpapers(root)}/") })
+    let ways: Vec<Way> = []
+    for s in now { if way(root, s.path) is .Some(w) { ways.push(w) } }
+    let old = ways.is_empty()
+    if old && !now.any({ s => ours(root, s.path) }) { fail .NothingToUndo }
+    let ended = pins_ended(root)
+    // First, so that Spiral Live does not put the pin up again behind this.
+    end_pins(root, (std.sys.Clock.wall().ns / 1_000_000).to_u64())
+    for f in files_in(Choice.read() ?? []) ?? [] {
+        if ways.any({ w => w.kept == f }) { continue }
+        let .Some(b) = before_of(root, f) else { continue }
+        if b.pin > ended { if way(root, f) is .Some(w) { ways.push(w) } }
+    }
+    if old { back_in_history(root, now)? }
+    if ways.is_empty() { return .None }
+    let list = send_front(now, ways)?
+    if list.is_some() { cover() }
+    send_rest(now, ways, list)?
+}
+
+/// Back one step in the history Spiral 3.0 left, for the screens that still show what it set.
+priv fn back_in_history(root: str, now: [mac.Screen]) needs { mac.Desktop, std.sys.Fs } fails { Failed } {
     let h = engine.load<core.History>(root, HISTORY) ?? core.History {}
     loop {
         let last = h.undo.try_pop()
         let own = last.is_none()
-        let .Some(screens) = (if own { h.original.clone() } else { move last }) else { fail .NothingToUndo }
-        if list_of(root, screens) is .Some(path) {
-            let list = list_before(root, path)?
-            cover()
-            put_list(list)?
-            // Unsaved, this step finds nothing of Spiral's next time.
-            engine.save(root, HISTORY, h) catch { std.sys.IoError { .. } => {} }
-            return .Some(screens.filter({ s => s.path != path }).map({ s => s.path.clone() }))
-        }
-        // This way macOS changes only the Space in front. On another one, the step belongs elsewhere.
-        if !ours { fail .NothingToUndo }
-        let there: Vec<mac.Screen> = []
-        for s in screens { if s.scaling.is_some() && (std.sys.Fs.exists(s.path) ?? false) { there.push(to_mac(s)) } }
-        if there.is_empty() || there == now {
+        let .Some(step) = (if own { h.original.clone() } else { move last }) else { fail .NothingToUndo }
+        let saved: Vec<mac.Screen> = []
+        for s in step { if s.scaling.is_some() && exists(s.path) { saved.push(to_mac(s)) } }
+        let target = now.to_vec().map({ s => {
+            if !ours(root, s.path) { return s.clone() }
+            match mac.match_screen(saved, s.name, s.index) { .Some(i) => mac.Screen { name: s.name.clone(), index: s.index, ..saved[i].clone() }, .None => s.clone() }
+        } })
+        if target == now.to_vec() {
             if own { fail .NothingToUndo }
             continue
         }
-        let _ = mac.Desktop.restore(there) catch { mac.Refused { screen } => fail .Refused { screen } }
+        let _ = mac.Desktop.restore(target) catch { mac.Refused { screen } => fail .Refused { screen } }
         // Unsaved, this step equals the desktop next time and is passed over.
         engine.save(root, HISTORY, h) catch { std.sys.IoError { .. } => {} }
-        return .None
+        return
     }
 }
 
-/// Deletes the copies no Space, display or step points at. `kept` was just set: a list that does not
-/// name it is late or not understood, and then nothing is deleted.
-priv fn sweep(root: str, kept: [str]) needs { Choice, mac.Cf, mac.Ns, Sys, std.sys.Fs } {
-    let used = files_in(Choice.read() ?? []) ?? []
-    if kept.is_empty() || kept.any({ k => !used.contains(k) }) { return }
+// The pin. Spiral Live keeps one picture on each Space as it comes to the front.
+
+priv fn ended_file(root: str) -> str { std.path.join(root, "live/ended") }
+
+/// The number of the last pin that is over.
+pub fn pins_ended(root: str) -> u64 needs { std.sys.Fs } {
+    try { std.num.parse_u64(std.sys.Fs.read_text(ended_file(root))?)? } catch { std.sys.IoError { .. } | std.Malformed { .. } | std.Overflow { .. } => 0 }
+}
+
+/// Every pin up to `number` is over. The pictures it put up stay, and each still knows its way back.
+pub fn end_pins(root: str, number: u64) needs { std.sys.Fs } {
+    if number <= pins_ended(root) { return }
+    try {
+        std.sys.Fs.make_dir_all(std.path.join(root, "live"))?
+        std.sys.Fs.write(ended_file(root), std.bytes.of_str("$number"))?
+    } catch { std.sys.IoError { .. } => {} }
+}
+
+/// The pictures made for the other screens in the same click as `picture`, each with its screen.
+pub fn siblings(root: str, picture: str) -> Vec<(u64, str)> needs { std.sys.Fs } {
+    let out: Vec<(u64, str)> = []
+    let name = std.path.file_name(picture) ?? ""
+    let mine = std.path.file_name(std.path.parent(picture) ?? "") ?? ""
+    let change = std.text.rsplit_once(mine, "-") catch { NotFound => return out }
+    for d in std.sys.Fs.list(engine.wallpapers(root)) ?? [] {
+        if d.name == mine || !d.name.starts_with("${change.before}-") { continue }
+        let path = std.path.join(engine.wallpapers(root), "${d.name}/$name")
+        let index = std.num.parse_u64(d.name[change.before.len() + 1..]) catch { std.Malformed { .. } | std.Overflow { .. } => continue }
+        if exists(path) { out.push((index, path)) }
+    }
+    out
+}
+
+/// The name a sibling has beside the pinned picture.
+pub fn sibling_name(index: u64, name: str) -> str { "$index-$name" }
+
+/// How many screens changed, and one that did not.
+@derive(Eq, Show)
+pub struct Pinned { pub changed: u64 = 0, pub refused: Option<str> = .None }
+
+/// Shows the pinned picture `still` on each screen of the Space in front. What a screen showed is saved
+/// first; where that cannot be, the screen keeps it.
+pub fn pin(root: str, still: str, number: u64, scaling: i64, clipping: bool) -> Pinned needs { Choice, mac.Desktop, mac.Cf, mac.Ns, Sys, std.sys.Fs, std.sys.Clock } {
+    let now = mac.Desktop.capture()
+    let out = Pinned {}
+    let at = stamp()
+    let name = std.path.file_name(still) ?? "picture"
+    let puts: Vec<Put> = []
+    let list: Option<Vec<u8>> = .None
+    for s in now {
+        let cut = std.path.join(std.path.parent(still) ?? "/", sibling_name(s.index, name))
+        let from = if exists(cut) { cut } else { still.clone() }
+        if s.scaling == .Some(scaling) && s.clipping == .Some(clipping) && same_file(s.path, from) { continue }
+        if list.is_none() { list = good_list() }
+        let path = std.path.join(folder_for(root, at, s.index), name)
+        if s.scaling.is_none() && list.is_none() || !link(from, path) { out.refused = .Some(s.name.clone()); continue }
+        puts.push(Put { was: s.clone(), next: mac.Screen { path, scaling: .Some(scaling), clipping: .Some(clipping), ..s.clone() } })
+    }
+    if puts.is_empty() { return out }
+    record(root, at, puts, number, list) catch { _ => {
+        drop_pictures(puts.map({ p => p.next.path.clone() }))
+        out.refused = .Some(puts[0].was.name.clone())
+        return out
+    } }
+    for p in puts {
+        let target = mac.Desktop.capture().map({ s => if s.index == p.was.index { p.next.clone() } else { s.clone() } })
+        try { let _ = mac.Desktop.restore(target)?; out.changed += 1 } catch { mac.Refused { .. } => {
+            drop_pictures([p.next.path.clone()])
+            out.refused = .Some(p.was.name.clone())
+        } }
+    }
+    out
+}
+
+/// A second name for the same file, or a copy where the disk has none.
+pub fn link(from: str, to: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(to) ?? "/")?
+        let real = std.sys.Fs.resolve(from)?
+        std.sys.Fs.link_os(std.path.OsPath.from_str(real), std.path.OsPath.from_str(to)) catch { std.sys.IoError { .. } => { let _ = std.sys.Fs.copy_file(real, to)? } }
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// A picture on its way to a desktop is on nobody's list yet.
+priv const YOUNG_NS: i64 = 60_000_000_000
+
+/// Reads the age in a name made with `stamp`; any other name is old.
+priv fn young(name: str, now: i64) -> bool {
+    let end: u64 = 0
+    for b in std.bytes.of_str(name) { if b >= 48 && b <= 57 { end += 1 } else { break } }
+    match (try std.num.parse_i64(name[0..end])).ok() { .Some(at) => at > now - YOUNG_NS, .None => false }
+}
+
+/// Deletes the copies no Space, display or way back needs. `kept` was just set: a list that does not
+/// name it is late or not understood, and then nothing is deleted. A display that is not plugged in,
+/// by its name missing from `screens`, may come back, so all it showed stays.
+priv fn sweep(root: str, kept: [str], screens: [str]) needs { Choice, mac.Cf, mac.Ns, Sys, std.sys.Fs, std.sys.Clock } {
+    let shown = files_in(Choice.read() ?? []) ?? []
+    if kept.is_empty() || kept.any({ k => !shown.contains(k) }) { return }
+    let used: Set<str> = Set.new()
     let h = engine.load<core.History>(root, HISTORY) ?? core.History {}
     for path in h.pinned() {
-        used.push(path.clone())
+        used.insert(path.clone())
         if !path.starts_with("${lists(root)}/") { continue }
         let list = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => continue }
         let .Some(files) = files_in(list) else { return }
-        for f in files { used.push(f.clone()) }
+        for f in files { used.insert(f.clone()) }
     }
-    let folders: Vec<str> = [lists(root)]
+    let folders: Vec<str> = []
     for d in std.sys.Fs.list(engine.wallpapers(root)) ?? [] { if d.kind is .Dir { folders.push(std.path.join(engine.wallpapers(root), d.name)) } }
     for folder in folders {
         for f in std.sys.Fs.list(folder) ?? [] {
-            let path = std.path.join(folder, f.name)
-            if f.kind is .File && !used.contains(path) { std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => {} } }
+            let path = std.text.strip_suffix(std.path.join(folder, f.name), ".before") catch { NotFound => continue }
+            if before_of(root, path) is .Some(b) { if !screens.any({ n => n == b.screen.name }) { shown.push(path) } }
         }
+    }
+    for path in shown { hold(root, path, mut used) }
+    let now = std.sys.Clock.wall().ns
+    folders.push(lists(root))
+    folders.push(copies(root))
+    for folder in folders {
+        if young(std.path.file_name(folder) ?? "", now) { continue }
+        let left = false
+        for f in std.sys.Fs.list(folder) ?? [] {
+            let path = std.path.join(folder, f.name)
+            let picture = std.text.strip_suffix(path, ".before") catch { NotFound => path.clone() }
+            if !(f.kind is .File) || used.contains(picture) || young(f.name, now) { left = true; continue }
+            std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => {} }
+        }
+        if !left && folder.starts_with("${engine.wallpapers(root)}/") { std.sys.Fs.remove_tree(folder) catch { std.sys.IoError { .. } => {} } }
+    }
+}
+
+/// Marks a picture and its way back as needed. A long way is cut short: past the last `UNDO_DEPTH`
+/// changes comes the person's own wallpaper.
+priv fn hold(root: str, path: str, mut used: Set<str>) needs { std.sys.Fs } {
+    let chain: Vec<str> = [path.clone()]
+    let last = before_of(root, path)
+    while last is .Some(b) {
+        let .Some(next) = before_of(root, b.screen.path) else { break }
+        chain.push(b.screen.path.clone())
+        last = .Some(next)
+    }
+    if chain.len() > core.UNDO_DEPTH {
+        if last is .Some(b) {
+            let at = chain[core.UNDO_DEPTH - 1].clone()
+            let pin = match before_of(root, at) { .Some(old) => old.pin, .None => 0 }
+            if (try write_before(at, Before { pin, ..b.clone() })).is_ok() { chain.truncate(core.UNDO_DEPTH) }
+        }
+    }
+    for p in chain {
+        used.insert(p.clone())
+        if before_of(root, p) is .Some(b) { for f in [b.screen.path.clone(), b.list.clone(), b.copy.clone()] { used.insert(f.clone()) } }
     }
 }

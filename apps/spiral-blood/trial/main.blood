@@ -59,10 +59,12 @@ priv layer guard.Vault.Shut: guard.Vault {
     fn remove(_service: str, _account: str) -> guard.Removal fails { guard.VaultError } { .Locked }
 }
 
-/// `OFFLINE=1`: a Mac without a connection.
-priv layer mac.Http.Cut(off: bool): mac.Http needs { mac.Http } {
+/// `NET=off`: a Mac without a connection. `down`: a server in trouble. `slow`: large pictures take five seconds.
+priv layer mac.Http.Rough(how: str): mac.Http needs { mac.Http, std.sys.Clock } {
     fn send(r: mac.Request) -> mac.Response fails { mac.HttpError } {
-        if off { fail .Offline }
+        if how == "off" { fail .Offline }
+        if how == "down" { return mac.Response { status: 503, body: [] } }
+        if how == "slow" && (r.url.contains("1920px") || r.url.contains("3840px")) { std.sys.Clock.sleep(std.time.millis(5000)) }
         mac.Http.send(r)?
     }
 }
@@ -156,7 +158,7 @@ pub fn main() -> u8 {
         let .Some(bell) = mac.Bell.open() else { return 2 }
         let code: u8 = 1
         provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Memory(.Off, false), guard.Vault.Shut, words.Llama.Live, ui.desktop.Host.Memory, desk.Signal.Live(bell), guard.License.Paid, words.Keys.Empty } {
-            provide { mac.Http.Cut(std.sys.Env.var("OFFLINE") is .Some(_)) } { provide { engine.Net.Live(root.clone()), app.Visitor.Script(folder.clone()), stage.Choice.Live(std.sys.Env.var("HOME") ?? "/tmp") } {
+            provide { mac.Http.Rough(std.sys.Env.var("NET") ?? "") } { provide { engine.Net.Live(root.clone()), app.Visitor.Script(folder.clone()), stage.Choice.Live(std.sys.Env.var("HOME") ?? "/tmp") } {
                 app.run(h, bell)
                 code = Verdict.code()
             } }

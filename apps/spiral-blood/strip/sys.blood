@@ -124,6 +124,8 @@ pub shareable extern service Sys {
     @objc("setMasksToBounds:") priv fn mask(l: mac.Obj, on: bool)
     @objc("setZPosition:") priv fn z(l: mac.Obj, n: f64)
     @objc("setOpacity:") priv fn opacity(l: mac.Obj, o: f32)
+    @objc("animator") priv fn animator(o: mac.Obj) -> mac.Obj
+    @objc("intrinsicContentSize") priv fn wants(v: mac.Obj) -> mac.Extent
     @objc("setAlphaValue:") priv fn alpha(v: mac.Obj, a: f64)
     @objc("setColors:") priv fn colors(l: mac.Obj, list: mac.Obj)
     @objc("setTruncationMode:") priv fn cut(l: mac.Obj, s: mac.Obj)

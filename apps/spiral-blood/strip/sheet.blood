@@ -11,6 +11,8 @@ pub enum In {
     /// The field's text may have changed.
     Typed
     Back, Resume, Settings, Quit
+    /// The credit of the picture just kept.
+    Kept
     /// The Dock icon was clicked.
     Reopen
     /// VoiceOver pressed the picture with this place on the shelf, or its credit.
@@ -22,7 +24,7 @@ pub enum In {
 
 /// A screen, and the part of it the menu bar and a Dock that shows leave free.
 @derive(Copy)
-priv struct Desk { all: mac.Rect, free: mac.Rect, scale: f64 }
+pub struct Desk { all: mac.Rect, free: mac.Rect, scale: f64 }
 
 pub struct Sheet {
     app: mac.Obj
@@ -35,8 +37,9 @@ pub struct Sheet {
     field: mac.Obj
     buttons: Vec<mac.Obj> = []
     credit: mac.Obj
-    /// Said where the pictures would be.
-    line: mac.Obj
+    /// One sentence on the glass, after the search.
+    note: mac.Obj
+    pub parting: Parting
     clock: Option<mac.Obj> = .None
     menu: mac.Obj
     /// Who had the app before, for when the big window opens.
@@ -44,6 +47,8 @@ pub struct Sheet {
     their_menu: Option<mac.Obj> = .None
     pub desk: Desk
     glass_wide: f64 = 0.0
+    glass_x: f64 = 0.0
+    note_wide: f64 = 0.0
     credit_wide: f64 = 0.0
     credit_x: f64 = 0.0
     said: str = ""
@@ -72,7 +77,7 @@ priv const ALWAYS: u64 = 643
 priv const NUDGE: i16 = 1
 priv const FRAME: i16 = 2
 priv const BACK: i16 = 3
-priv const RESUME: i16 = 4
+priv const KEPT: i16 = 4
 priv const SETTINGS: i16 = 5
 priv const QUIT: i16 = 6
 priv const REOPEN: i16 = 7
@@ -160,12 +165,7 @@ pub fn Sheet.open() -> Sheet needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
         let desk = desk_under(Sys.mouse(Sys.event_class()))
         let window = Sys.init_window(Sys.alloc(ours(c"SpiralStripPanel", Sys.panel_class())), spot(desk), QUIET_PANEL, 2, false)
         Sys.set_title(window, mac.string("Wallpaper"))
-        Sys.level(window, FLOATING)
-        Sys.behave(window, EVERYWHERE)
-        Sys.opaque(window, false)
-        Sys.shadow(window, false)
-        Sys.hides(window, false)
-        Sys.frees(window, false)
+        clear_window(window)
         Sys.set_look(window, Sys.look(Sys.look_class(), mac.string("NSAppearanceNameDarkAqua")))
         // Clicks and scrolls land only where a window has some ink.
         Sys.ground(window, Sys.rgb(Sys.color_class(), 0.0, 0.0, 0.0, 0.02))
@@ -176,34 +176,61 @@ pub fn Sheet.open() -> Sheet needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
         let rail = Sys.new(Sys.layer_class())
         Sys.anchor(rail, move mac.Point { x: 0.0, y: 0.0 })
         Sys.add(Sys.layer(view), rail)
-        let glass = Sys.new(Sys.view_class())
-        let red = Sys.new(Sys.gradient_class())
-        let colors = Sys.new(Sys.list_class())
-        Sys.push(colors, Sys.cg(color(kit.brand.glass_500(), 1.0)))
-        Sys.push(colors, Sys.cg(color(kit.brand.glass_600(), 1.0)))
-        Sys.colors(red, colors)
-        Sys.round(red, PILL / 2.0)
-        Sys.set_layer(glass, red)
-        Sys.wants_layer(glass, true)
+        let glass = red_glass()
         Sys.add_view(view, glass)
         let field = search_field()
         Sys.add_view(glass, field)
         let credit = words(desk.scale)
-        let line = words(desk.scale)
+        // White on a little dark, because any picture, or a white window, may be behind.
+        Sys.ground(credit, Sys.cg(color(kit.brand.room(), 0.6)))
+        Sys.round(credit, 6.0)
+        let note = words(desk.scale)
         Sys.add(Sys.layer(view), credit)
-        Sys.add(Sys.layer(view), line)
-        Sheet { app, hand, window, view, rail, glass, field, credit, line, menu: make_menu(hand), desk }
+        Sys.add(Sys.layer(glass), note)
+        Sheet { app, hand, window, view, rail, glass, field, credit, note, menu: make_menu(hand), parting: Parting.open(hand), desk }
     }
+}
+
+/// Over other windows on every Space, with only what is drawn in it to see.
+priv fn clear_window(window: mac.Obj) needs { Sys } {
+    Sys.level(window, FLOATING)
+    Sys.behave(window, EVERYWHERE)
+    Sys.opaque(window, false)
+    Sys.ground(window, Sys.rgb(Sys.color_class(), 0.0, 0.0, 0.0, 0.0))
+    Sys.shadow(window, false)
+    Sys.hides(window, false)
+    Sys.frees(window, false)
+}
+
+priv fn red_glass() -> mac.Obj needs { Sys, mac.Cf } {
+    let glass = Sys.new(Sys.view_class())
+    let red = Sys.new(Sys.gradient_class())
+    let colors = Sys.new(Sys.list_class())
+    Sys.push(colors, Sys.cg(color(kit.brand.glass_500(), 1.0)))
+    Sys.push(colors, Sys.cg(color(kit.brand.glass_600(), 1.0)))
+    Sys.colors(red, colors)
+    mac.Cf.release(colors)
+    Sys.round(red, PILL / 2.0)
+    Sys.set_layer(glass, red)
+    mac.Cf.release(red)
+    Sys.wants_layer(glass, true)
+    glass
+}
+
+priv fn glass_button(hand: mac.Obj, name: str, what: i16) -> mac.Obj needs { Sys, mac.Cf, mac.Ns } {
+    let made = mac.Cf.retain(Sys.button(Sys.button_class(), mac.string(name), hand, Sys.selector(c"press:")))
+    Sys.border(made, false)
+    Sys.set_tag(made, what.to_i64())
+    let t = rich(name, 13.0, 0.23, color(kit.brand.on_glass(), 1.0), false)
+    Sys.title(made, t)
+    mac.Cf.release(t)
+    made
 }
 
 /// What the first pictures do not need. It takes as long as everything before it but the app itself.
 priv fn Sheet.furnish(mut s: Sheet) needs { Sys, mac.Cf, mac.Ns } {
-    let ink = color(kit.brand.on_glass(), 1.0)
-    for b in [("Put back", BACK), ("Resume", RESUME), ("Settings", SETTINGS)] {
-        let made = Sys.button(Sys.button_class(), mac.string(b.0), s.hand, Sys.selector(c"press:"))
-        Sys.border(made, false)
-        Sys.set_tag(made, b.1.to_i64())
-        Sys.title(made, rich(b.0, 13.0, 0.23, ink, false))
+    for b in [("Put back", BACK), ("Settings", SETTINGS)] {
+        let made = glass_button(s.hand, b.0, b.1)
         Sys.add_view(s.glass, made)
         s.buttons.push(made)
     }
@@ -226,13 +253,10 @@ priv fn search_field() -> mac.Obj needs { Sys, mac.Cf, mac.Ns } {
     f
 }
 
-/// White on a little dark, because any picture, or a white window, may be behind.
 priv fn words(scale: f64) -> mac.Obj needs { Sys, mac.Cf, mac.Ns } {
     let t = Sys.new(Sys.text_class())
     Sys.sharp(t, scale)
     Sys.cut(t, mac.string("end"))
-    Sys.ground(t, Sys.cg(color(kit.brand.room(), 0.6)))
-    Sys.round(t, 6.0)
     Sys.hide(t, true)
     Sys.z(t, 100.0)
     t
@@ -290,11 +314,14 @@ pub fn Sheet.leave(mut s: Sheet) needs { Sys, mac.Cf } {
 
 pub fn Sheet.close(move s: Sheet) needs { Sys, mac.Cf } {
     s.leave()
-    if s.clock is .Some(c) {
+    let Sheet { parting, clock, window, rail, credit, note, glass, field, menu, hand, buttons, .. } = move s
+    parting.close()
+    if clock is .Some(c) {
         Sys.end(c)
         mac.Cf.release(c)
     }
-    for o in [s.window, s.rail, s.credit, s.line, s.glass, s.field, s.menu, s.hand] { mac.Cf.release(o) }
+    for b in buttons { mac.Cf.release(b) }
+    for o in [window, rail, credit, note, glass, field, menu, hand] { mac.Cf.release(o) }
 }
 
 // Screens and the pointer.
@@ -331,7 +358,7 @@ pub fn Sheet.follow(mut s: Sheet) -> bool needs { Sys, mac.Cf, mac.Ns, mac.Deskt
     if was.origin.x == now.origin.x && was.origin.y == now.origin.y && was.size.width == now.size.width && d.scale == s.desk.scale { return false }
     s.desk = d
     Sys.move_window(s.window, move now, true)
-    for t in [s.credit, s.line] { Sys.sharp(t, d.scale) }
+    for t in [s.credit, s.note] { Sys.sharp(t, d.scale) }
     s.glass_wide = 0.0
     true
 }
@@ -486,19 +513,30 @@ pub fn Tile.fill(t: Tile, image: Option<mac.Obj>) needs { Sys, mac.Cf } {
     if image is .Some(i) { mac.Cf.release(i) }
 }
 
-/// The glass: which buttons it has, how far it has gone down, and how much of it is there.
-pub fn Sheet.glass(mut s: Sheet, back: bool, resume: bool, settings: str, lift: f64, there: f64) needs { Sys, mac.Cf, mac.Ns } {
-    let key = "$back $resume $settings"
+/// The glass: which buttons it has, one sentence after the search, how far it has gone down, and how much
+/// of it is there. The sentence makes room to the right, so what is typed stays where it is.
+pub fn Sheet.glass(mut s: Sheet, back: bool, settings: str, note: str, lift: f64, there: f64) needs { Sys, mac.Cf, mac.Ns } {
+    let key = "$back $settings $note"
     if key != s.said || s.glass_wide == 0.0 {
         s.said = key
         let x = PAD + FIELD
         Sys.place(s.field, move mac.rect(PAD, 9.0, FIELD, 18.0))
-        for i in 0..3u64 {
-            let on = if i == 0 { back } else if i == 1 { resume } else { true }
+        s.note_wide = 0.0
+        if note.is_empty() { Sys.hide(s.note, true) } else {
+            let t = rich(note, 13.0, 0.0, color(kit.brand.on_glass(), 0.85), false)
+            let wide = std.f64.ceil(Sys.size(t).width) + 2.0
+            Sys.string(s.note, .Some(t))
+            mac.Cf.release(t)
+            Sys.place(s.note, move mac.rect(x + 8.0, 10.0, wide, 17.0))
+            Sys.hide(s.note, false)
+            s.note_wide = wide + 16.0
+            x += s.note_wide
+        }
+        for i in 0..2u64 {
+            let on = i == 1 || back
             Sys.hide(s.buttons[i], !on)
             if !on { continue }
-            let name = if i == 2 { settings.clone() } else if i == 1 { "Resume" } else { "Put back" }
-            let t = rich(name, 13.0, 0.23, color(kit.brand.on_glass(), 1.0), false)
+            let t = rich(if i == 1 { settings.clone() } else { "Put back" }, 13.0, 0.23, color(kit.brand.on_glass(), 1.0), false)
             let wide = std.f64.ceil(Sys.size(t).width) + 20.0
             Sys.title(s.buttons[i], t)
             mac.Cf.release(t)
@@ -506,15 +544,14 @@ pub fn Sheet.glass(mut s: Sheet, back: bool, resume: bool, settings: str, lift: 
             x += wide
         }
         s.glass_wide = x + PAD - 10.0
+        let across = s.desk.free.size.width
+        s.glass_x = std.num.max(std.num.min(std.f64.round((across - s.glass_wide + s.note_wide) / 2.0), across - s.glass_wide - EDGE), EDGE)
     }
-    Sys.place(s.glass, move mac.rect(std.f64.round((s.desk.free.size.width - s.glass_wide) / 2.0), PILL_Y - lift * 1.2, s.glass_wide, PILL))
+    Sys.place(s.glass, move mac.rect(s.glass_x, PILL_Y - lift * 1.2, s.glass_wide, PILL))
     Sys.alpha(s.glass, there)
 }
 
-pub fn Sheet.on_glass(s: Sheet, p: mac.Point) -> bool {
-    let from = (s.desk.free.size.width - s.glass_wide) / 2.0
-    p.x >= from && p.x <= from + s.glass_wide && p.y >= PILL_Y && p.y <= PILL_Y + PILL
-}
+pub fn Sheet.on_glass(s: Sheet, p: mac.Point) -> bool { p.x >= s.glass_x && p.x <= s.glass_x + s.glass_wide && p.y >= PILL_Y && p.y <= PILL_Y + PILL }
 
 /// Who made the picture at `x`, over it. Nothing takes the words away. `strong` when it is chosen.
 pub fn Sheet.credit(mut s: Sheet, shot: Option<Shot>, x: f64, strong: bool) needs { Sys, mac.Cf, mac.Ns } {
@@ -530,7 +567,7 @@ pub fn Sheet.credit(mut s: Sheet, shot: Option<Shot>, x: f64, strong: bool) need
     if key != s.noted {
         s.noted = key
         let white = color(kit.brand.on_glass(), 1.0)
-        let all = rich("  ${p.name()}   ", 13.0, 0.3, white, false)
+        let all = rich(if p.name.is_empty() { "  " } else { "  ${p.name}   " }, 13.0, 0.3, white, false)
         let maker = rich(p.maker(), 13.0, if strong { 0.3 } else { 0.0 }, white, true)
         Sys.append(all, maker)
         let end = rich("  ", 13.0, 0.0, white, false)
@@ -550,17 +587,6 @@ pub fn Sheet.on_credit(s: Sheet, p: mac.Point) -> bool {
     !s.noted.is_empty() && p.x >= s.credit_x && p.x <= s.credit_x + s.credit_wide && p.y >= FOOT + TALL && p.y <= CREDIT_Y + CREDIT_TALL
 }
 
-/// One sentence where the pictures would be, or nothing.
-pub fn Sheet.say(s: Sheet, what: str) needs { Sys, mac.Cf, mac.Ns } {
-    if what.is_empty() { Sys.hide(s.line, true); return }
-    let t = rich("   $what   ", 15.0, 0.23, color(kit.brand.on_glass(), 1.0), false)
-    let wide = std.num.min(std.f64.ceil(Sys.size(t).width) + 2.0, s.desk.free.size.width - EDGE * 2.0)
-    Sys.string(s.line, .Some(t))
-    Sys.hide(s.line, false)
-    mac.Cf.release(t)
-    Sys.place(s.line, move mac.rect(std.f64.round((s.desk.free.size.width - wide) / 2.0), FOOT + TALL / 2.0 - 10.0, wide, 21.0))
-}
-
 /// Says it aloud when VoiceOver is on.
 pub fn Sheet.speak(s: Sheet, what: str) needs { Sys, mac.Cf, mac.Ns } {
     mac.with_pool() {
@@ -578,7 +604,7 @@ pub fn Sheet.list(s: Sheet, shots: [(Shot, f64)]) needs { Sys, mac.Cf, mac.Ns } 
         let all = Sys.new(Sys.list_class())
         defer mac.Cf.release(all)
         Sys.push(all, s.glass)
-        for p in shots { s.tell_of(all, "AXButton", "${p.0.name()}, ${p.0.maker()}", "${p.0.at}", move mac.rect(p.1, FOOT, p.0.wide(), TALL)) }
+        for p in shots { s.tell_of(all, "AXButton", p.0.spoken(), "${p.0.at}", move mac.rect(p.1, FOOT, p.0.wide(), TALL)) }
         if !s.noted.is_empty() { s.tell_of(all, "AXLink", "Picture's page on Wikimedia Commons", "", move mac.rect(s.credit_x, CREDIT_Y, s.credit_wide, CREDIT_TALL)) }
         Sys.set_children(s.view, all)
     }
@@ -625,7 +651,7 @@ priv fn Sheet.take(s: Sheet, e: mac.Obj, solid: bool, mut out: Vec<In>) needs { 
     let kind = Sys.kind(e)
     if kind == POSTED && Sys.two(e) == OURS {
         out.push(match Sys.sub(e) {
-            2 => .Frame, 3 => .Back, 4 => .Resume, 5 => .Settings, 6 => .Quit, 7 => .Reopen
+            2 => .Frame, 3 => .Back, 4 => .Kept, 5 => .Settings, 6 => .Quit, 7 => .Reopen
             8 => if Sys.one(e) < 0 { .Credit } else { .Pressed { at: Sys.one(e).to_u64() } }
             _ => .Nudge
         })

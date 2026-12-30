@@ -95,7 +95,7 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage
                         }
                     }
                     b.enter()
-                    b.run(strip.Around { resume: s.prefs.tools.any({ t => t is .Resume }), settings: if s.prefs.update_ready().is_empty() { "Settings" } else { s.prefs.update_ready() } })
+                    b.run(strip.Around { settings: if s.prefs.update_ready().is_empty() { "Settings" } else { s.prefs.update_ready() } })
                     match b.wish.take() {
                         .Some(.Resume) => s.tell(.Open { tool: .Resume })
                         .Some(.Settings) => s.tell(.Settings)
@@ -176,7 +176,7 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage
             banded.store(true, .SeqCst)
             b.leave()
             while b.busy() && std.sys.Clock.now() - told < LAST_NS {
-                b.run(strip.Around { resume: false, settings: "" })
+                b.run(strip.Around { settings: "" })
                 for j in move std.mem.take(mut b.outbox) { let _ = jobs.send(.Strip { j: move j }) }
                 while done.try_recv() is .Ok(answer) { if move answer is .Strip { d } { b.take(move d) } }
             }

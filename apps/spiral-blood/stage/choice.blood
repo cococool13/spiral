@@ -10,13 +10,6 @@ pub service Choice {
     fn write(bytes: [u8]) fails { std.sys.IoError }
 }
 
-priv fn agent(signal: str) needs { std.sys.Process } {
-    let c = std.sys.command("/usr/bin/killall")
-    c.args = [signal.clone(), "WallpaperAgent"]
-    // It fails when no agent runs, and then there is none to stop.
-    let _: Option<std.sys.Output> = try std.sys.Process.run(c)
-}
-
 pub layer Choice.Live(home: str): Choice needs { std.sys.Fs, std.sys.Process } {
     let store: str = std.path.join(home, "Library/Application Support/com.apple.wallpaper/Store")
     fn read() -> Option<Vec<u8>> {
@@ -30,10 +23,12 @@ pub layer Choice.Live(home: str): Choice needs { std.sys.Fs, std.sys.Process } {
     fn write(bytes: [u8]) fails { std.sys.IoError } {
         let new = std.path.join(store, ".spiral")
         std.sys.Fs.write(new, bytes.to_vec())?
-        // Held still, the agent cannot write its own list over this one before it is ended.
-        agent("-STOP")
-        defer agent("-KILL")
-        std.sys.Fs.rename(new, std.path.join(store, "Index.plist"))?
+        // Held still, the agent cannot write its own list over this one before it is ended. A shell does
+        // it, so the agent is not left held when Spiral ends half way.
+        let c = std.sys.command("/bin/sh")
+        c.args = ["-c", "/usr/bin/killall -STOP WallpaperAgent; /bin/mv -f \"$$1\" \"$$2\"; done=$$?; /usr/bin/killall -KILL WallpaperAgent; exit $$done", "sh", new.clone(), std.path.join(store, "Index.plist")]
+        let out = std.sys.Process.run_status(c)?
+        if !(out.status is .Code(0)) { fail std.sys.IoError { kind: .Denied, path: new } }
     }
 }
 
@@ -157,9 +152,24 @@ priv fn files_in(list: [u8]) -> Option<Vec<str>> needs { mac.Cf, mac.Ns, Sys } {
     }
 }
 
-/// The list as it was in `saved`, except for what the person chose since. `ours` is Spiral's folder.
-/// Nothing when no place still shows a picture of Spiral's.
-priv fn undone(saved: [u8], now: [u8], ours: str) -> Option<Vec<u8>> needs { mac.Cf, mac.Ns, Sys } {
+/// The entry in `all` that decided what `at` showed: its own, or the one macOS falls back on.
+priv fn decided(all: [Spot], at: str) -> Option<u64> needs { mac.Ns, Sys } {
+    let own = all.find_index({ s => s.at == at && s.desktop().is_some() })
+    if own.is_some() { return own }
+    let parts = at.split("/")
+    let next: Vec<str> = []
+    if parts.len() == 4 { next.push("Spaces/${parts[1]}/Default"); next.push("Displays/${parts[3]}") }
+    next.push("AllSpacesAndDisplays")
+    next.push("SystemDefault")
+    for n in next {
+        let i = all.find_index({ s => s.at == n && s.desktop().is_some() })
+        if i.is_some() { return i }
+    }
+    .None
+}
+
+/// `now` with every place that shows one of `kept` as it was in `saved`. Nothing when no place does.
+priv fn undone(saved: [u8], now: [u8], kept: [str]) -> Option<Vec<u8>> needs { mac.Cf, mac.Ns, Sys } {
     mac.with_pool() {
         let .Some(old) = parse(saved) else { return .None }
         defer mac.Cf.release(old)
@@ -167,24 +177,24 @@ priv fn undone(saved: [u8], now: [u8], ours: str) -> Option<Vec<u8>> needs { mac
         defer mac.Cf.release(new)
         let .Some(before) = spots(old) else { return .None }
         let .Some(after) = spots(new) else { return .None }
-        let spiral = false
-        let chosen = false
-        let saver = false
+        let found = false
+        let same = true
         for s in after {
             if s.desktop() is .Some(d) {
-                if shows(d, ours) { spiral = true } else if !before.any({ b => holds(b.desktop(), d) }) { chosen = true }
+                if shows(d, kept) { found = true } else {
+                    let was = match decided(before, s.at) { .Some(i) => before[i].desktop(), .None => Option<mac.Obj>.None }
+                    if !holds(was, d) { same = false }
+                }
             }
-            if s.saver() is .Some(i) { if !shows(i, ours) && !before.any({ b => holds(b.saver(), i) }) { saver = true } }
+            if s.saver() is .Some(i) { if !shows(i, kept) && !before.any({ b => holds(b.saver(), i) }) { same = false } }
         }
-        if !spiral { return .None }
-        if !chosen && !saver { return .Some(saved.to_vec()) }
-        // Someone chose something since: only the places showing a picture of Spiral's change.
+        if !found { return .None }
+        // Nothing else changed since, so the list goes back whole.
+        if same { return .Some(saved.to_vec()) }
         for s in after {
             let .Some(d) = s.desktop() else { continue }
-            if !shows(d, ours) { continue }
-            let place = before.find_index({ b => b.at == s.at && b.desktop().is_some() })
-            let everywhere = before.find_index({ b => b.desktop().is_some() })
-            let .Some(from) = (if place.is_some() { place } else { everywhere }) else { return .None }
+            if !shows(d, kept) { continue }
+            let .Some(from) = decided(before, s.at) else { return .None }
             if before[from].desktop() is .Some(was) {
                 mac.Ns.dict_set(s.it, was, mac.string(if get(s.it, "Desktop").is_some() { "Desktop" } else { "Linked" }))
             }
@@ -195,8 +205,30 @@ priv fn undone(saved: [u8], now: [u8], ours: str) -> Option<Vec<u8>> needs { mac
     }
 }
 
-priv fn shows(entry: mac.Obj, ours: str) -> bool needs { mac.Cf, mac.Ns, Sys } {
-    match file_of(entry) { .Some(f) => f.starts_with("$ours/"), .None => false }
+priv fn shows(entry: mac.Obj, kept: [str]) -> bool needs { mac.Cf, mac.Ns, Sys } {
+    match file_of(entry) { .Some(f) => kept.any({ k => k == f }), .None => false }
+}
+
+/// True when setting the file `path` again brings all of the choice back: a picture of the person's,
+/// not one of a folder that takes turns, or one of macOS's own that changes with the day.
+priv fn plain(list: [u8], path: str) -> bool needs { mac.Cf, mac.Ns, Sys } {
+    mac.with_pool() {
+        let .Some(root) = parse(list) else { return false }
+        defer mac.Cf.release(root)
+        let found = false
+        for s in spots(root) ?? [] {
+            let .Some(d) = s.desktop() else { continue }
+            if file_of(d) != .Some(path.clone()) { continue }
+            if turns(d) { return false }
+            found = true
+        }
+        found
+    }
+}
+
+priv fn turns(entry: mac.Obj) -> bool needs { mac.Ns, Sys } {
+    let .Some(content) = get(entry, "Content") else { return true }
+    match get(content, "Shuffle") { .Some(s) => words(.Some(s)) != .Some("$$null"), .None => false }
 }
 
 priv fn holds(entry: Option<mac.Obj>, other: mac.Obj) -> bool needs { mac.Cf, mac.Ns, Sys } {

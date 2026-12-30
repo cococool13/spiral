@@ -2,17 +2,22 @@
 namespace strip
 
 /// A picture on the shelf, with what is already on this Mac of it.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Shot {
     /// Its place on the shelf.
     pub at: u64
     pub id: str
-    /// Its name on Commons, which its addresses are worked out from.
+    /// Its file on Commons, which its addresses are worked out from.
     pub title: str
+    /// What to call it, or empty.
+    pub name: str = ""
     pub by: str
     pub licence: str
     pub width: u64
     pub height: u64
+    /// Where its subject is, from 0 to 1.
+    pub focus_x: f64 = 0.5
+    pub focus_y: f64 = 0.5
     /// Files on disk, or empty.
     pub small: str = ""
     pub large: str = ""
@@ -25,8 +30,8 @@ priv const GAP: f64 = 10.0
 priv const FOOT: f64 = 14.0
 /// How far the band goes down to leave.
 priv const ROOM: f64 = 220.0
-/// How much a picture grows on each side under the pointer.
-priv const GROW: f64 = 0.045
+/// How much a picture grows on each side under the pointer. The widest stays inside the gap.
+priv const GROW: f64 = 0.029
 priv const GLIDE: f64 = 900.0
 /// Over the pictures, a line of credit, then the glass.
 priv const CREDIT: f64 = 22.0
@@ -169,7 +174,8 @@ priv fn toward(from: f64, to: f64, rate: f64, seconds: f64) -> f64 { from + (to 
 pub fn Band.step(mut b: Band, seconds: f64, x: Option<f64>, still: bool) {
     // Near either end, the band glides on by itself.
     let end = b.wide * 0.06
-    let want = match x {
+    let near: Option<f64> = if still { .None } else { x }
+    let want = match near {
         .Some(at) if b.shown && b.round() && at < end => -GLIDE * (1.0 - std.num.max(at, 0.0) / end)
         .Some(at) if b.shown && b.round() && at > b.wide - end => GLIDE * (1.0 - std.num.max(b.wide - at, 0.0) / end)
         _ => 0.0
@@ -189,6 +195,14 @@ pub fn Band.step(mut b: Band, seconds: f64, x: Option<f64>, still: bool) {
     let goal = if b.shown { 0.0 } else { ROOM }
     b.lift = if still { goal } else { toward(b.lift, goal, if b.shown { 11.0 } else { 9.0 }, seconds) }
     if std.f64.abs(goal - b.lift) < (if b.shown { 0.3 } else { 1.0 }) { b.lift = goal }
+    if b.away() { b.halt() }
+}
+
+/// Gone at once, with nothing left to move.
+pub fn Band.put_away(mut b: Band) {
+    b.shown = false
+    b.lift = ROOM
+    b.halt()
 }
 
 pub fn Band.moving(b: Band) -> bool { b.speed != 0.0 || b.left_to_go != 0.0 || b.lift != (if b.shown { 0.0 } else { ROOM }) }
@@ -248,23 +262,7 @@ pub fn mixed(move shots: Vec<Shot>, most: u64) -> Vec<Shot> {
     out
 }
 
-/// What a picture is called, without what only a file needs: its ending, a number or a day in front,
-/// and its maker, who is named beside it.
-pub fn Shot.name(s: Shot) -> str {
-    let stem = match try std.text.rsplit_once(s.title, ".") { .Ok(p) => p.before.clone(), .Err(_) => s.title.clone() }
-    let whole = stem.replace("_", " ").trim().clone()
-    let named = whole.clone()
-    for mark in [" Photo by ", " photo by ", " (Photo by "] { if (try named.find(mark)) is .Ok(at) { named = named[..at].clone() } }
-    let bare = named.clone()
-    if (try named.find(" ")) is .Ok(at) {
-        let number: Option<u64> = try std.num.parse_u64(named[..at])
-        let digits = named[..at].clone().replace("-", "")
-        let date: Option<u64> = try std.num.parse_u64(digits)
-        let day = at == 10 && digits.len() == 8 && date.is_some()
-        if at == 3 && number.is_some() || day { bare = named[at + 1..].clone() }
-    }
-    core.plain_text(if bare.is_empty() { whole } else { bare }, 72)
-}
-
 pub fn Shot.maker(s: Shot) -> str { "${core.plain_text(if s.by.is_empty() { "Unknown" } else { s.by.clone() }, 60)}, ${s.licence}" }
+/// All of its credit in one line, as VoiceOver says it.
+pub fn Shot.spoken(s: Shot) -> str { if s.name.is_empty() { s.maker() } else { "${s.name}, ${s.maker()}" } }
 pub fn Shot.credit(s: Shot) -> core.Credit { core.Credit { line: s.by.clone(), licence: s.licence.clone(), page: .Some(core.commons.page_url(s.title)) } }
