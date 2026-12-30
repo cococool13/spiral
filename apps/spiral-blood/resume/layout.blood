@@ -966,6 +966,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, listing: bool)
     let set_alike = l.bold == above.bold || (above.bold && l.leads)
     if hangs && !whole.bullet && !listing && l.gap < 1.6 && !resume.wrap.ends_a_sentence(said) && resume.chars.starts(said, { c => resume.chars.is_upper(c) }) && goes_on_small(text) { return .Some(0) }
     if !hangs || !set_alike || l.italic != above.italic { return .None }
+    // Lines are not always filled: "trained Royal Navy Officers" over "and Harbour Clerks".
+    if l.gap < 1.9 && resume.wrap.is_sentence(said) && !resume.wrap.ends_a_sentence(said) && resume.chars.starts(text, { c => resume.chars.is_lower(c) }) && !resume.chars.starts(whole.text(), { c => resume.chars.is_lower(c) }) { return .Some(0) }
     // A title that begins a line of its own, under a name.
     if !resume.wrap.dangles(said) && resume.chars.word_count(text) == 1 && resume.kinds.title(text) >= 4 && resume.kinds.title(said) == 0 && resume.kinds.employer(said) < 2 && resume.chars.starts(text, { c => resume.chars.is_upper(c) }) && resume.chars.word_count(said) <= 3 { return .None }
     // Lines without marks, each a sentence of its own.

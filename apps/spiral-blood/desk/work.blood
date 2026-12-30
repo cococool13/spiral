@@ -52,7 +52,7 @@ priv fn write(fonts: str, doc: resume.Doc, cut: resume.Cut, order: Vec<str>, dir
     defer pr.close()
     let fitted = pr.fit(doc, order, press.style(cut.style), press.accent(cut.accent), cut.height)
     let built = [pr.pdf(fitted, doc), pr.word(fitted, doc)]
-    let stem = paper.export_stem(doc)
+    let stem = file_stem(doc)
     let names: Vec<str> = []
     for n in 1..1000 {
         let base = std.path.join(dir, if n == 1 { stem.clone() } else { "$stem $n" })
@@ -66,6 +66,23 @@ priv fn write(fonts: str, doc: resume.Doc, cut: resume.Cut, order: Vec<str>, dir
         } }
     }
     names
+}
+
+/// `Ada Lovelace Resume`, the name both exported files share. Only letters, digits, hyphens and
+/// apostrophes survive, so a name can't carry a path into the folder the person chose.
+priv fn file_stem(doc: resume.Doc) -> str {
+    let words: Vec<str> = []
+    for w in std.text.split_whitespace(doc.contact.name) {
+        let kept = ""
+        let letters = false
+        for c in w.chars() {
+            let alnum = std.text.is_alphanumeric(c)
+            letters = letters || alnum
+            if alnum || c == '-' || c == '\'' || c == 0x2019 { kept.push_scalar(c) }
+        }
+        if letters { words.push(move kept) }
+    }
+    if words.is_empty() { "Resume" } else { "${std.text.join(words, " ")} Resume" }
 }
 
 priv fn is_folder(dir: str) -> bool needs { std.sys.Fs } {

@@ -244,3 +244,6 @@ priv fn code_of(s: Vec<u8>) -> u32 {
     for c in s { n = n << 8 | c.to_u32() }
     n
 }
+
+priv fn cf_text(text: str) -> mac.Obj needs { Sys } { Sys.text(.None, text, UTF8, false) }
+priv const UTF8: u32 = 0x08000100
