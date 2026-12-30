@@ -1,0 +1,47 @@
+namespace sun
+
+/// The main city of this Mac's time zone. Asks for no permission and tells nobody.
+pub fn home() -> Place needs { std.sys.Fs, std.sys.Clock } {
+    let link = (try std.sys.Fs.resolve("/etc/localtime")).ok() ?? ""
+    let zone = if (try link.find("/zoneinfo/")).ok() is .Some(at) { link[at + 10..].clone() } else { "" }
+    let offset = (try std.sys.Clock.zone_offset(std.sys.Clock.wall())).ok() ?? 0
+    let cities = (try std.sys.Fs.read_text("/usr/share/zoneinfo/zone.tab")).ok() ?? ""
+    if city(cities, zone) is .Some(p) { return p }
+    // An old name, such as US/Pacific, is another name for a zone that has a city.
+    let names = (try std.sys.Fs.read_text("/usr/share/zoneinfo/tzdata.zi")).ok() ?? ""
+    if city(cities, real_name(names, zone)) is .Some(p) { return p }
+    nowhere(offset)
+}
+
+/// The city `zone.tab` gives for a zone.
+pub fn city(cities: str, zone: str) -> Option<Place> {
+    for line in cities.lines() {
+        let f = line.split("\t")
+        if f.len() < 3 || f[2] != zone || f[1].is_empty() { continue }
+        let cut: u64 = 1
+        while cut < f[1].len() && f[1].byte(cut) != '+' && f[1].byte(cut) != '-' { cut += 1 }
+        return .Some(Place { lat: degrees(f[1][..cut]), lon: degrees(f[1][cut..]) })
+    }
+    .None
+}
+
+/// `tzdata.zi` lists other names as `L America/Los_Angeles US/Pacific`.
+pub fn real_name(names: str, zone: str) -> str {
+    for line in names.lines() {
+        if !line.starts_with("L ") { continue }
+        let f = line.split(" ")
+        if f.len() == 3 && f[2] == zone { return f[1].clone() }
+    }
+    zone.clone()
+}
+
+/// A zone that is only an offset, such as UTC: where the clock agrees with the sun, at the latitude
+/// most people live near.
+pub fn nowhere(offset: i64) -> Place { Place { lat: 35.0, lon: std.num.clamp(offset.to_f64() / 240.0, -180.0, 180.0) } }
+
+/// `+404251` or `-0740023` as degrees.
+priv fn degrees(s: str) -> f64 {
+    let v = (try std.num.parse_f64(s[1..])).ok() ?? 0.0
+    let out = if s.len() >= 7 { std.f64.floor(v / 10000.0) + std.f64.floor(v % 10000.0 / 100.0) / 60.0 + v % 100.0 / 3600.0 } else { std.f64.floor(v / 100.0) + v % 100.0 / 60.0 }
+    if s.byte(0) == '-' { -out } else { out }
+}

@@ -1,0 +1,61 @@
+namespace sun
+
+priv const WHEAT: f64 = 1.264
+
+test "a wide screen cuts the top and bottom, a tall one the sides" {
+    let wide = crop(WHEAT, 3440.0 / 1440.0, 0.5, 0.5)
+    assert near(wide.w.to_f64(), 1.0) && near(wide.x.to_f64(), 0.0) && near(wide.h.to_f64(), 1.264 / (3440.0 / 1440.0))
+    let tall = crop(WHEAT, 1080.0 / 1920.0, 0.5, 0.5)
+    assert near(tall.h.to_f64(), 1.0) && near(tall.y.to_f64(), 0.0) && near(tall.w.to_f64(), 0.5625 / 1.264)
+    let upright = crop(0.8, 1.6, 0.5, 0.5)
+    assert near(upright.w.to_f64(), 1.0) && near(upright.h.to_f64(), 0.5)
+}
+
+test "the picture is never stretched and never leaves its edges" {
+    for painting in [0.7f64, 1.0, 1.264, 2.0] {
+        for screen in [0.5625f64, 1.0, 1.6, 2.3889, 3.5556] {
+            for f in [0.0f64, 0.3, 0.8, 1.0] {
+                let c = crop(painting, screen, f, f)
+                assert std.f64.abs(c.w.to_f64() * painting / c.h.to_f64() - screen) < 0.0001
+                assert c.x >= 0.0 && c.y >= 0.0 && c.x.to_f64() + c.w.to_f64() < 1.00001 && c.y.to_f64() + c.h.to_f64() < 1.00001
+            }
+        }
+    }
+}
+
+test "the focus stays in the middle until an edge stops it" {
+    let c = crop(WHEAT, 0.6, 0.6, 0.5)
+    assert near(c.x.to_f64(), 0.6 - 0.6 / 1.264 / 2.0)
+    let edge = crop(WHEAT, 0.6, 0.95, 0.5)
+    assert near(edge.x.to_f64(), 1.0 - 0.6 / 1.264)
+}
+
+priv const NO_SLAB: Slab = Slab { at: 0, w: 0, h: 0 }
+
+priv fn head(w: u64, h: u64, sizes: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _i in 0..HEAD { out.push(0) }
+    for (at, v) in [(0u64, 0x20534444u64), (12, h), (16, w), (28, sizes)] {
+        for i in 0..4 { out[at + i] = (v >> (i * 8) & 255).to_u8() }
+    }
+    out
+}
+
+test "the smallest size that is still sharp is read" {
+    let file = head(3752, 2968, 4)
+    let full = slab(file, 1.0e9) ?? NO_SLAB
+    assert full == Slab { at: 148, w: 3752, h: 2968 }
+    assert full.bytes() == 938 * 742 * 16
+    assert slab(file, 3440.0) == .Some(full)
+    let half = slab(file, 1728.0) ?? NO_SLAB
+    assert half == Slab { at: 148 + full.bytes(), w: 1876, h: 1484 }
+    assert (slab(file, 10.0) ?? NO_SLAB).w == 469
+}
+
+test "a file that is not ours is not read" {
+    assert slab([], 100.0) is .None
+    assert slab(head(4, 4, 1)[..100], 100.0) is .None
+    let other = head(4, 4, 1)
+    other[0] = 1
+    assert slab(other, 100.0) is .None
+}
