@@ -1,5 +1,7 @@
 """Decides which career goes in which layout: python plan.py FIRST-60 PUBLISHED-ROWS HIDDEN-FOLDER OPEN-PLAN HIDDEN-PLAN
 
+or, for a set of nothing but its own careers and layouts, in FOLDER/source: python plan.py FOLDER SIZE SEED
+
 Both sets have the same mix. The hidden one takes a fifth of the published files by a seeded shuffle, only careers that
 were held back, and six times in ten a layout that was held back too."""
 import json
@@ -30,10 +32,14 @@ def fill(rows, published, careers, mine, others, size, rng, seed):
             names = [n for n, s in pool.items() if (s["kind"] in ("single-column", "two-column") and n != "h-tiny" if kind == "scan" else s["kind"] == kind)]
             decks[kind, held] = rng.sample(names, len(names))
         return decks[kind, held].pop()
-    for kind, share in MIX.items():
-        for i in range(share * size // 100 - have[kind]):
-            layout = deal(kind, bool(mine) and i % 10 < 6)
-            fresh = [c for c in people if (c, layout) not in pairs]
+    quota = {kind: share * size // 100 for kind, share in MIX.items()}
+    for kind in sorted(MIX, key=lambda k: -(MIX[k] * size % 100))[:size - sum(quota.values())]:
+        quota[kind] += 1
+    for kind in MIX:
+        for i in range(quota[kind] - have[kind]):
+            layout = deal(kind, bool(mine) and (not others or i % 10 < 6))
+            long = {**mine, **others}[layout].get("long")  # a layout for people with many pages to fill
+            fresh = [c for c in people if (c, layout) not in pairs and (not long or careers[c] == "long")]
             least = min(used[c] / people[c] for c in fresh)
             career = rng.choice([c for c in fresh if used[c] / people[c] == least])
             new.append(dict(career=career, layout=layout, scan=SCANS[i % 6] if kind == "scan" else None, layout_kind=kind, whole=not used[career]))
@@ -45,7 +51,16 @@ def fill(rows, published, careers, mine, others, size, rng, seed):
     return rows + new
 
 
+def own(folder, size, seed):
+    usual, everything = build.layouts(), build.layouts(folder / "source")
+    mine = {n: s for n, s in everything.items() if n not in usual}
+    people = {c["id"]: c["kind"] for c in build.careers([folder / "source" / "careers"]).values()}
+    (folder / "source" / "plan.json").write_text(json.dumps(fill([], [], people, mine, {}, size, random.Random(seed), seed), indent=0, ensure_ascii=False))
+
+
 def main():
+    if len(sys.argv) == 4:
+        return own(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]))
     first, published, hidden = json.loads(Path(sys.argv[1]).read_text()), json.loads(Path(sys.argv[2]).read_text()), Path(sys.argv[3])
     rng = random.Random("spiral-resumes-500")
     usual, everything = build.layouts(), build.layouts(hidden / "source")

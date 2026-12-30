@@ -95,7 +95,7 @@ class Dates:
 
     @staticmethod
     def pick(rng, lang, style=None):
-        style = style or rng.choice(STYLES if lang == "en" else FOREIGN)
+        style = style if style and (lang == "en" or style in FOREIGN or "mon" not in style) else rng.choice(STYLES if lang == "en" else FOREIGN)
         sep = rng.choice([" – ", " - ", "–", " — ", " to "] if lang == "en" else [" – ", " - ", "–"])
         if sep == "–" and style == "yyyy-mm":
             sep = " – "
@@ -120,7 +120,8 @@ class Dates:
         else:
             raw = {"mon": f"{SHORT[L][m-1]} {y}", "month": f"{MONTHS[L][m-1]} {y}", "mm/yyyy": f"{m:02}/{y}", "yyyy-mm": f"{y}-{m:02}",
                    "mon'yy": f"{SHORT[L][m-1]} '{y%100:02}", "mm.yyyy": f"{m:02}.{y}", "MON": f"{SHORT[L][m-1].upper()} {y}",
-                   "mon.": f"{SHORT[L][m-1]}{'' if m == 5 else '.'} {y}", "month,": f"{MONTHS[L][m-1]}, {y}"}[s]
+                   "mon.": f"{SHORT[L][m-1]}{'' if m == 5 else '.'} {y}", "month,": f"{MONTHS[L][m-1]}, {y}",
+                   "mm/yy": f"{m:02}/{y%100:02}", "yyyy/mm": f"{y}/{m:02}", "m/yyyy": f"{m}/{y}", "mon-yy": f"{SHORT[L][m-1]}-{y%100:02}", "yyyy mon": f"{y} {SHORT[L][m-1]}"}[s]
         return dict(raw=raw, year=y, month=m, present=False)
 
     def span(self, start, end):
@@ -170,6 +171,8 @@ def view(c, rng, opts):
     v = copy.deepcopy(c)
     lang = c["lang"]
     v["dates"] = opts.get("dates") or Dates.pick(rng, lang, opts.get("date_style"))
+    if lang == "en" or not re.search("[a-z]", opts.get("date_sep", "")):
+        v["dates"].sep = opts.get("date_sep", v["dates"].sep)
     first = opts.get("whole", False)
     if not first:
         if rng.random() < 0.25:
@@ -195,11 +198,13 @@ def view(c, rng, opts):
             e["location"] = ""
     odd = opts.get("odd") and lang == "en"
     names = {}
-    for key, choices in (ODD if odd else HEADINGS[lang]).items():
+    for key, choices in dict(ODD if odd else HEADINGS[lang], **opts.get("headings", {}).get(lang, {})).items():
         names[key] = c["headings"].get(key) or rng.choice(choices)
     order = c["order"] or DEFAULT_ORDER
     if not c["order"] and not first and rng.random() < 0.3:
         order = rng.choice(["SKXPEL+AI", "SEXPKLA+I", "SXEKPL+AI", "KSXEPLA+I"])
+    if not c["order"] and opts.get("orders"):
+        order = rng.choice(opts["orders"])
     v["sections"] = []
     left = [("extra", x["title"], x) for x in v["extras"]]
     for i, letter in enumerate(order):

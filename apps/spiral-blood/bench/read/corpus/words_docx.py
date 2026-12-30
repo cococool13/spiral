@@ -191,9 +191,10 @@ def write(f, spec, path):
     shape = spec.get("shape", "single")
     if spec.get("title"):
         doc.add_paragraph(spec["title"]).alignment = AL.CENTER
-    if spec.get("page_numbers"):
-        p = s.footer.paragraphs[0]
-        p.add_run("Page ")
+    if spec.get("page_numbers") or spec.get("running"):
+        s.different_first_page_header_footer = bool(spec.get("running"))
+        p = (s.header if spec.get("running") else s.footer).paragraphs[0]
+        p.add_run(spec.get("running", "Page ").format(name=f["head"][0]["text"]))
         for kind, text in (("begin", ""), ("", " PAGE "), ("end", "")):
             e = OxmlElement("w:fldChar") if kind else OxmlElement("w:instrText")
             if kind:

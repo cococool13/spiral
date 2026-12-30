@@ -28,17 +28,25 @@ def runs(*parts):
     return out
 
 
-def entry(e, v, style, key, same_org):
+STYLES = {}  # entry styles a set brings in its layouts.py: name -> (entry, its dates, section, its place among the jobs at one employer, those jobs, view) -> rows
+
+
+def row(l, r=(), m=""):
+    return dict(t="row", l=list(l), r=list(r), m=m)
+
+
+def entry(e, v, style, key, peers):
     school, leads = key == "education", key in ("education", "projects")  # a school or a project is named before the rest
     dates = v["dates"].span(e["start"], e["end"])[0]
     title, org, loc = e["title"], e["org"], e["location"]
-    row = lambda l, r=(), m="": dict(t="row", l=list(l), r=list(r), m=m)
-    if style == "title-org":
+    if style in STYLES:
+        rows = STYLES[style](e, dates, key, peers.index(e), peers, v)
+    elif style == "title-org":
         rows = [row([(title, "b")], runs((dates, ""))), row(runs((org, "i")), runs((loc, "i")))]
     elif style == "org-title":
         if leads or not org:
             title, org = org, title
-        rows = [] if same_org else [row(runs((org, "b")), runs((loc, "")))]
+        rows = [] if peers.index(e) else [row(runs((org, "b")), runs((loc, "")))]
         rows.append(row(runs((title, "i")), runs((dates, "i"))))
     elif style == "inline":
         rows = [row(runs((title, "b"), ", ", (org, ""), ", ", (loc, "")), runs((dates, "")))]
@@ -62,18 +70,41 @@ def entry(e, v, style, key, same_org):
     return [r for r in rows if r["l"] or r["r"] or r["m"]]
 
 
+def peers_of(entries, key):
+    """For each entry, the run of neighbours at the same employer. Schools and projects stand alone."""
+    out = []
+    for e in entries:
+        joins = out and key not in ("education", "projects") and e["org"] and (e["org"], e["location"]) == (out[-1][0]["org"], out[-1][0]["location"])
+        if joins:
+            out[-1].append(e)
+        out.append(out[-1] if joins else [e])
+    return out
+
+
+def skill_blocks(groups, form):
+    """Skills as a list of their own, or as the lines and bullets people type instead."""
+    for label, items in groups:
+        if not form or (form != "each" and not label):
+            yield dict(t="skills", label=label, items=items)
+        elif form == "each":
+            yield from [dict(t="p", text=label)] * bool(label) + [dict(t="b", text=x) for x in items]
+        else:
+            text = {"dash": "{} – {}", "bullet": "{}: {}", "paren": "{} ({})"}[form].format(label, ", ".join(items))
+            yield dict(t="b" if form == "bullet" else "p", text=text)
+
+
 def blocks(v, sections, spec, side=False):
     out = []
     style = spec["entry"]
-    if side and style in ("title-org", "margin", "tabbed", "inline", "org-title"):
-        style = "stack"
+    if side and (style in STYLES or style in ("title-org", "margin", "tabbed", "inline", "org-title")):
+        style = spec.get("side_entry", "stack")
     for key, title, body in sections:
-        if not v["no_headings"]:
+        if not v["no_headings"] and not (key == "summary" and spec.get("bare_summary")):
             out.append(dict(t="h", text=title, key=key))
         if key == "summary":
             out.append(dict(t="p", text=body))
         elif key == "skills":
-            out += [dict(t="skills", label=k, items=items) for k, items in body]
+            out += skill_blocks(body, spec.get("skill_lines"))
         elif key == "awards":
             out += [dict(t="b", text=x) for x in body]
         elif key == "interests":
@@ -81,12 +112,10 @@ def blocks(v, sections, spec, side=False):
         else:
             if key == "extra":
                 out += [dict(t="b" if len(body["lines"]) > 1 else "p", text=x) for x in body["lines"]]
-            org = None
-            for e in body["entries"] if key == "extra" else body:
-                same = style == "org-title" and key not in ("education", "projects") and e["org"] and (e["org"], e["location"]) == org
-                org = (e["org"], e["location"])
+            entries = body["entries"] if key == "extra" else body
+            for e, peers in zip(entries, peers_of(entries, key)):
                 out.append(dict(t="gap"))
-                out += entry(e, v, style, key, same)
+                out += entry(e, v, style, key, peers)
                 out += [dict(t="p" if spec.get("paragraphs") else "b", text=x) for x in e["bullets"]]
     return out
 
@@ -99,7 +128,8 @@ def flow(v, spec):
     head = [dict(t="name", text=v["name"])]
     if v["headline"]:
         head.append(dict(t="headline", text=v["headline"]))
-    contact = dict(t="contact", items=contact_items(v), labels=LABELS[v["lang"]])
+    items = contact_items(v)
+    contact = [dict(t="contact", items=xs, labels=LABELS[v["lang"]]) for xs in ([x for kind in line for x in items if x[0] == kind] for line in spec.get("contact_rows", [("location", "phone", "email", "link")])) if xs]
     side, main = [], v["sections"]
     if spec.get("cols"):
         take = spec.get("side", SIDE)
@@ -107,12 +137,13 @@ def flow(v, spec):
         side = blocks(v, [s for s in main if in_side(s)], spec, side=True)
         main = [s for s in main if not in_side(s)]
     if spec.get("contact_in") == "side":
-        side = ([dict(t="h", text=spec.get("contact_heading", "Contact"), key="contact")] if spec.get("contact_heading", "Contact") else []) + [contact] + side
+        heading = spec.get("contact_heading", "Contact")
+        heading = heading.get(v["lang"], "Contact") if isinstance(heading, dict) else heading
+        side = ([dict(t="h", text=heading, key="contact")] if heading else []) + contact + side
     elif spec.get("contact_in") == "foot":
-        head, tail = head, [contact]
-        return dict(head=head, side=side, main=blocks(v, main, spec) + [dict(t="gap")] + tail)
+        return dict(head=head, side=side, main=blocks(v, main, spec) + [dict(t="gap")] + contact)
     else:
-        head.append(contact)
+        head += contact
     return dict(head=head, side=side, main=blocks(v, main, spec))
 
 

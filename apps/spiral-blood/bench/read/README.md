@@ -25,6 +25,7 @@ What the answers hold, where a page could be read two ways:
 - `published.py` reads the answers for published templates from `published/`, taking the long text from the file itself.
 - `check.py` fails a file when an answer cannot be read in it, a drawn letter is gone, or words run off the page or over each other.
 - `plan.py` deals careers to layouts for both sets, and `build.py PLAN OUT` makes the files.
+- A new set needs only `SET/source/careers/*.txt` and `SET/source/layouts.py` (its layouts, headings, and entry styles added to `flow.STYLES`): `plan.py SET SIZE SEED`, then `build.py SET/source/plan.json SET`. It takes nothing from the careers and layouts here.
 
 The hidden careers, layouts and answers are only in `hidden/source`, never in git.
 It needs Python 3.12 with pillow, numpy, python-docx, pymupdf, reportlab, fpdf2, typst and playwright; `TECTONIC`; and `NODE_PATH` to pdfkit, docx, react and @react-pdf/renderer.
