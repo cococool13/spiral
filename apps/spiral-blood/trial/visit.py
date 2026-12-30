@@ -157,6 +157,18 @@ class Hand:
         return w if w and any(pixels(w["x"] + w["w"] // 2, w["y"] + w["h"] // 2, 8, 8, w["id"])[3::4]) else None
     def big(self): return next((w for w in windows(self.app.pid) if w["layer"] == 0 and w["h"] >= 300), None)
 
+    def rest(self, x, y, band):
+        """How long resting on the picture at x, or just right of it, takes to change the desktop, and in how many looks."""
+        d = next(w for w in windows(self.app.pid) if w["layer"] < 0)
+        spot = (d["x"] + 200, d["y"] + 200, 64, 1, d["id"])
+        # Not on the gap between two, and not while the last one still fades in.
+        while not all(a > 200 for a in pixels(x - 12, y, 24, 1, band["id"])[3::4]): x += 12
+        still = pixels(*spot)
+        while time.sleep(.2) or still != (still := pixels(*spot)): self.mine()
+        self.move(x, y, 6, .004); began = time.time(); n = 1
+        while pixels(*spot) == still and time.time() - began < 1: n += 1
+        return (time.time() - began) * 1000, n
+
     def until(self, what, seconds=5):
         t = time.time()
         while time.time() - t < seconds:
@@ -245,12 +257,18 @@ def visit(h):
     h.key(Z, CMD)
     same, ms = h.until(lambda: chosen() == h.before, 8)
     h.check(f"Command+Z put the old desktop back after {ms:.0f} ms", same)
-    # Resume sits this far from the glass's right end, with or without its other words.
-    time.sleep(.8); band = h.band()
-    line = pixels(band["x"], band["y"] + 20, band["w"], 1, band["id"])
-    red = [x for x in range(len(line) // 4) if line[4 * x + 2] > 120 and line[4 * x + 1] < 70 and line[4 * x + 3] > 200]
+    # Resume sits this far from the glass's right end, with or without its other words. The glass closes up
+    # once there is nothing more to put back.
+    def glass():
+        band = h.band(); line = pixels(band["x"], band["y"] + 20, band["w"], 1, band["id"])
+        return [x for x in range(len(line) // 4) if line[4 * x + 2] > 120 and line[4 * x + 1] < 70 and line[4 * x + 3] > 200]
+    red, since = glass(), time.time()
+    while time.time() - since < 1.5:
+        if (now := glass()) != red:
+            print(f"the glass went from {red[:1]}-{red[-1:]} to {now[:1]}-{now[-1:]}"); red, since = now, time.time()
+        h.mine(); time.sleep(.05)
     if not h.check("the glass is there", red): return
-    h.move(band["x"] + red[-1] - 115, band["y"] + 20, 8); h.click()
+    band = h.band(); h.move(band["x"] + red[-1] - 115, band["y"] + 20, 8); h.click()
     try: h.check("Resume opened, read a resume, and Settings after it", h.app.wait(20) == 0)
     except subprocess.TimeoutExpired: h.check("Resume opened", False)
 
@@ -293,11 +311,7 @@ def motion(h):
         h.key(ESC); time.sleep(.5)
     times = []
     for i in range(6):
-        h.move(mid - 1300 + i * 430, y, 6, .004); t = time.time(); w = None
-        d = next(w for w in windows(h.app.pid) if w["layer"] < 0)
-        spot = (d["x"] + 200 + i, d["y"] + 200, 64, 1, d["id"]); was = pixels(*spot)
-        while pixels(*spot) == was and time.time() - t < 1: pass
-        times.append((time.time() - t) * 1000); time.sleep(.5)
+        times.append(h.rest(mid - 1300 + i * 430, y, band)[0]); time.sleep(.5)
     print("rest to a new desktop, ms:", *(f"{x:.0f}" for x in times))
     with open(os.path.join(h.folder, "memory.txt"), "w") as f: subprocess.run(["vmmap", "-summary", str(h.app.pid)], stdout=f, stderr=f)
 
@@ -365,16 +379,8 @@ def weight(h):
     h.move(mid, band["y"] - 200); time.sleep(.1)
     times, looks = [], []
     for i in (list(range(7)) + list(range(6, -1, -1))) * 2:
-        d = next(w for w in windows(h.app.pid) if w["layer"] < 0)
-        spot = (d["x"] + 200, d["y"] + 200, 64, 1, d["id"])
         x = mid - 1290 + i * 430 + (0 if len(times) % 14 < 7 else -430 if i else 430)
-        # Not on the gap between two, and not while the last one still fades in.
-        while not all(a > 200 for a in pixels(x - 12, y, 24, 1, band["id"])[3::4]): x += 12
-        still = pixels(*spot)
-        while time.sleep(.2) or still != (still := pixels(*spot)): h.mine()
-        h.move(x, y, 6, .004); began = time.time(); was = still; n = 1
-        while pixels(*spot) == was and time.time() - began < 1: n += 1
-        times.append((time.time() - began) * 1000); looks.append(times[-1] / n); time.sleep(.5)
+        ms, n = h.rest(x, y, band); times.append(ms); looks.append(ms / n); time.sleep(.5)
     h.shoot("weight"); print("front", front() == h.app.pid, "band", bool(h.band()), [w for w in windows(h.app.pid)])
     t = most("looking", t)
     print("rest to a new desktop, ms:", *(f"{x:.0f}" for x in times), f"(seen every {sum(looks) / len(looks):.0f})")
