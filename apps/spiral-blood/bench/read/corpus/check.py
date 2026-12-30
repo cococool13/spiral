@@ -25,6 +25,18 @@ def leaves(doc, path=""):
         yield path, doc
 
 
+def collisions(words):
+    """Words printed on top of other words."""
+    boxes = [(x0, y0 + (y1 - y0) * .3, x1, y1 - (y1 - y0) * .3, w) for x0, y0, x1, y1, w, *_ in words if len(w) > 1]
+    out = []
+    for i, a in enumerate(boxes):
+        for b in boxes[i + 1:]:
+            wide, tall = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+            if wide > 2 and tall > 1:
+                out.append(f"{a[4]} over {b[4]}")
+    return out
+
+
 def pdf_text(path):
     import pymupdf
     out, off = [], []
@@ -35,7 +47,8 @@ def pdf_text(path):
             for w in p.get_text("words", clip=pymupdf.INFINITE_RECT()):
                 if not box.contains(pymupdf.Rect(w[:4])):
                     off.append(w[4])
-        return "\n".join(out), len(d), off
+            off += collisions(p.get_text("words"))
+        return "\n".join(out), off
 
 
 def docx_text(path):

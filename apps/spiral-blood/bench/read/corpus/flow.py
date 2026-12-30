@@ -28,21 +28,22 @@ def runs(*parts):
     return out
 
 
-def entry(e, v, style, school, same_org):
+def entry(e, v, style, key, same_org):
+    school, leads = key == "education", key in ("education", "projects")  # a school or a project is named before the rest
     dates = v["dates"].span(e["start"], e["end"])[0]
     title, org, loc = e["title"], e["org"], e["location"]
     row = lambda l, r=(), m="": dict(t="row", l=list(l), r=list(r), m=m)
     if style == "title-org":
         rows = [row([(title, "b")], runs((dates, ""))), row(runs((org, "i")), runs((loc, "i")))]
     elif style == "org-title":
-        if school or not org:
+        if leads or not org:
             title, org = org, title
         rows = [] if same_org else [row(runs((org, "b")), runs((loc, "")))]
         rows.append(row(runs((title, "i")), runs((dates, "i"))))
     elif style == "inline":
         rows = [row(runs((title, "b"), ", ", (org, ""), ", ", (loc, "")), runs((dates, "")))]
     elif style == "dash":
-        rows = [row(runs((title if school else org or title, "b"), " — ", (org if school else title if org else "", ""), " — ", (loc, "")) + ([(f" ({dates})", "")] if dates else []))]
+        rows = [row(runs((title if leads else org or title, "b"), " — ", (org if leads else title if org else "", ""), " — ", (loc, "")) + ([(f" ({dates})", "")] if dates else []))]
     elif style == "margin":
         rows = [row([(title, "b")], m=dates), row(runs((org, ""), ", ", (loc, "")))]
     elif style == "stack":
@@ -82,10 +83,10 @@ def blocks(v, sections, spec, side=False):
                 out += [dict(t="b" if len(body["lines"]) > 1 else "p", text=x) for x in body["lines"]]
             org = None
             for e in body["entries"] if key == "extra" else body:
-                same = style == "org-title" and key != "education" and e["org"] and (e["org"], e["location"]) == org
+                same = style == "org-title" and key not in ("education", "projects") and e["org"] and (e["org"], e["location"]) == org
                 org = (e["org"], e["location"])
                 out.append(dict(t="gap"))
-                out += entry(e, v, style, key == "education", same)
+                out += entry(e, v, style, key, same)
                 out += [dict(t="p" if spec.get("paragraphs") else "b", text=x) for x in e["bullets"]]
     return out
 

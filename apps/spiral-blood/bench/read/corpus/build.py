@@ -1,11 +1,13 @@
 """Builds the resume corpus: python build.py plan.json out/ [id ...]
 
-Each plan row is {id, career, layout, scan, seed}. A row always makes the same words and the same answers."""
+Each plan row is {id, career, layout, scan, seed}, or a published file with where it is `from`. A row always makes the same words and the same answers."""
 import csv
 import json
 import random
+import shutil
 import sys
 import tempfile
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import career
@@ -52,7 +54,7 @@ def draw(row, c, spec, folder, browser):
     rng = random.Random(row["seed"])
     v = career.view(c, rng, dict(spec, whole=row.get("whole", False)))
     f = flow.flow(v, spec)
-    ext = dict(html="pdf", docx="docx", text=spec.get("ext", "txt")).get(spec["make"], "pdf")
+    ext = spec.get("ext", "txt") if spec["make"] == "text" else "docx" if spec["kind"] == "word" else "pdf"
     path = folder / f"{row['id']}.{ext}"
     target = Path(tempfile.mkdtemp()) / "clean.pdf" if row.get("scan") else path
     if spec["make"] == "html":
@@ -68,10 +70,10 @@ def draw(row, c, spec, folder, browser):
         spec["make"](v, f, spec, target)
     answers = career.truth(v)
     if ext == "pdf":
-        text, pages, off = check.pdf_text(target)
+        text, off = check.pdf_text(target)
     else:
-        text, pages, off = (check.docx_text(target) if ext == "docx" else target.read_text()), 0, []
-    faults = [("off the page", off)] if off else []
+        text, off = (check.docx_text(target) if ext == "docx" else target.read_text()), []
+    faults = [("off the page or on other words", off)] if off else []
     faults += check.missing(answers, text)
     lost = check.extra_letters(flow.words(f), text)[1] if spec.get("exact", True) else ""
     if lost:
@@ -81,41 +83,61 @@ def draw(row, c, spec, folder, browser):
         scan.scan(target, path, row["scan"], row["seed"])
         target.unlink()
         target.parent.rmdir()
-    return path, answers, pages, faults
+    return path, answers, faults
+
+
+def batch(rows, out):
+    """Makes some of the files with a browser of its own. Returns the faults."""
+    people, specs, bad = careers([HERE / "careers", out / "source" / "careers"]), layouts(out / "source"), []
+    from playwright.sync_api import sync_playwright
+    shell = sorted(Path.home().glob("Library/Caches/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell"))[-1]
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=str(shell))
+        for row in rows:
+            path, answers, faults = draw(row, people[row["career"]], specs[row["layout"]], out, browser)
+            path.with_suffix(".json").write_text(json.dumps(answers, ensure_ascii=False, indent=1) + "\n")
+            if faults:
+                bad.append((row["id"], row["career"], row["layout"], faults[:4]))
+        browser.close()
+    return bad
+
+
+def pages(path):
+    if path.suffix != ".pdf":
+        return ""
+    import pymupdf
+    with pymupdf.open(path) as d:
+        return len(d)
 
 
 def main():
     plan, out, only = json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2]), set(sys.argv[3:])
     out.mkdir(parents=True, exist_ok=True)
-    held = out / "source"  # the hidden set brings its own careers and layouts
-    people = careers([HERE / "careers"] + [held / "careers"])
-    specs, bad = layouts(held), 0
-    from playwright.sync_api import sync_playwright
-    shell = sorted(Path.home().glob("Library/Caches/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell"))[-1]
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=str(shell))
-        for row in plan:
-            if only and row["id"] not in only or not row.get("career"):
-                continue
-            path, answers, pages, faults = draw(row, people[row["career"]], specs[row["layout"]], out, browser)
-            path.with_suffix(".json").write_text(json.dumps(answers, ensure_ascii=False, indent=1) + "\n")
-            row["pages"] = pages
-            if faults:
-                bad += 1
-                print(row["id"], row["career"], row["layout"], faults[:4])
-        browser.close()
-    print(f"{len(plan)} planned, {bad} with faults")
+    todo = [r for r in plan if not only or r["id"] in only]
+    for row in todo:  # a published file comes with its answers, from published.py
+        if "from" in row and Path(row["from"]).exists():
+            for tail in (Path(row["file"]).suffix, ".json"):
+                shutil.copyfile(Path(row["from"]).with_suffix(tail), out / (row["id"] + tail))
+    made = [r for r in todo if "from" not in r]
+    n = min(6, len(made) or 1)
+    with ProcessPoolExecutor(n) as pool:
+        bad = [x for b in pool.map(batch, [made[i::n] for i in range(n)], [out] * n) for x in b]
+    for x in bad:
+        print(*x)
+    print(f"{len(todo)} files, {len(bad)} with faults")
+    people, specs = careers([HERE / "careers", out / "source" / "careers"]), layouts(out / "source")  # the hidden set brings its own
     with open(out / "manifest.csv", "w", newline="") as h:
-        w = csv.writer(h)
-        w.writerow(["id", "file", "origin", "licence", "url", "layout_kind", "layout", "producer", "career", "career_kind", "language", "pages"])
+        w = csv.DictWriter(h, "id file origin licence url layout_kind layout producer career career_kind language pages".split(), extrasaction="ignore")
+        w.writeheader()
         for row in plan:
-            if not row.get("career"):
-                w.writerow([row[k] for k in ("id", "file", "origin", "licence", "url", "layout_kind", "layout", "producer", "career", "career_kind", "language", "pages")])
+            file = next((p for p in out.glob(row["id"] + ".*") if p.suffix != ".json"), None)
+            if not file:
                 continue
-            c, spec = people[row["career"]], specs[row["layout"]]
-            file = next(p.name for p in out.glob(row["id"] + ".*") if p.suffix != ".json")
-            w.writerow([row["id"], file, "made up for this corpus", "own work", "", "scan" if row.get("scan") else spec["kind"], row["layout"] + ("+" + row["scan"] if row.get("scan") else ""),
-                        spec["producer"], row["career"], c["kind"], c["lang"], row.get("pages", "")])
+            if "from" not in row:
+                c, spec, scan = people[row["career"]], specs[row["layout"]], row.get("scan")
+                row = dict(row, origin="made up for this corpus", licence="own work", url="", layout_kind="scan" if scan else spec["kind"],
+                           layout=row["layout"] + ("+" + scan if scan else ""), producer=spec["producer"], career_kind=c["kind"], language=c["lang"])
+            w.writerow(dict(row, file=file.name, pages=pages(file)))
 
 
 if __name__ == "__main__":

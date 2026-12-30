@@ -1,0 +1,565 @@
+@ m01 | designer | en
+F m-01-minimalist.pdf | https://github.com/awesome-resume-templates/html-resume-templates | MIT | single-column | Chromium
+N Jane Doe | Product Designer | jane.doe@example.com | +1 (555) 012-3456 | San Francisco, CA | example.com
+S Product designer with ~ sacrificing craft.
+X Senior Product Designer | Acme Inc. | | 2022 | Present
+-+
+X Product Designer | Globex Corp. | | 2019 | 2022
+-+
+E State University | B.A. in Graphic Design | | 2015 | 2019
+K UX/UI Design; Design Systems; Figma; User Research; Prototyping; HTML & CSS
+@ m02 | designer | en
+F m-02-modern-sidebar.pdf | https://github.com/awesome-resume-templates/html-resume-templates | MIT | two-column | Chromium
+N Jane Doe | Product Designer | jane.doe@example.com | +1 (555) 012-3456 | San Francisco, CA | example.com
+S Product designer with ~ sacrificing craft.
+X Senior Product Designer | Acme Inc. | | 2022 | Present
+-+
+X Product Designer | Globex Corp. | | 2019 | 2022
+-+
+E State University | B.A. in Graphic Design | | 2015 | 2019
+K UX/UI Design; Design Systems; Figma; User Research; Prototyping; HTML & CSS
++ Languages
+. English Native
+. Spanish Professional
+@ m04 | operations | en
+F m-04-ats-friendly.pdf | https://github.com/awesome-resume-templates/html-resume-templates | MIT | single-column | Chromium
+N Jane Doe | Operations Manager | jane.doe@example.com | +1 (555) 012-3456 | San Francisco, CA |
+S Operations manager with ~ delivery times.
+X Operations Manager | Acme Inc. | San Francisco, CA | March 2021 | Present
+-+
+X Operations Coordinator | Globex Corp. | San Francisco, CA | June 2017 | March 2021
+-+
+E State University | B.S. in Business Administration | | 2013 | 2017
+K Operations Management; Vendor Negotiation; Budget Planning; Process Improvement; Inventory Management; Team Leadership
+@ m05 | software | en
+F m-05-developer-tech.pdf | https://github.com/awesome-resume-templates/html-resume-templates | MIT | single-column | Chromium
+N Jane Doe | Senior Software Engineer | jane.doe@example.com | | | github.com/janedoe; example.com
+S Backend-leaning ~ on-call rotation.
+X Senior Software Engineer | Acme Inc. | | 2022 | Present
+-+
+X Software Engineer | Globex Corp. | | 2018 | 2022
+-+
+E State University | B.S. in Computer Science | | 2014 | 2018
+K TypeScript; Node.js; Go; PostgreSQL; Kubernetes; AWS; React; CI/CD
+@ m06 | product | en
+F m-06-dark-mode.pdf | https://github.com/awesome-resume-templates/html-resume-templates | MIT | single-column | Chromium
+N Jane Doe | Product Manager | jane.doe@example.com | +1 (555) 012-3456 | San Francisco, CA |
+S Product manager with ~ iteration.
+X Senior Product Manager | Acme Inc. | | 2022 | Present
+-+
+X Product Manager | Globex Corp. | | 2019 | 2022
+-+
+E State University | B.A. in Economics | | 2015 | 2019
+K Product Strategy; Roadmapping; SQL; User Research; A/B Testing; Figma
+@ m07 | marketing | en
+F m-07-timeline.pdf | https://github.com/awesome-resume-templates/html-resume-templates | MIT | single-column | Chromium
+N Jane Doe | Marketing Director | jane.doe@example.com | +1 (555) 012-3456 | San Francisco, CA |
+S Marketing leader with ~ through IPO.
+X Marketing Director | Acme Inc. | | 2021 | Present
+-+
+X Senior Marketing Manager | Globex Corp. | | 2017 | 2021
+-+
+E State University | B.A. in Communications | | 2013 | 2017
+K Demand Generation; Content Strategy; SEO; Brand Marketing; Team Leadership; Analytics
+@ m08 | legal | en
+F m-08-elegant-serif.pdf | https://github.com/awesome-resume-templates/html-resume-templates | MIT | single-column | Chromium
+N Jane Doe | Corporate Attorney | jane.doe@example.com | +1 (555) 012-3456 | San Francisco, CA |
+S Corporate attorney with ~ corporate governance.
+X Senior Counsel | Acme Inc. | | 2020 | Present
+-+
+X Associate | Globex & Partners LLP | | 2015 | 2020
+-+
+E State University School of Law | J.D. | | 2012 | 2015
+K Contract Negotiation; Mergers & Acquisitions; Corporate Governance; Regulatory Compliance
+@ m12 | student | en
+F m-12-student-entry-level.pdf | https://github.com/awesome-resume-templates/html-resume-templates | MIT | single-column | Chromium
+N Jane Doe | Marketing Intern | jane.doe@example.com | +1 (555) 012-3456 | San Francisco, CA |
+S Junior at State ~ into a story.
+E State University | B.A. in Marketing | | | Expected 2027
+- Relevant Coursework: Consumer Behavior, Digital Marketing, Statistics
+P Campus Farmers Market Campaign | | | | Fall 2025
+-+
+X Social Media Lead | Marketing Club, State University | | 2024 | Present
+-+
+K Social Media Marketing; Canva; Excel; Public Speaking; Google Analytics
+@ m13 | executive | en
+F m-13-executive.pdf | https://github.com/awesome-resume-templates/html-resume-templates | MIT | single-column | Chromium
+N Jane Doe | Chief Operating Officer | jane.doe@example.com | +1 (555) 012-3456 | San Francisco, CA |
+S Operating executive with ~ operating results.
+K P&L Ownership; Organizational Design; M&A Integration; Board Reporting; Strategic Planning; Change Management
+X Chief Operating Officer | Acme Inc. | | 2020 | Present
+-+
+X VP of Operations | Globex Corp. | | 2014 | 2020
+-+
+E State University | M.B.A. | | 2010 | 2012
+@ m16 | operations | en
+F m-16-print-optimized.pdf | https://github.com/awesome-resume-templates/html-resume-templates | MIT | single-column | Chromium
+N Jane Doe | Program Manager | jane.doe@example.com | +1 (555) 012-3456 | San Francisco, CA |
+S Program manager with ~ software products.
+X Senior Program Manager | Acme Inc. | | 2021 | Present
+-+
+X Program Manager | Globex Corp. | | 2017 | 2021
+-+
+E State University | B.S. in Business Administration | | 2013 | 2017
+K Cross-functional Coordination; Release Planning; Stakeholder Management; Jira & Confluence
+@ m17 | nurse | en
+F m-17-two-column-compact.pdf | https://github.com/awesome-resume-templates/html-resume-templates | MIT | two-column | Chromium
+N Jane Doe | Registered Nurse | jane.doe@example.com | +1 (555) 012-3456 | San Francisco, CA |
+S Registered nurse with ~ patient communication.
+X ED Nurse | Acme Medical Center | | 2022 | Present
+-+
+X Staff Nurse | Globex Hospital | | 2019 | 2022
+-+
+E State University | B.S.N. | | 2015 | 2019
+K Triage; ACLS / BLS Certified; EPIC EMR; IV Therapy; Patient Education
++ Licenses
+. RN License, State of California
+@ c01 | academic | en
+F c-academic.pdf | https://github.com/davidculemann/typst-templates | MIT-0 | single-column | Typst
+N Jane Smith | | jane.smith@mit.edu | +1 (617) 555-0198 | Cambridge, MA |
+E Massachusetts Institute of Technology (MIT) | PhD in Computer Science | Cambridge, MA | 09/2018 | 06/2023
+-+
+E Stanford University | BSc in Computer Science | Stanford, CA | 09/2014 | 06/2018
+-+
+X Research Intern | DeepMind | London, UK | 06/2021 | 09/2021
+-+
++ Publications
+. Efficient Attention Mechanisms for ~ NeurIPS 2023
+. Scaling Laws for ~ ICML 2022
+. Robust Neural Machine ~ ACL 2021
+A NSF Graduate Research Fellowship, National Science Foundation, 04/2019
+A Three-year fellowship ~ intelligence.
+@ c02 | software | en
+F c-basic.pdf | https://github.com/davidculemann/typst-templates | MIT-0 | single-column | Typst
+N Jane Smith | | jane.smith@stanford.edu | +1 (650) 555-0142 | Palo Alto, CA |
+S Dedicated Software Engineer ~ tech companies.
+E Stanford University | BS in Computer Science | Stanford, CA | September 2015 | June 2019
+-+
+X Software Engineer | Google | Mountain View, CA | July 2021 | Present
+-+
+X Software Engineer | Facebook | Menlo Park, CA | July 2019 | June 2021
+-+
+P AI-Powered Chatbot | github.com/janesmith/chatbot-project | | January 2020 | December 2020
+-+
+P E-Commerce Platform | janesmith.dev/ecommerce | | January 2021 | December 2021
+-+
+K Java; Python; C++; JavaScript; SQL; Machine Learning
++ Certifications
+* Certified Kubernetes Administrator (CKA) | Linux Foundation | | | March 2022
+-+
+* AWS Certified Solutions Architect | Amazon Web Services | | | May 2021
+-+
++ Languages
+. English: Native, Spanish: Conversational
+@ c03 | designer | en
+F c-creative.pdf | https://github.com/davidculemann/typst-templates | MIT-0 | single-column | Typst
+N Jane Smith | | jane.smith@risd.edu | +1 (401) 555-0187 | Providence, RI |
+S Innovative and results-driven ~ tech industry.
+E Rhode Island School of Design (RISD) | BFA in Graphic Design | Providence, RI | Sep 2008 | May 2012
+-+
+X Creative Director | Creative Agency XYZ | Providence, RI | Jan 2018 | Present
+-+
+K Creative Direction; Brand Strategy; User Experience Design; Team Leadership; Visual Communication; Design Thinking
++ Certifications
+* Certified UX Designer | Interaction Design Foundation | | | May 2019
+-+
+* Leadership in Creative Teams | Harvard Business School | | | Nov 2021
+-+
++ Languages
+. English Fluent
+. Spanish Conversational
+@ c04 | product | en
+F c-modern.pdf | https://github.com/davidculemann/typst-templates | MIT-0 | single-column | Typst
+N Jane Smith | | jane.smith@wharton.upenn.edu | +1 (215) 555-0176 | Philadelphia, PA |
+S Strategic Senior Product ~ media space.
+E Wharton School, University of Pennsylvania | MBA | Philadelphia, PA | August 2014 | May 2016
+-+
+E Massachusetts Institute of Technology (MIT) | BS in Engineering | Cambridge, MA | August 2010 | May 2014
+-+
+X Product Manager | Tech Innovations Inc. | San Francisco, CA | April 2019 | January 2023
+-+
+X Associate Product Manager | Innovatech Solutions | New York, NY | June 2016 | March 2019
+-+
+K Product Strategy; Cross-Functional Leadership; Data Analysis; Agile Methodologies; User Experience Design; Market Research
+P Social Media Engagement Platform | https://www.techinnovations.com/social-media-engagement | | January 2021 | December 2021
+-+
+P Analytics-Driven Feature Launch | https://www.techinnovations.com/analytics-feature | | May 2020 | November 2020
+-+
++ Certifications
+* Certified Scrum Product Owner (CSPO) | Scrum Alliance | | | June 2018
+-+
+* Product Management Certification | General Assembly | | | September 2017
+-+
+A Best Product Launch ~ (www.techinnovations.com/awards)
+A Recognized for leading ~ user engagement.
++ Publications
+* Driving User Engagement through Product Innovation | Product Management Journal | | | October 2021
++ Languages
+. English Fluent
+. Spanish Conversational
+@ c05 | product | en
+F c-quartz.pdf | https://github.com/davidculemann/typst-templates | MIT-0 | two-column | Typst
+N Jane Smith | Director of Product | jane.smith@example.com | +1 (415) 555 0148 | San Francisco, CA |
+S Senior product leader ~ measurable growth.
+E Stanford University | M.S. in Management Science & Engineering | | September 2010 | June 2012
+E University of California, Berkeley | B.A. in Economics, with Honours | | September 2006 | June 2010
+X Director of Product | Meridian Labs | | March 2021 | Present
+-+
+X Senior Product Manager | Northwind Technologies | | January 2018 | February 2021
+-+
+X Product Manager | Brightwave | | June 2015 | December 2017
+-+
+X Associate Product Manager | Optic Retail Group | | August 2013 | May 2015
+-+
+X Business Analyst | Foundry Studio | | January 2012 | July 2013
+-+
+P Activation Engine
+-+
+P Insights Platform
+-+
+K Product Strategy; Roadmapping; Data Analysis; SQL; A/B Testing; User Research; OKRs; Go-to-Market; Stakeholder Management; Figma; Python; Experimentation
++ Languages
+. English Native
+. Spanish Professional working proficiency
+. Mandarin Conversational
++ Certifications
+* Certified Scrum Product Owner (CSPO) | Scrum Alliance | | | January 2020
+* Pragmatic Institute Certified (PMC-III) | Pragmatic Institute | | | January 2019
+A Product Leader of the Year, Meridian Labs, January 2023
+@ r01 | product | en
+F r-atssafe.pdf | https://github.com/denniyahh/ats_safe_resume | MIT | single-column | ats_safe_resume
+N Jane Doe | Senior Product Manager | jane.doe@email.com | (555) 123-4567 | San Francisco, CA | LinkedIn; GitHub
+S Product leader with ~ to 99.5%.
+K Product strategy & roadmap; AI/ML productization; Data platform design; Agile & Scrum; Stakeholder management; Quantitative analysis
+X Senior Product Manager — Platform & Data Products | Acme Corp | San Francisco, CA | Jun 2021 | Present
+-+
+X Product Manager — Core Platform | Acme Corp | San Francisco, CA | Aug 2019 | May 2021
+-+
+X Senior Business Analyst — Trading Platforms | TechCorp Solutions | New York, NY | Mar 2015 | Jun 2017
+-+
+X Business Analyst — Data Products | DataFirst Inc. | New York, NY | Jan 2011 | Jan 2014
+-+
+K Product & strategy: Roadmap planning; OKR frameworks; user research; competitive analysis; go-to-market strategy; pricing & packaging
+K Data & analytics: SQL; Python (pandas, matplotlib); A/B testing; cohort analysis; Mixpanel; Looker; Tableau
+K Platform & infrastructure: REST APIs; microservices; cloud platforms (AWS, GCP); streaming data; distributed systems
+K Delivery & methods: Scrum; Kanban; SAFe; Jira; Confluence; cross-functional facilitation
+E The University of California, Berkeley | B.S. Business Administration, Minor in Computer Science
+@ r04 | student | en
+F r-carols.pdf | https://github.com/carols12352/latex-template-resume | MIT | single-column | LaTeX
+N Riley Johnson | | rileyjohnson@yahoo.com | +1-384-623-6034 | | rileyjohnson; LinkedIn
+E Sample University | Bachelor of Computer Science | San Francisco | 2021 | 2025
+- Relevant Courses: Data Structures, Machine Learning, Web Development
+E Sample High School | High School Diploma | San Francisco | 2017 | 2021
+- Relevant Courses: Mathematics, Physics, Computer Science
+K Programming Languages: Python; JavaScript; Java
+K Tools/Frameworks: Git; React; Node.js
+K Languages: English (Fluent)
+X Software Engineering Intern | InnovateTech Solutions | San Francisco | May 2024 | Aug 2024
+-+
+- JavaScript, React, REST APIs
+P AI-Based Chatbot | Personal Project | | Jan 2024 | Apr 2024
+-+
+- Python, NLP, Flask
+L President | Tech Society | | Sep 2022 | Present
+-+
+@ u01 | software | en
+F u-altacv.pdf | https://typst.app/universe/package/altacv | MIT | two-column | Typst
+N Seán Ó Murchú | Senior Software Engineer | sean@example.com | +353 1 555 0100 | Tallaght, Dublin | seanomurchu.dev; seanomurchu; seanomurchu
+S Backend engineer with ~ developer experience.
+X Senior Software Engineer | Acme Corp | Dublin, Ireland | Jan 2022 | Present
+- Platform team lead. Owns the event-sourcing stack.
+-+
+X Software Engineer | Liffey Labs | Remote | Jun 2019 | Jan 2022
+-+
+X Career break | | | Sep 2018 | Jun 2019
+- Travelled through South-East Asia.
++ Volunteer
+* Mentor | CoderDojo Dublin | | Sep 2020 | Present
+-+
+P open-source: kafka-idempotent | | | Apr 2023 | Present
+- Small Scala library for idempotent Kafka consumers.
+-+
++ Publications
+. Event Sourcing in Practice. ~ 15 Jun 2024
++ Areas of Focus
+. Distributed systems and functional programming.
+K Languages: Scala; Haskell; Go
+K Infra: Kafka; AWS; Kubernetes
++ Languages
+. English
+. Irish
+E Tallaght Institute of Technology | M.Sc. in Computer Science | | 2015 | 2017
++ Certifications
+* Certified Kubernetes Administrator | CNCF | | | Sep 2023
+A Best Paper — Distributed Systems Track
+I Music: Trad, Jazz; Sport: Hurling, Climbing
+@ u02 | software | en
+F u-crisp-cv.pdf | https://typst.app/universe/package/crisp-cv | Unlicense | single-column | Typst
+N John Doe | | john.doe@mailbox.ca | +1 (613) 555-1337 | 1847 Maple Crescent, Ottawa | gitlab.com/jdoe; linkedin.com/in/johndoe
+K Natural Languages: English (native); French (professional); Spanish (basic)
+K Programming Languages: Rust; Java; Python; TypeScript; JavaScript; C/C++
+K Technologies: Git; Kubernetes; Ansible; PostgreSQL; Redis
+K Security: Application Security; Threat Modeling; IAM; Delegated Authorization; SSDLC; Supply Chain Security; Post-Quantum Cryptography
+K Project Management: GitLab; GitHub; Jira; Confluence; Agile Development / Scrum
+X Senior Security Software Engineer | Cipher & Sons Security Consulting Ltd. | Toronto, ON, Canada | April 2022 | Present
+-+
+X Application Security Engineer | NullPointer Insurance Group | Dublin, Ireland | August 2019 | March 2022
+-+
+X Software Engineer | ByteShield Technologies | Cork, Ireland | July 2017 | July 2019
+-+
+X Security Software Engineering Intern | Hack to the Future Labs | Galway, Ireland | May 2016 | August 2016
+-+
+E University College Cork | Bachelor of Science in Computer Science | Cork, Ireland | 2013 | 2017
+-+
+E St. Brendan's Community College | Leaving Certificate | Cork, Ireland | | 2013
+@ u03 | software | en
+F u-exp-resume.pdf | https://typst.app/universe/package/exp-resume | Unlicense | single-column | Typst
+N John Doe | | john.doe[at]email.com | +1 (555) 010-0101 | Null Island, AT | in/johndoe; gh/johndoe; johndoe.dev
+S Engineer who ships ~ before merging.
+E University of Hypothetical Sciences | B.S. Computer Science | Null Island, AT | Aug 2019 | May 2023
+-+
+X Senior Bug Whisperer | Infinite Loop Inc. | Remote | Jul 2023 | Present
+-+
+X Bug Whisperer | Infinite Loop Inc. | Remote | Jul 2021 | Jun 2023
+- Shipped the first on-call runbook
+X Software Engineering Intern | Stack Overflow Overflow | Byteburg, CA | May 2022 | Aug 2022
+-+
+P RubberDuckDB (Go, SQLite, gRPC)
+-+
+P CommitMessageGenerator (Python, FastAPI, Redis)
+-+
++ Certificates
+* Certified Cloud Whisperer | Example Institute | | | Jun 2024
+* Kubernetes Trouble Tourist | CNCF Fan Club | | | Jan 2023
++ Activities
+* Open Source Mentoring Collective | | | Jan 2022 | Present
+-+
+K Languages: Python; Go; TypeScript; SQL; Bash
+K Technologies: FastAPI; React; PostgreSQL; Redis; Docker; Kubernetes
+K Tools: Linux; GitHub Actions; Neovim; rubber ducks
+@ u04 | data | en
+F u-grid-cv.pdf | https://typst.app/universe/package/grid-cv | MIT AND MIT-0 | single-column | Typst
+N Tomas Berg | Data Analyst | tomas.berg@example.com | +44 131 496 0412 | Edinburgh, UK | example.com/tomas
+S Analyst working where ~ a new one.
+X Data Analyst | Ferrier Logistics | Edinburgh, UK | 2022 | Present
+-+
+X Analyst | Northgate Retail Group | Glasgow, UK | 2019 | 2022
+-+
+X Graduate Analyst | Corrigan Insurance | Glasgow, UK | 2018 | 2019
+-+
+P depot-sim | | | | 2023
+- Open-source discrete-event simulation for warehouse staffing
+- Python, 300+ stars
+-+
+E University of Edinburgh | MSc Statistics with Data Science | Edinburgh, UK | 2017 | 2018
+E University of Glasgow | BSc Mathematics | Glasgow, UK | 2014 | 2017
++ Certifications
+* Professional Data Engineer | Google Cloud | | | 2023
+K :SQL and window functions; Python: pandas, scikit-learn; dbt and Airflow; BigQuery and Postgres; Power BI and Looker; Forecasting and time series; Experiment design; Git and code review; Statistical modelling in R; Stakeholder reporting
++ Languages
+. English Native
+. Swedish Fluent
+. French Conversational
+@ u05 | academic | en
+F u-meridian-cv.pdf | https://typst.app/universe/package/meridian-cv | MIT AND MIT-0 | single-column | Typst
+N Ines Moreau | Research Fellow in Epidemiology | i.moreau@example.ac.uk | +44 117 496 0233 | Bristol, UK | example.ac.uk/moreau
++ Research Interests
+. Infectious disease modelling, ~ commission them.
+X Research Fellow | Population Health Sciences, University of Bristol | Bristol, UK | 2022 | Present
+-+
+X Postdoctoral Researcher | MRC Biostatistics Unit, University of Cambridge | Cambridge, UK | 2019 | 2022
+-+
+E London School of Hygiene and Tropical Medicine | PhD Epidemiology | London, UK | 2015 | 2019
+- Thesis: Estimating transmission from partially observed testing data
+E University of Leeds | MSc Medical Statistics | Leeds, UK | 2014 | 2015
++ Selected Publications
+. Reweighting non-representative ~ 152, e44
+. Reporting delay and ~ 41(18), 3502
+. Communicating uncertainty in short-term epidemic ~ 184(3), 891
++ Grants and Awards
+* NIHR Advanced Fellowship | National Institute for Health and Care Research | | | 2023
+- GBP 1.1M, principal investigator
+* Early Career Prize | Royal Statistical Society, Medical Section | | | 2021
++ Teaching
+* Statistical Modelling for Public Health | MSc module lead, University of Bristol | | 2023 | Present
+* Introduction to Infectious Disease Modelling | Short course convenor, Bristol Medical School | | 2022 | Present
++ Service
+* Associate Editor | Epidemics | | 2023 | Present
+* Reviewer | Lancet Public Health, Statistics in Medicine, Epidemics | | 2020 | Present
++ Languages
+. French Native
+. English Fluent
+. Portuguese Conversational
+@ u06 | student | en
+F u-readable-classic.pdf | https://typst.app/universe/package/readable-classic | MIT AND MIT-0 | single-column | Typst
+N Olivia Bennett | | olivia.bennett@example.com | (401) 555-0132 | Providence, RI | linkedin.com/in/oliviabennett
+E Halden College | Bachelor of Arts in Economics, Minor in Statistics | Providence, RI | Sep 2022 | May 2026
+-+
+X Investment Banking Analyst Intern | Harlan Quay Capital Partners | New York, NY | Jun 2025 | Aug 2025
+-+
+X Research Assistant | Halden College Department of Economics | Providence, RI | Jan 2024 | May 2025
+-+
+X Peer Tutor | Halden College Writing Center | Providence, RI | Sep 2023 | Dec 2024
+-+
++ Projects & Activities
+* Vice President | Halden Investment Club | | Sep 2023 | Present
+-+
+* Volunteer Coordinator | Halden Habitat Builders | | Sep 2022 | May 2024
+-+
+K Technical: Excel; PowerPoint; Python (pandas); Stata; Capital IQ
+K Certifications: Bloomberg Market Concepts; Wall Street Prep Financial Modeling
+K Languages: French (fluent); Spanish (basic)
+@ u07 | software | en
+F u-resume-ofa.pdf | https://typst.app/universe/package/resume-ofa | MIT | single-column | Typst
+N Jordan Lee | | jordan.lee@example.com | | Austin, TX | github.com/jordan-lee; linkedin.com/in/jordan-lee
+S Software engineer focused ~ practical automation.
+X Software Engineer | Example Systems | Austin, TX | 2023 | Present
+-+
+E Example University | B.S. in Computer Science | | 2019 | 2023
+- GPA: 3.9/4.0
+P Open Source Toolkit | Community Project | | 2022 | 2023
+-+
+K Programming: Python; TypeScript; SQL; Rust
+K Tools: Git; Linux; CI/CD; Testing
++ Languages
+. English, Native
+. Spanish, Professional
+@ u08 | software | en
+F u-acorn-resume.pdf | https://typst.app/universe/package/acorn-resume | MIT | single-column | Typst
+N Charlie Kelmeckis | | wallflower24@example.com | | | github.com/wallflower24; linkedin.com/in/charlie-kelmeckis; wallflower.me
+X Software Engineer | Stripe | San Francisco, CA | Jun 2025 | Present
+-+
+X Software Engineering Intern | Meta | Menlo Park, CA | Jun 2024 | Aug 2024
+-+
+X Research Assistant | Stanford AI Lab | Stanford, CA | Jan 2024 | Present
+-+
+X Software Engineering Intern | Amazon | Seattle, WA | May 2022 | Aug 2022
+-+
+K Languages: Python; JavaScript/TypeScript; Java; C++; SQL; Go
+K Frameworks/Libraries: React; Node.js; Express; Django; Flask; TensorFlow; PyTorch; pandas
+K Tools/Databases/Platforms: Git; Docker; Kubernetes; AWS; MongoDB; PostgreSQL; Redis; GraphQL
+P CodeCollab
+-+
+P ML Pipeline Optimizer
+-+
+E Stanford University | Master of Science in Computer Science | Stanford, CA | Sep 2023 | May 2025
+- GPA: 3.85
+E University of California, Berkeley | Bachelor of Science in Computer Science | Berkeley, CA | Aug 2019 | May 2023
+- GPA: 3.72
+@ u10 | science | en
+F u-finely-crafted-cv.pdf | https://typst.app/universe/package/finely-crafted-cv | MIT | single-column | Typst
+N Amira Patel | Innovative marine biologist with 15+ years of experience in ocean conservation and research. | amira.patel@oceandreams.org | +1-305-555-7890 | | amirapatel
++ Research Philosophy
+. My approach to ~ ecological preservation.
+X Senior Marine Biologist | Global Ocean Institute | Brisbane, Queensland, AU | March 2018 | Present
+-+
+X Research Scientist | OceanTech Solutions | Baltimore, Maryland | June 2014 | February 2018
+-+
+X Conservation Biologist | Coral Conservation Alliance | Corpus Christi, Texas | September 2009 | May 2014
+-+
+X Research Assistant | Pacific Marine Research Center | San Diego, California | July 2005 | August 2009
+- Contributed to 7 published studies.
++ Patents
+. MARINE BIODIVERSITY MONITORING ~ in real-time.”
++ Eligibility and Location
+.+
+E University of California, San Diego | Ph.D. in Marine Biology | | Fall 2001 | Spring 2005
+E University of Miami | B.S. in Marine Science, Minor in Environmental Policy | | Fall 1997 | Spring 2001
+@ u11 | designer | en
+F u-heading-resume.pdf | https://typst.app/universe/package/heading-resume | MIT-0 | two-column | Typst
+N Avery Example | | avery@example.com | | Example City | example.com/avery; professional profile
+S Product-minded software engineer ~ technical leadership.
+P Open Data Explorer | Independent project · data systems · product engineering | | 2025 | Present
+-+
+P Field Notes | Community technology project · offline-first tools · information design | | 2024 | 2025
+-+
+P Design System Audit | Example Systems · accessibility · interface architecture | | | 2024
+-+
+K Programming: Python; Rust; TypeScript; SQL
+K Methods: Data modeling; API design; testing; accessibility
+K Tools: Linux; Git; containers; continuous integration
+K Languages: English; Dutch
+X Software Engineer | Example Systems | | 2025 | Present
+-+
+X Developer Intern | Sample Studio | | 2023 | 2024
+-+
+X Teaching Assistant | Sample University | | 2022 | 2023
+-+
+E Example Institute of Technology | MSc Computer Science | Example City | 2023 | 2025
+- Focus: Human-centered ~ machine learning.
+E Sample University | BSc Information Science | Sample Town | 2020 | 2023
+- Activities: Student ~ contributor.
++ Community
+* Volunteer mentor | Example Code Club | | 2022 | Present
+- Monthly project ~ developers.
+I Open source; civic technology; Cycling; printmaking
+@ u12 | software | en
+F u-clickworthy-resume.pdf | https://typst.app/universe/package/clickworthy-resume | MIT | single-column | Typst
+N Jordan Michaels | | jordan.michaels@example.com | | | github.com/jordan-devhub; linkedin.com/in/jordan-michaels
+E Carnegie Mellon University | M.S. Computer Systems | Pittsburgh, PA | Sep 2023 | Jun 2025
+- GPA: 3.81
+E University of Texas at Austin | B.S. Software Engineering | Austin, TX | Aug 2018 | May 2023
+- GPA: 3.97
+- Minor Cognitive Science
+X Platform Engineering Intern | Bitstream Networks | Denver, CO | May 2024 | Aug 2024
+-+
+X Firmware Intern | Atlas Devices | Boston, MA | Jun 2023 | Sep 2023
+-+
+P Lunar Navigation Bot (Autonomous Systems)
+-+
+P SpeechSync Streamer (Real-Time Communication)
+-+
+P Portable Audio Amplifier Kit (Hardware Design)
+-+
+A SpaceBot 2023 Finalist
+A Received for the ~ 200+ submissions.
++ Publications
+. Taylor Chen, Jordan ~ UbiComp, 2024.
+. Jordan Michaels, Alice ~ Best Paper Award
+K Expertise: Edge Computing; Network Protocols; Robotics Systems; FPGA Toolchains; Embedded Audio; Multilingual NLP; System Monitoring; CI/CD Automation
+K Software: PyTorch; TensorFlow Lite; OpenCV; KiCad; Docker; Kubernetes; Zephyr RTOS; Vivado; gRPC; Git; JIRA; WireShark; Linux
+K Languages: Python; C/C++; Rust; Bash; MATLAB; VHDL; Verilog; TypeScript
+@ u13 | software | en
+F u-silver-dev-cv.pdf | https://typst.app/universe/package/silver-dev-cv | MIT | single-column | Typst
+N Victor Vigon | | victor.vigon@example.com | | Buenos Aires, Argentina | LinkedIn; Github
+S I’m a product-minded ~ software products.
+X Back End Developer | Nutbank | Argentina | 2020 | 2024
+-+
+X Back End Developer | Mercat Libre | Argentina | 2018 | 2020
+-+
+K Skills: Golang; Python; Java; SQL; JavaScript; React; AWS
+P MercadoCat.com | | | | 2019
+- Built an online ~ MercadoCat
+E University of Buenos Aires, Argentina | Software Engineering | | 2015 | 2018
+@ u14 | software | en
+F u-typographic-resume.pdf | https://typst.app/universe/package/typographic-resume | MIT | two-column | Typst
+N Paul Dupont | Software Engineer | pauldupont@example.com | +33 6 78 90 12 34 | | pauldupont
+S Experienced software engineer ~ organizational success.
+X Senior Software Engineer for local e-commerce platform | Tech Innovators Inc. | Lyon, FR | Jan 2024 | Today
+- Led a team ~ cloud-based infrastructure.
+X Software Engineer | CodeCraft Solutions | San Francisco, USA | Oct 2020 | December 2023
+- Developed and maintained ~ coding standards.
+X Junior Software Engineer | NextGen Tech | Tbilisi, GE | Jul 2019 | Oct 2020
+- Assisted in the development ~ development workflows.
+X Intern | Startup Hub | Paris, FR | Nov 2018 | Jun 2019
+- Supported the development ~ web application.
+X Freelance Developer | Self-Employed | Remote | Jun 2017 | Oct 2018
+- Designed and developed ~ timely delivery.
+X Research Assistant | École des Mines de St-Étienne | St-Étienne, France | Jan 2016 | May 2017
+- Conducted research on ~ project goals.
+E École des Mines de St-Étienne, FR | MSc in Computer Science | | 2014 | 2017
+- Focused on software ~ data structures.
+E Seoul National University, KR | PhD in Artificial Intelligence | | 2017 | 2021
+- Specialized in machine ~ language processing.
++ Main Public Contributions
+. tsnobip/typst-typographic-resume
+. typst/typst
+. rescript-lang/rescript
+. pauldupont/devops-toolkit
+. pauldupont/real-time-chat-app
+K Python; JavaScript; ReScript; React; Node.js; Django; PostgreSQL; Docker; Kubernetes
++ Languages
+. English Native
+. Spanish Fluent
+. German Intermediate
+I Open Source Contributions; Road biking; Traveling

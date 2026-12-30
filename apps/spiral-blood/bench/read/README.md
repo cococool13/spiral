@@ -13,4 +13,16 @@ What the answers hold, where a page could be read two ways:
 - `headline` is filled when the page has one and counted apart, because `resume.Doc` says it is never parsed.
 - "ada (at) example (dot) com" scores the same as the address.
 
-`corpus/` makes the files: `career.py` (made-up people and dates), `flow.py` (the page as blocks), one module per producer, `scan.py`, `check.py` (every answer must be readable in the file, and every drawn letter present), `build.py PLAN OUT`.
+- Not in the answers: page numbers, "References available on request", initials in a picture, "last updated" lines, and labels such as "Email:".
+- Skills under a heading of another name ("Tools & Methods") are skills.
+
+`corpus/` makes the files, 430 of the 500 from made-up people and 70 from openly licensed templates:
+
+- `career.py` holds the notation, dates and headings; `careers/` the people. `flow.py` turns one into page blocks.
+- `html_pages.py`, `words_docx.py` and `plain.py` draw them. `more.py` lists the other producers: `tex.py` (tectonic), `typ.py`, `pdfs.py`, and `tools.py` with `draw.mjs` and `draw.swift`. `scan.py` ages a page.
+- `published.py` reads the answers for published templates from `published/`, taking the long text from the file itself.
+- `check.py` fails a file when an answer cannot be read in it, a drawn letter is gone, or words run off the page or over each other.
+- `plan.py` deals careers to layouts for both sets, and `build.py PLAN OUT` makes the files.
+
+The hidden careers, layouts and answers are only in `hidden/source`, never in git.
+It needs Python 3.12 with pillow, numpy, python-docx, pymupdf, reportlab, fpdf2, typst and playwright; `TECTONIC`; and `NODE_PATH` to pdfkit, docx, react and @react-pdf/renderer.

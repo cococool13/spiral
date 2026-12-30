@@ -1,0 +1,695 @@
+@ k01 | business | en
+F dl/src/mdres/templates/business-analyst.md | https://github.com/markdownresume/markdown-resume-templates | MIT | plain-text | Markdown
+N Natalie Okafor | Senior Business Analyst ¦ Data-Driven Decision Making | natalie.okafor@email.com | (555) 432-8765 | Atlanta, GA | linkedin.com/in/natalieokafor;natalieokafor.com
+S Senior Business Analyst with 7+ years of experience bridging business strategy and technical execution in financial services and healthcare. Expert at translating complex business problems into clear requirements, measurable KPIs, and actionable data insights. Delivered analysis that drove $8M in operational cost savings and supported three successful enterprise software implementations. Strong communicator equally comfortable presenting to analysts and C-suite executives.
+K Analysis & Requirements: Business requirements documents (BRD); functional specs; process mapping (BPMN); gap analysis; root cause analysis; stakeholder elicitation
+K Data & Analytics: SQL; Python (Pandas, NumPy); Tableau; Power BI; Excel (advanced); A/B testing; statistical analysis; KPI frameworks
+K Process Improvement: Lean Six Sigma; value stream mapping; workflow optimization; change management
+K Tools: Jira; Confluence; Lucidchart; Visio; Salesforce; SAP; ServiceNow
+K Domains: Financial services; healthcare operations; insurance; SaaS platforms
+X Senior Business Analyst | Brightwell Insurance Group | Atlanta, GA | January 2021 | Present
+- Led requirements discovery and documentation for $12M claims automation project, reducing manual claims processing time from 8 days to 36 hours
+- Built executive Tableau dashboards tracking 25+ operational KPIs, enabling leadership to identify $3.2M in annual premium leakage
+- Conducted gap analysis between legacy policy administration system and new cloud platform, documenting 340+ functional requirements across 12 business domains
+- Modeled and optimized underwriting workflow using BPMN, eliminating 4 redundant approval steps and reducing cycle time by 28%
+- Managed UAT for 3 major releases, coordinating 40+ business testers, tracking 600+ test cases, and achieving go-live with zero critical defects
+- Facilitated cross-departmental workshops to define future-state processes for 8 business units
+- Created business case for AI-powered fraud detection system that was approved for $2.8M investment
+X Business Analyst | Piedmont Healthcare | Atlanta, GA | March 2018 | December 2020
+- Analyzed revenue cycle operations across 11 hospital facilities, identifying $2.1M in underpayment recovery opportunities
+- Designed and implemented KPI reporting framework for patient throughput and bed management, adopted across 800-bed hospital network
+- Supported Epic EHR implementation for 3 hospital sites — gathered requirements, facilitated design sessions, and validated build for 15 clinical workflows
+- Performed root cause analysis on ED throughput bottlenecks, leading to workflow changes reducing average length of stay by 0.8 hours
+- Developed training materials and job aids for 500+ clinical staff on new scheduling and documentation processes
+- Ran monthly data quality reviews using SQL queries against clinical data warehouse, reducing reporting errors by 45%
+X Junior Business Analyst | NCR Corporation | Duluth, GA | July 2016 | February 2018
+- Gathered and documented requirements for retail POS software enhancements working directly with client stakeholders
+- Created process flow diagrams and use case documentation for 10+ software features
+- Supported data migration planning for 3 client implementations, producing field mapping documents and data validation rules
+- Assisted in producing business cases and cost-benefit analyses for proposed system changes
+E Georgia State University, J. Mack Robinson College of Business | Master of Science in Business Analytics | Atlanta, GA |  | May 2016
+- GPA: 3.9/4.0
+E University of Georgia | Bachelor of Science in Management Information Systems | Athens, GA |  | May 2014
+- GPA: 3.7/4.0 ¦ Phi Beta Kappa
++ Certifications
+. PMI Professional in Business Analysis (PMI-PBA) (2021)
+. Certified Business Analysis Professional (CBAP) – IIBA (2020)
+. Lean Six Sigma Green Belt – ASQ (2019)
+. Tableau Desktop Specialist (2022)
+- ¦ Project ¦ Outcome ¦
+- ¦---¦---¦
+- ¦ Claims Automation (Insurance) ¦ Reduced processing time 78%; $4.8M/yr savings ¦
+- ¦ Revenue Cycle Optimization (Healthcare) ¦ $2.1M underpayment recovery identified ¦
+- ¦ EHR Workflow Redesign (Healthcare) ¦ 0 critical defects at go-live; 95% staff satisfaction ¦
+- ¦ Underwriting Process Redesign ¦ 28% cycle time reduction; 3 FTE redeployment ¦
++ Professional Affiliations
+. International Institute of Business Analysis (IIBA) – Member
+. PMI Atlanta Chapter – Volunteer mentor
+. Women in Data – Chapter lead, Atlanta
++ Additional Information
+. Languages: English (Native), Yoruba (Conversational)
+. Interests: Data storytelling, process engineering, mentoring early-career analysts, Afrobeats music
+@ k03 | executive | en
+F dl/src/mdres/templates/executive-resume.md | https://github.com/markdownresume/markdown-resume-templates | MIT | plain-text | Markdown
+N Catherine Voss | Chief Technology Officer ¦ Enterprise Technology Leader | catherine.voss@email.com | (555) 109-8765 | New York, NY | linkedin.com/in/catherinevoss;catherinevoss.com
+S Transformational Chief Technology Officer with 20+ years of progressive technology leadership across public companies and high-growth SaaS. Proven record of building world-class engineering organizations, driving platform modernization at scale, and aligning technology strategy with business growth. Led technology through two successful IPOs. Built and scaled engineering teams from 30 to 600+ globally. Delivered platforms processing $8B+ in annual transaction volume with 99.99% uptime. Areas of Expertise: Engineering Org Building ¦ Cloud Transformation ¦ M&A Technology Integration ¦ Board and Investor Communication ¦ Platform Architecture ¦ Digital Transformation ¦ P&L Management
+X Chief Technology Officer | Meridian Payments (NASDAQ: MERP) | New York, NY | September 2018 | Present
+- Scope: 600-person global engineering organization ¦ $180M technology budget ¦ Board Technology Committee member
+- Led IPO technology readiness program, hardening platform for public market scrutiny — company went public at $2.4B valuation (2021) with zero technology-related S-1 disclosure issues
+- Drove cloud-native transformation migrating 95% of on-prem infrastructure to AWS over 36 months, reducing TCO by $24M annually and improving release frequency from monthly to daily
+- Scaled engineering from 120 to 600 engineers across New York, Dublin, Bangalore, and Singapore; established engineering excellence program with industry-leading 4.7/5.0 Glassdoor rating
+- Launched next-generation payments platform processing $8B+ in annual transaction volume at 99.99% uptime, enabling 3 new product lines contributing $120M in incremental ARR
+- Led technology integration of 2 acquisitions (SmartSettle, $85M; PayLink, $130M), delivering combined synergy value of $40M ahead of schedule
+- Established security and compliance program achieving PCI DSS Level 1, SOC 2 Type II, and ISO 27001 certifications, unlocking enterprise customer segment
+- Presented technology strategy to Board of Directors quarterly and at annual investor day; participated in 30+ investor roadshows
+X Senior Vice President of Engineering | Nexus Commerce | San Francisco, CA | March 2013 | August 2018
+- Scope: 200-person engineering organization ¦ $60M technology budget
+- Grew engineering from 40 to 200 engineers while maintaining top-quartile retention (92% annual retention)
+- Re-architected monolithic platform to microservices, enabling engineering velocity increase of 4x and supporting 10x GMV growth from $300M to $3B
+- Built first global engineering hub in Krakow, delivering $8M annual cost savings while maintaining quality
+- Championed company-wide agile transformation, reducing average feature time-to-market from 8 weeks to 2 weeks
+- Led technical due diligence and integration for 3 acquisitions totaling $220M
+- Reported to CEO and Board on quarterly technology roadmap and engineering KPIs
+X Vice President of Platform Engineering | DataVault Inc. | Chicago, IL | July 2008 | February 2013
+- Built and led 80-person platform engineering team responsible for core data warehouse and API infrastructure
+- Delivered enterprise data platform ingesting 100B+ events/day, becoming primary differentiator in $60M Series C fundraise
+- Reduced platform operating costs by 35% through architectural optimization and vendor renegotiations
+- Established engineering hiring bar and interview process, reducing time-to-hire from 90 to 35 days
+X Director of Software Engineering | Oracle | Redwood City, CA | January 2004 | June 2008
+- Led 40-person product engineering team for Oracle Fusion Middleware integration products
+- Delivered 3 major product releases on time and within budget, contributing $45M in new ARR
+- Managed distributed teams across Redwood City, Hyderabad, and Prague
+X Engineering Manager / Senior Engineer | IBM | Austin, TX | June 1998 | December 2003
+- Progressed from software engineer to engineering manager over 5 years
+- Led 12-person team developing enterprise middleware components shipped in WebSphere product line
+E Kellogg School of Management, Northwestern University | Master of Business Administration (MBA) | Evanston, IL |  | June 2004
+- Concentration: Strategy & Entrepreneurship
+E University of Illinois Urbana-Champaign | Bachelor of Science in Computer Science | Champaign, IL |  | May 1998
+- Summa Cum Laude, GPA: 3.95/4.0
++ Board & Advisory Roles
+. Board Member (Technology Committee) – Meridian Payments (NASDAQ: MERP) (2021-Present)
+. Technical Advisor – TechStars NYC Accelerator (2019-Present)
+. Advisory Board Member – Veritone AI (NASDAQ: VERI) (2020-Present)
+. Mentor – Operator Collective, Diversity in Tech Initiative (2018-Present)
++ Speaking & Press
+. Keynote Speaker – AWS re:Invent "Scaling Engineering Culture at IPO" (2022)
+. Panelist – Fortune Most Powerful Women Summit (2023)
+. Feature Profile – Forbes CTO of the Year Finalist (2023)
+. Podcast Guest – "Software Engineering Daily" (2022), "CTO Craft" (2021)
++ Certifications & Affiliations
+. AWS Certified Solutions Architect – Professional (2021)
+. Executive Leadership Program – Harvard Business School (2016)
+. Member: Society of Women Engineers (SWE), Forbes Technology Council
+. Trustee: NYU Tandon School of Engineering Advisory Board
++ Additional Information
+. Languages: English (Native), French (Professional Working Proficiency)
+. Interests: Engineering leadership, diversity in technology, venture investing, ocean sailing
+@ k04 | frontend | en
+F dl/src/mdres/templates/frontend-developer.md | https://github.com/markdownresume/markdown-resume-templates | MIT | plain-text | Markdown
+N Casey Morgan | Senior Frontend Developer | casey.morgan@email.com | (555) 234-8901 | Austin, TX | linkedin.com/in/caseymorgan;github.com/caseymorgan;caseymorgan.dev
+S Passionate Frontend Developer with 6+ years of experience creating responsive, accessible, and performant web applications. Expert in React ecosystem with strong focus on user experience and modern web standards. Improved web vitals scores by 85% and reduced bundle sizes by 60% through optimization. Committed to writing clean, maintainable code and mentoring junior developers.
+K Core Technologies: JavaScript (ES6+); TypeScript; HTML5; CSS3; Sass/SCSS
+K Frontend Frameworks: React; Next.js; Vue.js; Svelte
+K State Management: Redux; Redux Toolkit; Zustand; React Query; Context API
+K Styling: CSS Modules; Styled Components; Emotion; Tailwind CSS; Material-UI; Chakra UI
+K Build Tools: Webpack; Vite; Rollup; esbuild; Babel; PostCSS
+K Testing: Jest; React Testing Library; Vitest; Cypress; Playwright; Storybook
+K Performance: Lighthouse Optimization; Code Splitting; Lazy Loading; Web Workers; Service Workers
+K Accessibility: WCAG 2.1 AA/AAA; ARIA; Screen Reader Testing; Keyboard Navigation
+K Tools: Git; VS Code; Chrome DevTools; Figma; npm/yarn/pnpm
+K APIs & Data: REST; GraphQL; Apollo Client; Axios; Fetch API
+K Mobile: React Native (basics); Progressive Web Apps (PWA)
+X Senior Frontend Developer | DesignTech Solutions | Austin, TX | February 2021 | Present
+- Led frontend architecture for design collaboration platform serving 100K+ creative professionals
+- Improved Core Web Vitals scores by 85% through image optimization, code splitting, and lazy loading strategies
+- Reduced JavaScript bundle size by 60% using tree-shaking, dynamic imports, and module federation
+- Built component library with 80+ reusable React components used across 5 products, reducing development time by 40%
+- Implemented advanced animations using Framer Motion and CSS animations, improving user engagement by 25%
+- Achieved 100% Lighthouse scores on performance, accessibility, and SEO for marketing pages
+- Mentored 4 junior developers through code reviews, pair programming, and technical workshops
+- Established frontend best practices including TypeScript adoption, ESLint rules, and testing standards
+- Migrated legacy jQuery codebase to React, improving maintainability and developer productivity
+- Key Technical Achievements:
+- Implemented micro-frontend architecture using Module Federation
+- Built real-time collaborative editing features using WebSockets and CRDT algorithms
+- Created custom Webpack configuration reducing build time by 70%
+X Frontend Developer | E-Commerce Startup | San Francisco, CA | March 2019 | January 2021
+- Developed responsive e-commerce platform supporting desktop, tablet, and mobile with 99% feature parity
+- Increased conversion rate by 32% through checkout flow optimization and A/B testing
+- Built progressive web app (PWA) with offline support, increasing mobile engagement by 45%
+- Implemented server-side rendering with Next.js, improving SEO rankings and initial page load by 50%
+- Created accessible shopping experience meeting WCAG 2.1 AA standards, expanding customer base by 15%
+- Integrated with RESTful and GraphQL APIs for product catalog, inventory, and payments
+- Optimized images and assets, reducing page weight by 65% and improving load times
+- Collaborated with design team to implement pixel-perfect UI using Figma designs
+X Junior Frontend Developer | Web Agency | Austin, TX | June 2017 | February 2019
+- Built 15+ client websites using modern JavaScript frameworks and responsive design principles
+- Created interactive UI components with complex animations and transitions
+- Implemented cross-browser compatibility supporting IE11, Safari, Chrome, and Firefox
+- Wrote maintainable CSS using BEM methodology and Sass preprocessor
+- Participated in code reviews and learned best practices from senior developers
+- Fixed bugs and improved performance on legacy codebases
+E University of Texas at Austin | Bachelor of Science in Computer Science | Austin, TX |  | May 2017
+- GPA: 3.6/4.0
+P Design Collaboration Platform |  |  | 2022 | Present
+- Challenge: Build real-time collaboration features for designers
+- Solution: React + WebSockets for live cursors, commenting, and presence indicators
+- Tech Stack: React, TypeScript, Next.js, Styled Components, Framer Motion, Socket.io
+- Impact: 100K+ monthly active users, 4.8/5.0 user rating
+P Component Library & Design System |  |  | 2021 | 2023
+- Challenge: Inconsistent UI across products, slow development cycles
+- Solution: Built comprehensive component library with Storybook documentation
+- Tech Stack: React, TypeScript, Styled Components, Storybook, Chromatic
+- Impact: 80+ components, 40% faster feature development, 90% code reuse
+P E-Commerce PWA |  |  |  | 2020
+- Challenge: High mobile bounce rate due to slow load times
+- Solution: Progressive web app with offline support and service workers
+- Tech Stack: Next.js, React, Workbox, IndexedDB
+- Impact: 45% increase in mobile engagement, 50% faster page loads
++ Open Source Contributions
+. React: Contributed bug fix to React DevTools (merged PR)
+. Next.js: Submitted documentation improvements (3 merged PRs)
+. Chakra UI: Built custom components shared with community (150+ stars)
+. Personal Projects:
+. react-smooth-collapse: Accessible accordion component (800+ weekly npm downloads)
+. css-grid-generator: Visual CSS Grid layout tool (1.2K GitHub stars)
++ Certifications & Courses
+. Meta Frontend Developer Professional Certificate - Coursera (2023)
+. Advanced React Patterns - Kent C. Dodds (2022)
+. Epic React - Kent C. Dodds (2021)
+. Testing JavaScript - Kent C. Dodds (2021)
+. Web Accessibility (WCAG) Specialization - University of Minnesota (2020)
+. JavaScript Algorithms and Data Structures - freeCodeCamp (2019)
++ Speaking & Community
+. Conference Speaker: "Building Accessible React Components" - React Austin (2023)
+. Workshop Leader: "Frontend Performance Optimization" - Frontend Conf (2022)
+. Meetup Organizer: Austin React Meetup (Co-organizer, 600+ members)
+. Technical Blogger: Published 18 articles on frontend development (30K+ monthly readers)
+. Open Source Maintainer: Maintain 3 npm packages with 10K+ weekly downloads combined
++ Additional Information
+. Languages: English (Native)
+. Interests: Web performance, accessibility, design systems, developer experience
+. Portfolio: caseymorgan.dev - Showcasing 15+ projects
+@ k05 | fullstack | en
+F dl/src/mdres/templates/fullstack-developer.md | https://github.com/markdownresume/markdown-resume-templates | MIT | plain-text | Markdown
+N Priya Nair | Full Stack Developer | priya.nair@email.com | (555) 678-9012 | Chicago, IL | linkedin.com/in/priyanair;github.com/priyanair;priyanair.io
+S Full Stack Developer with 5+ years of experience building end-to-end web applications from database schema to pixel-perfect UIs. Equally comfortable in React components and SQL query optimization. Delivered features across 3 high-growth startups, including a platform that scaled from 10K to 800K monthly active users. Pragmatic problem-solver with a strong focus on code quality, performance, and user experience.
+K Frontend: React; Next.js; TypeScript; Redux Toolkit; React Query; Tailwind CSS; Storybook; Webpack; Vite
+K Backend: Node.js; Express; NestJS; Python; FastAPI; Django; REST APIs; GraphQL; WebSockets
+K Databases: PostgreSQL; MySQL; MongoDB; Redis; Prisma ORM; Sequelize
+K Cloud & DevOps: AWS (EC2, RDS, S3, CloudFront, Lambda); Docker; GitHub Actions; Nginx; Vercel; Railway
+K Testing: Jest; React Testing Library; Cypress; Playwright; Supertest
+K Tools: Git; Figma (handoff); Postman; Jira; Linear; Notion
+X Full Stack Developer | GrowthLoop | Chicago, IL | May 2022 | Present
+- Built customer journey analytics platform end-to-end using Next.js, NestJS, and PostgreSQL, now used daily by 300+ marketing teams
+- Designed multi-tenant data architecture with row-level security in PostgreSQL supporting 500+ isolated customer workspaces
+- Implemented real-time event tracking using WebSockets and Redis pub/sub, delivering live dashboard updates with <100ms latency
+- Reduced frontend bundle size by 55% through code splitting, dynamic imports, and tree-shaking, improving LCP from 4.2s to 1.6s
+- Led GraphQL API migration from REST, reducing average number of network requests per page by 65%
+- Wrote 600+ unit and integration tests, raising code coverage from 34% to 82%
+- Onboarded and mentored 2 junior developers, running weekly 1-on-1s and pair programming sessions
+X Full Stack Engineer | ShipCart (YC W21) | Remote | January 2021 | April 2022
+- Developed multi-carrier shipping integration connecting to FedEx, UPS, DHL, and USPS APIs, processing 50K+ shipments/day
+- Built merchant dashboard in React with real-time order tracking, rate comparison, and bulk label printing
+- Designed and implemented webhook system for order status updates, handling 200K+ events/day with guaranteed delivery
+- Optimized critical SQL queries using query plans and partial indexes, reducing P95 API response time from 1.2s to 180ms
+- Created internal admin tooling that reduced customer support resolution time by 45%
+- Shipped 30+ features across 18 months with zero critical production incidents
+X Junior Full Stack Developer | Webbly Agency | Chicago, IL | July 2019 | December 2020
+- Delivered 12 client web projects using React, Node.js, and various CMS platforms (Contentful, Strapi)
+- Built reusable React component library adopted across all agency projects, cutting front-end development time by 30%
+- Integrated third-party APIs including Stripe, Twilio, Google Maps, and social login providers
+- Maintained legacy PHP/Laravel codebase for 5 long-term clients, implementing new features and bug fixes
+E DePaul University | Bachelor of Science in Information Systems | Chicago, IL |  | June 2019
+- GPA: 3.6/4.0
+- Relevant Coursework: Web Application Development, Database Design, Software Engineering, Human-Computer Interaction, Networks
+P Budgetly – Personal Finance App |  |  |  | 
+- Full-stack Next.js app for tracking expenses and budgets with bank sync via Plaid API
+- Tech: Next.js, TypeScript, Prisma, PostgreSQL, Tailwind CSS, NextAuth.js
+- Deployed on Vercel with automated CI/CD via GitHub Actions
+- 1,200+ registered users, featured on Product Hunt (#8 Product of the Day)
+P OpenForm – Open Source Form Builder |  |  |  | 
+- Drag-and-drop form builder with conditional logic and third-party integrations
+- Tech: React, Node.js, MongoDB
+- 800+ GitHub stars, 40+ contributors from the community
++ Certifications
+. AWS Certified Developer – Associate (2023)
+. Meta React Native Developer Certificate – Coursera (2022)
++ Additional Information
+. Languages: English (Native), Hindi (Native), French (Basic)
+. Interests: Indie hacking, developer tooling, cooking, hiking
+@ k06 | graphic | en
+F dl/src/mdres/templates/graphic-designer.md | https://github.com/markdownresume/markdown-resume-templates | MIT | plain-text | Markdown
+N Sofia Reyes | Senior Graphic Designer ¦ Brand Identity Specialist | sofia.reyes@email.com | (555) 321-0987 | Los Angeles, CA | linkedin.com/in/sofiareyes;sofiareyes.design;behance.net/sofiareyes
+S Senior Graphic Designer with 8+ years of experience creating compelling visual identities, marketing materials, and digital assets for global brands and emerging startups. Expertise spans brand strategy, print production, and digital design. Led rebranding projects for 20+ companies, with work featured in Communication Arts, HOW Magazine, and the Type Directors Club annual. Passionate about design that communicates, converts, and endures.
+K Brand & Identity: Logo Design; Brand Systems; Visual Identity; Style Guides; Brand Strategy; Brand Audits
+K Print Design: Packaging; Brochures; Editorial Layout; Annual Reports; Signage; Large-Format Print
+K Digital Design: Social Media Graphics; Email Templates; Web Assets; Banner Ads; Motion Graphics; GIF Animation
+K Typography: Type Selection; Custom Lettering; Typographic Systems; Font Licensing
+K Tools: Adobe Creative Suite (Photoshop, Illustrator, InDesign, After Effects, Premiere); Figma; Canva Pro; Procreate; Blender (basic)
+K Production: Print production; prepress; CMYK/Pantone color management; vendor management
+X Senior Graphic Designer | Momentum Brand Studio | Los Angeles, CA | April 2020 | Present
+- Led complete brand identity systems for 15 clients including Series B startups and Fortune 500 brand extensions, from discovery through final delivery
+- Designed packaging for CPG brand that launched in Whole Foods nationwide, contributing to 300% revenue growth in year one
+- Art directed photo and video shoots for 8 client campaigns, managing budgets up to $80K
+- Developed comprehensive brand guidelines documents ranging from 40- to 120-page standards used across client organizations globally
+- Mentored team of 3 junior designers, conducting weekly design critiques and building internal skill-development curriculum
+- Reduced client revision cycles by 35% by implementing structured creative brief and stakeholder alignment process
+- Won 4 industry awards including Communication Arts Award of Excellence (2022) and AIGA 50 Books / 50 Covers selection (2023)
+X Graphic Designer | Pulse Creative Agency | San Francisco, CA | June 2017 | March 2020
+- Delivered 60+ brand and marketing projects per year across tech, healthcare, and hospitality sectors
+- Designed annual reports for 5 publicly traded companies, coordinating across legal, finance, and executive teams
+- Created social media template systems for 10+ clients, enabling in-house teams to produce on-brand content at scale
+- Designed trade show booth and collateral system for SaaS client that generated 40% more qualified leads at industry events
+- Collaborated with copywriters and strategists to develop integrated campaign concepts from brief through final files
+- Managed print vendor relationships, ensuring on-time delivery within budget for high-volume print runs
+X Junior Graphic Designer | Lumen Design Co. | Los Angeles, CA | September 2015 | May 2017
+- Supported senior designers on brand identity and packaging projects for lifestyle and food/beverage clients
+- Produced production-ready artwork for print and digital across business cards, brochures, and display advertising
+- Assisted in photo retouching and compositing for lookbook and catalog shoots
+- Built and maintained asset libraries, improving team efficiency for recurring client work
+E ArtCenter College of Design | Bachelor of Fine Arts in Graphic Design | Pasadena, CA |  | May 2015
+- GPA: 3.9/4.0 ¦ Dean's List
+- Honors: Senior Thesis Award for Excellence in Design, Best in Class – Typography III
+P Bloom Organics — Complete Brand Identity |  |  |  | 2023
+- Scope: Logo, packaging system, website assets, retail signage, social media templates
+- Outcome: Brand launched in 2,400 Whole Foods locations; 4.8/5.0 customer rating for packaging design
+- Recognition: Communication Arts Design Annual 2023
+P NovaTech — Corporate Rebrand |  |  |  | 2022
+- Scope: Complete brand overhaul for B2B SaaS company ahead of Series C raise
+- Outcome: 55% improvement in brand perception scores; featured in Brand New blog's "Best of 2022"
+P Harvest Festival — Event Branding System |  |  |  | 2021
+- Scope: Full identity system for regional food and wine festival including wayfinding, merchandise, and digital assets
+- Outcome: Festival merchandise sold out (first time in 12-year event history); 25% increase in ticket sales year-over-year
+A Communication Arts Design Annual - Award of Excellence (2023, 2022)
+A AIGA 50 Books / 50 Covers - Selected (2023)
+A HOW International Design Awards - Promotional Design, Gold (2021)
+A Type Directors Club Annual - Certificate of Typographic Excellence (2020)
+A Graphis New Talent Annual - Silver (2016)
++ Speaking & Community
+. Guest Critic - ArtCenter College of Design Senior Portfolio Reviews (2022, 2023, 2024)
+. Panelist - AIGA Los Angeles "Design for Good" Conference (2023)
+. Workshop Instructor - "Building a Brand from Scratch" – Skillshare (4,200+ students enrolled)
+. Mentor - AIGA Mentorship Program (2020-Present)
++ Certifications
+. Adobe Certified Professional - Visual Design with Photoshop (2023)
+. Adobe Certified Professional - Graphic Design & Illustration with Illustrator (2022)
++ Additional Information
+. Languages: English (Native), Spanish (Fluent)
+. Interests: Type design, letterpress printing, street photography, sustainable design practices
+@ k07 | product | en
+F dl/src/mdres/templates/product-manager.md | https://github.com/markdownresume/markdown-resume-templates | MIT | plain-text | Markdown
+N Samantha Brooks | Senior Product Manager ¦ B2B SaaS & Platform Products | samantha.brooks@email.com | (555) 789-4561 | Austin, TX | linkedin.com/in/samanthabrooks;samanthabrooks.pm
+S Senior Product Manager with 7+ years of experience building and scaling B2B SaaS products from 0-to-1 and beyond. Proven ability to translate ambiguous customer problems into clear product strategy, ship high-impact roadmap items, and align cross-functional teams behind a shared vision. Grew a core product feature from $0 to $18M ARR. Combines strong analytical instincts with deep customer empathy to consistently deliver outcomes over outputs.
+K Product Strategy: Vision setting; roadmap prioritization; OKR planning; competitive analysis; market sizing (TAM/SAM/SOM)
+K Customer Discovery: User interviews; jobs-to-be-done (JTBD) framework; customer advisory boards; usability testing
+K Execution: Agile/Scrum; sprint planning; PRD writing; user story mapping; acceptance criteria; A/B testing
+K Analytics: SQL; Amplitude; Mixpanel; Looker; Tableau; cohort analysis; funnel analysis; retention modeling
+K Stakeholder Management: Executive alignment; go-to-market planning; pricing and packaging; sales enablement; cross-functional leadership
+X Senior Product Manager | Lattice (HR Software) | Austin, TX | February 2021 | Present
+- Owned Performance Management product (360 reviews, goals, calibration) growing it from $5M to $18M ARR over 3 years
+- Defined and launched Goals 2.0 (OKR alignment feature) based on 80+ customer interviews and competitive analysis; adopted by 70% of customer base within 6 months
+- Drove 22% improvement in feature activation through redesigned onboarding flow informed by funnel analysis and session recordings
+- Led cross-functional squad of 8 (3 engineers, 2 designers, QA, data analyst, PMM) delivering 4 major releases per quarter
+- Partnered with Sales and CS to build product-led expansion playbook, contributing to 35% net revenue retention improvement
+- Defined and tracked product OKRs, conducting quarterly business reviews with VP and C-suite stakeholders
+- Reduced customer-reported bugs by 40% by instituting pre-launch quality gates and improved beta testing program
+X Product Manager | Calendly | Atlanta, GA | June 2018 | January 2021
+- Owned Integrations platform (Salesforce, HubSpot, Zoom, Slack) serving 60% of paid users
+- Launched native Salesforce integration from scratch; became top-requested feature and cited in 30% of enterprise sales deals
+- Grew developer ecosystem by defining and launching public API v2, enabling 150+ third-party integrations
+- Conducted quarterly NPS deep-dives to identify top detractor themes; shipped fixes that improved NPS from 42 to 61
+- Collaborated with growth team on viral referral loop redesign, contributing to 18% increase in organic sign-ups
+- Delivered 2-week sprint cadence consistently on time across 18 months by improving backlog hygiene and scoping discipline
+X Associate Product Manager | Bazaarvoice | Austin, TX | July 2016 | May 2018
+- Supported senior PMs on ratings & reviews and Q&A products used by 6,000+ retail brands
+- Wrote 30+ PRDs and user stories collaborating closely with engineering and UX teams
+- Analyzed product usage data using SQL and Tableau to identify churn-risk signals
+- Conducted competitive benchmarking across 12 competitors, informing quarterly roadmap reviews
+E McCombs School of Business, University of Texas at Austin | Master of Business Administration (MBA) | Austin, TX |  | May 2016
+- Concentration: Technology Management ¦ GPA: 3.8/4.0
+E Georgia Institute of Technology | Bachelor of Science in Industrial Engineering | Atlanta, GA |  | May 2014
+- GPA: 3.6/4.0
++ Certifications
+. Pragmatic Institute Certified (PMC-III) (2022)
+. Professional Scrum Product Owner (PSPO I) - Scrum.org (2020)
+. SQL for Product Analytics - Mode Analytics (2019)
++ Speaking & Community
+. Speaker - ProductCon Austin "Roadmap Prioritization at Scale" (2023)
+. Panelist - Mind the Product Austin Chapter (2022)
+. Mentor - Product Buds Community (25+ mentoring sessions)
+. Author - Published 10 essays on product strategy on Substack (3,200+ subscribers)
++ Additional Information
+. Languages: English (Native), French (Intermediate)
+. Interests: Product strategy writing, behavioral economics, trail running, building side projects
+@ k08 | project | en
+F dl/src/mdres/templates/project-manager.md | https://github.com/markdownresume/markdown-resume-templates | MIT | plain-text | Markdown
+N James O'Brien | Senior Project Manager ¦ PMP ¦ Agile Delivery Leader | james.obrien@email.com | (555) 876-5432 | Denver, CO | linkedin.com/in/jamesobrien;jamesobrien.pm
+S PMP-certified Senior Project Manager with 9+ years delivering complex technology and transformation projects across financial services, healthcare, and SaaS. Consistent record of on-time, on-budget delivery: managed $45M+ in total project budgets with a 94% on-time delivery rate. Skilled at bridging technical teams and business stakeholders, removing blockers, and creating clarity from ambiguity. Experienced in both Agile/Scrum and waterfall environments.
+K Project Delivery: Scope management; work breakdown structures; critical path analysis; milestone planning; risk registers; change management
+K Agile Methodologies: Scrum; Kanban; SAFe; sprint planning; backlog grooming; velocity tracking; retrospectives
+K Stakeholder Management: Executive reporting; steering committee facilitation; vendor management; cross-functional alignment
+K Tools: Jira; Confluence; Microsoft Project; Smartsheet; Monday.com; Asana; Miro; Tableau
+K Technical Fluency: Cloud migrations (AWS, Azure); software development lifecycle; APIs and integrations; data warehouse projects
+X Senior Project Manager | Apex Financial Services | Denver, CO | March 2019 | Present
+- Led core banking platform migration from legacy mainframe to AWS cloud-native architecture — $18M budget, 24-month timeline, 200+ stakeholders — delivered on time and 8% under budget
+- Managed portfolio of 6 concurrent projects totaling $22M in annual investment, reporting directly to CTO and COO
+- Implemented SAFe Agile framework across a 60-person technology division, improving release predictability from 55% to 91%
+- Coordinated cross-border regulatory compliance project spanning 4 countries and 8 vendor partners, achieving zero audit findings on launch
+- Reduced project reporting overhead by 50% by consolidating tooling to Jira + Confluence and standardizing status templates
+- Built and led team of 3 junior PMs, establishing PM onboarding process and career development tracks
+- Managed $12M vendor contract negotiations, securing 15% cost reduction through competitive RFP process
+X Project Manager | HealthBridge Systems | Boulder, CO | August 2015 | February 2019
+- Delivered EHR implementation project for 12-hospital network — $9M budget, 18 months — on schedule with 99.8% data migration accuracy
+- Managed concurrent software development sprints across 4 Agile teams totaling 35 engineers
+- Established PMO governance standards for a 25-person engineering organization, creating templated artifacts for charters, risk logs, and RAID registers
+- Coordinated HIPAA compliance audit across 3 product lines, resolving 42 findings with zero material deficiencies
+- Developed executive dashboard in Tableau providing real-time project health visibility to leadership
+- Reduced average project kickoff time from 3 weeks to 5 days by creating standardized discovery templates
+X Project Coordinator | CloudBridge Consulting | Chicago, IL | June 2013 | July 2015
+- Supported senior PMs on cloud infrastructure and ERP implementation engagements
+- Maintained project schedules, budgets, and status reports for 8 active client projects
+- Coordinated client UAT sessions and issue tracking for software release cycles
+- Managed meeting logistics, action items, and documentation for 4 project steering committees
+E University of Colorado Boulder | Bachelor of Science in Business Administration | Boulder, CO |  | May 2013
+- Concentration: Operations Management ¦ GPA: 3.6/4.0
++ Certifications
+. Project Management Professional (PMP) – PMI (2017, renewed 2023)
+. SAFe 6 Program Consultant (SPC) – Scaled Agile (2022)
+. Certified Scrum Master (CSM) – Scrum Alliance (2016)
+. AWS Cloud Practitioner – Amazon Web Services (2021)
+A "Delivery Excellence Award" – Apex Financial Services (2022)
+A $1.8M Cost Savings – Identified and eliminated redundant vendor tools across 3 platforms (2021)
+A Zero Critical Defects – Core banking migration go-live with no Sev-1 incidents in first 90 days (2021)
++ Professional Affiliations
+. Project Management Institute (PMI) – Member since 2015
+. Agile Alliance – Member since 2017
+. Denver PMI Chapter – Volunteer speaker (2022, 2023)
++ Additional Information
+. Languages: English (Native), Irish (Conversational)
+. Interests: Agile transformation, change management, hiking, coaching youth soccer
+@ k11 | modern | en
+F dl/src/mdres/templates/modern-developer.md | https://github.com/markdownresume/markdown-resume-templates | MIT | plain-text | Markdown
+N Alex Chen | Senior Software Engineer | alex.chen@email.com | (555) 123-4567 | San Francisco, CA | linkedin.com/in/alexchen;github.com/alexchen;alexchen.dev
+S Results-driven Senior Software Engineer with 6+ years of experience building scalable web applications and distributed systems. Specialized in full-stack development with React, Node.js, and cloud infrastructure. Proven track record of delivering high-impact features that improved user engagement by 40% and reduced infrastructure costs by $200K annually.
+K Languages: JavaScript/TypeScript; Python; Go; SQL; HTML/CSS
+K Frontend: React; Next.js; Vue.js; Redux; Tailwind CSS; Material-UI
+K Backend: Node.js; Express; Django; FastAPI; GraphQL; REST APIs
+K Databases: PostgreSQL; MongoDB; Redis; DynamoDB
+K Cloud & DevOps: AWS (EC2, S3, Lambda, RDS); Docker; Kubernetes; CI/CD; GitHub Actions
+K Tools: Git; Jest; Webpack; Vite; Terraform; New Relic; DataDog
+X Senior Software Engineer | TechCorp Inc. | San Francisco, CA | June 2021 | Present
+- Architected and led development of a microservices platform serving 2M+ daily active users, improving system reliability from 95% to 99.9% uptime
+- Reduced page load times by 60% through implementation of code-splitting, lazy loading, and CDN optimization strategies
+- Built real-time collaboration features using WebSockets and operational transforms, increasing user engagement by 40%
+- Mentored team of 4 junior engineers, conducting code reviews and establishing best practices that reduced bug rate by 35%
+- Migrated legacy monolith to microservices architecture, resulting in $200K annual infrastructure cost savings
+- Implemented comprehensive testing suite with 85% code coverage using Jest and Playwright
+X Software Engineer | StartupXYZ | San Francisco, CA | January 2019 | May 2021
+- Developed customer-facing dashboard using React and TypeScript, serving 50K+ business users
+- Optimized database queries and indexing, reducing average API response time from 800ms to 120ms
+- Built automated deployment pipeline with GitHub Actions, reducing deployment time from 2 hours to 15 minutes
+- Integrated third-party APIs (Stripe, Twilio, SendGrid) for payment processing and notifications
+- Collaborated with product and design teams to deliver 20+ features in agile sprints
+- Improved application security by implementing OAuth 2.0, JWT authentication, and SQL injection prevention
+X Junior Software Developer | Digital Agency Co. | Austin, TX | July 2017 | December 2018
+- Created responsive web applications for 10+ clients using React, Node.js, and MongoDB
+- Implemented RESTful APIs serving mobile and web applications
+- Participated in daily standups and sprint planning, consistently meeting project deadlines
+- Wrote technical documentation for internal tools and client-facing applications
+E University of Texas at Austin | Bachelor of Science in Computer Science | Austin, TX |  | May 2017
+- GPA: 3.7/4.0
+- Relevant Coursework: Data Structures, Algorithms, Database Systems, Software Engineering, Computer Networks
+P Open Source Contributions |  |  |  | 
+- Contributor to React ecosystem: Submitted 15+ PRs to popular libraries (Redux Toolkit, React Query)
+- Maintainer of markdown-resume-builder: Open-source tool with 2.5K+ GitHub stars for creating professional resumes
+- Active in tech communities: Stack Overflow (5K+ reputation), wrote 12 technical blog posts with 50K+ views
+P Personal Projects |  |  |  | 
+- DevMetrics Dashboard: Analytics platform for GitHub repositories using Next.js and Vercel (500+ monthly users)
+- AI Code Reviewer: GPT-powered tool for automated code review suggestions using OpenAI API
++ Certifications & Awards
+. AWS Certified Solutions Architect - Associate (2023)
+. Employee of the Quarter - TechCorp Inc. (Q3 2022)
+. Hackathon Winner - TechCrunch Disrupt (2020)
++ Additional Information
+. Languages: English (Native), Mandarin (Conversational)
+. Interests: Contributing to open source, technical writing, mentoring bootcamp graduates
+@ k12 | student | en
+F dl/src/mdres/templates/student-resume.md | https://github.com/markdownresume/markdown-resume-templates | MIT | plain-text | Markdown
+N Tyler Johnson | Computer Science Student ¦ Seeking Software Engineering Internship | tyler.johnson@student.edu | (555) 210-9876 | Columbus, OH | linkedin.com/in/tylerjohnson;github.com/tylerjohnson
+E The Ohio State University | Bachelor of Science in Computer Science | Columbus, OH |  | 
+- Expected Graduation: May 2026
+- GPA: 3.8/4.0 ¦ Dean's List (4 consecutive semesters)
+- Relevant Coursework:
+- Data Structures & Algorithms
+- Object-Oriented Programming (Java)
+- Computer Organization & Architecture
+- Foundations of Software Engineering
+- Intro to Databases
+- Discrete Mathematics
+- Probability & Statistics for Engineers
+- Introduction to Machine Learning (in progress)
+- Honors & Awards:
+- Engineering Honors Program (2022-Present)
+- Ohio State Merit Scholarship Recipient
+- CSE Department Award – Outstanding Sophomore (2023)
+K Languages: Python; Java; C; JavaScript; HTML/CSS; SQL
+K Frameworks & Libraries: React; Node.js; Express; Flask; JUnit; NumPy; Pandas
+K Tools & Platforms: Git/GitHub; VS Code; IntelliJ IDEA; Linux/Unix; Docker (basic); Postman
+K Databases: MySQL; SQLite; Firebase
+K Concepts: Algorithms and data structures; OOP; REST APIs; agile development; version control
+X Software Engineering Intern | Nationwide Insurance | Columbus, OH | June 2024 | August 2024
+- Developed internal dashboard feature using React and Java Spring Boot, reducing daily manual reporting effort by 3 hours for 12-person team
+- Wrote unit and integration tests bringing code coverage on assigned module from 48% to 77%
+- Fixed 18 bugs in production codebase across 10-week internship, resolving 3 high-priority issues in first two weeks
+- Participated in daily standups, sprint planning, and retrospectives as full team member in Agile environment
+- Presented project demo to engineering manager and senior leadership at intern showcase
+X Teaching Assistant — CSE 2231: Software I | Ohio State University |  | January 2024 | Present
+- Hold weekly office hours helping 30+ students understand recursion, data structures, and Java fundamentals
+- Grade lab assignments and projects providing detailed written feedback to improve student understanding
+- Assist professor during lab sessions, troubleshooting coding errors and clarifying concepts in real time
+X Web Development Volunteer | Campus Food Bank | Columbus, OH | September 2022 | December 2022
+- Rebuilt volunteer sign-up system using HTML, CSS, JavaScript, and Firebase, replacing paper process and saving 5 hours/week of administrative work
+- Trained 3 staff members on updating site content via simple CMS
+P Campus Event Finder App |  |  |  | 
+- January 2024 - April 2024 ¦ CSE 3901 – Web Apps
+- Built full-stack web application for discovering and RSVPing to Ohio State campus events
+- Tech Stack: React, Node.js, Express, MySQL
+- Features: Event search and filtering, user authentication, RSVP system, calendar integration, admin dashboard
+- Deployed on AWS EC2 with MySQL on RDS
+- Grade: A ¦ Team Size: 4 students
+P Binary Search Tree Visualizer |  |  |  | 
+- September 2023 - November 2023 ¦ Personal Project
+- Built interactive web tool to visualize BST insert, delete, and traversal operations step by step
+- Tech Stack: JavaScript, HTML5 Canvas, CSS
+- Used by 200+ classmates as a study resource; shared in course Discord by professor
+- Live at: tylerjohnson.github.io/bst-visualizer
+P Inventory Management System |  |  |  | 
+- March 2023 - May 2023 ¦ CSE 2231 – Software I
+- Designed and implemented Java application for managing product inventory with GUI using Java Swing
+- Applied design-by-contract and component-based software engineering principles
+- Wrote comprehensive Javadoc and JUnit test suite with 90%+ coverage
+- Grade: A+ — Selected as example solution shared with future cohorts
+L Vice President of Technology | Ohio State ACM Chapter |  | August 2023 | Present
+- Organize weekly tech talks and workshops on web development, ML, and interview prep for 120+ members
+- Built and maintain chapter website using React and Netlify
+- Coordinated "Hack OHI/O" participation, leading team of 6 to finalist round
+L Peer Tutor | Ohio State Engineering Tutoring Center |  | January 2023 | Present
+- Tutor 10-15 students/week in CS, math, and engineering courses
+- Recognized as "Top Tutor" for Fall 2023 semester by student feedback scores
++ Hackathons & Competitions
+. Hack OHI/O 2023 – Finalist (Top 8 of 400+ teams)
+. Built AI-powered study planner that auto-schedules study sessions using calendar data and course deadlines
+. Tech: React, Python Flask, Google Calendar API, GPT-3.5 API
+. HackMIT 2023 – Participant
+. Built accessible map tool for wheelchair users using OpenStreetMap and crowdsourced accessibility data
++ Additional Information
+. Languages: English (Native), Spanish (Intermediate)
+. Interests: Competitive programming, open-source development, 3D printing, ultimate frisbee
+. Availability: Open to Summer 2025 internships; available for co-op starting January 2026
+. Authorization: U.S. Citizen — no sponsorship required
+@ k13 | recent | en
+F dl/src/mdres/templates/recent-graduate.md | https://github.com/markdownresume/markdown-resume-templates | MIT | plain-text | Markdown
+N Emily Martinez | Recent Computer Science Graduate ¦ Aspiring Software Engineer | emily.martinez@email.com | (555) 456-7890 | Los Angeles, CA | linkedin.com/in/emilymartinez;github.com/emilymartinez
+E University of California, Los Angeles (UCLA) | Bachelor of Science in Computer Science | Los Angeles, CA |  | June 2024
+- GPA: 3.7/4.0 ¦ Dean's List (6 semesters)
+- Relevant Coursework:
+- Data Structures & Algorithms
+- Software Engineering
+- Database Systems
+- Web Development
+- Operating Systems
+- Computer Networks
+- Machine Learning
+- Mobile App Development
+- Honors & Awards:
+- Outstanding Academic Achievement Award (2024)
+- CS Department Scholarship Recipient (2023-2024)
+- Hackathon Winner - LA Hacks (2023)
+K Languages: Python; Java; JavaScript; C++; SQL; HTML/CSS
+K Frontend: React; Vue.js; Bootstrap; Tailwind CSS; Responsive Design
+K Backend: Node.js; Express; Django; Flask; REST APIs
+K Databases: MySQL; PostgreSQL; MongoDB; Firebase
+K Tools & Technologies: Git/GitHub; VS Code; Docker; Postman; npm; Webpack
+K Cloud Platforms: AWS (EC2, S3); Google Cloud Platform; Heroku
+K Other: Agile/Scrum; Unit Testing (Jest, JUnit); Linux/Unix; CI/CD basics
+X Software Engineering Intern | Tech Innovations Inc. | Los Angeles, CA | June 2023 | August 2023
+- Developed new features for customer-facing web application using React and Node.js, serving 50K+ users
+- Implemented RESTful APIs for mobile app integration, improving data sync performance by 30%
+- Collaborated with team of 5 engineers in agile sprints, participating in daily standups and code reviews
+- Fixed 25+ bugs and improved code quality through comprehensive testing with Jest
+- Documented technical specifications for new features and API endpoints
+- Presented final project to engineering team and received commendation for code quality
+X Web Development Intern | Local Nonprofit Organization | Los Angeles, CA | January 2023 | May 2023
+- Redesigned organization website using HTML, CSS, and JavaScript, increasing visitor engagement by 40%
+- Built donation form integrated with payment processing API (Stripe)
+- Optimized website performance, reducing page load time from 4s to 1.5s
+- Implemented Google Analytics to track user behavior and inform future improvements
+- Trained staff on content management system for ongoing website updates
+P Social Media Platform (Capstone Project) |  |  | January 2024 | June 2024
+- Built full-stack social networking application as senior capstone project
+- Tech Stack: React, Node.js, Express, MongoDB, Socket.io for real-time features
+- Features: User authentication, post creation/deletion, real-time messaging, image uploads, friend system
+- Implemented responsive design supporting mobile and desktop users
+- Deployed on AWS using EC2 and S3 for media storage
+- Grade: A+ ¦ Team Size: 4 students ¦ Role: Full-stack developer and team lead
+P Movie Recommendation System |  |  | September 2023 | December 2023
+- Developed machine learning recommendation engine using Python and collaborative filtering
+- Processed dataset of 100K+ movie ratings using Pandas and NumPy
+- Achieved 85% recommendation accuracy through algorithm optimization
+- Created web interface with Flask for user interaction and recommendations display
+- Presented findings in class presentation, receiving best project award
+P E-Commerce Mobile App |  |  | March 2023 | May 2023
+- Built Android shopping app using Java and Firebase
+- Implemented features: Product browsing, shopping cart, checkout flow, order history
+- Integrated Firebase Authentication for secure user login
+- Designed intuitive UI/UX following Material Design guidelines
+- Tested with 20+ users and incorporated feedback for improvements
+P Personal Portfolio Website |  |  |  | Ongoing
+- Designed and developed personal portfolio showcasing projects and skills
+- Built with: React, Next.js, and Tailwind CSS
+- Features: Project gallery, blog, contact form, dark mode toggle
+- Optimized for SEO and accessibility (WCAG 2.1 compliant)
+- Hosted on Vercel with custom domain
+L Vice President | UCLA Computer Science Society |  | September 2022 | June 2024
+- Organized technical workshops on web development, data science, and career preparation for 200+ students
+- Coordinated hackathon with 150 participants and $10K in prizes from corporate sponsors
+- Led study groups for core CS courses, helping students improve their understanding
+- Invited guest speakers from Google, Meta, and local startups
+L Coding Mentor | Girls Who Code Chapter |  | September 2021 | June 2024
+- Mentored 15 high school girls in programming fundamentals and web development
+- Taught weekly classes on HTML/CSS, JavaScript, and Python
+- Guided students through building personal projects and portfolio websites
+- Inspired 10 students to pursue CS majors in college
++ Hackathons & Competitions
+. LA Hacks 2023 - Winner (1st Place out of 200 teams)
+. Built AI-powered study assistant using GPT-3 API and React
+. Helped students summarize lecture notes and generate practice questions
+. TreeHacks (Stanford) 2024 - Finalist
+. Created sustainability tracking app for reducing personal carbon footprint
+. Used React Native, Node.js, and external APIs
+. UCLA DevFest 2022 - Best Beginner Project
+. Developed task management app with drag-and-drop functionality
++ Certifications
+. AWS Certified Cloud Practitioner (2024)
+. Meta Front-End Developer Certificate - Coursera (2023)
+. Python for Data Science - DataCamp (2023)
+. Responsive Web Design - freeCodeCamp (2022)
++ Open Source Contributions
+. Contributed to React ecosystem: Submitted 3 bug fixes to popular UI component library
+. Documentation improvements: Updated setup guides for open-source project with 5K+ stars
+. Active on GitHub: 150+ contributions in past year across personal and collaborative projects
++ Additional Information
+. Languages: English (Native), Spanish (Fluent)
+. Interests: Web development, AI/ML, open source, teaching coding to beginners
+. Availability: Immediately available for full-time positions
+. Willing to relocate: Yes
+@ k14 | data | en
+F dl/src/mdres/templates/data-scientist.md | https://github.com/markdownresume/markdown-resume-templates | MIT | plain-text | Markdown
+N Dr. Maya Thompson | Senior Data Scientist ¦ Machine Learning Engineer | maya.thompson@email.com | (555) 345-6789 | Boston, MA | linkedin.com/in/mayathompson;github.com/mayathompson;mayathompson.github.io
+S Ph.D. Data Scientist with 6+ years of experience building production ML systems and extracting actionable insights from complex datasets. Expert in deep learning, NLP, and statistical modeling with proven track record of deploying models that generated $30M+ in business value. Published researcher with 8 peer-reviewed papers and 200+ citations.
+K Programming Languages: Python; R; SQL; Scala; Java
+K ML/AI Frameworks: PyTorch; TensorFlow; Scikit-learn; XGBoost; LightGBM; Hugging Face Transformers
+K NLP & Deep Learning: BERT; GPT; Transformers; LSTM; CNN; Attention Mechanisms; Transfer Learning
+K Data Engineering: Apache Spark; Airflow; Kafka; dbt; ETL/ELT Pipelines
+K Databases: PostgreSQL; MySQL; MongoDB; Snowflake; BigQuery; Redis
+K Cloud Platforms: AWS (SageMaker, EMR, S3, Lambda); GCP (Vertex AI, BigQuery); Azure ML
+K Tools & Libraries: Pandas; NumPy; SciPy; Matplotlib; Seaborn; Plotly; Jupyter; MLflow; Weights & Biases
+K Statistical Methods: A/B Testing; Hypothesis Testing; Bayesian Inference; Causal Inference; Time Series Analysis
+K MLOps: Docker; Kubernetes; CI/CD; Model Monitoring; Feature Stores; Model Versioning
+X Senior Data Scientist | FinancialTech Corp | Boston, MA | January 2021 | Present
+- Built and deployed fraud detection system using ensemble methods (XGBoost + Neural Networks) that prevented $18M in fraudulent transactions annually while reducing false positives by 40%
+- Developed NLP-powered chatbot using fine-tuned BERT model, handling 70% of customer inquiries and reducing support costs by $2M/year
+- Created customer churn prediction model with 89% precision, enabling proactive retention campaigns that decreased churn by 15%
+- Led ML infrastructure modernization, implementing MLOps best practices with MLflow and Kubernetes, reducing model deployment time from weeks to hours
+- Managed team of 3 data scientists, conducting code reviews and mentoring on advanced ML techniques
+- Designed and ran 50+ A/B tests, optimizing product features and marketing campaigns with statistical rigor
+- Built real-time recommendation engine serving 1M+ users, increasing revenue per user by 25%
+- Key Technical Achievements:
+- Reduced model training time by 70% through distributed computing with Apache Spark
+- Implemented feature store that eliminated data inconsistencies and reduced engineering overhead by 50%
+- Built automated model monitoring system detecting data drift and performance degradation
+X Data Scientist | E-Commerce Platform | Cambridge, MA | June 2018 | December 2020
+- Developed dynamic pricing algorithm using reinforcement learning that increased profit margins by 12% while maintaining sales volume
+- Built computer vision model for product image classification with 95% accuracy, automating catalog management for 500K+ products
+- Created customer segmentation using unsupervised learning (K-means, DBSCAN), enabling personalized marketing campaigns that improved conversion by 28%
+- Implemented time series forecasting models (Prophet, ARIMA, LSTM) for inventory optimization, reducing stockouts by 35%
+- Built ETL pipelines processing 10TB+ of data daily using Apache Airflow and Spark
+- Collaborated with engineering teams to productionize 15+ ML models with 99.9% uptime
+- Conducted exploratory data analysis to identify $5M revenue opportunity in underserved customer segment
+X Research Data Scientist | MIT Media Lab | Cambridge, MA | September 2016 | May 2018
+- Conducted research on social network analysis using graph neural networks, resulting in 3 published papers
+- Developed novel NLP algorithms for sentiment analysis and topic modeling on social media data
+- Built predictive models for user behavior patterns with applications in public health and social good
+- Collaborated with interdisciplinary team of 10+ researchers across computer science, psychology, and sociology
+- Mentored 5 undergraduate researchers on data science projects and methodologies
+- Presented research findings at top-tier conferences (NeurIPS, ICML, ACL)
+E Massachusetts Institute of Technology (MIT) | Ph.D. in Computer Science (Machine Learning) | Cambridge, MA |  | May 2018
+- Dissertation: "Deep Learning Approaches for Social Network Analysis and Behavior Prediction"
+- Advisor: Prof. Sandra Chen
+E Stanford University | Master of Science in Statistics | Stanford, CA |  | June 2014
+- GPA: 3.9/4.0
+E University of California, Berkeley | Bachelor of Science in Mathematics & Computer Science | Berkeley, CA |  | May 2012
+- Summa Cum Laude, GPA: 3.95/4.0
++ Publications & Research
+. 1. Thompson, M., et al. (2023). "Robust Fraud Detection Using Ensemble Deep Learning." ACM Transactions on Knowledge Discovery from Data. [DOI: 10.1145/xxxxx]
+. 2. Thompson, M., & Chen, S. (2018). "Graph Neural Networks for Social Influence Prediction." Advances in Neural Information Processing Systems (NeurIPS). [Citations: 95]
+. 3. Thompson, M., et al. (2017). "Transfer Learning for Low-Resource NLP Tasks." Association for Computational Linguistics (ACL). [Citations: 67]
+. 4. Liu, J., Thompson, M., et al. (2019). "Interpretable Machine Learning for Healthcare Applications." Journal of Machine Learning Research. [Citations: 52]
+. Total Citations: 200+
+. h-index: 6
+. i10-index: 18
+P ML Model Deployment Framework (GitHub: 2.1K stars) |  |  |  | 
+- Created open-source Python library for simplified ML model deployment
+- Used by 50+ companies for production ML workflows
+- Featured on PyData Conference and DataScience Weekly
+P Kaggle Competitions |  |  |  | 
+- Gold Medal (2x): NLP Competition (Top 1%), Image Classification (Top 2%)
+- Kaggle Master ranking (Top 1% of 150K+ users)
+- Shared competition solutions with 10K+ views
+P Personal Projects |  |  |  | 
+- Stock Market Prediction: Deep learning models using LSTM and attention mechanisms
+- Climate Data Analysis: Time series analysis of global temperature trends with interactive visualizations
+- Automated Research Paper Summarizer: Fine-tuned GPT model for scientific paper summaries
+A MIT Presidential Fellowship (2014-2018) - Full scholarship for doctoral studies
+A Best Paper Award - NeurIPS Workshop on Social Good (2017)
+A Outstanding Graduate Student Instructor - UC Berkeley (2013)
+A Grace Hopper Scholarship - Awarded for excellence in computing (2016)
++ Certifications
+. AWS Certified Machine Learning - Specialty (2022)
+. TensorFlow Developer Certificate - Google (2021)
+. Deep Learning Specialization - deeplearning.ai (Andrew Ng) (2020)
+. Advanced SQL for Data Scientists - Mode Analytics (2019)
++ Teaching & Mentorship
+. Guest Lecturer - MIT Course 6.867 (Machine Learning), Harvard CS109 (Data Science) (2020-Present)
+. Workshop Instructor - "Introduction to Deep Learning" at PyData Boston (2022, 2023)
+. Data Science Mentor - Mentored 15+ aspiring data scientists through Springboard and SharpestMinds
+. Technical Blog - Published 20+ tutorials on ML topics (50K+ views on Medium and personal blog)
++ Conference Presentations
+. "Production ML Systems at Scale" - MLOps World (2023)
+. "NLP in FinTech: Challenges and Solutions" - PyData Boston (2022)
+. "Interpretable AI for Business Applications" - Strata Data Conference (2021)
++ Additional Information
+. Professional Memberships: ACM, IEEE, Women in Machine Learning (WiML)
+. Languages: English (Native), French (Intermediate)
+. Interests: Ethical AI, interpretable ML, data privacy, mentoring women in STEM
