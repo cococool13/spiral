@@ -208,6 +208,29 @@ test "three lines say who, what and the best thing" {
     }
 }
 
+test "a skill label has a place of its own on a page too short for a left column" {
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        for id in press.STYLES {
+            let f = p.fit(full(), ["contact", "skills"], press.style(id), 0, 219.0)
+            assert press.corpus_tests.faults(f, 219.0).is_empty()
+        }
+        p.close()
+    }
+}
+
+test "a project opens with its own name in every style" {
+    let doc = full()
+    doc.projects = [resume.Role { id: "proj-0", title: "Sundial", organization: "App Store" }]
+    let on: Set<str> = Set.new()
+    let _ = on.insert("proj-0")
+    for id in press.STYLES {
+        let said: Vec<str> = []
+        for b in press.compose_in(doc, on, press.style(id), press.Shape {}) { if b.id == "proj-0" && b.name != "title" { for s in b.says { if !s.spot.is_empty() { said.push(s.text.clone()) } } } }
+        assert said == ["Sundial", "App Store"]
+    }
+}
+
 test "two offices of one employer keep their own places" {
     let doc = full()
     doc.experience[0].organization = "British Embassy"; doc.experience[0].location = "Jakarta"

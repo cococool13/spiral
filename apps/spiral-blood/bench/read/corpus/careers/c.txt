@@ -1,0 +1,300 @@
+@ c01 | international | de
+N Friederike Anspach | Bauingenieurin | f.anspach@example.de | +49 30 5550 0142 | Berlin |
+S Bauingenieurin mit Schwerpunkt Brückensanierung und elf Jahren Erfahrung auf Baustellen im laufenden Verkehr.
+X Projektleiterin Brückenbau | Havelwerk Ingenieure GmbH | Berlin | 2019-04 | now
+- Leitung der Sanierung von sechs Spannbetonbrücken mit einem Bauvolumen von 23 Mio. Euro.
+- Verkürzung der Vollsperrungen um 40 % durch Nachtarbeit und vorgefertigte Kappen.
+- Fachliche Führung von fünf Kolleginnen und Kollegen.
+X Bauleiterin | Tiefbau Märkische Schweiz AG | Strausberg | 2014-10 | 2019-03
+- Verantwortung für bis zu 45 Personen auf drei parallelen Baustellen.
+E Technische Universität Lausitztal | Master of Science, Bauingenieurwesen | Cottbus | 2012-10 | 2014-09
+- Abschlussnote 1,4
+E Hochschule Oderbruch | Bachelor of Engineering, Bauwesen | Frankfurt (Oder) | 2009-10 | 2012-09
+K Software: AutoCAD Civil 3D; SOFiSTiK; MS Project
+K Fachgebiete: Betoninstandsetzung; Ausschreibung nach VOB; Verkehrsführung
++ Sprachen
+. Deutsch (Muttersprache)
+. Englisch (verhandlungssicher)
+. Polnisch (Grundkenntnisse)
+I Rennrad; Chorgesang
+
+@ c02 | international | de
+N Mehmet Karaduman | Mechatroniker | mehmet.karaduman@example.de | 0151 5550 0173 | 70327 Stuttgart |
+X Servicetechniker | Neckartal Aufzüge GmbH | Stuttgart | 2018-02 | now
+- Wartung und Entstörung von 210 Aufzügen in Kliniken und Wohnhäusern
+- Rufbereitschaft jede vierte Woche
+- Einarbeitung neuer Auszubildender
+X Mechatroniker | Schwäbische Fördertechnik KG | Esslingen | 2012-08 | 2018-01
+- Montage von Förderbändern für die Lebensmittelindustrie
+E Gewerbliche Schule Göppingen | Ausbildung zum Mechatroniker | Göppingen | 2009-09 | 2012-07
+E Realschule Plochingen | Mittlere Reife | Plochingen | | 2009
+K Hydraulik; SPS S7; Schaltschrankbau; Fehlersuche; Schweißen
++ Weiterbildung
+. Elektrofachkraft für festgelegte Tätigkeiten, 2020
+. Staplerschein, 2013
++ Führerschein
+. Klasse B und C1
+O XEK+I+
+
+@ c03 | international | fr
+N Capucine Lheureux | Sage-femme | capucine.lheureux@example.fr | 06 55 50 01 24 | Nantes |
+S Sage-femme depuis douze ans, à l'hôpital puis en libéral, attachée au suivi global de la naissance.
+X Sage-femme libérale | Cabinet des Trois Rives | Nantes | 2020-09 | now
+- Suivi de 120 grossesses par an et préparation à la naissance en petits groupes.
+- Création d'une permanence hebdomadaire pour les jeunes mères isolées.
+X Sage-femme hospitalière | Centre hospitalier de l'Estuaire | Saint-Nazaire | 2013-07 | 2020-08
+- Plus de 900 accouchements accompagnés, dont une centaine à risque élevé.
+- Tutorat de quatre étudiantes par an.
+E École de sages-femmes d'Angers-Loire | Diplôme d'État de sage-femme | Angers | 2009 | 2013
+E Lycée Aristide-Kermarec | Baccalauréat scientifique, mention bien | Vannes | | 2008
+K Échographie; Allaitement; Rééducation périnéale; Urgences obstétricales
++ Langues
+. Français : langue maternelle
+. Anglais : courant
+. Langue des signes française : notions
+I Voile; Broderie
+
+@ c04 | international | fr
+N Ousmane Diarrassouba | Développeur web senior | ousmane.diarra@example.org | +33 1 55 50 01 88 | Lyon | github.com/ousmane-d-example
+X Développeur senior | Coopérative Numérique du Rhône | Lyon | 2021-03 | now
+- Refonte du portail de transport régional, utilisé par 340 000 voyageurs chaque mois.
+- Passage de l'accessibilité de 48 % à 97 % de conformité RGAA.
+X Développeur PHP | Atelier Mistral | Marseille | 2016-01 | 2021-02
+- Réalisation de 27 sites pour des musées et des théâtres.
+- Migration de Symfony 2 à Symfony 5 sans interruption de service.
+X Stagiaire développeur | Radio Belsunce | Marseille | 2015-04 | 2015-09
+E Université de la Côte Bleue | Master informatique | Marseille | 2013 | 2015
+E Université Lagune-Est | Licence de mathématiques | Abidjan, Côte d'Ivoire | 2010 | 2013
+P Balafon | Projet personnel | | 2022 | now
+- Bibliothèque JavaScript pour jouer des gammes mandingues dans le navigateur.
+K Langages: PHP; TypeScript; SQL
+K Outils: Symfony; Vue; Docker; GitLab CI
++ Bénévolat
+* Formateur | Emmaüs Clic Lyon | Villeurbanne | 2022-10 | now
+- Atelier d'informatique le samedi matin pour les demandeurs d'emploi.
+
+@ c05 | international | es
+N Itziar Mendizábal Rueda | Arquitecta | itziar@mendizabal-rueda.example.es | +34 655 500 139 | Bilbao | mendizabal-rueda.example.es
+S Arquitecta especializada en rehabilitación de vivienda pública y escuelas rurales.
+X Socia fundadora | Mendizábal Rueda Arquitectura | Bilbao | 2017-05 | now
+- Rehabilitación energética de 312 viviendas en Barakaldo, con un ahorro medio del 58 % en calefacción.
+- Primer premio en el concurso para la escuela infantil de Bermeo.
+X Arquitecta | Estudio Zubiri y Asociados | Donostia-San Sebastián | 2010-09 | 2017-04
+- Dirección de obra de tres centros de salud.
+E Universidad Politécnica del Cantábrico | Título de Arquitecta | Santander | 2003 | 2010
+K Rehabilitación; Passivhaus; Revit; Cálculo de estructuras de madera; Dirección de obra
++ Idiomas
+. Castellano y euskera, lenguas maternas
+. Inglés, nivel C1
++ Publicaciones
+. «Aulas con sombra», Revista Arquitectura del Norte, n.º 44, 2021
+A Premio Joven Arquitectura Vasca, 2015
+
+@ c06 | international | es
+N Joaquín Berrocal Tapia | | joaquin.berrocal@example.com | +56 2 5550 0117 | Valparaíso, Chile |
+X Capitán de pesca artesanal | Cooperativa Caleta El Membrillo | Valparaíso | 2009-03 | now
+- Al mando de una lancha de 15 metros y cinco tripulantes
+- Sin accidentes graves en 16 temporadas
+X Tripulante | Pesquera Bahía Quintero | Quintero | 2001-11 | 2009-02
+- Faenas de merluza y jibia, reparación de redes y mantención de motores
+E Instituto Marítimo de Quintero | Patrón de Pesca Artesanal | Quintero | | 2008
+E Liceo Industrial de Quintero | Enseñanza Media Técnico-Profesional | Quintero | 1997 | 2000
+L Presidente | Sindicato de Pescadores El Membrillo | Valparaíso | 2016 | 2022
+- Negoció cuotas de captura para 140 familias
+K Navegación costera; Mecánica diésel; Primeros auxilios; Radio VHF; Manipulación de alimentos
+
+@ c07 | international | es
+N Fernanda Olvera Quiroga | Contadora Pública | f.olvera@example.mx | +52 81 5550 0195 | Monterrey, N. L. | linkedin.com/in/f-olvera-ejemplo
+X Gerente de Contabilidad | Aceros del Topo Chico | Monterrey, N. L. | 2019-08 | now
+- Cierre mensual en 4 días hábiles, antes 11.
+- Coordinación de un equipo de nueve personas y de la auditoría externa.
+X Contadora Senior | Despacho Garza Leal | San Pedro Garza García, N. L. | 2014-02 | 2019-07
+- Declaraciones fiscales de 60 empresas medianas.
+X Auxiliar Contable | Despacho Garza Leal | San Pedro Garza García, N. L. | 2011-06 | 2014-01
+E Universidad Regiomontana del Norte | Licenciatura en Contaduría Pública | Monterrey, N. L. | 2007 | 2011
+E Instituto Fiscal del Noreste | Especialidad en Impuestos | Monterrey, N. L. | 2015 | 2016
+K SAP; CONTPAQi; Excel avanzado; NIF; IFRS; Facturación electrónica
++ Certificaciones
+. Contador Público Certificado, vigente hasta 2028
++ Idiomas
+. Español nativo
+. Inglés avanzado
+
+@ c08 | international | pt
+N Thaís Albuquerque Nóbrega | Enfermeira intensivista | thais.nobrega@example.com.br | +55 81 5550-0152 | Recife, PE |
+S Enfermeira com oito anos de UTI adulto e especial interesse em desmame da ventilação mecânica.
+X Enfermeira de UTI | Hospital Geral do Capibaribe | Recife, PE | 2018-01 | now
+- Responsável por 10 leitos e uma equipe de cinco técnicos por plantão.
+- Redução de 37% nas lesões por pressão após novo protocolo de mudança de decúbito.
+X Enfermeira assistencial | Unidade de Saúde da Família Alto da Colina | Olinda, PE | 2016-02 | 2017-12
+- Acompanhamento de 640 famílias, com visitas domiciliares semanais.
+E Universidade Federal do Agreste | Bacharelado em Enfermagem | Caruaru, PE | 2011 | 2015
+E Faculdade de Saúde Boa Vista | Especialização em Terapia Intensiva | Recife, PE | 2016 | 2017
+K Ventilação mecânica; Hemodiálise; Cateter PICC; Suporte avançado de vida
++ Registro profissional
+. COREN-PE 555.012
+
+@ c09 | international | pt
+N Rui Falcão Teixeira | Enólogo | rui.teixeira@example.pt | +351 255 500 163 | Peso da Régua |
+X Enólogo responsável | Quinta da Fraga Velha | Pinhão | 2015-09 | now
+- Produção de 280 000 garrafas por ano, das quais 60% para exportação.
+- Conversão de 34 hectares para viticultura biológica.
+X Enólogo assistente | Adega Cooperativa do Tedo | Tabuaço | 2010-08 | 2015-08
+- Controlo de fermentação em 90 cubas durante a vindima.
+X Estagiário de vindima | Silver Gum Estate | Barossa Valley, Austrália | 2010-02 | 2010-05
+E Universidade do Alto Douro Vinhateiro | Licenciatura em Enologia | Vila Real | 2005 | 2009
+K Análise sensorial; Microbiologia do vinho; Gestão da vinha; Exportação
++ Línguas
+. Português, inglês e francês
+A Medalha de ouro, Concurso dos Vinhos do Vale, 2019 e 2022
+
+@ c11 | international | it
+N Gennaro Esposito Cafiero | | gennaro.cafiero@example.it | +39 081 5550 171 | Napoli |
+X Pizzaiolo capo | Antica Bottega Cafiero | Napoli | 2012-05 | now
+- Impasto a lunga lievitazione, 400 pizze a sera nel fine settimana
+- Gestione dei fornitori e dei turni di sei persone
+X Pizzaiolo | Trattoria del Porto | Bergen, Norvegia | 2009-06 | 2012-04
+X Aiuto cuoco | Ristorante La Lanterna | Procida | 2006-06 | 2009-05
+E Istituto Alberghiero di Pozzuoli | Diploma di tecnico della cucina | Pozzuoli | 2001 | 2006
+K Forno a legna; Impasti ad alta idratazione; HACCP; Friggitoria; Inglese di base
+A Terzo posto, Trofeo Città di Napoli, 2017
+I Calcetto; Pesca subacquea
+
+@ c12 | international | nl
+N Femke Hoogendijk | Adviseur waterbeheer | femke.hoogendijk@example.nl | +31 6 5550 0146 | Utrecht | linkedin.com/in/femke-h-voorbeeld
+S Waterbouwkundige die polders droog houdt en natuur juist nat.
+X Senior adviseur | Waterschap Kromme Lek | Houten | 2018-09 | now
+- Verantwoordelijk voor een dijkversterking van 14 kilometer met een budget van 52 miljoen euro.
+- Overleg met 230 grondeigenaren, zonder één rechtszaak.
+X Adviseur hydrologie | Bureau Peilvast | Amersfoort | 2012-02 | 2018-08
+- Modelleren van wateroverlast voor 19 gemeenten.
+E Hogeschool Delta | Bachelor Civiele Techniek | Rotterdam | 2007 | 2011
+K SOBEK; QGIS; Omgevingsmanagement; Aanbesteding; Python
++ Talen
+. Nederlands, Engels, Duits
++ Vrijwilligerswerk
+. Schipper bij de reddingsbrigade van Wijk bij Duurstede, sinds 2015
+I Schaatsen; Moestuin
+
+@ c13 | international | nl
+N Rachid El Bakkali | Teamleider logistiek | r.elbakkali@example.nl | 06 5550 0181 | Tilburg |
+X Teamleider avondploeg | Distributiecentrum Loven | Tilburg | 2017-04 | now
+- Aansturen van 35 orderpickers en vier heftruckchauffeurs
+- Foutpercentage gedaald van 1,9 naar 0,6 procent
+X Heftruckchauffeur | Distributiecentrum Loven | Tilburg | 2012-10 | 2017-03
+X Orderpicker | Brabant Fresh | Waalwijk | 2010-05 | 2012-09
+E ROC Midden-Langstraat | MBO 4 Logistiek teamleider | Tilburg | 2014 | 2016
+K Heftruckcertificaat; WMS; Roosteren; BHV; Arabisch; Nederlands
+
+@ c14 | international | sv
+N Linnéa Sjöstrand | Förskollärare | linnea.sjostrand@example.se | 070-555 01 34 | Umeå |
+S Förskollärare med tolv års erfarenhet av utomhuspedagogik, i alla väder.
+X Förskollärare | Förskolan Lingonet | Umeå | 2016-08 | now
+- Ansvarar för en grupp på 22 barn i åldern tre till fem år.
+- Startade en skogsgrupp som nu finns på sju förskolor i kommunen.
+X Förskollärare | Förskolan Norrskenet | Skellefteå | 2013-08 | 2016-06
+- Arbetade med språkstöd för nyanlända barn.
+X Barnskötare | Förskolan Norrskenet | Skellefteå | 2008-08 | 2010-06
+E Kvarkens universitet | Förskollärarexamen | Umeå | 2010 | 2013
+K Utomhuspedagogik; Teckenspråk som stöd; Dokumentation; Föräldrasamverkan
++ Språk
+. Svenska, engelska och lite nordsamiska
+I Längdskidor; Bärplockning
+
+@ c15 | international | sv
+N Anton Gyllenhammar Ek | Produktutvecklare | anton.ek@example.se | +46 31 555 01 09 | Göteborg | antonek.example.se
+X Senior konstruktör | Hisingens Kylteknik AB | Göteborg | 2019-01 | now
+- Tog fram en värmepump med 18 % lägre energiförbrukning än föregångaren.
+- Har tre patent på förångare.
+X Konstruktör | Älvstrand Marin AB | Göteborg | 2014-06 | 2018-12
+- Ritade pumphus och ventiler för fartyg i tjänst på Nordsjön.
+E Västkustens tekniska högskola | Civilingenjör, maskinteknik | Göteborg | 2009 | 2014
+K CATIA; Ansys; FMEA; Gjutning; Provning
++ Patent
+. SE 555 012 C2, Förångare med delat flöde, 2021
+. SE 555 087 C2, Avfrostning utan stillestånd, 2022
+. SE 555 140 C2, Tyst expansionsventil, 2024
+
+@ c19 | international
+N Harshvardhan Kulkarni | Mechanical Engineer | harsh.kulkarni@example.in | +91 98 5550 0166 | Pune, Maharashtra, India | linkedin.com/in/harsh-k-example
+S To work with a manufacturing organisation where I can apply my knowledge of press tools and learn electric vehicle systems.
+X Deputy Manager, Tool Room | Sahyadri Auto Components Pvt. Ltd. | Pune | 2018-04 | now
+- Reduced die changeover from 48 minutes to 9 using SMED.
+- Handling 22 operators and 3 engineers across two shifts.
+- Developed 64 press tools for door hinges and brackets.
+X Senior Engineer | Deccan Forge Works | Aurangabad | 2014-07 | 2018-03
+- Responsible for preventive maintenance of 11 forging hammers.
+X Graduate Engineer Trainee | Deccan Forge Works | Aurangabad | 2013-07 | 2014-06
+E Marathwada College of Engineering | B.E. (Mechanical), First Class with Distinction, 71.4% | Aurangabad | 2009 | 2013
+E Shri Shivaji Junior College | HSC, 82.17% | Latur | | 2009
+E Zilla Parishad High School | SSC, 88.60% | Ausa | | 2007
+K CATIA V5; AutoCAD; SMED; TPM; 5S; Press tool design
++ Personal Details
+. Date of birth: 14 August 1991
+. Marital status: Married
+. Languages known: Marathi, Hindi, English
++ Declaration
+. I hereby declare that the above information is true to the best of my knowledge.
+
+@ c20 | international
+N Kirrily Donoghue | Agronomist | kirrily.donoghue@example.com.au | 0491 570 156 | Wagga Wagga NSW |
+X Senior Agronomist | Riverina Crop Partners | Wagga Wagga NSW | 2017-02 | now
+- Advise 46 growers on 88,000 hectares of wheat, canola and lupins.
+- Ran the frost trials that moved the district's sowing date by nine days.
+X Agronomist | Lockhart Rural Supplies | Lockhart NSW | 2012-01 | 2017-01
+- Sold nothing I wouldn't put on my own paddock.
+X Harvest Casual | Various farms | Riverina NSW | 2008-11 | 2011-12
+E Murrumbidgee University | Bachelor of Agricultural Science (Honours) | Wagga Wagga NSW | 2008 | 2011
+K Soil testing; Integrated weed management; Drone mapping; ChemCert; Variable rate application
++ Tickets and Licences
+. HR truck licence
+. Forklift licence
+. Chainsaw level 2
++ Referees
+. Dr Alasdair Pym, Principal Research Scientist, Riverina Crop Partners
+. Joanne Tran, Branch Manager, Lockhart Rural Supplies
+
+@ c21 | international
+N Chidinma Ezenwachi | Civil Servant and Policy Lead | chidinma.ezenwachi@example.org | +234 1 555 0193 | Abuja, Nigeria |
+X Assistant Director, Primary Health Policy | Federal Bureau of Community Health | Abuja | 2018-03 | now
+- Drafted the national guideline on cold-chain storage, adopted by 29 states.
+- Coordinated the vaccination of 4.6 million children in the 2021 catch-up campaign.
+X Principal Health Officer | Enugu State Ministry of Health | Enugu | 2011-05 | 2018-02
+- Supervised 73 primary health centres.
+X Medical Officer | St. Brigid's Mission Hospital | Nsukka | 2008-08 | 2011-04
+E London Institute of Tropical Public Health | MSc Public Health in Developing Countries | London, UK | 2010-09 | 2011-09
+E Niger Bend University | MBBS | Enugu | 2001 | 2007
++ Languages
+. Igbo, English, Hausa (working)
++ Selected Reports
+. Keeping It Cold: Vaccine Storage Beyond the Grid. Federal Bureau of Community Health, 2020.
+. Midwives on Motorcycles: A Pilot in Three Local Governments. Enugu, 2016.
+K Policy drafting; Epidemiology; Donor relations; Budget defence; Stata
+
+@ c22 | international
+N Siobhán Ní Ghallchóir | Lighthouse and Heritage Guide | siobhan.ng@example.ie | +353 74 555 0121 | Letterkenny, Co. Donegal |
+S Bilingual guide who can explain a Fresnel lens to a coach party in the rain.
+X Senior Guide | Ceann Fánada Heritage Centre | Fanad, Co. Donegal | 2016-04 | now
+- Lead up to six tours a day in Irish and English for 41,000 visitors a year.
+- Wrote the audio guide and recorded the Irish version.
+X Primary School Teacher | Scoil Náisiúnta an Chaisil | Gaoth Dobhair | 2009-09 | 2016-03
+X Museum Assistant | Museum of the Foyle | Derry | 2007-06 | 2009-08
+E Coláiste Phádraig Thiar | Higher Diploma in Primary Education | Dublin | 2008 | 2009
+E Atlantic University Galway | BA, Irish and History | Galway | 2004 | 2007
+K Gaeilge (native); English; French (B1); First aid; Public speaking; Archive research
+I Sean-nós singing; Currach rowing
+
+@ c23 | international
+N Nur Aisyah Rahmawati | Batik Business Owner | aisyah@example.id | +62 274 555 0148 | Yogyakarta, Indonesia | batikaisyah.example.id
+X Founder | Batik Aisyah | Yogyakarta | 2014-08 | now
+- Employ 23 women making hand-drawn batik with natural dyes.
+- Sell to shops in six countries; exports are 62% of revenue.
+X Merchandiser | Kencana Garment | Semarang | 2010-01 | 2014-07
+- Followed orders of up to 50,000 pieces from sample to ship.
+E Universitas Merapi Raya | Bachelor of Textile Engineering | Yogyakarta | 2005 | 2009
+K Natural dyeing; Export documents; Costing; Bahasa Indonesia; Javanese; English
+A Young Exporter Award, Central Java Chamber of Trade, 2019
++ Exhibitions
+. Craft and Cloth Fair, Kuala Lumpur, 2022
+. World Textile Days, Leiden, 2023
+
