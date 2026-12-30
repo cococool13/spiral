@@ -1,8 +1,10 @@
 namespace stage
 
-/// One screen's own part of a picture, in an `IOSurface`: the window server reads it in place, and it
-/// is gone when released. Core Animation keeps every `CGImage` it is given, up to 350 MB of them.
-priv struct Cut { place: Place, surface: mac.Obj, path: str = "" }
+/// What one screen shows: `part` of a picture in an `IOSurface`. The window server reads it in place,
+/// and it is gone when released. Core Animation keeps every `CGImage` it is given, up to 350 MB of them.
+priv struct Cut { place: Place, surface: mac.Obj, part: Crop = ALL, path: str = "" }
+
+priv const ALL: Crop = Crop { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }
 
 @derive(Copy, Eq, Show)
 priv enum Aim { Look, Sharpen, Keep }
@@ -24,6 +26,14 @@ priv fn cut_all(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureSy
 }
 
 priv fn cut_each(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs } fails { Failed } {
+    // A picture only looked at is shown as it is decoded, each screen its part of the same one.
+    if !(job.aim is .Keep) && straight(job.file) is .Some(s) {
+        defer mac.Cf.release(s.surface)
+        // A file that lies on its side says so in a way only `decode` minds.
+        if same_shape(s.width.to_f64() / s.height.to_f64(), job.picture.width.to_f64() / job.picture.height.to_f64()) {
+            return job.screens.map({ p => Cut { place: p.clone(), surface: mac.Cf.retain(s.surface), part: job.picture.crop(p.width, p.height) } })
+        }
+    }
     let side: u64 = 1
     for s in job.screens { side = std.num.max(side, job.picture.side(s.width, s.height)) }
     if job.aim is .Look { side = std.num.min(side, PREVIEW) }
@@ -41,6 +51,8 @@ priv fn cut_each(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureS
     }
     cuts
 }
+
+priv fn same_shape(a: f64, b: f64) -> bool { std.f64.abs(a / b - 1.0) < 0.02 }
 
 priv fn release(cuts: [Cut]) needs { mac.Cf } { for c in cuts { mac.Cf.release(c.surface) } }
 

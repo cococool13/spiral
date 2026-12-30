@@ -230,6 +230,36 @@ test "a kept copy is the screen's size, the right way up, and holds the focus" {
     }
 }
 
+test "a JPEG only looked at is not drawn, and each screen shows its part of the same one" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, mac.PictureSys, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let flat = std.path.join(t.path(), "flag.bmp")
+        let full = std.path.join(t.path(), "flag.jpg")
+        std.sys.Fs.write(flat, flag())?
+        let .Some(image) = decode(flat, 40) else { assert false; return }
+        defer mac.Cf.release(image)
+        let .Some(out) = Sys.destination(mac.Ns.file_url_with(mac.Ns.url_class(), mac.string(full)), mac.string("public.jpeg"), 1, .None) else { assert false; return }
+        defer mac.Cf.release(out)
+        let none = mac.Ns.new(mac.Ns.dict_class())
+        defer mac.Cf.release(none)
+        Sys.add_image(out, image, none)
+        assert Sys.finalize(out)
+        let wide = Place { index: 0, name: "Studio", x: 0.0, y: 0.0, wide: 64.0, tall: 32.0, width: 128, height: 64 }
+        let tall = Place { index: 1, name: "Side", width: 64, height: 128, ..wide.clone() }
+        let p = Picture { preview: "", width: 40, height: 40 }
+        for file in [full.clone(), flat] {
+            let cuts = (work(Job { turn: 0, root: t.path(), picture: p.clone(), file: file.clone(), screens: [wide.clone(), tall.clone()], aim: .Look }).cuts)?
+            assert Sys.equal(cuts[0].surface, cuts[1].surface) == (file == full)
+            assert cuts[0].part == (if file == full { p.crop(128, 64) } else { ALL })
+            release(cuts)
+        }
+        let lying = (work(Job { turn: 0, root: t.path(), picture: Picture { height: 20, ..p.clone() }, file: full.clone(), screens: [wide.clone()], aim: .Look }).cuts)?
+        assert lying[0].part == ALL
+        release(lying)
+    }
+}
+
 test "a file that is not a picture is refused" {
     provide { std.sys.Host, mac.Cf, mac.Ns, mac.PictureSys, Sys } {
         let job = Job { turn: 0, root: "/tmp", picture: Picture { preview: "", width: 40, height: 40 }, file: "/etc/hosts", screens: [], aim: .Keep }

@@ -164,7 +164,7 @@ priv fn Stage.cover(mut s: Stage) needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, m
                 if p.place.index != d.index { continue }
                 let .Some(whole) = decode(d.path, std.num.max(p.place.width, p.place.height)) else { continue }
                 defer mac.Cf.release(whole)
-                if draw(whole, Crop { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }, p.place.width, p.place.height) is .Some(surface) { cuts.push(Cut { place: p.place.clone(), surface }) }
+                if draw(whole, ALL, p.place.width, p.place.height) is .Some(surface) { cuts.push(Cut { place: p.place.clone(), surface }) }
             }
         }
         s.show(0.0, cuts)
@@ -174,7 +174,12 @@ priv fn Stage.cover(mut s: Stage) needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, m
 
 priv fn Stage.show(s: Stage, seconds: f64, cuts: [Cut]) needs { Sys, mac.Cf, mac.Ns } {
     repaint(seconds, s.panes) { p =>
-        for c in cuts { if c.place == p.place { Sys.contents(p.layer, .Some(c.surface)) } }
+        for c in cuts {
+            if c.place != p.place { continue }
+            Sys.contents(p.layer, .Some(c.surface))
+            // Core Animation counts up from the bottom.
+            Sys.part(p.layer, move mac.rect(c.part.x, 1.0 - c.part.y - c.part.height, c.part.width, c.part.height))
+        }
     }
 }
 
