@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from commons import AGENT
 
 MODEL = "google/siglip2-so400m-patch16-256"
-SIDE, BATCH, SHARD = 448, 32, 1024
+SIDE, BATCH, SHARD = 288, 32, 1024
 hold = [0.0]
 
 def fetch(todo, done):
@@ -56,7 +56,7 @@ def main(src, folder, follow):
             x = prepare(images=[i for _, i in batch], return_tensors="pt")["pixel_values"].to("mps", torch.float16)
             o = model(pixel_values=x).pooler_output.float(); o = (o / o.norm(dim=-1, keepdim=True)).cpu().numpy()
         vs.append(o.astype(np.float16)); ids.extend(r["id"] for r, _ in batch)
-        for r, i in batch: i.thumbnail((SIDE, SIDE)); i.save(f"{folder}/small/{r['id']}.jpg", quality=80)
+        for r, i in batch: i.thumbnail((SIDE, SIDE)); i.save(f"{folder}/small/{r['id']}.jpg", quality=72)
         batch.clear()
     def save():
         nonlocal shard
