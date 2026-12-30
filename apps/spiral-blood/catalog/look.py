@@ -34,7 +34,7 @@ def fetch(todo, done):
     done.put(None)
 
 def main(src, folder, beauty, follow):
-    taste = np.load(beauty)
+    taste = dict(np.load(beauty))
     os.makedirs(folder + "/small", exist_ok=True)
     seen = {int(i) for f in glob.glob(folder + "/[0-9]*.npz") for i in np.load(f)["ids"]}
     model = SiglipVisionModel.from_pretrained(MODEL, dtype=torch.float16).to("mps").eval(); prepare = AutoImageProcessor.from_pretrained(MODEL)
