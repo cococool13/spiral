@@ -25,12 +25,13 @@ priv fn mended(text: str) -> str {
 /// "Jul'18", "'oo" and "'II": a month and the last two figures of its year.
 priv fn short_year(w: str) -> str {
     let at = w.find("'") ?? return w.clone()
-    if at + 3 > w.len() || (at + 3 < w.len() && resume.chars.starts(w[at + 3..], { c => resume.chars.is_alnum(c) || c == '\'' })) { return w.clone() }
+    if at + 3 > w.len() || !w.is_char_boundary(at + 3) || (at + 3 < w.len() && resume.chars.starts(w[at + 3..], { c => resume.chars.is_alnum(c) || c == '\'' })) { return w.clone() }
     let month = at >= 3 && resume.dates.split("${resume.chars.trim_end_by(w[..at], { c => c == '.' })} 2001 - 2002") is .Some(r) && r.rest == ""
     if at > 0 && !month { return w.clone() }
     let year = ""
     for i in at + 1..at + 3 {
         let b = w.byte(i)
+        if b >= 0x80 { return w.clone() }
         if resume.chars.is_digit(b) { year.push(w[i..i + 1]) } else if b == 'o' || b == 'O' { year.push("0") } else if b == 'I' || b == 'l' { year.push("1") } else { return w.clone() }
     }
     "${w[..at]}${if month { " " } else { "" }}'$year${w[at + 3..]}"

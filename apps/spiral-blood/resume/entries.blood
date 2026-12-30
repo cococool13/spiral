@@ -1039,7 +1039,8 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
             links.push(lines[body[0]].said.clone())
             if role.organization == "" { body = body[1..].to_vec() } else { links.clear() }
         }
-        for link in links { if role.organization == "" && section != "exp" { role.organization = link.clone() } else { n.more.push(link.clone()) } }
+        // "Booking.com" is an employer; "github.com/ada/engine" under a job is not.
+        for link in links { if role.organization == "" && (section != "exp" || !link.contains("/")) { role.organization = link.clone() } else { n.more.push(link.clone()) } }
         if e.head.unsure { notes.say(at, UNCLEAR) }
         for b in 0..n.more.len() {
             if section == "exp" || names_something(n.more[b]) { notes.say("$at.bullets.$b", "This stood beside the job’s name") }
