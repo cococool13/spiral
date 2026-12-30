@@ -228,7 +228,7 @@ priv fn with_bars(text: str) -> str {
         if words[i].len() == 5 && words[i].ends_with("1") && words[i - 1] == "-" && resume.dates.split("$before ${words[i][..4]}") is .Some(r) && r.rest == "" {
             words[i] = "${words[i][..4]} |"
             changed = true
-        } else if ["1", "I", "l", "\\", "/", "!"].any({ w => w == words[i] }) && (address || (resume.dates.split(before) is .Some(d) && d.rest == "")) {
+        } else if ["1", "I", "l", "\\", "/", "!"].any({ w => w == words[i] }) && (address || (resume.dates.split(before) is .Some(d) && d.rest == "") || resume.kinds.place(before) >= 4) {
             words[i] = "|"
             changed = true
         }

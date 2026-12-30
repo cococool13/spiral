@@ -966,6 +966,7 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
     let over_place = ""
     let waiting: Option<resume.Role> = .None
     let under = false
+    let set_apart = false
     // The entries whose two names only a comma divides.
     let commas: Vec<str> = []
     for nth in 0..all.len() {
@@ -981,6 +982,10 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
         // Under an employer's own line every job is one name, whatever commas it has.
         under = under && e.head.atoms.len() == 1 || waiting is .Some(_)
         if under && e.head.atoms.len() == 1 && (lean(.Job, e.head.atoms[0].text) > 0 || resume.kinds.title(e.head.atoms[0].text) >= 4) { n = Names { first: e.head.atoms[0].text.clone() } }
+        // "Deputy Director, Rail Franchising" after "Ministry of Transport | London" over the job before it:
+        // an entry whose names stood apart, with a place, and then jobs that name neither.
+        if section == "exp" && n.by_comma && set_apart && e.head.atoms.len() == 1 && e.head.place == "" && resume.kinds.title(n.first) >= 4 && resume.kinds.employer(n.second) < 3 && resume.kinds.school(n.second) < 3 { n = Names { first: e.head.atoms[0].text.clone() } }
+        if n.second != "" { set_apart = e.head.atoms.len() >= 2 && e.head.place != "" }
         if n.second != "" {
             // A project is named first, and then who it was for: "Open source" is no name of one.
             let who_first = n.sides <= -6 && resume.kinds.title(n.second) < 3

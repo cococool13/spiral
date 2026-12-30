@@ -1033,6 +1033,9 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
         }
         // "Vice President, Clinical", with its dates across, over "and Support Services".
         if above.cells.len() > 1 && end == above.cells.len() - 1 && l.gap < 1.6 && near(above.cells[0].x0, l.x, l.size) && !resume.wrap.ends_a_sentence(above.cells[0].text) && goes_on_small(text) && resume.dates.find(text) is .None { return .Some(0) }
+        // "National Kidney Institute, *Training Program in Kidney*", with its dates across, over "*Disease
+        // Epidemiology*": the type that began in the middle of a line goes on.
+        if above.cells.len() > 1 && end == above.cells.len() - 1 && !l.bullet && l.gap < 1.35 && near(above.cells[0].x0, l.x, l.size) && l.bold && above.cells[0].ends_bold && !above.cells[0].bold && resume.dates.find(text) is .None { return .Some(0) }
         // The first part of a line runs as far as the next one lets it: "M.Sc. in Computer" over
         // "Science", with the dates across from them.
         if above.cells.len() > 1 && end == above.cells.len() - 1 && !l.bullet && l.gap < 1.5 && near(above.cells[0].x0, l.x, l.size) && l.bold == above.cells[0].ends_bold && l.italic == above.cells[0].italic {
