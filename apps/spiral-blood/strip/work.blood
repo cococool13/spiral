@@ -42,27 +42,29 @@ pub fn find_all(root: str, asks: std.sync.Channel<Ask>, tell: (move Done) -> () 
     let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(std.path.join(folder, "shelf.bin"))) catch { std.sys.IoError { .. } => return none(ask, asks, tell) }
     let shelf = find.Shelf.open(move map) catch { std.Malformed { .. } => return none(ask, asks, tell) }
     defer shelf.close()
-    let words: Option<find.Words> = .None
-    loop {
+    let bare = find.split(ask.text).is_empty()
+    if bare { tell(.Found { turn: ask.turn, shots: lay_out(ask, shelf, Here.look(root)) }) }
+    let words = open_words(folder)
+    // Read once now, so the first search does not wait for the disk.
+    if words is .Some(w) { let _ = shelf.near(w.read("light") ?? [], 1) }
+    let open = true
+    // Asked while loading, a search is the first to be answered.
+    if bare { ask = newest(asks) catch { std.sync.ChannelClosed { .. } => { open = false; ask } } }
+    while open {
         // Pictures have come since the last search.
         let here = Here.look(root)
-        if find.split(ask.text).is_empty() {
-            tell(.Found { turn: ask.turn, shots: if ask.text.trim().is_empty() { browse(shelf, here) } else { [] } })
-        } else if words is .Some(w) {
+        if find.split(ask.text).is_empty() { tell(.Found { turn: ask.turn, shots: lay_out(ask, shelf, here) }) } else if words is .Some(w) {
             let way = w.read(ask.text) ?? []
             let hits = near_enough(way, shelf.near(way, HITS * 2))
             tell(.Found { turn: ask.turn, shots: gather(shelf, here, hits.map({ h => h.at }), HITS) })
         }
-        if words.is_none() {
-            words = open_words(folder)
-            // Read once now, so the first search does not wait for the disk.
-            if words is .Some(w) { let _ = shelf.near(w.read("light") ?? [], 1) }
-            // Asked while loading, it is the first to be answered.
-            if words.is_some() && !ask.text.is_empty() { let _ = asks.send(Ask { turn: ask.turn, text: ask.text.clone() }) }
-        }
-        ask = newest(asks) catch { std.sync.ChannelClosed { .. } => break }
+        ask = newest(asks) catch { std.sync.ChannelClosed { .. } => { open = false; ask } }
     }
+    if move words is .Some(w) { w.close() }
 }
+
+/// Without a word to go by: the shelf itself, or nothing for marks alone.
+priv fn lay_out(ask: Ask, shelf: find.Shelf, here: Here) -> Vec<Shot> { if ask.text.trim().is_empty() { browse(shelf, here) } else { [] } }
 
 priv fn none(first: Ask, asks: std.sync.Channel<Ask>, tell: (move Done) -> () from { tell }) {
     let turn = first.turn
@@ -80,9 +82,7 @@ priv fn newest(asks: std.sync.Channel<Ask>) -> Ask fails { std.sync.ChannelClose
 
 priv fn open_words(folder: str) -> Option<find.Words> needs { std.sys.Fs } {
     let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(std.path.join(folder, "words.bin"))) catch { std.sys.IoError { .. } => return .None }
-    let words = (try find.Words.open(map.view_of())).ok()
-    let _ = try map.close()
-    words
+    (try find.Words.open(move map)).ok()
 }
 
 /// Leaves out what is only closest because something has to be. Over 4,096 pictures words that name one
