@@ -1,0 +1,98 @@
+namespace resume.doubts_tests
+
+priv fn whys(r: resume.Intake, place: str) -> Vec<str> { [f.why.clone() for f in r.flags if f.place == place] }
+
+/// The sections nobody has a name for.
+priv fn others(text: str) -> Vec<str> { [e.title.clone() for e in resume.parse(text).extras] }
+
+test "a heading Spiral does not know keeps its name and its lines" {
+    let doc = resume.parse("Ada Lovelace\n\nEXPERIENCE\nAnalyst, Office\nJan 2020 - Dec 2021\n- Wrote report 1.\n\nSIDE QUESTS\nKept a private index of the papers.")
+    assert doc.extras.len() == 1 && doc.extras[0].title == "SIDE QUESTS"
+    assert doc.extras[0].lines[0].text == "Kept a private index of the papers."
+    assert doc.experience[0].bullets.len() == 1
+}
+
+test "a name, an employer or a place in capitals is not a heading" {
+    for text in [
+        "Ada Lovelace\nada@example.com\n\nEXPERIENCE\nAnalyst, Admiralty\nJan 2021 - Present\n- Wrote it\n"
+        "ADA LOVELACE\nada@example.com\n\nEXPERIENCE\nAnalyst, Admiralty\nJan 2021 - Present\n- Wrote it\n"
+        "Ada Lovelace\n\nEXPERIENCE\nIBM\nAnalyst\nJan 2021 - Present\n- Wrote it\n"
+        "Ada Lovelace\n\nEXPERIENCE\nAnalyst\nIBM\nNEW YORK\nJan 2021 - Present\n- Wrote it\n"
+        "Ada Lovelace\n\nEXPERIENCE\nIBM, NEW YORK\nJan 2021 - Present\n- Wrote it\n"
+        "Ada Lovelace\n\nEDUCATION\nMIT\nBSc Mathematics\n2016 - 2019\n"
+    ] { assert others(text).is_empty() }
+}
+
+test "missing details are named" {
+    let r = resume.read_text("EXPERIENCE\nAnalyst, Admiralty\nJan 2021 - Present\n- Wrote it\n")
+    assert whys(r, "contact.name") == ["No name was found"]
+    assert whys(r, "contact.email") == ["No email was found"]
+    assert whys(r, "contact.phone") == ["No phone was found"]
+    assert whys(r, "contact.location") == ["No location was found"]
+    let whole = resume.read_text("Ada Lovelace\nada@example.com | (555) 123-4567 | London, UK\n\nEXPERIENCE\nAnalyst, Halden Bank\nJan 2021 - Present\n- Wrote it\n")
+    assert whole.flags.is_empty()
+}
+
+test "every date in an entry has a year" {
+    let doc = resume.parse("Ada\n\nEXPERIENCE\nAnalyst, Admiralty\nlast spring\n- Wrote it\n\nClerk, Works\nJan - Mar 2020\n")
+    for r in doc.experience { for d in [r.start.clone(), r.end.clone()] { assert d.raw == "" || d.year is .Some(_) || d.present } }
+}
+
+test "one date where the other jobs have two is marked" {
+    let r = resume.read_text("Ada\n\nEXPERIENCE\nAnalyst, Admiralty\nJan 2021 - Present\n- Wrote it\n\nClerk, Works\n2016 - 2019\n- Filed it\n\nPorter, Docks\n2015\n- Moved it\n")
+    assert r.doc.experience.len() == 3
+    assert whys(r, "experience.2.end").len() == 1 && whys(r, "experience.1.end").is_empty()
+}
+
+test "a skill as long as a list is marked" {
+    let r = resume.read_text("Ada\n\nSKILLS\nHiring P&L Visual merchandising Loss prevention Kronos Scheduling\n")
+    assert whys(r, "skills.0.items.0") == ["This may be several skills"]
+}
+
+test "what stands under the name is the headline" {
+    let doc = resume.parse("Ada Lovelace\nSenior Analyst\nada@example.com | London, UK\n\nEXPERIENCE\nAnalyst, Admiralty\nJan 2021 - Present\n")
+    assert doc.headline == "Senior Analyst" && doc.contact.location == "London, UK"
+}
+
+test "an employer on the line above the title is the employer" {
+    let doc = resume.parse("Ada Lovelace\n\nEXPERIENCE\nHalden Freight\nChief Operating Officer\nJan 2021 - Present\n- Ran it\n\nHalden Freight\nHead of Planning\nJan 2018 - Dec 2020\n- Planned it\n")
+    let said: Vec<str> = ["${r.title} / ${r.organization}" for r in doc.experience]
+    assert said == ["Chief Operating Officer / Halden Freight", "Head of Planning / Halden Freight"]
+}
+
+test "an address written in words is read" {
+    let doc = resume.parse("Dale Pruitt\ndale.pruitt at example dot com\n\nEXPERIENCE\nElectrician, Works\n2016 - 2019\n")
+    assert doc.contact.email.contains("dale.pruitt") && doc.contact.name == "Dale Pruitt"
+}
+
+test "a list that ran out of room is one list" {
+    let doc = resume.parse("Ada\n\nSKILLS\nSkiff handling, ArcGIS Pro, Telemetry, Firearms and bear safety, Grant\nreports, R\n")
+    assert doc.skills[0].items == ["Skiff handling", "ArcGIS Pro", "Telemetry", "Firearms and bear safety", "Grant reports", "R"]
+}
+
+test "words with their letters spread are in the text as they are in the document" {
+    let r = resume.read_text("Ada Lovelace\n\nC E R T I F I C A T I O N S\nFirst Aid, 2020\n")
+    assert r.doc.extras[0].title == "CERTIFICATIONS" && r.text.contains("CERTIFICATIONS")
+}
+
+test "a job without dates among jobs that have them is marked" {
+    let r = resume.read_text("Ada\n\nEXPERIENCE\nAnalyst, Halden Bank\nJan 2021 - Present\n- Wrote it\n\nClerk, Works Inc.\n2016 - 2019\n- Filed it\n\nPorter, Docks Ltd.\n- Moved it\n")
+    assert whys(r, "experience.2") == ["The other jobs have dates"] && whys(r, "experience.1").is_empty()
+}
+
+test "an employer other jobs name is the employer, however many commas stand before it" {
+    let doc = resume.parse("Ada\n\nEXPERIENCE\nVP Supply Chain, Corbett & Rowe\nJun 2009 - Dec 2013\n- Ran it\n\nDirector, Distribution, Corbett & Rowe\nApr 2005 - May 2009\n- Led it\n")
+    assert doc.experience[1].title == "Director, Distribution" && doc.experience[1].organization == "Corbett & Rowe"
+}
+
+test "a degree and a grade on the line under a school are told apart" {
+    let doc = resume.parse("Ada\n\nEDUCATION\nUniversity of Texas at Austin  Expected May 2027\nBS Biology, minor in Statistics. GPA 3.7\n")
+    let s: view resume.School = doc.education[0]
+    assert s.institution == "University of Texas at Austin" && s.credential == "BS Biology, minor in Statistics" && s.notes[0].text == "GPA 3.7"
+}
+
+test "dates in Japanese are read" {
+    let doc = resume.parse("Ada\n\nEXPERIENCE\nFront Office Manager, Hotel Hankyu International  2018年4月 – 現在\n- Managed 22 staff\n")
+    let r: view resume.Role = doc.experience[0]
+    assert r.organization == "Hotel Hankyu International" && r.start.year == .Some(2018) && r.start.month == .Some(4) && r.end.present
+}

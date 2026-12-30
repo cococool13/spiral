@@ -92,3 +92,11 @@ test "plain text keeps every fact in reading order" {
     }
     assert resume.plain_text(doc) == "a@b.co | x.dev\n\nShort.\n\nEDUCATION\nBSc, Leeds\n- First\n\nLEADERSHIP AND ACTIVITIES\nChair\n\nSKILLS\nTools: Rust, SQL\nGo\n\nAWARDS\n- Medal\n\nINTERESTS\nChess, Go"
 }
+
+test "sections nobody has a name for are facts and plain text too" {
+    let doc = resume.Doc { extras: [resume.Extra { id: "more-0", title: "Patents", lines: [resume.Bullet { id: "b", text: "Loom, 1842" }], entries: [resume.Role { id: "more-0-0", title: "Editor", organization: "Notes" }] }] }
+    let values: Vec<str> = [r.current.clone() for r in resume.compare_facts(resume.Doc {}, doc)]
+    assert values == ["Patents", "Loom, 1842", "Editor", "Notes"]
+    let text = resume.plain_text(doc)
+    for v in ["PATENTS", "Loom, 1842", "Editor, Notes"] { assert text.contains(v) }
+}

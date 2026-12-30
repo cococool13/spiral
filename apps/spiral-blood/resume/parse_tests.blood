@@ -42,7 +42,7 @@ test "text after the name on line one is kept rather than dropped" {
     let doc = resume.parse("Ada Lovelace | Senior Engineer | ada@example.com\n")
     assert doc.contact.name == "Ada Lovelace"
     assert doc.contact.email == "ada@example.com"
-    assert doc.contact.location == "Senior Engineer"
+    assert doc.contact.location == "" && doc.headline == "Senior Engineer"
 }
 
 test "a hyphenated name is not split" {
@@ -153,7 +153,7 @@ test "education keeps institution and credential" {
     let doc = resume.parse(SAMPLE)
     assert doc.education.len() == 1
     assert doc.education[0].institution == "University of London"
-    assert doc.education[0].credential == "BSc Mathematics, 2019"
+    assert doc.education[0].credential == "BSc Mathematics" && doc.education[0].end.raw == "2019"
     assert doc.education[0].id == "edu-0"
 }
 
@@ -231,7 +231,7 @@ test "a credential that shares a line with its dates is kept" {
 
 test "a third header line is kept beside the second" {
     let doc = resume.parse("Ada Lovelace\nLondon, UK\nOpen to relocation\nada@example.com\n")
-    assert doc.contact.location == "London, UK · Open to relocation"
+    assert doc.contact.location == "London, UK" && doc.headline == "Open to relocation"
 }
 
 test "an international number is read as a phone" {
@@ -340,7 +340,7 @@ test "page furniture is not content" {
 test "a bare year is never mistaken for page furniture" {
     let doc = resume.parse("Ada\n\nEDUCATION\nUniversity of London\nBSc Mathematics\n2019\n")
     assert doc.education[0].credential == "BSc Mathematics"
-    assert texts(doc.education[0].notes).contains("2019") || doc.education[0].location == "2019"
+    assert doc.education[0].end.raw == "2019"
 }
 
 test "a word sub bullet is a bullet" {
@@ -378,7 +378,7 @@ test "nothing in a messy resume is dropped" {
     assert doc.contact.name == "Ada Lovelace"
     assert doc.contact.phone == "+44 20 7946 0958"
     assert doc.experience.len() == 2
-    assert doc.experience[0].organization == "Admiralty, London"
+    assert doc.experience[0].organization == "Admiralty" && doc.experience[0].location == "London"
     assert doc.experience[0].bullets.len() == 3
     assert doc.experience[0].end.present
     assert doc.education.len() == 1
@@ -427,10 +427,10 @@ test "a paragraph in the header becomes the summary" {
     assert doc.summary == long
 }
 
-test "a short header sentence becomes the summary not the location" {
+test "a short header sentence becomes the headline not the location" {
     let doc = resume.parse("Ada Lovelace\nSenior analyst open to remote work\nada@example.com\n")
     assert doc.contact.location == ""
-    assert doc.summary == "Senior analyst open to remote work"
+    assert doc.headline == "Senior analyst open to remote work"
 }
 
 test "a labelled summary beats a paragraph in the header" {
@@ -457,12 +457,6 @@ test "a letter spaced compound heading still names its section" {
     assert doc.experience[0].organization == "Admiralty"
 }
 
-test "a line that already has a mark is not given a second one" {
-    for mark in ["-", "•", "*", "–", "—", "▪", "▫", "◦", "●", "‣", "∙", "\u{f0b7}"] {
-        assert resume.looks_bulleted("$mark Wrote the parser")
-    }
-}
-
 test "a contact footer is not a role" {
     let doc = resume.parse("Ada Lovelace\n\nEXPERIENCE\nAnalyst, Admiralty\n2021 - 2023\n- Wrote it\n\nCONTACT\nada@example.com | (555) 123-4567\n")
     assert doc.experience.len() == 1
@@ -477,15 +471,16 @@ test "references and bare contact lines are not roles" {
     assert doc.contact.links == ["linkedin.com/in/ada"]
 }
 
-test "languages are skills" {
+test "languages keep their own section" {
     let doc = resume.parse("Ada\n\nLANGUAGES\nEnglish, French, Italian\n")
     assert doc.experience.len() == 0
-    assert doc.skills[0].items == ["English", "French", "Italian"]
+    assert doc.skills.len() == 0 && doc.extras.len() == 1 && doc.extras[0].title == "LANGUAGES"
+    assert texts(doc.extras[0].lines) == ["English, French, Italian"]
 }
 
-test "certifications are awards" {
+test "certifications keep their own section" {
     let doc = resume.parse("Ada\n\nCERTIFICATIONS\nAWS Solutions Architect, 2022\n")
-    assert doc.awards == ["AWS Solutions Architect, 2022"]
+    assert doc.awards.len() == 0 && doc.extras[0].title == "CERTIFICATIONS" && texts(doc.extras[0].lines) == ["AWS Solutions Architect, 2022"]
 }
 
 test "an all caps heading glued onto the entry beside it still splits" {
@@ -612,7 +607,7 @@ test "a link with a subdomain is read whole" {
 test "a dotted word in the body is not a contact link" {
     let doc = resume.parse("Ada Lovelace\nNode.js developer\n\nEXPERIENCE\nAnalyst, Admiralty\n2021 - 2023\n- Built Node.js services for Booking.com\n")
     assert doc.contact.links.len() == 0
-    assert doc.contact.location == "Node.js developer"
+    assert doc.contact.location == "" && doc.headline == "Node.js developer"
 }
 
 test "a website that shares the email domain is still a link" {
@@ -625,16 +620,16 @@ test "a website that shares the email domain is still a link" {
 test "everything after the name is kept whatever divides it" {
     let doc = resume.parse("Ada Lovelace | London · Open to work\n")
     assert doc.contact.name == "Ada Lovelace"
-    assert doc.contact.location == "London · Open to work"
+    assert doc.contact.location == "London" && doc.headline == "Open to work"
     let doc = resume.parse("Ada Lovelace — Analyst | (555) 123-4567 | London\n")
     assert doc.contact.name == "Ada Lovelace"
-    assert doc.contact.location == "Analyst · London"
+    assert doc.contact.location == "London" && doc.headline == "Analyst"
 }
 
 test "a second email in the header is kept" {
     let doc = resume.parse("Ada Lovelace\nada@example.com\nada@example.org\n")
     assert doc.contact.email == "ada@example.com"
-    assert doc.contact.location == "ada@example.org"
+    assert doc.contact.location == "" && doc.contact.links == ["ada@example.org"]
 }
 
 test "a numeric date range is not a phone number" {
@@ -693,7 +688,7 @@ test "a job title in capitals is not cut at a heading word" {
 test "an organisation that starts with a heading word is not cut" {
     for name in ["SkillsUSA", "SkillsBridge", "SKILLSUSA"] {
         let doc = resume.parse("Ada\n\nLEADERSHIP\n$name, Chapter President\n2021 - 2023\n")
-        assert titles(doc.leadership) == [name.clone()]
+        assert doc.leadership.len() == 1 && doc.leadership[0].organization == name && doc.leadership[0].title == "Chapter President"
         assert doc.skills.len() == 0
     }
 }
@@ -733,10 +728,9 @@ test "a labelled line after the last entry can still open a section" {
     let doc = resume.parse("Ada\n\nEDUCATION\nUniversity of London\n2016 - 2019\nSkills: Rust, Analysis\nLanguages: English, French\nCertifications: First Aid\n")
     assert doc.education.len() == 1
     assert doc.skills[0].items == ["Rust", "Analysis"]
-    assert doc.awards == ["First Aid"]
-    let labels: Vec<str> = [doc.skills[0].label.clone(), doc.skills[1].label.clone()]
-    assert doc.skills.len() == 2
-    assert labels == ["", "Languages"]
+    assert doc.skills.len() == 1 && doc.skills[0].label == ""
+    let kept: Vec<str> = ["${e.title}: ${texts(e.lines)[0]}" for e in doc.extras]
+    assert kept == ["Languages: English, French", "Certifications: First Aid"]
 }
 
 test "a file that reads as nothing is refused and not shown as empty" {

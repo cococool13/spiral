@@ -20,14 +20,6 @@ pub fn bench_parse_page(mut b: std.perf.Bencher) -> u64 {
     n
 }
 
-pub fn bench_check_longest(mut b: std.perf.Bencher) -> u64 {
-    let text = longest()
-    let doc = resume.parse(text)
-    let n: u64 = 0
-    while b.step() { n += resume.check(doc, text).len() }
-    n
-}
-
 pub fn bench_tidy_line(mut b: std.perf.Bencher) -> u64 {
     let n: u64 = 0
     while b.step() { n += resume.tidy(LINE, .Past).text.len() }

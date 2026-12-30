@@ -4,7 +4,12 @@ priv fn told(bytes: [u8], extension: Option<str>) -> str needs { ReadSys, Sys, m
     read(bytes, extension) catch { Unreadable { why } => why.clone() }
 }
 
-priv fn lines_in(xml: str) -> str { std.text.join(word_lines(xml, false), "\n") }
+/// The lines Word would show, without the room between them.
+priv fn lines_in(xml: str) -> str {
+    let sheets = read_word(zip_write([("word/document.xml", xml.clone())])) catch { Unreadable { why } => return why.clone() }
+    packed(resume.read(sheets).text)
+}
+priv fn packed(text: str) -> str { std.text.join([l.to_owned() for l in text.lines_views() if !l.is_empty()], "\n").replace("  ", " ") }
 
 priv fn paragraphs(lines: Vec<str>) -> str { std.text.join([ "<w:p><w:r><w:t>$l</w:t></w:r></w:p>" for l in lines], "") }
 
@@ -22,6 +27,7 @@ test "a file nobody can read is named, with what to do" {
         assert why.contains("PDF, Word") && why.contains("paste") && why.contains(".pages")
         let old: Vec<u8> = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0]
         assert told(old, .Some("doc")).contains("older Word file") && told(old, .Some("doc")).contains("Save As")
+        assert told(std.text.repeat("Ada ", 300_000), .Some("txt")).contains("too long")
         assert told("{\\rtf1\\ansi Ada}", .Some("rtf")).contains("Rich Text")
     }
 }
@@ -49,12 +55,13 @@ test "a paragraph is a line, and its runs join without a space" {
 }
 
 test "a bullet Word draws gets a mark, once" {
-    assert lines_in("<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/></w:numPr></w:pPr><w:r><w:t>Wrote it</w:t></w:r></w:p>") == "- Wrote it"
+    assert lines_in("<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/></w:numPr></w:pPr><w:r><w:t>Wrote it</w:t></w:r></w:p>") == "• Wrote it"
     assert lines_in("<w:p><w:pPr><w:numPr/></w:pPr><w:r><w:t>• Wrote it</w:t></w:r></w:p>") == "• Wrote it"
 }
 
 test "a tab is a space, a tab stop is nothing, a break is a line" {
-    assert lines_in("<w:p><w:r><w:t>EDUCATION</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>2019</w:t></w:r></w:p>") == "EDUCATION 2019"
+    assert lines_in("<w:p><w:r><w:t>EDUCATION</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>2019</w:t></w:r></w:p>") == "EDUCATION\n2019"
+    assert lines_in("<w:p><w:r><w:t>Analyst</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>2019</w:t></w:r></w:p>") == "Analyst 2019"
     assert lines_in("<w:p><w:pPr><w:tabs><w:tab w:val=\"right\" w:pos=\"9360\"/></w:tabs></w:pPr><w:r><w:t>Ada</w:t></w:r></w:p>") == "Ada"
     assert lines_in("<w:p><w:r><w:t>Ada Lovelace</w:t><w:br/><w:t>London</w:t></w:r></w:p>") == "Ada Lovelace\nLondon"
     assert lines_in("<w:p><w:r><w:t>Skills</w:t></w:r><w:tbl><w:tc/></w:tbl></w:p>") == "Skills"
@@ -69,12 +76,12 @@ priv fn cell(text: str) -> str { "<w:tc>${paragraphs([text.clone()])}</w:tc>" }
 
 test "dates beside headings stay on their rows, and columns are read one at a time" {
     let dated = lines_in("<w:tbl><w:tr>${cell("Analyst, Admiralty")}${cell("Jan 2021 - Present")}</w:tr><w:tr>${cell("Mathematician, Royal Society")}${cell("2016 - 2019")}</w:tr></w:tbl>")
-    assert dated == "Analyst, Admiralty\nJan 2021 - Present\nMathematician, Royal Society\n2016 - 2019"
+    assert dated == "Analyst, Admiralty Jan 2021 - Present\nMathematician, Royal Society 2016 - 2019"
     let columns = "<w:tbl><w:tr>${cell("EXPERIENCE")}${cell("SKILLS")}</w:tr><w:tr>${cell("Analyst, Admiralty")}${cell("Rust")}</w:tr></w:tbl>"
     assert lines_in(columns) == "EXPERIENCE\nAnalyst, Admiralty\nSKILLS\nRust"
     // An empty paragraph before a table does not swallow it, and a table in a cell stays in it.
     assert lines_in("<w:p w:rsidR=\"00A1\"/>$columns") == "EXPERIENCE\nAnalyst, Admiralty\nSKILLS\nRust"
-    assert lines_in("<w:tbl><w:tr><w:tc>$columns</w:tc>${cell("Side")}</w:tr></w:tbl>") == "EXPERIENCE\nAnalyst, Admiralty\nSKILLS\nRust\nSide"
+    assert lines_in("<w:tbl><w:tr><w:tc>$columns</w:tc><w:tc>${paragraphs(["CONTACT", "London"])}</w:tc></w:tr></w:tbl>") == "EXPERIENCE\nAnalyst, Admiralty\nSKILLS\nRust\nCONTACT\nLondon"
 }
 
 test "a table nested without end neither hangs nor falls over" {
@@ -145,9 +152,9 @@ test "the letters of a PDF come from its strings, fonts and forms" {
     provide { Sys, ReadSys, mac.Cf } {
         assert told(small_pdf("BT /F1 12 Tf 72 700 Td (Ada \\(Countess\\) \\114ovelace) Tj 0 -20 Td <4C6F6E646F6E> Tj T* ET", "", ""), .None) == "Ada (Countess) Lovelace\nLondon"
         // Words pushed apart instead of spaced, and a picture in between.
-        assert told(small_pdf("BT /F1 12 Tf 14 TL 72 700 Td [(Ada) -400 (Lovelace)] TJ (London) ' ET BI /W 1 /H 1 ID \x01(x) Tj\x02 EI BT /F1 12 Tf 72 600 Td (Weaving) Tj ET", "", ""), .None) == "Ada Lovelace\nLondon\nWeaving"
+        assert packed(told(small_pdf("BT /F1 12 Tf 14 TL 72 700 Td [(Ada) -400 (Lovelace)] TJ (London) ' ET BI /W 1 /H 1 ID \x01(x) Tj\x02 EI BT /F1 12 Tf 72 600 Td (Weaving) Tj ET", "", ""), .None)) == "Ada Lovelace\nLondon\nWeaving"
         let form = "6 0 obj\n<</Type/XObject/Subtype/Form/BBox[0 0 612 792]/Matrix[1 0 0 1 0 100]/Length 45>>\nstream\nBT /F1 12 Tf 72 500 Td (From a form) Tj ET  \nendstream\nendobj"
-        assert told(small_pdf("BT /F1 12 Tf 72 550 Td (After) Tj ET q /X1 Do Q", "", form), .None) == "From a form\nAfter"
+        assert packed(told(small_pdf("BT /F1 12 Tf 72 550 Td (After) Tj ET q /X1 Do Q", "", form), .None)) == "From a form\nAfter"
         let itself = "6 0 obj\n<</Type/XObject/Subtype/Form/BBox[0 0 612 792]/Length 52>>\nstream\nBT /F1 12 Tf 72 500 Td (Again) Tj ET /X1 Do /X1 Do\nendstream\nendobj"
         assert told(small_pdf("/X1 Do", "", itself), .None).contains("Again")
     }
@@ -171,7 +178,7 @@ test "a page of two columns reads the left, then the right" {
             let y = 700 - content.count("ET") / 2 * 20
             content.push("BT /F1 11 Tf 1 0 0 1 40 $y Tm (${r.0}) Tj ET BT /F1 11 Tf 1 0 0 1 320 $y Tm (${r.1}) Tj ET\n")
         }
-        let text = told(small_pdf(content, "", ""), .None)
+        let text = packed(told(small_pdf(content, "", ""), .None))
         assert text == "EXPERIENCE\nAnalyst, Admiralty\nWrote the first algorithm\nSKILLS\nRust, Analysis\nPython"
     }
 }
@@ -203,22 +210,21 @@ test "a PDF cut short or scratched anywhere still gets an answer" {
     }
 }
 
-priv fn row(y: f64, x0: f64, text: str) -> Row {
-    let marked = !text.is_empty() && !std.text.is_alphanumeric([c for c in text.chars()][0])
-    Row { y, x0, x1: x0 + text.char_count().to_f64() * 5.0, words: if marked { x0 + 10.0 } else { x0 }, size: 11.0, text: text.clone() }
-}
+priv fn row(y: f64, x0: f64, text: str) -> resume.layout.Piece { resume.layout.Piece { text: text.clone(), x0, x1: x0 + text.char_count().to_f64() * 5.0, y, size: 11.0 } }
+priv fn in_order(pieces: Vec<resume.layout.Piece>, width: f64) -> str { packed(resume.read([resume.layout.Sheet { width, height: 792.0, pieces: pieces.clone() }]).text) }
 
-priv fn letters_at(letters: Vec<(f64, f64, str)>) -> Sheet {
-    let s = Sheet { width: 612.0, height: 792.0 }
-    for l in letters { put(mut s, l.0, l.1, 6.0, 11.0, l.2) }
-    s
+priv fn letters_at(letters: Vec<(f64, f64, str)>) -> resume.layout.Sheet {
+    let s = Drawn { width: 612.0, height: 792.0 }
+    for l in letters { put(mut s, l.0, l.1, 6.0, 11.0, l.2, false, false) }
+    sheet_of(s)
 }
+priv fn read_sheet(s: resume.layout.Sheet) -> str { packed(resume.read([s.clone()]).text) }
 
 test "a date across the page stays on its line, and a jump to the middle starts a column" {
     let dated = letters_at([(50.0, 100.0, "A"), (56.0, 100.0, "n"), (430.0, 100.0, "2"), (436.0, 100.0, "0")])
     assert dated.width == 612.0 && read_sheet(dated) == "An 20"
     let apart = letters_at([(50.0, 100.0, "L"), (56.0, 100.0, "e"), (320.0, 100.0, "R"), (326.0, 100.0, "t")])
-    assert read_sheet(apart) == "Le\nRt"
+    assert resume.read([apart]).text == "Le  Rt"
 }
 
 test "a page drawn small keeps its lines apart" {

@@ -69,6 +69,13 @@ priv fn facts(doc: Doc, original: Doc) -> Vec<Fact> {
     }
     add_lines(mut out, "award", "Award", doc.awards, original.awards)
     add_lines(mut out, "interest", "Interest", doc.interests, original.interests)
+    for i in 0..doc.extras.len() {
+        let e: view Extra = doc.extras[i]
+        add(mut out, "${e.id}.title", "Section ${i + 1}", e.title)
+        let word = if e.title == "" { "Section ${i + 1}" } else { e.title.clone() }
+        add_bullets(mut out, e.id, "$word line", e.lines)
+        add_roles(mut out, word, e.entries)
+    }
     out
 }
 
@@ -192,6 +199,20 @@ pub fn plain_text(doc: Doc) -> str {
         out.push("INTERESTS")
         out.push(interests)
     }
+    for e in doc.extras {
+        titled = false
+        let title = std.text.upper(resume.chars.trim(e.title))
+        for l in e.lines {
+            if !resume.chars.has_nonspace(l.text) { continue }
+            say_title(mut out, mut titled, title)
+            out.push("- ${resume.chars.trim(l.text)}")
+        }
+        for r in e.entries {
+            if !r.is_named() { continue }
+            say_title(mut out, mut titled, title)
+            say_role(mut out, r)
+        }
+    }
     resume.chars.trim(std.text.join(out, "\n")).to_owned()
 }
 
@@ -208,9 +229,11 @@ priv fn say_roles(mut out: Vec<str>, title: str, roles: [Role]) {
     for r in roles {
         if !r.is_named() { continue }
         say_title(mut out, mut titled, title)
-        say_entry(mut out, joined([r.title.clone(), r.organization.clone()], ", "), r.location, dates_with(r.start, r.end, " - "), r.bullets)
+        say_role(mut out, r)
     }
 }
+
+priv fn say_role(mut out: Vec<str>, r: Role) { say_entry(mut out, joined([r.title.clone(), r.organization.clone()], ", "), r.location, dates_with(r.start, r.end, " - "), r.bullets) }
 
 priv fn say_entry(mut out: Vec<str>, head: str, place: str, dates: str, bullets: [Bullet]) {
     out.push(joined([head.clone(), place.clone(), dates.clone()], "  "))

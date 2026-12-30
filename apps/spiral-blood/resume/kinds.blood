@@ -1,0 +1,477 @@
+/// What a few words name: a job, an employer, a place, a school or a degree. Lists of words can only
+/// lean one way or the other, so each answer is a weight and the parser compares them.
+namespace resume.kinds
+
+priv fn listed(list: [str], word: str) -> bool {
+    let lo: u64 = 0
+    let hi: u64 = list.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let name: view str = list[mid]
+        if name == word { return true }
+        if name < word { lo = mid + 1 } else { hi = mid }
+    }
+    false
+}
+
+/// The words of a text, small and without accents or the marks around them.
+pub fn words_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let low = resume.headings.plain(s)
+    for (from, to) in resume.chars.split_by(low, { c => resume.chars.is_space(c) || c == ',' || c == '/' || c == '(' || c == ')' || c == ';' || c == ':' || c == '|' || c == 0x2013 || c == 0x2014 }) {
+        let word = resume.chars.trim_by(low[from..to], { c => !resume.chars.is_alnum(c) })
+        if word.len() > 0 { out.push(word.to_owned()) }
+    }
+    out
+}
+
+/// Titles are the last word before a joint, "Director of Sales", or the last word of all.
+priv const JOINTS: [str; 24] = ["a", "at", "auf", "chez", "da", "das", "de", "del", "der", "des", "di", "do", "du", "en", "for", "fur", "im", "in", "of", "para", "pour", "to", "van", "von"]
+
+/// Endings that make a word a job in German, French, Spanish, Portuguese and Italian.
+priv const JOB_ENDINGS: [str; 14] = ["ingenieurin", "ingenieur", "leiterin", "leiter", "assistentin", "assistent", "berater", "beraterin", "techniker", "technikerin", "entwickler", "entwicklerin", "manager", "managerin"]
+
+priv fn is_title_word(w: str) -> bool {
+    if listed(TITLES, w) { return true }
+    // "UX-Researcher", "co-lead".
+    let dash = w.rfind("-") ?? w.len()
+    if dash < w.len() && listed(TITLES, w[dash + 1..]) { return true }
+    if w.ends_with("s") && w.len() > 5 && listed(TITLES, w[..w.len() - 1]) { return false }
+    for end in JOB_ENDINGS { if w.len() > end.len() + 2 && w.ends_with(end) { return true } }
+    false
+}
+
+/// The parts of a text between its commas, each as words.
+priv fn segments(s: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for (from, to) in resume.chars.split_by(s, { c => c == ',' }) {
+        let words = words_of(s[from..to])
+        if words.len() > 0 && out.len() < 8 { out.push(words) }
+    }
+    out
+}
+
+/// How much a text reads as a job title. "Partner, Labor and Employment" is one by its first part.
+pub fn title(s: str) -> i64 {
+    // "dir. Tomas Reinholt" names who directed it.
+    if s.starts_with("dir. ") { return 0 }
+    // "Software Engineering Intern (Backend)".
+    let open = s.find("(") ?? s.len()
+    if open > 0 && open < s.len() && s.ends_with(")") { return title(s[..open].clone()) }
+    let best: i64 = 0
+    let parts = segments(s)
+    for k in 0..parts.len() {
+        let words: view Vec<str> = parts[k]
+        let n = words.len()
+        if n > 14 { continue }
+        for i in 0..n {
+            if !is_title_word(words[i]) { continue }
+            let closes = i + 1 == n || resume.chars.listed(JOINTS, words[i + 1])
+            let weight: i64 = if closes { 4 } else if i == 0 { 3 } else { 2 }
+            best = std.num.max(best, if k == 0 { weight } else { weight - 1 })
+        }
+    }
+    best
+}
+
+/// Endings a company is registered under.
+priv const REGISTERED: [str; 26] = ["ag", "bv", "co", "corp", "e.v", "gmbh", "inc", "kg", "limited", "llc", "llp", "lp", "ltd", "ltda", "nv", "oy", "plc", "pllc", "pty", "s.a", "s.a.s", "s.l", "s.p.a", "s.r.l", "sarl", "srl"]
+priv const GERMAN_PLACES_OF_WORK: [str; 12] = ["amt", "werke", "werk", "buro", "schule", "klinik", "haus", "bank", "verlag", "planung", "bau", "zentrum"]
+
+/// How much a text reads as an employer.
+pub fn employer(s: str) -> i64 {
+    // Who made it stands where an employer would.
+    if s.starts_with("dir. ") { return 4 }
+    let best: i64 = 0
+    let parts = segments(s)
+    if parts.is_empty() { return 0 }
+    for words in parts {
+        let n = words.len()
+        if n > 14 { continue }
+        for i in 0..n {
+            let w: view str = words[i]
+            if resume.chars.listed(REGISTERED, w) && i > 0 { best = std.num.max(best, 6) }
+            if listed(EMPLOYERS, w) || (w.ends_with("'s") && i + 1 < n && !is_title_word(words[i + 1])) {
+                let closes = i + 1 == n || resume.chars.listed(JOINTS, words[i + 1])
+                best = std.num.max(best, if closes { 4 } else if i == 0 { 3 } else { 2 })
+            } else if w.len() > 7 { for end in GERMAN_PLACES_OF_WORK { if w.ends_with(end) { best = std.num.max(best, 3) } } }
+        }
+    }
+    if s.contains(" & ") { best = std.num.max(best, 3) }
+    if parts[0][0] == "the" { best = std.num.max(best, 3) }
+    if resume.chars.listed(["self-employed", "freelance", "personal project", "open source", "independent", "self employed", "selbststandig", "autonomo", "independant"], resume.headings.plain(resume.chars.trim(s))) { best = 6 }
+    best
+}
+
+/// How much a text reads as a school.
+pub fn school(s: str) -> i64 {
+    let best: i64 = 0
+    let words = words_of(s)
+    for w in words {
+        if listed(SCHOOLS, w) || listed(SCHOOLS, before_dash(w)) { best = std.num.max(best, 4) } else if w.len() > 7 && (w.ends_with("schule") || w.ends_with("universitat") || w.ends_with("kolleg")) { best = std.num.max(best, 4) } else if listed(EMPLOYERS, w) { best = std.num.max(best, 2) }
+    }
+    best
+}
+priv fn before_dash(w: str) -> str { w[..w.find("-") ?? w.len()].clone() }
+
+/// How much a text reads as what a school gives.
+pub fn degree(s: str) -> i64 {
+    let words = words_of(s)
+    let best: i64 = 0
+    for i in 0..words.len() {
+        let w = words[i].clone()
+        let bare = w.replace(".", "")
+        if listed(DEGREES, w) || listed(DEGREES, bare) { best = std.num.max(best, if i == 0 { 5 } else { 3 }) }
+    }
+    if best < 3 && words.len() > 0 && is_title_word(words[0]) && school(s) == 0 { best = 2 }
+    best
+}
+
+priv fn in_places(list: [str], s: str) -> bool { listed(list, s) }
+
+/// "Remote", "Hybrid", and what else stands where a place would.
+pub fn is_mode(s: str) -> bool { listed(MODES, resume.headings.plain(resume.chars.trim(s))) }
+
+priv fn is_postcode(s: str) -> bool {
+    s.len() >= 4 && s.len() <= 10 && !resume.chars.any(s, { c => !resume.chars.is_alnum(c) && c != '-' && c != ' ' }) && resume.chars.any(s, { c => c >= '0' && c <= '9' }) && !resume.chars.any(s, { c => resume.chars.is_lower(c) })
+}
+
+/// A part of an address known for what it is: 3 for one that settles the matter, 2 for a state in
+/// capitals, which could be other initials, and 0 for a name nobody knows.
+priv fn part(s: str) -> i64 {
+    let t = resume.chars.trim_by(resume.chars.trim(s), { c => c == '.' || c == '(' || c == ')' })
+    let low = resume.headings.plain(t)
+    if listed(REGIONS, low) || listed(CITIES, low) || listed(MODES, low) { return 3 }
+    if listed(CODES, t) { return 2 }
+    if (low.starts_with("co. ") || low.starts_with("county ") || low.ends_with(" county")) && resume.chars.word_count(low) <= 3 { return 3 }
+    // "Wagga Wagga NSW".
+    let end = std.text.split_whitespace(t)
+    if end.len() >= 2 && end.len() <= 4 && t.char_count() > end[end.len() - 1].len() + 3 && listed(CODES, end[end.len() - 1]) && !["AB", "SA", "CO", "AS"].any({ c => c == end[end.len() - 1] }) && could_be_town(std.text.join([end[i].clone() for i in 0..end.len() - 1], " ")) { return 3 }
+    // "TX 78701", "28217 Bremen".
+    let words = std.text.split_whitespace(t)
+    if words.len() >= 2 {
+        let last: view str = words[words.len() - 1]
+        let head = std.text.join([words[i].clone() for i in 0..words.len() - 1], " ")
+        if is_postcode(last) && head.len() > 0 { return part(head) }
+        if is_postcode(words[0]) && !resume.chars.any(words[0], { c => resume.chars.is_letter(c) }) && words.len() <= 4 { return 2 }
+        if resume.chars.same_at(low, 0, "greater ") { return part(t[8..]) }
+    }
+    0
+}
+
+/// Whether a part could be the name of a town: a few capitalised words and nothing that names a job.
+priv fn could_be_town(s: str) -> bool {
+    let t = resume.chars.trim(s)
+    if resume.chars.word_count(t) > 4 || t.char_count() > 32 || t.len() < 2 { return false }
+    if !resume.chars.starts(t, { c => resume.chars.is_upper(c) || c > 0x2E80 }) || resume.chars.any(t, { c => (c >= '0' && c <= '9') || c == '&' || c == ':' || c == '@' }) { return false }
+    title(t) < 3 && (employer(t) < 4 || t.ends_with(" City")) && degree(t) < 3 && school(t) < 4 && resume.wrap.is_heading_shaped(t)
+}
+
+/// How much a text reads as a place and nothing else. 4 is "Belen, NM".
+pub fn place(s: str) -> i64 {
+    let t = resume.chars.trim(s)
+    if t.len() < 2 || t.char_count() > 64 { return 0 }
+    let open = t.find("(") ?? t.len()
+    if open > 0 && open < t.len() && t.ends_with(")") {
+        let inside = place(t[open + 1..t.len() - 1])
+        let outside = place(t[..open])
+        if inside >= 2 && outside >= 2 { return 4 }
+        // "Frankfurt (Oder)".
+        return if inside == 1 && outside == 3 && resume.chars.word_count(t) == 2 { 3 } else { 0 }
+    }
+    // "Laredo, TX and Nuevo Laredo, Mexico".
+    let and = t.find(" and ") ?? t.len()
+    if and < t.len() && t.contains(",") {
+        return if place(resume.chars.trim_end_by(t[..and], { c => c == ',' })) >= 2 && place(t[and + 5..]) >= 2 { 4 } else { 0 }
+    }
+    let parts = resume.chars.split_by(t, { c => c == ',' || c == '/' || c == 0xB7 || c == '|' })
+    if parts.len() > 4 { return 0 }
+    let known: i64 = 0
+    let towns: u64 = 0
+    let last: i64 = 0
+    let before: i64 = 1
+    let nth: u64 = 0
+    for (from, to) in parts {
+        nth += 1
+        let word = resume.chars.trim(t[from..to])
+        last = part(word)
+        if last == 0 {
+            if !could_be_town(word) { return 0 }
+            towns += 1
+        }
+        // Nobody knows the name in front of a city: "DeepMind, London" is an employer and its city.
+        if last == 3 && towns > 0 && before == 0 && listed(CITIES, resume.headings.plain(word)) && (nth < parts.len() || !listed(REGIONS, resume.headings.plain(word))) { return 0 }
+        before = last
+        known = std.num.max(known, last)
+    }
+    if known == 0 { return if parts.len() == 1 && could_be_town(t) { 1 } else { 0 } }
+    if parts.len() == 1 { return if last == 3 { 3 } else { 1 } }
+    // "Associate, Boston" ends in a place; "Texas, Holdings" does not.
+    if last == 0 { return 1 }
+    // "Wind River Air Rescue, Casper, WY".
+    if parts.len() >= 3 && towns + 1 >= parts.len() { return 0 }
+    // "Ash Weather, Gallery Tern, Asheville, NC" has more in it than a place.
+    if towns >= 2 { 0 } else { 4 }
+}
+
+pub fn is_place(s: str) -> bool { place(s) >= 2 }
+
+/// Where the place at the end of "Rio Puerco General Hospital, Belen, NM" starts.
+pub fn place_at_end(s: str) -> Option<u64> {
+    let commas: Vec<u64> = []
+    for i in 0..s.len() { if s.byte(i) == ',' { commas.push(i) } }
+    // "The Coral Arms Hotel (Miami Beach, FL)".
+    if s.ends_with(")") {
+        let open = s.rfind("(") ?? 0
+        if open > 0 && place(s[open + 1..s.len() - 1]) >= 3 { return .Some(open) }
+    }
+    let n = commas.len()
+    if n == 0 { return .None }
+    for back in 0..4 {
+        let k = 4 - back
+        if n < k { continue }
+        let at = commas[n - k]
+        let tail = resume.chars.trim(s[at + 1..])
+        if k > 2 && !tail.contains(" and ") { continue }
+        let sure = place(tail)
+        // "University of California, Berkeley" has its town in its name.
+        if k == 1 && sure == 3 && resume.chars.last_word(s[..at]) != "" && resume.headings.plain(s[..at]).contains("university of ") && listed(REGIONS, resume.headings.plain(resume.chars.last_word(s[..at]))) { continue }
+        let alone = k == 1
+        if sure >= 4 || (alone && sure >= 3) { return .Some(at) }
+    }
+    .None
+}
+
+/// Words that name what someone does. All lists here are small letters without accents, in byte order.
+const TITLES: [str; 727] = [
+    "abogada", "abogado", "accountant", "actuary", "adjoint", "adjointe", "administrative", "administrator", "adviser", "adviseur", "advisor", "advocaat", "advocate"
+    "advogada", "advogado", "agent", "agente", "agronomist", "aide", "ambassador", "analista", "analyst", "analyste", "anesthesiologist", "anesthetist", "angestellte"
+    "angestellter", "animateur", "animator", "animatrice", "announcer", "anwalt", "anwaltin", "apprentice", "arborist", "archaeologist", "architect", "architecte"
+    "architektin", "architetto", "archivist", "arquitecta", "arquitecto", "arquiteta", "arquiteto", "arranger", "artist", "arzt", "arztin", "asistente", "assembler"
+    "assistant", "assistante", "assistente", "assistentin", "associate", "astronomer", "asystent", "attendant", "attorney", "auditor", "auszubildende", "auszubildender"
+    "author", "avocat", "avocate", "avp", "avvocato", "ayudante", "baker", "banker", "barback", "barber", "barista", "barnskotare", "bartender", "bauleiter", "becaria"
+    "becario", "beekeeper", "berater", "beraterin", "bibliotecaria", "bibliotecario", "bibliothecaire", "biologist", "boatswain", "boekhouder", "bookkeeper", "bookseller"
+    "boss", "bosun", "botanist", "boulanger", "boulangere", "bricklayer", "broker", "buchhalter", "buchhalterin", "builder", "butcher", "butikschef", "buyer", "cadet"
+    "caissier", "caissiere", "cajera", "cajero", "camarera", "camarero", "cameriera", "cameriere", "captain", "cardiologist", "caregiver", "caretaker", "carpenter"
+    "carpintero", "cartographer", "cashier", "casual", "caterer", "ceo", "cfo", "chair", "chairman", "chairperson", "chairwoman", "champion", "chaplain", "charge"
+    "chargee", "chauffeur", "chef", "chef-de-projet", "chemist", "chercheur", "chercheuse", "chief", "chofer", "choreographer", "cio", "ciso", "clerk", "clinician", "cmo"
+    "co-founder", "co-ordinator", "coach", "cocinera", "cocinero", "cofounder", "coiffeur", "coiffeuse", "collector", "columnist", "commander", "commessa", "commesso"
+    "commissioner", "companion", "composer", "comptable", "comptroller", "concierge", "conducteur", "conductor", "conseiller", "conseillere", "conservator", "consulente"
+    "consultant", "consultante", "consultor", "consultora", "contador", "contadora", "contractor", "controller", "convenor", "coo", "cook", "coordenador", "coordenadora"
+    "coordinador", "coordinadora", "coordinator", "copywriter", "corporal", "correspondent", "counsel", "counsellor", "counselor", "courier", "cozinheira", "cozinheiro"
+    "crew", "cto", "cuisinier", "cuisiniere", "cuoca", "cuoco", "curator", "custodian", "dancer", "dba", "dean", "deckhand", "delegate", "demonstrator", "dentist"
+    "deputy", "dermatologist", "desarrollador", "desarrolladora", "designer", "detailer", "developer", "developpeur", "developpeuse", "dietitian", "directeur", "director"
+    "directora", "directrice", "diretor", "diretora", "direttore", "direttrice", "disenador", "disenadora", "dishwasher", "dispatcher", "dj", "docent", "docente"
+    "doctor", "doktorand", "doktorandin", "doula", "drafter", "driver", "ecologist", "economist", "editor", "educateur", "educator", "educatrice", "ekonom", "electrician"
+    "electricista", "elektriker", "eletricista", "employe", "employee", "encargada", "encargado", "enfermeira", "enfermeiro", "enfermera", "enfermero", "engenheira"
+    "engenheiro", "engineer", "enseignant", "enseignante", "entomologist", "entrepreneur", "entwickler", "entwicklerin", "epidemiologist", "erzieher", "erzieherin"
+    "especialista", "estagiaria", "estagiario", "esthetician", "estimator", "evangelist", "evp", "examiner", "executive", "expeditor", "expert", "extern", "externship"
+    "fabricator", "fachkraft", "facilitator", "farmaceutica", "farmaceutico", "farmer", "farmhand", "fellow", "fieldworker", "firefighter", "fisherman", "fisioterapeuta"
+    "fitter", "florist", "foreman", "foreperson", "forester", "formateur", "formatrice", "forskollarare", "founder", "freelance", "freelancer", "gardener", "geologist"
+    "geophysicist", "gerant", "gerante", "gerente", "geschaftsfuhrer", "geschaftsfuhrerin", "geselle", "gesellin", "glazier", "grader", "graphiste", "groundskeeper"
+    "grundskollarare", "guard", "guide", "gymnasielarare", "hairdresser", "handlaggare", "handler", "handyman", "head", "helper", "historian", "horticulturist", "host"
+    "hostess", "hotesse", "housekeeper", "hydrologist", "hygienist", "illustrator", "impiegata", "impiegato", "infermiera", "infermiere", "infirmier", "infirmiere"
+    "ingegnere", "ingeniera", "ingeniero", "ingenieur", "ingenieure", "ingenieurin", "insegnante", "inspector", "installer", "instructor", "intern", "interne"
+    "internship", "interpreter", "investigador", "investigadora", "investigator", "investor", "inzynier", "janitor", "jefa", "jefe", "jeweler", "jobber", "jornalista"
+    "journalist", "journaliste", "journeyman", "judge", "kauffrau", "kaufmann", "keeper", "kellner", "kellnerin", "kierownik", "koch", "kochin", "kock", "kok"
+    "konstrukteur", "konstrukteurin", "krankenpfleger", "krankenschwester", "ksiegowy", "laborer", "labourer", "laerer", "landscaper", "larare", "lawyer", "lead"
+    "leader", "lector", "lecturer", "lehrer", "lehrerin", "leiter", "leiterin", "leraar", "liaison", "librarian", "lieutenant", "lifeguard", "lineman", "linguist"
+    "loader", "locksmith", "logistician", "longshoreman", "machinist", "maestra", "maestro", "magazziniere", "maid", "maintainer", "major", "manager", "manager's"
+    "managing", "marketer", "marshal", "mason", "master", "mate", "mathematician", "mecanico", "mechanic", "mechaniker", "mechanikerin", "medecin", "medewerker", "medic"
+    "medica", "medico", "meister", "member", "mentor", "merchandiser", "merchant", "messenger", "meteorologist", "microbiologist", "midwife", "milliner", "millwright"
+    "minister", "mitarbeiter", "mitarbeiterin", "model", "moderator", "moniteur", "monteur", "motorista", "musician", "nanny", "nauczyciel", "negotiator", "neurologist"
+    "nurse", "nutritionist", "observer", "officer", "onderzoeker", "ontwikkelaar", "operaia", "operaio", "operaria", "operario", "operator", "optician", "optometrist"
+    "orderly", "organiser", "organizer", "orthodontist", "ouvidor", "ouvrier", "ouvriere", "owner", "packer", "painter", "paralegal", "paramedic", "paraprofessional"
+    "partner", "pastor", "pathologist", "patissier", "patissiere", "pediatrician", "performer", "periodista", "pesquisador", "pesquisadora", "pflegefachfrau"
+    "pflegefachkraft", "pflegefachmann", "pharmacien", "pharmacienne", "pharmacist", "phlebotomist", "photographer", "physician", "physicist", "physiotherapist", "picker"
+    "pielegniarka", "pilot", "pipefitter", "planner", "plasterer", "platschef", "plumber", "podiatrist", "poet", "police", "porter", "postdoc", "postdoctoral"
+    "practicante", "practitioner", "praktikant", "praktikantin", "preceptor", "preparateur", "preparatrice", "preparer", "preschool", "presenter", "president"
+    "presidente", "principal", "printer", "proctor", "producer", "profesor", "profesora", "professeur", "professeure", "professor", "professor-adjunto", "professora"
+    "programista", "programmer", "project-manager", "projectleider", "projektledare", "projektleiter", "projektleiterin", "promoter", "proofreader", "prosecutor"
+    "provost", "psicologa", "psicologo", "psychiatrist", "psychologist", "publicist", "publisher", "purchaser", "radiographer", "ranger", "realtor", "recepcionista"
+    "receptionist", "receptionniste", "recruiter", "redacteur", "redactrice", "referent", "referentin", "registrar", "rep", "reporter", "representative", "researcher"
+    "residency", "resident", "responsabile", "responsable", "reviewer", "revisor", "ricercatore", "ricercatrice", "rigger", "roofer", "runner", "sachbearbeiter"
+    "sachbearbeiterin", "salesman", "salesperson", "saleswoman", "saljare", "scholar", "scientist", "scout", "scribe", "seamstress", "secretaria", "secretario"
+    "secretary", "segretaria", "self-employed", "selger", "sergeant", "sergent", "server", "serveur", "serveuse", "servitor", "shareholder", "shearer", "shepherd"
+    "signer", "singer", "sitter", "sjukskoterska", "skipper", "snickare", "soldador", "soldadora", "solicitor", "sommelier", "specialist", "specjalista", "sprzedawca"
+    "stagiair", "stagiaire", "stagista", "statistician", "stevedore", "steward", "stewardess", "stocker", "strategist", "student-worker", "stylist", "superintendent"
+    "supervisor", "supervisora", "surgeon", "surveyor", "svetsare", "svp", "sygeplejerske", "sykepleier", "tailor", "teacher", "teamleiter", "teamleiterin", "technician"
+    "technicien", "technicienne", "techniker", "technikerin", "technologist", "tecnica", "tecnico", "tecnologa", "tecnologo", "teller", "tester", "therapist", "timmerman"
+    "tirocinante", "tomrer", "trader", "traducteur", "traductor", "traductora", "traductrice", "traduttore", "traduttrice", "trainee", "trainer", "transcriptionist"
+    "translator", "treasurer", "trustee", "tutor", "typist", "udvikler", "underskoterska", "undersokare", "underwriter", "upholsterer", "usher", "utvecklare", "valet"
+    "vendedor", "vendedora", "vendeur", "vendeuse", "venditore", "verkaufer", "verkauferin", "verkoper", "verpleegkundige", "veterinarian", "vice", "videographer"
+    "visitor", "voluntaria", "voluntario", "volunteer", "vp", "waiter", "waitress", "warden", "warehouse-worker", "warehouseman", "webmaster", "welder", "werkstudent"
+    "werkstudentin", "werkzeugmacher", "worker", "writer", "zoologist", 
+]
+
+/// Words that name an employer.
+const EMPLOYERS: [str; 404] = [
+    "ab", "academy", "ag", "agency", "airlines", "airways", "alliance", "ambassade", "amt", "apotheke", "apparel", "aquarium", "army", "arts", "as", "asociacion"
+    "associacao", "associates", "association", "atelier", "authority", "automotive", "aviation", "ayuntamiento", "azienda", "backerei", "bakehouse", "bakery", "banca"
+    "banco", "bank", "banque", "bar", "battalion", "biblioteca", "bibliotheque", "bistro", "board", "botschaft", "boulangerie", "boutique", "brands", "brauerei"
+    "breweries", "brewery", "brewing", "brigade", "broadcasting", "bros", "brothers", "builders", "bundesamt", "bureau", "buro", "bv", "cabinet", "cafe", "camara", "care"
+    "casino", "catering", "cathedral", "center", "centers", "centre", "chamber", "charity", "chu", "church", "cinema", "city", "clinic", "clinica", "clinics", "clinique"
+    "club", "co", "co-op", "coal", "coalition", "colegiado", "colegio", "collective", "college", "commission", "committee", "communications", "community", "companies"
+    "company", "comune", "congress", "construction", "consulate", "contractors", "cooperativa", "cooperative", "corp", "corporation", "corps", "council", "county"
+    "court", "creamery", "credit", "dealership", "department", "depot", "diner", "distributors", "district", "division", "dynamics", "ecole", "editions", "editora"
+    "editorial", "embaixada", "embajada", "embassy", "empresa", "energy", "enterprises", "entertainment", "entreprise", "escola", "escuela", "estate", "estudio"
+    "exchange", "express", "fachhochschule", "farm", "farmacia", "farms", "federation", "festival", "financial", "firm", "fitness", "fondazione", "food", "foods"
+    "foundation", "foundry", "framing", "freight", "fund", "fundacao", "fundacion", "furniture", "gallery", "garage", "garden", "gardens", "gas", "gazette", "gmbh"
+    "grill", "grille", "grocery", "group", "groupe", "grupo", "gruppo", "guild", "gym", "gymnasium", "haulage", "health", "healthcare", "heating", "herald", "hochschule"
+    "holdings", "home", "homes", "hopital", "hopitaux", "hospice", "hospital", "hospitals", "hotel", "hotels", "house", "housing", "inc", "industries", "ingenieurburo"
+    "initiative", "inn", "institute", "institution", "instituto", "insurance", "insurers", "interactive", "interiors", "international", "istituto", "journal", "kanzlei"
+    "kg", "kindergarten", "kitchen", "klinik", "klinikum", "krankenhaus", "lab", "laboratoire", "laboratories", "laboratory", "labs", "landesamt", "landscaping"
+    "laundry", "league", "ledger", "legal", "librairie", "library", "limited", "llc", "llp", "local", "logistics", "loja", "lounge", "lp", "ltd", "lycee", "magazine"
+    "mairie", "manufacturing", "marina", "marines", "market", "markets", "maschinenbau", "media", "medical", "mill", "mills", "mine", "mines", "ministerio", "ministry"
+    "mission", "mobility", "motors", "musee", "museo", "museu", "museum", "mutual", "navy", "network", "networks", "ngo", "nhs", "nursery", "nv", "observatory", "office"
+    "oil", "orchestra", "organics", "organisation", "organization", "ospedale", "outfitters", "oy", "paper", "parish", "parliament", "partners", "partnership", "pc"
+    "pharma", "pharmaceuticals", "pharmacie", "pharmacy", "philharmonic", "planetarium", "plc", "pllc", "plumbing", "police", "praxis", "prefeitura", "press"
+    "productions", "program", "properties", "pty", "pub", "publishing", "quarry", "quarterly", "radio", "railroad", "railway", "railways", "realty", "regiment", "reserve"
+    "resort", "resorts", "restaurant", "restaurante", "restaurants", "retail", "ristorante", "sa", "salon", "sarl", "sas", "savings", "school", "schools", "schule"
+    "scuola", "secretaria", "securities", "security", "senate", "services", "shelter", "shipping", "shop", "societe", "society", "software", "solutions", "spa"
+    "sparkasse", "squadron", "srl", "stadt", "station", "steel", "steelworks", "stiftung", "store", "stores", "studio", "studios", "supermarket", "supplies", "supply"
+    "survey", "symphony", "systems", "taqueria", "tavern", "technik", "technologies", "technology", "telecom", "theater", "theatre", "tienda", "times", "trading"
+    "transit", "transport", "transportation", "tribunal", "tribune", "trucking", "trust", "ug", "union", "universidad", "universidade", "universita", "universitaet"
+    "universitat", "universite", "universiteit", "university", "utilities", "ventures", "verein", "verlag", "versicherung", "village", "vineyard", "warehouse", "water"
+    "wealth", "werk", "werke", "winery", "wireless", "wood", "works", "workshop", "ymca", "ywca", "zoo", "大学", "株式会社", "病院"
+]
+
+/// Words that name a school.
+const SCHOOLS: [str; 60] = [
+    "academy", "berufskolleg", "berufsschule", "caltech", "campus", "cmu", "colegio", "college", "conservatoire", "conservatory", "cuny", "ecole", "epfl", "escola"
+    "escuela", "essec", "eth", "fachhochschule", "faculdade", "facultad", "faculty", "gymnasium", "hec", "hochschule", "insa", "insead", "institut", "institute"
+    "instituto", "istituto", "iut", "liceo", "lse", "lycee", "mit", "nyu", "politecnica", "politecnico", "polytechnic", "polytechnique", "realschule", "risd", "school"
+    "scuola", "seminary", "suny", "ucl", "ucla", "universidad", "universidade", "universita", "universitaet", "universitat", "universite", "universiteit", "university"
+    "usc", "大学", "高校", "高等学校"
+]
+
+/// Words that name what a school gives.
+const DEGREES: [str; 158] = [
+    "aa", "aas", "ab", "abitur", "adn", "aos", "apprenticeship", "as", "associate", "associate's", "associate’s", "ausbildung", "ba", "baccalaureat", "bacharel"
+    "bacharelado", "bachelor", "bachelor's", "bachelor-of", "bachelors", "bachelor’s", "bachillerato", "barch", "bas", "bba", "bcom", "bed", "beng", "bfa", "brevet", "bs"
+    "bsc", "bsn", "bsw", "btec", "btech", "bts", "cand.mag", "cdl", "certificado", "certificate", "certification", "civilingenjor", "coursework", "curso", "dds", "degree"
+    "diplom", "diplom-ingenieur", "diploma", "diploma-di", "diplomado", "diplome", "dnp", "do", "doctor", "doctorado", "doctoral", "doctorat", "doctorate", "dottorato"
+    "doutorado", "dphil", "dpt", "dut", "dvm", "edd", "emba", "especializacao", "especializacion", "fachabitur", "fellowship", "ged", "gesellenbrief", "grado"
+    "graduacao", "graduada", "graduado", "graduate", "havo", "hbo", "hnc", "hnd", "hogskoleingenjor", "honours", "ingenieria", "inzynier", "jd", "juris", "kandidat"
+    "kandidatexamen", "laurea", "laurea-magistrale", "licence", "licenciada", "licenciado", "licenciatura", "licencjat", "ll.b", "llb", "llm", "ma", "maestria"
+    "magister", "maitrise", "major", "marc", "master", "master's", "master-of", "masterexamen", "masters", "master’s", "maturita", "mba", "mbbs", "mbo", "md", "mdiv"
+    "med", "meisterbrief", "meng", "mestrado", "mestrado-em", "mestre", "mfa", "minor", "mpa", "mph", "mphil", "mres", "ms", "msc", "msn", "msw", "mtech", "pharmd", "phd"
+    "pos-graduacao", "postgraduate", "program", "programme", "promotion", "propedeuse", "residency", "sb", "scm", "sm", "staatsexamen", "studies", "tecnicatura"
+    "tecnico", "tecnologo", "titulo", "undergraduate", "valedictorian", "vwo", "yrkesexamen", 
+]
+/// Cities known without their country. Small letters without accents, in byte order, like every list here.
+const CITIES: [str; 825] = [
+    "'s-hertogenbosch", "aachen", "aalborg", "aarhus", "aberdeen", "abidjan", "abu dhabi", "abuja", "accra", "addis ababa", "adelaide", "agadir", "agra", "aguascalientes"
+    "ahmedabad", "aix-en-provence", "albuquerque", "alexandria", "algiers", "alicante", "alkmaar", "almere", "almeria", "amalfi", "amersfoort", "amiens", "amman"
+    "amsterdam", "ancona", "angers", "ankara", "annecy", "antalya", "antofagasta", "antwerp", "apeldoorn", "aracaju", "arequipa", "arnhem", "asuncion", "athens"
+    "atlanta", "auckland", "augsburg", "aurangabad", "austin", "aveiro", "avignon", "badajoz", "ballarat", "baltimore", "bamako", "bandung", "bangalore", "bangkok"
+    "barcelona", "bari", "barquisimeto", "barranquilla", "basel", "bay area", "bayonne", "beijing", "beirut", "belem", "belfast", "belgrade", "belo horizonte", "bendigo"
+    "bengaluru", "bergamo", "bergen", "berlin", "bern", "besancon", "bhopal", "biberach", "bielefeld", "bilbao", "birmingham", "blackpool", "bloemfontein", "bochum"
+    "bogota", "bologna", "bolzano", "bombay", "bonn", "boras", "bordeaux", "boston", "bournemouth", "bradford", "braga", "brasilia", "bratislava", "braunschweig", "breda"
+    "bregenz", "bremen", "brescia", "brest", "brighton", "brisbane", "bristol", "brno", "brooklyn", "bruges", "brugge", "brussels", "bruxelles", "bucaramanga"
+    "bucharest", "budapest", "buenos aires", "buffalo", "burgos", "bursa", "busan", "caceres", "cadiz", "caen", "cagliari", "cairns", "cairo", "calgary", "cali"
+    "cambridge", "campinas", "campo grande", "canberra", "cancun", "cape town", "caracas", "cardiff", "cartagena", "caruaru", "casablanca", "caserta", "castellon"
+    "catania", "cebu", "chambery", "chandigarh", "charleroi", "charlotte", "cheltenham", "chemnitz", "chengdu", "chennai", "chiang mai", "chicago", "chihuahua"
+    "chittagong", "chongqing", "christchurch", "cincinnati", "ciudad de mexico", "cleveland", "cluj-napoca", "cochabamba", "coimbatore", "coimbra", "colchester"
+    "college park", "college station", "cologne", "colombo", "colorado springs", "columbus", "como", "concepcion", "copenhagen", "cordoba", "cork", "cotonou", "cottbus"
+    "coventry", "cuenca", "cuiaba", "culiacan", "curitiba", "cusco", "da nang", "daegu", "daejeon", "dakar", "dalian", "dallas", "dammam", "dar es salaam", "darmstadt"
+    "darwin", "davao", "delft", "delhi", "den bosch", "den haag", "denpasar", "denver", "derby", "derry", "detroit", "deventer", "dhaka", "dijon", "dnipro", "doha"
+    "dordrecht", "dortmund", "douala", "drammen", "dresden", "drogheda", "dubai", "dublin", "duisburg", "dundalk", "dundee", "dunedin", "durban", "dusseldorf"
+    "edinburgh", "edmonton", "eindhoven", "el paso", "enschede", "erfurt", "esbjerg", "eskilstuna", "espoo", "essen", "esslingen", "evora", "exeter", "faisalabad", "faro"
+    "ferrara", "fes", "firenze", "flensburg", "florence", "florianopolis", "foggia", "fort worth", "fortaleza", "frankfurt", "frankfurt am main", "fredericton"
+    "fredrikstad", "freiburg", "fresno", "fukuoka", "funchal", "gaborone", "galway", "gatineau", "gavle", "gdansk", "geelong", "gelsenkirchen", "geneva", "geneve"
+    "genoa", "genova", "gent", "gera", "ghent", "gijon", "girona", "glasgow", "gloucester", "goiania", "goteborg", "gothenburg", "gottingen", "granada", "graz"
+    "greater boston", "greifswald", "grenoble", "groningen", "guadalajara", "guangzhou", "guayaquil", "guimaraes", "gurgaon", "gurugram", "gwangju", "haarlem", "haifa"
+    "halifax", "halle", "halmstad", "hamburg", "hamilton", "hangzhou", "hannover", "hanoi", "hanover", "harare", "havana", "heidelberg", "heilbronn", "helsingborg"
+    "helsinki", "hermosillo", "hilversum", "hiroshima", "ho chi minh city", "hobart", "hong kong", "honolulu", "houston", "huelva", "hull", "hyderabad", "iasi", "ibadan"
+    "incheon", "indianapolis", "indore", "ingolstadt", "innsbruck", "inverness", "ipswich", "islamabad", "istanbul", "izmir", "jacksonville", "jaipur", "jakarta"
+    "jeddah", "jena", "jerez", "jerusalem", "joao pessoa", "johannesburg", "joinville", "jonkoping", "jyvaskyla", "kampala", "kano", "kanpur", "kansas city", "kaohsiung"
+    "karachi", "karlsruhe", "karlstad", "kassel", "kathmandu", "katowice", "kaunas", "kelowna", "kharkiv", "kiel", "kiev", "kigali", "kilkenny", "kingston", "kiruna"
+    "kisumu", "kitchener", "klagenfurt", "kobe", "kobenhavn", "kochi", "kolkata", "koln", "konstanz", "kosice", "krakow", "krefeld", "kristiansand", "kuala lumpur"
+    "kumasi", "kuwait city", "kyiv", "kyoto", "la habana", "la paz", "la plata", "la rochelle", "lagos", "lahore", "las vegas", "latur", "launceston", "lausanne", "lecce"
+    "leeds", "leicester", "leiden", "leipzig", "leiria", "leon", "letterkenny", "leuven", "liege", "lille", "lima", "limerick", "limoges", "linkoping", "linz", "lisboa"
+    "lisbon", "lisburn", "liverpool", "livorno", "ljubljana", "lleida", "lodz", "logrono", "lome", "london", "londonderry", "londrina", "lorient", "los angeles"
+    "louisville", "luanda", "lubeck", "lublin", "lucca", "lucknow", "ludhiana", "lugano", "lugo", "luik", "lulea", "lund", "lusaka", "luton", "luxembourg", "luzern"
+    "lviv", "lyon", "maastricht", "maceio", "madrid", "magdeburg", "mainz", "makati", "malaga", "malmo", "managua", "manama", "manaus", "manchester", "manhattan"
+    "manila", "manizales", "mannheim", "maputo", "mar del plata", "maracaibo", "maribor", "marseille", "medan", "medellin", "melbourne", "memphis", "mendoza", "merida"
+    "messina", "metz", "mexico city", "miami", "middlesbrough", "milan", "milano", "milwaukee", "minneapolis", "minsk", "modena", "mombasa", "monchengladbach", "moncton"
+    "mons", "monterrey", "montevideo", "montpellier", "montreal", "monza", "morelia", "moscow", "mulhouse", "mumbai", "munchen", "munich", "munster", "murcia", "muscat"
+    "mysore", "nagoya", "nagpur", "nairobi", "namur", "nancy", "nanjing", "nantes", "naples", "napoli", "nashik", "nashville", "natal", "new delhi", "new orleans"
+    "new york", "new york city", "newcastle", "newcastle upon tyne", "newport", "nice", "nijmegen", "nimes", "niteroi", "noida", "norrkoping", "norwich", "nottingham"
+    "novara", "novi sad", "nurnberg", "nyc", "oakland", "oaxaca", "odense", "odesa", "odessa", "offenbach", "oklahoma city", "oldenburg", "olinda", "omaha", "oran"
+    "orebro", "orlando", "orleans", "osaka", "oslo", "osnabruck", "ostersund", "ostrava", "ottawa", "ouagadougou", "oulu", "ourense", "oviedo", "oxford", "padova"
+    "padua", "palermo", "palma", "palmerston north", "pamplona", "panama city", "paris", "parma", "patna", "patras", "pau", "penang", "pereira", "perpignan", "perth"
+    "perugia", "pescara", "peso da regua", "peterborough", "pforzheim", "philadelphia", "phnom penh", "phoenix", "piacenza", "pinhao", "pisa", "pittsburgh", "plovdiv"
+    "plymouth", "plzen", "poitiers", "pontevedra", "port elizabeth", "port harcourt", "portland", "porto", "porto alegre", "portsmouth", "potsdam", "poznan", "pozzuoli"
+    "prague", "praha", "preston", "pretoria", "procida", "puebla", "pune", "qingdao", "quebec", "quebec city", "queens", "queretaro", "quezon city", "quimper", "quintero"
+    "quito", "rabat", "raleigh", "ravenna", "rawalpindi", "recife", "regensburg", "reggio calabria", "reggio emilia", "regina", "reims", "rennes", "reutlingen"
+    "reykjavik", "ribeirao preto", "riga", "rimini", "rio de janeiro", "riyadh", "roma", "rome", "rosario", "rostock", "rotterdam", "rouen", "saarbrucken", "sacramento"
+    "saint louis", "saint-denis", "saint-etienne", "salamanca", "salerno", "salt lake city", "salta", "saltillo", "salvador", "salzburg", "san antonio", "san diego"
+    "san francisco", "san francisco bay area", "san jose", "san juan", "san sebastian", "santa cruz de la sierra", "santa fe", "santander", "santiago", "santo domingo"
+    "santos", "sao luis", "sao paulo", "sapporo", "sarajevo", "saskatoon", "sassari", "schwerin", "seattle", "semarang", "sendai", "seoul", "setubal", "sevilla"
+    "seville", "sfax", "shanghai", "sharjah", "sheffield", "shenzhen", "sherbrooke", "singapore", "siracusa", "skopje", "sligo", "sodertalje", "sofia", "sorocaba"
+    "sorrento", "southampton", "split", "st. gallen", "st. john's", "st. louis", "state college", "stavanger", "stirling", "stockholm", "stoke-on-trent", "strasbourg"
+    "stuttgart", "sunderland", "sundsvall", "surabaya", "surat", "suwon", "suzhou", "swansea", "swindon", "sydney", "szczecin", "taichung", "tainan", "taipei", "tallinn"
+    "tampa", "tampere", "tanger", "tarragona", "tartu", "tauranga", "tegucigalpa", "tel aviv", "temuco", "teresina", "the bronx", "the hague", "thessaloniki"
+    "thiruvananthapuram", "tianjin", "tijuana", "tilburg", "timisoara", "tirana", "tokyo", "toledo", "toluca", "toowoomba", "torino", "toronto", "toulon", "toulouse"
+    "tours", "townsville", "trento", "trier", "trieste", "tromso", "trondheim", "trujillo", "tubingen", "tucson", "tucuman", "tulsa", "tunis", "turin", "turku"
+    "uberlandia", "udine", "ulm", "umea", "universal city", "university city", "university park", "uppsala", "utrecht", "vadodara", "valencia", "valladolid", "valparaiso"
+    "vancouver", "vantaa", "varna", "vasteras", "vaxjo", "venezia", "venice", "veracruz", "verona", "viana do castelo", "vicenza", "vienna", "vigo", "vila real"
+    "villeurbanne", "vilnius", "vina del mar", "visakhapatnam", "viseu", "vitoria", "waalwijk", "warrington", "warsaw", "warszawa", "washington", "waterford"
+    "wellington", "west university place", "wien", "wiesbaden", "windhoek", "windsor", "winnipeg", "winterthur", "wolfsburg", "wollongong", "wolverhampton", "wroclaw"
+    "wuhan", "wuppertal", "wurzburg", "xi'an", "xiamen", "yaounde", "yogyakarta", "yokohama", "zaandam", "zagreb", "zaragoza", "zurich", "zwolle", "上海", "京都", "北京"
+    "大阪", "广州", "東京", "深圳"
+]
+
+/// Countries, states and provinces.
+const REGIONS: [str; 463] = [
+    "afghanistan", "afrique du sud", "agypten", "alabama", "alaska", "albania", "alberta", "alemanha", "alemania", "algeria", "algerie", "allemagne", "andalucia"
+    "andorra", "angleterre", "angola", "argelia", "argentina", "arizona", "arkansas", "armenia", "australia", "australie", "australien", "austria", "autriche"
+    "azerbaijan", "baden-wurttemberg", "bahamas", "bahrain", "bangladesh", "barbados", "bavaria", "bayern", "belarus", "belgica", "belgie", "belgien", "belgio"
+    "belgique", "belgium", "belize", "benin", "bermuda", "bhutan", "bolivia", "bolivie", "bosnia and herzegovina", "botswana", "brasil", "brasile", "brasilien", "brazil"
+    "bresil", "bretagne", "british columbia", "brunei", "bulgaria", "burkina faso", "burundi", "cabo verde", "california", "cambodia", "cameroon", "cameroun", "canada"
+    "cape verde", "catalonia", "cataluna", "cdmx", "chad", "chile", "china", "chine", "colombia", "colombie", "colorado", "congo", "connecticut", "corea", "corea del sur"
+    "coree du sud", "costa rica", "cote d'ivoire", "croacia", "croatia", "croatie", "croazia", "cuba", "cyprus", "czech republic", "czechia", "d.f", "danemark"
+    "danimarca", "danmark", "delaware", "democratic republic of the congo", "denemarken", "denmark", "deutschland", "dinamarca", "district of columbia", "djibouti"
+    "dominican republic", "duitsland", "ecosse", "ecuador", "edo. de mexico", "egipto", "egitto", "egypt", "egypte", "el salvador", "england", "equateur", "eritrea"
+    "escocia", "espagne", "espana", "espanha", "estados unidos", "estonia", "eswatini", "etats-unis", "ethiopia", "fiji", "filipinas", "finland", "finlande", "finlandia"
+    "finnland", "florida", "franca", "france", "francia", "frankreich", "frankrijk", "frankrike", "gabon", "gambia", "georgia", "germania", "germany", "ghana", "giappone"
+    "great britain", "grece", "grecia", "greece", "greenland", "grenada", "griechenland", "guam", "guatemala", "guinea", "gujarat", "guyana", "haiti", "hawaii", "hawaiʻi"
+    "hesse", "hessen", "holanda", "honduras", "hong kong", "hongrie", "hungary", "hungria", "iceland", "idaho", "ile-de-france", "illinois", "india", "indiana", "indien"
+    "indonesia", "inghilterra", "inglaterra", "iowa", "iran", "iraq", "ireland", "irland", "irlanda", "irlande", "islanda", "islande", "islandia", "israel", "italia"
+    "italie", "italien", "italy", "ivory coast", "jal", "jamaica", "japan", "japon", "jordan", "kansas", "karnataka", "kazakhstan", "kentucky", "kenya", "kerala", "korea"
+    "kosovo", "kroatien", "kuwait", "kyrgyzstan", "laos", "latvia", "lebanon", "lesotho", "liban", "libano", "libanon", "liberia", "libya", "liechtenstein", "lithuania"
+    "lombardia", "lombardy", "louisiana", "luxembourg", "luxemburg", "macau", "madagascar", "maharashtra", "maine", "malawi", "malaysia", "maldives", "mali", "malta"
+    "manitoba", "maroc", "marocco", "marokko", "marruecos", "maryland", "massachusetts", "mauritania", "mauritius", "messico", "mexico", "mexiko", "mexique", "michigan"
+    "minnesota", "mississippi", "missouri", "mocambique", "moldova", "monaco", "mongolia", "montana", "montenegro", "morocco", "mozambique", "myanmar", "n. l", "n.l"
+    "namibia", "nebraska", "nederland", "nepal", "netherlands", "nevada", "new brunswick", "new hampshire", "new jersey", "new mexico", "new south wales", "new york"
+    "new zealand", "newfoundland and labrador", "nicaragua", "niederlande", "niedersachsen", "niger", "nigeria", "noorwegen", "nordrhein-westfalen", "norge", "normandie"
+    "north carolina", "north dakota", "north korea", "north macedonia", "northern ireland", "noruega", "norvege", "norvegia", "norway", "norwegen", "nouvelle-zelande"
+    "nova scotia", "nueva zelanda", "occitanie", "ohio", "oklahoma", "olanda", "oman", "ontario", "oostenrijk", "oregon", "osterreich", "paesi bassi", "paises bajos"
+    "pakistan", "palestine", "panama", "papua new guinea", "paraguay", "pays-bas", "pennsylvania", "perou", "peru", "philippines", "piemonte", "poland", "polen"
+    "pologne", "polonia", "polska", "portogallo", "portugal", "prince edward island", "puerto rico", "punjab", "qatar", "qro", "quebec", "queensland", "regno unito"
+    "reino unido", "republica dominicana", "rhode island", "romania", "roumanie", "royaume-uni", "rumania", "rumanien", "rusia", "russia", "russie", "russland", "rwanda"
+    "sachsen", "saint lucia", "samoa", "san marino", "saskatchewan", "saudi arabia", "saxony", "schottland", "schweden", "schweiz", "scotland", "scozia", "senegal"
+    "serbia", "sevilla", "seychelles", "sierra leone", "singapore", "slovakia", "slovenia", "solomon islands", "somalia", "south africa", "south carolina", "south dakota"
+    "south korea", "south sudan", "spagna", "spain", "spanien", "spanje", "sri lanka", "stati uniti", "sudafrica", "sudafrika", "sudan", "suecia", "suede", "suica"
+    "suisse", "suiza", "suriname", "sverige", "svezia", "svizzera", "sweden", "switzerland", "syria", "taiwan", "tajikistan", "tamil nadu", "tanzania", "tchequie"
+    "telangana", "tennessee", "texas", "thailand", "the bahamas", "the netherlands", "togo", "tonga", "toscana", "trinidad and tobago", "tschechien", "tunez", "tunisia"
+    "tunisie", "turchia", "turkei", "turkey", "turkiye", "turkmenistan", "turquia", "turquie", "tyskland", "u.k.", "u.s.", "u.s.a.", "uae", "uganda", "uk", "ukraine"
+    "ungarn", "ungheria", "united arab emirates", "united kingdom", "united states", "united states of america", "uruguay", "us", "usa", "utah", "uzbekistan", "vanuatu"
+    "venezuela", "vermont", "victoria", "vietnam", "virginia", "wales", "washington", "west virginia", "wisconsin", "wyoming", "yemen", "yukon", "zambia", "zimbabwe"
+    "zweden", "zwitserland", "한국", "中国", "日本"
+]
+
+/// States and provinces in capitals.
+const CODES: [str; 93] = [
+    "AB", "AC", "ACT", "AK", "AL", "AM", "AP", "AR", "AZ", "BA", "BC", "CA", "CE", "CO", "CT", "DC", "DE", "ES", "FL", "GA", "GO", "GU", "HI", "IA"
+    "ID", "IL", "IN", "KS", "KY", "LA", "MA", "MB", "MD", "ME", "MG", "MI", "MN", "MO", "MS", "MT", "NB", "NC", "ND", "NE", "NH", "NJ", "NL", "NM"
+    "NS", "NSW", "NT", "NU", "NV", "NY", "OH", "OK", "ON", "OR", "PA", "PB", "PE", "PR", "QC", "QLD", "RI", "RJ", "RN", "RO", "RR", "RS", "SC", "SD"
+    "SE", "SK", "SP", "TAS", "TN", "TO", "TX", "UAE", "UK", "US", "USA", "UT", "VA", "VI", "VIC", "VT", "WA", "WI", "WV", "WY", "YT"
+]
+
+/// What stands where a place would.
+const MODES: [str; 19] = [
+    "a distance", "distance", "distance learning", "fully remote", "home office", "hybrid", "nationwide", "on site", "on-site", "online", "onsite", "remote", "remoto"
+    "telecommute", "teletravail", "various locations", "virtual", "work from home", "worldwide", 
+]

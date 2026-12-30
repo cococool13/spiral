@@ -13,6 +13,7 @@ pub shareable extern service ReadSys {
     priv fn page_count(d: mac.Obj) -> u64 = "CGPDFDocumentGetNumberOfPages"
     priv fn page(d: mac.Obj, number: u64) -> Option<mac.Obj> = "CGPDFDocumentGetPage"
     priv fn page_box(p: mac.Obj, which: i32) -> mac.Rect = "CGPDFPageGetBoxRect"
+    priv fn page_turn(p: mac.Obj) -> i32 = "CGPDFPageGetRotationAngle"
     priv fn page_dict(p: mac.Obj) -> Option<Node> = "CGPDFPageGetDictionary"
     priv fn dict(d: Node, key: std.ffi.CStr, mut out: Option<Node>) -> bool = "CGPDFDictionaryGetDictionary"
     /// The same two by a name read from the page.
@@ -36,7 +37,8 @@ pub shareable extern service ReadSys {
 priv const DEEPEST_FORM: u64 = 8
 priv const MOST_FORMS: u64 = 5_000
 /// No resume draws more. Reading stops and keeps what it has.
-priv const MOST_LETTERS: u64 = 1_000_000
+priv const MOST_LETTERS: u64 = 400_000
+priv const MOST_PAGES: u64 = 40
 
 /// `[a, b, c, d, x, y]`, as a PDF writes a matrix.
 @derive(Copy)
@@ -61,6 +63,9 @@ priv struct Drawing {
     stretch: f64 = 1.0
     leading: f64 = 0.0
     rise: f64 = 0.0
+    /// How letters are drawn: 2 is with an outline too, 3 is not at all.
+    mode: i64 = 0
+    line_width: f64 = 1.0
 }
 
 /// How a font's codes become characters and widths.
@@ -72,6 +77,10 @@ priv struct Type {
     other_width: f64
     /// Letter space to text space: a thousandth, but for a font drawn as little pictures.
     scale: f64
+    bold: bool = false
+    italic: bool = false
+    /// Its characters are pictures: arrows, dots and ticks.
+    pictures: bool = false
 }
 
 priv struct Reader {
@@ -83,7 +92,10 @@ priv struct Reader {
     names: Map<str, u32>
 }
 
-priv fn read_pdf(bytes: [u8]) -> str needs { ReadSys, Sys, mac.Cf } fails { Unreadable } {
+/// The pages of a PDF, and which of them have no letters of their own: the sheet and the page number.
+priv struct Leaves { sheets: Vec<resume.layout.Sheet> = [], pictures: Vec<(u64, u64)> = [] }
+
+priv fn read_pdf(bytes: [u8]) -> Leaves needs { ReadSys, Sys, mac.Cf } fails { Unreadable } {
     let locked = "That PDF is protected with a password, so its text cannot be read. Open it, save an unprotected copy, and choose that — or paste the text instead."
     let damaged = "That PDF could not be read — it may be damaged. Try opening it and re-saving it as a PDF, or paste the text instead."
     let data = mac.Cf.data(.None, bytes)
@@ -96,20 +108,56 @@ priv fn read_pdf(bytes: [u8]) -> str needs { ReadSys, Sys, mac.Cf } fails { Unre
     let pages = ReadSys.page_count(doc)
     if pages == 0 { fail Unreadable { why: if find_bytes(bytes, "/Encrypt", 0) is .Some(_) { move locked } else { move damaged } } }
     let r = Reader { names: glyph_names() }
-    let out: Vec<str> = []
-    for n in 1..pages + 1 {
+    let out = Leaves {}
+    for n in 1..std.num.min(pages, MOST_PAGES) + 1 {
         if r.letters >= MOST_LETTERS { break }
-        if ReadSys.page(doc, n) is .Some(p) && ReadSys.page_dict(p) is .Some(dict) {
-            let frame = ReadSys.page_box(p, 0)
-            let sheet = Sheet { width: frame.size.width.max(1.0), height: frame.size.height }
-            r.draw(mut sheet, page_content(dict), inherited(dict, c"Resources"), Drawing {}, 0)
-            out.push(read_sheet(sheet))
-        }
+        let p = ReadSys.page(doc, n) ?? continue
+        let dict = ReadSys.page_dict(p) ?? continue
+        let frame = ReadSys.page_box(p, 0)
+        let (upright, width, height) = turned(frame, ReadSys.page_turn(p))
+        let d = Drawn { width: width.max(1.0), height }
+        r.draw(mut d, page_content(dict), inherited(dict, c"Resources"), Drawing { page: upright }, 0)
+        let shown = d.letters.len()
+        if shown < LEAST_LETTERS || d.lost * 4 > shown { out.pictures.push((out.sheets.len(), n)) }
+        out.sheets.push(sheet_of(d))
     }
-    let lines: Vec<str> = []
-    for page in out { for l in page.lines() { if !std.text.trim(l).is_empty() { lines.push(l.clone()) } } }
-    if lines.is_empty() { fail Unreadable { why: "That PDF has no text in it — it looks like a scan or a picture of a resume. Paste the text instead, or export a PDF from the original document." } }
-    std.text.join(lines, "\n")
+    out
+}
+
+/// Reads the pages that are pictures the way a photo is read.
+priv fn look_at_pictures(mut pages: Leaves, bytes: [u8]) needs { ReadSys, ScanSys, Sys, mac.Cf, mac.Ns } {
+    if pages.pictures.is_empty() { return }
+    let data = mac.Cf.data(.None, bytes)
+    defer mac.Cf.release(data)
+    let provider = Sys.provider(data) ?? return
+    defer mac.Cf.release(provider)
+    let doc = ReadSys.document(provider) ?? return
+    defer mac.Cf.release(doc)
+    for (at, n) in pages.pictures[..std.num.min(pages.pictures.len(), MOST_SCANS)] {
+        let p = ReadSys.page(doc, n) ?? continue
+        let (_, width, height) = turned(ReadSys.page_box(p, 0), ReadSys.page_turn(p))
+        if scan_page(p, width.max(1.0), height) is .Some(sheet) && sheet.pieces.len() > 0 { pages.sheets[at] = sheet }
+    }
+}
+
+priv fn has_text(pages: Leaves) -> bool { pages.sheets.any({ s => s.pieces.len() > 0 }) }
+
+/// Fewer letters than this on a page are a page number under a picture.
+priv const LEAST_LETTERS: u64 = 24
+
+/// The page the way it is looked at, whatever corner it is measured from and whichever way it was
+/// turned.
+priv fn turned(frame: mac.Rect, by: i32) -> (Matrix, f64, f64) {
+    let x = frame.origin.x
+    let y = frame.origin.y
+    let w = frame.size.width
+    let h = frame.size.height
+    match (by % 360 + 360) % 360 {
+        90 => (Matrix { a: 0.0, b: -1.0, c: 1.0, d: 0.0, x: 0.0 - y, y: w + x }, h, w)
+        180 => (Matrix { a: -1.0, d: -1.0, x: w + x, y: h + y }, w, h)
+        270 => (Matrix { a: 0.0, b: 1.0, c: -1.0, d: 0.0, x: h + y, y: 0.0 - x }, h, w)
+        _ => (Matrix { x: 0.0 - x, y: 0.0 - y }, w, h)
+    }
 }
 
 priv fn dict_in(d: Node, key: std.ffi.CStr) -> Option<Node> needs { ReadSys } {
@@ -198,13 +246,14 @@ priv fn numbers_at(a: Node) -> Vec<f64> needs { ReadSys } {
 }
 
 /// Runs one content stream and puts the letters it draws on `sheet`.
-priv fn Reader.draw(mut r: Reader, mut sheet: Sheet, move content: Vec<u8>, resources: Option<Node>, start: Drawing, deep: u64) needs { ReadSys, Sys, mac.Cf } {
+priv fn Reader.draw(mut r: Reader, mut sheet: Drawn, move content: Vec<u8>, resources: Option<Node>, start: Drawing, deep: u64) needs { ReadSys, Sys, mac.Cf } {
     let now = start
     let kept: Vec<Drawing> = []
     let line = Matrix {}
     let at = Matrix {}
     let words = Words { b: move content }
     let args: Vec<Word> = []
+    let shape = Outline {}
     while next_word(mut words) is .Some(w) {
         let .Op(op) = w else {
             args.push(move w)
@@ -256,6 +305,19 @@ priv fn Reader.draw(mut r: Reader, mut sheet: Sheet, move content: Vec<u8>, reso
                 }
             }
             "Do" => if k > 0 && args[k - 1] is .Name(name) { r.form(mut sheet, resources, name, now, deep) }
+            "Tr" => if k > 0 { now.mode = n[k - 1].to_i64() }
+            "w" => if k > 0 { now.line_width = n[k - 1] }
+            "re" => if k >= 4 {
+                shape.add(now.page, n[0], n[1])
+                shape.add(now.page, n[0] + n[2], n[1] + n[3])
+            }
+            "m" | "l" => if k >= 2 { shape.add(now.page, n[0], n[1]) }
+            "c" | "v" | "y" => if k >= 4 { shape.add(now.page, n[k - 2], n[k - 1]) }
+            "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" | "S" | "s" => {
+                shape.paint(mut sheet, if op == "S" || op == "s" { now.line_width * now.page.a.hypot(now.page.b) } else { 0.0 })
+                shape = Outline {}
+            }
+            "n" => shape = Outline {}
             "ID" => skip_picture(mut words)
             _ => {}
         }
@@ -264,8 +326,30 @@ priv fn Reader.draw(mut r: Reader, mut sheet: Sheet, move content: Vec<u8>, reso
     }
 }
 
+/// The box around a shape being drawn.
+@derive(Copy)
+priv struct Outline { x0: f64 = 1.0e9, x1: f64 = -1.0e9, y0: f64 = 1.0e9, y1: f64 = -1.0e9 }
+
+priv fn Outline.add(mut s: Outline, page: Matrix, x: f64, y: f64) {
+    let px = x * page.a + y * page.c + page.x
+    let py = x * page.b + y * page.d + page.y
+    s.x0 = s.x0.min(px)
+    s.x1 = s.x1.max(px)
+    s.y0 = s.y0.min(py)
+    s.y1 = s.y1.max(py)
+}
+
+/// Keeps a shape that is a line across the page, or small enough to be a bullet.
+priv fn Outline.paint(s: Outline, mut sheet: Drawn, thick: f64) {
+    let w = s.x1 - s.x0
+    let h = s.y1 - s.y0
+    if !(w >= 0.0 && h >= 0.0) || sheet.rules.len() + sheet.dots.len() >= MOST_RULES { return }
+    if h + thick <= 3.0 && w > 40.0 { sheet.rules.push(resume.layout.Rule { x0: s.x0, x1: s.x1, y: sheet.height - s.y0 }) }
+    if w >= 1.5 && w <= 8.0 && (w - h).abs() <= 1.0 { sheet.dots.push((s.x0, s.x1, sheet.height - (s.y0 + s.y1) / 2.0)) }
+}
+
 /// Draws a form: a piece of page kept once and used by name.
-priv fn Reader.form(mut r: Reader, mut sheet: Sheet, resources: Option<Node>, name: str, now: Drawing, deep: u64) needs { ReadSys, Sys, mac.Cf } {
+priv fn Reader.form(mut r: Reader, mut sheet: Drawn, resources: Option<Node>, name: str, now: Drawing, deep: u64) needs { ReadSys, Sys, mac.Cf } {
     let .Some(res) = resources else { return }
     let forms = dict_in(res, c"XObject") ?? return
     let stream = stream_named(forms, name) ?? return
@@ -279,7 +363,7 @@ priv fn Reader.form(mut r: Reader, mut sheet: Sheet, resources: Option<Node>, na
 }
 
 /// Draws a string and moves past it.
-priv fn Reader.show(mut r: Reader, mut sheet: Sheet, now: Drawing, mut at: Matrix, s: Vec<u8>) {
+priv fn Reader.show(mut r: Reader, mut sheet: Drawn, now: Drawing, mut at: Matrix, s: Vec<u8>) {
     let .Some(f) = now.font else { return }
     let font: view Type = r.fonts[f]
     let step: u64 = if font.wide { 2 } else { 1 }
@@ -289,15 +373,23 @@ priv fn Reader.show(mut r: Reader, mut sheet: Sheet, now: Drawing, mut at: Matri
         i += step
         let width = (font.widths.lookup(code) ?? font.other_width) * font.scale
         let to = at.then(now.page)
-        if font.text.lookup(code) is .Some(text) && !text.is_empty() && text != "\n" && text != "\r" {
+        let known = font.text.lookup(code)
+        if known is .None || (known is .Some(t) && (t.is_empty() || t == "\u{fffd}")) { if width > 0.0 { sheet.lost += 1 } }
+        if known is .Some(text) && !text.is_empty() && text != "\n" && text != "\r" {
             let base = Matrix { x: 0.0, y: now.rise }.then(to)
             let size = ((to.c.hypot(to.d)) * now.size).abs().max(1.0)
             // Letter-spacing belongs to the letter, or a spaced heading reads as separate words.
             let across = ((width * now.size + now.letter_space.max(0.0)) * to.a.hypot(to.b) * now.stretch).abs()
-            put(mut sheet, base.x, sheet.height - base.y, across, size, text)
+            if now.mode == 3 || now.mode == 7 { sheet.hidden += 1 } else {
+                put(mut sheet, base.x, sheet.height - base.y, across, size, if font.pictures && is_picture(text) { "•" } else { text }, font.bold || now.mode == 2, font.italic)
+            }
             r.letters += 1
         }
         let gap = now.letter_space + (if step == 1 && code == 32 { now.word_space } else { 0.0 })
         at = Matrix { x: (width * now.size + gap) * now.stretch }.then(at)
     }
 }
+
+/// Whether a character of a font of pictures could stand in front of a line. Word writes its bullets as
+/// letters of such fonts.
+priv fn is_picture(s: str) -> bool { std.text.trim(s).len() > 0 }

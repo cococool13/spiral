@@ -27,21 +27,29 @@ priv const OPAQUE_RGBX: u32 = 5
 priv const HIGH: i32 = 3
 
 /// Each Core Graphics key is a string holding its own name, so workers can use the names directly.
-/// Decodes `file` to exactly `width` by `height`, scaled to cover and centred, over black.
-pub fn cover(file: [u8], width: u64, height: u64) -> Picture needs { Cf, Ns, PictureSys } fails { NotAPicture } {
-    with_pool() {
-        let data = Cf.data(.None, file)
-        defer Cf.release(data)
-        let .Some(source) = PictureSys.source(data, .None) else { fail NotAPicture {} }
-        defer Cf.release(source)
-        // The longest side needed to cover the frame, up to a 4:1 panorama.
-        let side = std.num.max(width, height)
+/// The picture in `file`, the right way up, with its longest side at most `side`. Give it back with
+/// `Cf.release`.
+pub fn decoded(file: [u8], side: u64) -> Obj needs { Cf, Ns, PictureSys } fails { NotAPicture } {
+    let data = Cf.data(.None, file)
+    defer Cf.release(data)
+    let .Some(source) = PictureSys.source(data, .None) else { fail NotAPicture {} }
+    defer Cf.release(source)
+    let made: Option<Obj> = with_pool() {
         let options = Ns.new(Ns.dict_class())
         defer Cf.release(options)
         Ns.dict_set(options, Ns.number_bool(Ns.number_class(), true), string("kCGImageSourceCreateThumbnailFromImageAlways"))
         Ns.dict_set(options, Ns.number_bool(Ns.number_class(), true), string("kCGImageSourceCreateThumbnailWithTransform"))
-        Ns.dict_set(options, Ns.number_int(Ns.number_class(), (side * 2).to_i64()), string("kCGImageSourceThumbnailMaxPixelSize"))
-        let .Some(image) = PictureSys.thumbnail(source, 0, options) else { fail NotAPicture {} }
+        Ns.dict_set(options, Ns.number_int(Ns.number_class(), side.to_i64()), string("kCGImageSourceThumbnailMaxPixelSize"))
+        PictureSys.thumbnail(source, 0, options)
+    }
+    made ?? fail NotAPicture {}
+}
+
+/// Decodes `file` to exactly `width` by `height`, scaled to cover and centred, over black.
+pub fn cover(file: [u8], width: u64, height: u64) -> Picture needs { Cf, Ns, PictureSys } fails { NotAPicture } {
+    with_pool() {
+        // The longest side needed to cover the frame, up to a 4:1 panorama.
+        let image = decoded(file, std.num.max(width, height) * 2)?
         defer Cf.release(image)
         let space = PictureSys.color_space(string("kCGColorSpaceSRGB"))
         defer Cf.release(space)
