@@ -60,7 +60,7 @@ def draw(row, c, spec, folder, browser):
     if spec["make"] == "html":
         page = browser.new_page()
         page.set_content(html_pages.page(f, dict(spec, lang=c["lang"])))
-        page.pdf(path=str(target), prefer_css_page_size=True, print_background=True)
+        page.pdf(path=str(target), prefer_css_page_size=True, print_background=True, **html_pages.running(v, spec))
         page.close()
     elif spec["make"] == "docx":
         words_docx.write(f, spec, target)

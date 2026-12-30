@@ -120,6 +120,14 @@ def page(f, spec):
     return f"<!doctype html><html lang={spec.get('lang', 'en')}><meta charset=utf-8><title>{escape(spec.get('doc_title', 'Resume'))}</title><style>{css}</style><body>{inner}</body></html>"
 
 
+def running(v, spec):
+    """The name and page number some people print at the foot of every page."""
+    if not spec.get("running"):
+        return {}
+    text = escape(spec["running"].format(name=v["name"])).replace("#", "<span class=pageNumber></span>").replace("~", "<span class=totalPages></span>")
+    return dict(display_header_footer=True, header_template="<span></span>", footer_template=f"<div style='font:8px Helvetica;width:100%;text-align:center'>{text}</div>")
+
+
 def two(width, gap="1.6em", order="aside", more=""):
     cols = f"{width} 1fr" if order == "aside" else f"1fr {width}"
     place = "" if order == "aside" else ".grid2>aside{order:2}"
