@@ -230,6 +230,38 @@ test "a kept copy is the screen's size, the right way up, and holds the focus" {
     }
 }
 
+test "a JPEG only looked at is not drawn unless it has to be turned, and each screen shows its part of the same one" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, mac.PictureSys, Sys } {
+        let t = std.test.TempDir.with_prefix("stage")?
+        defer std.test.TempDir.close_quiet(move t)
+        let flat = std.path.join(t.path(), "flag.bmp")
+        let full = std.path.join(t.path(), "flag.jpg")
+        std.sys.Fs.write(flat, flag())?
+        let .Some(image) = decode(flat, 40) else { assert false; return }
+        defer mac.Cf.release(image)
+        let turned = std.path.join(t.path(), "turned.jpg")
+        for f in [(full.clone(), 1i64), (turned.clone(), 3i64)] {
+            let .Some(out) = Sys.destination(mac.Ns.file_url_with(mac.Ns.url_class(), mac.string(f.0)), mac.string("public.jpeg"), 1, .None) else { assert false; return }
+            defer mac.Cf.release(out)
+            let facts = mac.Ns.new(mac.Ns.dict_class())
+            defer mac.Cf.release(facts)
+            mac.Ns.dict_set(facts, mac.Ns.number_int(mac.Ns.number_class(), f.1), mac.string("Orientation"))
+            Sys.add_image(out, image, facts)
+            assert Sys.finalize(out)
+        }
+        let wide = Place { index: 0, name: "Studio", x: 0.0, y: 0.0, wide: 64.0, tall: 32.0, width: 128, height: 64 }
+        let tall = Place { index: 1, name: "Side", width: 64, height: 128, ..wide.clone() }
+        let p = Picture { preview: "", width: 40, height: 40 }
+        // One that lies upside down in its file is turned, and that takes drawing.
+        for file in [full.clone(), flat, turned] {
+            let cuts = (work(Job { turn: 0, root: t.path(), picture: p.clone(), file: file.clone(), screens: [wide.clone(), tall.clone()], aim: .Look }).cuts)?
+            assert Sys.equal(cuts[0].surface, cuts[1].surface) == (file == full)
+            assert cuts[0].part == (if file == full { p.crop(128, 64) } else { ALL })
+            release(cuts)
+        }
+    }
+}
+
 test "a file that is not a picture is refused" {
     provide { std.sys.Host, mac.Cf, mac.Ns, mac.PictureSys, Sys } {
         let job = Job { turn: 0, root: "/tmp", picture: Picture { preview: "", width: 40, height: 40 }, file: "/etc/hosts", screens: [], aim: .Keep }
@@ -321,6 +353,27 @@ test "a moving wallpaper can be replaced twice and comes back on the second pres
             assert undo(root)? == .Some(["/stand-in.heic"])
             assert Choice.read() == .Some(first.clone())
             assert (try undo(root)) is .Err(.NothingToUndo)
+        }
+    }
+}
+
+test "one of Apple's own pictures comes back as Apple's, and a plain one as a plain one" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        for file in ["/System/Library/Pink.madesktop", "/own/pink.heic"] {
+            let t = std.test.TempDir.with_prefix("stage")?
+            defer std.test.TempDir.close_quiet(move t)
+            let root = t.path()
+            let own = lay(root, "own/pink.heic")?
+            let plain = file.starts_with("/own")
+            let kept = lay(root, "wallpapers/1x1/a.heic")?
+            let first = listing(picture(if plain { own.clone() } else { file.clone() }), [])
+            // macOS names the file it draws, whichever it is.
+            provide { List(first.clone()), Desk([on("Studio", 0, own)], "none") } {
+                change(root, [on("Studio", 0, kept)])?
+                Choice.write(listing(picture(kept), []))?
+                assert undo(root)? == (if plain { .None } else { .Some([own.clone()]) })
+                assert (Choice.read() == .Some(first.clone())) == !plain
+            }
         }
     }
 }

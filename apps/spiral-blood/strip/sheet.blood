@@ -33,11 +33,11 @@ pub struct Sheet {
     rail: mac.Obj
     glass: mac.Obj
     field: mac.Obj
-    buttons: Vec<mac.Obj>
+    buttons: Vec<mac.Obj> = []
     credit: mac.Obj
     /// Said where the pictures would be.
     line: mac.Obj
-    clock: mac.Obj
+    clock: Option<mac.Obj> = .None
     menu: mac.Obj
     /// Who had the app before, for when the big window opens.
     theirs: Option<mac.Obj> = .None
@@ -86,6 +86,8 @@ priv const FIELD: f64 = 190.0
 priv const CREDIT_Y: f64 = 193.0
 priv const CREDIT_TALL: f64 = 19.0
 priv const EDGE: f64 = 14.0
+/// As long as the band takes to come by itself.
+priv const RISE: f64 = 0.45
 
 priv fn post(what: i16, one: i64) needs { Sys } {
     let at = mac.Point { x: 0.0, y: 0.0 }
@@ -186,25 +188,29 @@ pub fn Sheet.open() -> Sheet needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
         Sys.add_view(view, glass)
         let field = search_field()
         Sys.add_view(glass, field)
-        let ink = color(kit.brand.on_glass(), 1.0)
-        let buttons: Vec<mac.Obj> = []
-        for b in [("Put back", BACK), ("Resume", RESUME), ("Settings", SETTINGS)] {
-            let made = Sys.button(Sys.button_class(), mac.string(b.0), hand, Sys.selector(c"press:"))
-            Sys.border(made, false)
-            Sys.set_tag(made, b.1.to_i64())
-            Sys.title(made, rich(b.0, 13.0, 0.23, ink, false))
-            Sys.add_view(glass, made)
-            buttons.push(made)
-        }
         let credit = words(desk.scale)
         let line = words(desk.scale)
         Sys.add(Sys.layer(view), credit)
         Sys.add(Sys.layer(view), line)
-        let clock = mac.Cf.retain(Sys.link(view, hand, Sys.selector(c"frame:")))
-        Sys.pause(clock, true)
-        Sys.join(clock, Sys.run_loop(Sys.loop_class()), mac.string("kCFRunLoopDefaultMode"))
-        Sheet { app, hand, window, view, rail, glass, field, buttons, credit, line, clock, menu: make_menu(hand), desk }
+        Sheet { app, hand, window, view, rail, glass, field, credit, line, menu: make_menu(hand), desk }
     }
+}
+
+/// What the first pictures do not need. It takes as long as everything before it but the app itself.
+priv fn Sheet.furnish(mut s: Sheet) needs { Sys, mac.Cf, mac.Ns } {
+    let ink = color(kit.brand.on_glass(), 1.0)
+    for b in [("Put back", BACK), ("Resume", RESUME), ("Settings", SETTINGS)] {
+        let made = Sys.button(Sys.button_class(), mac.string(b.0), s.hand, Sys.selector(c"press:"))
+        Sys.border(made, false)
+        Sys.set_tag(made, b.1.to_i64())
+        Sys.title(made, rich(b.0, 13.0, 0.23, ink, false))
+        Sys.add_view(s.glass, made)
+        s.buttons.push(made)
+    }
+    let clock = mac.Cf.retain(Sys.link(s.view, s.hand, Sys.selector(c"frame:")))
+    Sys.pause(clock, true)
+    Sys.join(clock, Sys.run_loop(Sys.loop_class()), mac.string("kCFRunLoopDefaultMode"))
+    s.clock = .Some(clock)
 }
 
 priv fn search_field() -> mac.Obj needs { Sys, mac.Cf, mac.Ns } {
@@ -261,7 +267,11 @@ pub fn Sheet.enter(mut s: Sheet, first: bool) needs { Sys, mac.Cf, mac.Ns } {
         s.their_menu = Sys.main_menu(s.app).map({ move m => mac.Cf.retain(m) })
         Sys.set_delegate(s.app, .Some(s.hand))
         Sys.set_main_menu(s.app, .Some(s.menu))
-        if first { Sys.launched(s.app) }
+        if first {
+            s.furnish()
+            if !calm() { rise(Sys.layer(s.glass), PILL_Y + PILL) }
+            Sys.launched(s.app)
+        }
         Sys.activate(s.app, true)
     }
 }
@@ -279,9 +289,12 @@ pub fn Sheet.leave(mut s: Sheet) needs { Sys, mac.Cf } {
 }
 
 pub fn Sheet.close(move s: Sheet) needs { Sys, mac.Cf } {
-    Sys.end(s.clock)
     s.leave()
-    for o in [s.clock, s.window, s.rail, s.credit, s.line, s.glass, s.field, s.menu, s.hand] { mac.Cf.release(o) }
+    if s.clock is .Some(c) {
+        Sys.end(c)
+        mac.Cf.release(c)
+    }
+    for o in [s.window, s.rail, s.credit, s.line, s.glass, s.field, s.menu, s.hand] { mac.Cf.release(o) }
 }
 
 // Screens and the pointer.
@@ -321,6 +334,20 @@ pub fn Sheet.follow(mut s: Sheet) -> bool needs { Sys, mac.Cf, mac.Ns, mac.Deskt
     for t in [s.credit, s.line] { Sys.sharp(t, d.scale) }
     s.glass_wide = 0.0
     true
+}
+
+/// The points across and the pixels in each, of the screen the pointer is on. Any thread, and before there
+/// is an app.
+pub fn screen_ahead() -> (f64, f64) needs { Sys, mac.Cf } {
+    let .Some(e) = Sys.cursor(.None) else { return (1440.0, 2.0) }
+    defer mac.Cf.release(e)
+    let display: u32 = 0
+    let found: u32 = 0
+    let _ = Sys.displays_at(Sys.cursor_at(e), 1, mut display, mut found)
+    let .Some(m) = Sys.mode(display) else { return (1440.0, 2.0) }
+    defer mac.Cf.release(m)
+    let across = Sys.mode_points(m).to_f64()
+    (across, Sys.mode_pixels(m).to_f64() / across)
 }
 
 /// The pointer, from the window's bottom left corner.
@@ -373,6 +400,26 @@ pub fn calm() -> bool needs { Sys } { Sys.calm(Sys.workspace(Sys.workspace_class
 
 // Showing.
 
+/// Puts the pictures on the screen before this returns, so what is slow can come after.
+pub fn Sheet.appear(s: Sheet, rises: bool) needs { Sys, mac.Cf, mac.Ns } {
+    mac.with_pool() {
+        if rises { rise(s.rail, FOOT + TALL) }
+        Sys.front_anyway(s.window)
+        Sys.flush(Sys.transaction_class())
+    }
+}
+
+/// Up to its place from below, by the window server, so nothing the app does meanwhile holds it up.
+priv fn rise(layer: mac.Obj, from: f64) needs { Sys, mac.Cf, mac.Ns } {
+    let a = Sys.moving(Sys.move_class(), mac.string("position.y"))
+    Sys.from(a, mac.Ns.number_int(mac.Ns.number_class(), -from.to_i64()))
+    Sys.to(a, mac.Ns.number_int(mac.Ns.number_class(), 0))
+    Sys.on_top(a, true)
+    Sys.lasts(a, RISE)
+    Sys.eased(a, Sys.ease(Sys.ease_class(), 0.16, 1.0, 0.3, 1.0))
+    Sys.animate(layer, a, mac.string("rise"))
+}
+
 pub fn Sheet.show(s: Sheet) needs { Sys, mac.Cf, mac.Ns } {
     mac.with_pool() {
         Sys.front(s.window, .None)
@@ -387,7 +434,7 @@ priv fn Sheet.type_here(s: Sheet) needs { Sys, mac.Cf, mac.Ns } {
 }
 
 pub fn Sheet.hide(s: Sheet) needs { Sys } {
-    Sys.pause(s.clock, true)
+    s.run(false)
     Sys.out(s.window, .None)
 }
 
@@ -398,9 +445,9 @@ pub fn Sheet.has_keys(s: Sheet) -> bool needs { Sys } { Sys.is_key(s.window) }
 pub fn Sheet.number(s: Sheet) -> i64 needs { Sys } { Sys.number(s.window) }
 
 /// Runs the frame clock, which posts `Frame` before each refresh of the screen.
-pub fn Sheet.run(s: Sheet, on: bool) needs { Sys } { Sys.pause(s.clock, !on) }
+pub fn Sheet.run(s: Sheet, on: bool) needs { Sys } { if s.clock is .Some(c) { Sys.pause(c, !on) } }
 /// When the frame being made will be seen, in seconds.
-pub fn Sheet.due(s: Sheet) -> f64 needs { Sys } { Sys.due(s.clock) }
+pub fn Sheet.due(s: Sheet) -> f64 needs { Sys } { match s.clock { .Some(c) => Sys.due(c), .None => 0.0 } }
 
 /// Makes the changes in `f` appear in one frame, moved over `seconds` or at once.
 pub fn draw(seconds: f64, f: () -> () from { f }) needs { Sys, mac.Cf } {
