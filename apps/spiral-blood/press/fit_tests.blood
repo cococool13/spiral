@@ -1,0 +1,146 @@
+namespace press.fit_tests
+
+/// Twenty-six years, five jobs, 29 lines.
+const CAREER: str = "Margaret Osei
+margaret@example.com
+(555) 201-7788
+Rotterdam
+
+Experience
+Halden Freight
+Chief Operating Officer
+Mar 2017 - Present
+- Led 420 people across 9 depots in 4 countries
+- Cut late deliveries from 1 in 9 to 1 in 40 within two years
+- Won the first contract with a hospital group, worth €11 million a year
+- Kept every depot open through the 2021 flood, rerouting 1,300 loads in six days
+- Moved the whole company off paper manifests in 14 months
+- Helped design the driver rest policy the union now uses as its model
+- Closed two depots without a single forced redundancy
+Brightline Logistics
+Head of Operations
+2011 - 2017
+- Rebuilt the night network after the Antwerp warehouse fire
+- Took fuel cost per parcel down 18% by planning return loads
+- Trained 31 shift leaders, 12 of whom now run their own sites
+- Opened the Lille hub three weeks early and €200,000 under budget
+- Ran the pilot for electric vans, 40 vehicles in 3 cities
+- Wrote the safety manual still in use at all 16 sites
+Brightline Logistics
+Depot Manager
+2006 - 2011
+- Turned the worst of 16 depots into the second best in 18 months
+- Halved staff turnover, from 44% to 21%, by fixing the shift pattern
+- Brought sick days down by a third
+- Set up the first returns desk in the network
+- Handled the move to a new building over one weekend
+Port of Rotterdam
+Shift Supervisor
+2002 - 2006
+- Supervised 60 dock workers on nights
+- Zero serious injuries in four years on the busiest quay
+- Introduced radio check-ins that the port made standard
+- Translated safety briefings into five languages
+Port of Rotterdam
+Dock Worker
+1999 - 2002
+- Loaded and unloaded container ships on rotating shifts
+- Promoted after spotting a mislabelled chemical container
+- First woman on the quay's crane team
+- Trained new starters in lashing and slinging
+
+Education
+Erasmus University Rotterdam
+BSc Business Economics, evenings
+2003 - 2008
+
+Skills
+Languages: Dutch, English, Twi, German
+Licences: Crane, Forklift, ADR dangerous goods
+"
+
+fn order(doc: resume.Doc) -> Vec<str> {
+    let out: Vec<str> = ["contact"]
+    for k in 0..8 {
+        for r in doc.experience {
+            if k == 0 { out.push(r.id.clone()) }
+            if k < r.bullets.len() { out.push(r.bullets[k].id.clone()) }
+        }
+        if k == 0 { for s in doc.education { out.push(s.id.clone()) }; out.push("skills") }
+    }
+    out
+}
+
+fn ppm(p: mac.Picture) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_str("P6 ${p.width} ${p.height} 255\n")
+    for i in 0..p.width * p.height { out.push(p.rgba[i * 4]); out.push(p.rgba[i * 4 + 1]); out.push(p.rgba[i * 4 + 2]) }
+    out
+}
+
+fn ms(from: u64, to: u64) -> f64 { (to - from).to_f64() / 1_000_000.0 }
+
+test "a page keeps up with typing and with its edge" {
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        let doc = resume.parse(CAREER)
+        let ids = order(doc)
+        let t = std.sys.Clock.now()
+        let first = p.fit(doc, ids, press.folio(), 0x8A1C1C, 792.0)
+        std.sys.Stdio.write_out("cold fit ${ms(t, std.sys.Clock.now())} ms, shown ${first.shown} of ${ids.len()}")?; std.sys.Stdio.write_out("\n")?
+        let fits: Vec<f64> = []
+        let draws: Vec<f64> = []
+        for i in 0..400 {
+            let h = 110.0 + (i * 17 % 1474).to_f64()
+            let a = std.sys.Clock.now()
+            let f = p.fit(doc, ids, press.folio(), 0x8A1C1C, h)
+            let b = std.sys.Clock.now()
+            for s in 0..f.sheets { let _ = p.sheet(f, s, 1224) }
+            fits.push(ms(a, b))
+            draws.push(ms(b, std.sys.Clock.now()))
+        }
+        let keys: Vec<f64> = []
+        for i in 0..200 {
+            doc.experience[0].bullets[0].text = "Led 420 people across 9 depots in 4 countries and typed letter $i of it"
+            let a = std.sys.Clock.now()
+            let f = p.fit(doc, ids, press.folio(), 0x8A1C1C, 792.0)
+            let _ = p.sheet(f, 0, 1224)
+            keys.push(ms(a, std.sys.Clock.now()))
+        }
+        fits.sort(); draws.sort(); keys.sort()
+        std.sys.Stdio.write_out("drag fit   median ${fits[200]} p99 ${fits[395]} max ${fits[399]}")?; std.sys.Stdio.write_out("\n")?
+        std.sys.Stdio.write_out("draw       median ${draws[200]} p99 ${draws[395]} max ${draws[399]}")?; std.sys.Stdio.write_out("\n")?
+        std.sys.Stdio.write_out("keystroke  median ${keys[100]} p99 ${keys[197]} max ${keys[199]}")?; std.sys.Stdio.write_out("\n")?
+        for h in [116.0f64, 260.0, 396.0, 792.0, 1584.0] {
+            let f = p.fit(doc, ids, press.folio(), 0x8A1C1C, h)
+            for s in 0..f.sheets { std.sys.Fs.write("build/fit-${h.to_u64()}-$s.ppm", ppm(p.sheet(f, s, 1224)))? }
+            std.sys.Stdio.write_out("height $h shows ${f.shown} on ${f.sheets}, spare ${f.spare}, size ${f.lines[f.lines.len() - 1].size}")?; std.sys.Stdio.write_out("\n")?
+        }
+        p.close()
+    }
+}
+
+test "every letter on the page can be clicked, and the caret lands where it was" {
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        let doc = resume.parse(CAREER)
+        doc.experience[0].bullets[1].text = "Cut “late” deliveries 🚚 from 1 in 9 to 1 in 40 across nine depots, four countries and two languages, within two years of the fire that closed Antwerp"
+        let f = p.fit(doc, order(doc), press.folio(), 0, 792.0)
+        let tried: u64 = 0
+        for b in f.blocks {
+            for s in b.says {
+                if s.spot.is_empty() { continue }
+                let at: u64 = 0
+                while at < s.text.len() {
+                    let .Some(bar) = p.caret(f, press.At { spot: s.spot.clone(), byte: at }) else { std.test.fail_msg("no caret in ${s.spot} at $at"); return }
+                    let hit = p.hit(f, bar.sheet, bar.x + 0.2, bar.y + bar.height / 2.0)
+                    std.test.assert_msg(hit == .Some(press.At { spot: s.spot.clone(), byte: at }), "${s.spot} at $at came back as ${if hit is .Some(h) { "${h.spot} ${h.byte}" } else { "nothing" }}")
+                    tried += 1
+                    at += std.text.decode_char(s.text, at).len
+                }
+            }
+        }
+        assert tried > 1200
+        p.close()
+    }
+}

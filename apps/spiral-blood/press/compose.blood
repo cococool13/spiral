@@ -1,0 +1,117 @@
+/// What a page says, top to bottom, before anyone knows how much of it fits. The page, the PDF and the
+/// Word file are all made from these blocks.
+namespace press
+
+/// Where a block sits. `Rail` and `Edge` share a baseline with the block after them.
+@derive(Copy, Eq)
+pub enum Place { Body, Rail, Edge }
+
+pub struct Block {
+    /// The line or entry it belongs to, as `rank` names it.
+    pub id: str
+    pub says: Vec<Say>
+    pub place: Place = .Body
+    /// Space above, as a share of the page's gap and of the body size.
+    pub gap: f64 = 0.0
+    pub ems: f64 = 0.0
+    /// Never the last thing on a page.
+    pub keep: bool = false
+}
+
+pub struct Layout {
+    pub id: str
+    pub name: str
+    pub family: u64
+    /// Width of the column dates hang in, as body sizes. Zero for none.
+    pub rail: f64
+    pub gutter: f64
+}
+
+pub fn folio() -> Layout { Layout { id: "folio", name: "Folio", family: 0, rail: 7.6, gutter: 1.5 } }
+
+/// What is on the page: ids, and nothing else is printed.
+priv fn chosen(on: Set<str>, id: str) -> bool { on.contains(id) }
+
+priv fn put(spot: str, text: str, cast: Cast, ink: Ink) -> Say { Say { spot: spot.clone(), text: text.clone(), cast, ink } }
+
+/// `parts` with `sep` between those that say something.
+priv fn strung(parts: Vec<Say>, sep: str) -> Vec<Say> {
+    let out: Vec<Say> = []
+    for p in parts {
+        if p.text.is_empty() { continue }
+        if out.len() > 0 { out.push(Say { spot: "", text: sep.clone(), cast: .Roman, scale: p.scale, ink: .Quiet }) }
+        out.push(p.clone())
+    }
+    out
+}
+
+/// "2015–2019", exactly as the person wrote each end.
+priv fn span(start: resume.DateMark, end: resume.DateMark) -> str {
+    let last = if end.present && end.raw.is_empty() { "now" } else { end.raw.clone() }
+    if start.raw.is_empty() { return last }
+    if last.is_empty() { return start.raw.clone() }
+    if start.raw.contains(" ") || last.contains(" ") { "${start.raw} –\n$last" } else { "${start.raw}–$last" }
+}
+
+priv fn heading(mut out: Vec<Block>, id: str, title: str) {
+    out.push(Block { id: id.clone(), says: [Say { text: title.clone(), scale: 0.86, cast: .Strong, ink: .Accent, track: 0.02 }], gap: 1.0, ems: 0.35, keep: true })
+}
+
+priv fn role(mut out: Vec<Block>, r: resume.Role, on: Set<str>, first: bool) {
+    let when = span(r.start, r.end)
+    let gap = if first { 0.0 } else { 0.62 }
+    let ems = if first { 0.12 } else { 0.1 }
+    let lines: Vec<resume.Bullet> = [b.clone() for b in r.bullets if chosen(on, b.id) && !b.text.is_empty()]
+    if !when.is_empty() { out.push(Block { id: r.id.clone(), says: [Say { spot: "${r.id}.when", text: when.clone(), scale: 0.86, ink: .Quiet }], place: .Rail, gap, ems }) }
+    let head = strung([put("${r.id}.who", r.organization, .Strong, .Text), put("${r.id}.what", r.title, .Italic, .Text), put("${r.id}.place", r.location, .Roman, .Quiet)], ", ")
+    if head.len() > 0 { out.push(Block { id: r.id.clone(), says: head, gap: if when.is_empty() { gap } else { 0.0 }, ems: if when.is_empty() { ems } else { 0.0 }, keep: lines.len() > 0 }) }
+    for i in 0..lines.len() { out.push(Block { id: lines[i].id.clone(), says: [put(lines[i].id, lines[i].text, .Roman, .Text)], gap: 0.0, ems: if i == 0 { 0.12 } else { 0.22 }, keep: i == 0 && lines.len() > 1 }) }
+}
+
+/// The blocks of a page that prints only what `on` names.
+pub fn compose(doc: resume.Doc, on: Set<str>) -> Vec<Block> {
+    let out: Vec<Block> = [Block { id: "name", says: [Say { spot: "name", text: doc.contact.name.clone(), scale: 2.3, cast: .Roman }], keep: true }]
+    if !doc.headline.is_empty() { out.push(Block { id: "headline", says: [Say { spot: "headline", text: doc.headline.clone(), scale: 1.15, cast: .Italic, ink: .Quiet }], ems: 0.1, keep: true }) }
+    if chosen(on, "contact") {
+        let c = doc.contact
+        let parts: Vec<Say> = [put("email", c.email, .Roman, .Quiet), put("phone", c.phone, .Roman, .Quiet), put("location", c.location, .Roman, .Quiet)]
+        for i in 0..c.links.len() { parts.push(put("link-$i", c.links[i], .Roman, .Quiet)) }
+        for i in 0..parts.len() { parts[i].scale = 0.92 }
+        out.push(Block { id: "contact", says: strung(parts, "   "), ems: 0.25 })
+    }
+    if chosen(on, "summary") && !doc.summary.is_empty() { out.push(Block { id: "summary", says: [put("summary", doc.summary, .Roman, .Text)], gap: 0.8, ems: 0.3 }) }
+    for (title, roles) in [("Experience", doc.experience.view_of()), ("Projects", doc.projects.view_of()), ("Leadership", doc.leadership.view_of())] {
+        let first = true
+        for r in roles {
+            if !chosen(on, r.id) { continue }
+            if first { heading(mut out, r.id, title) }
+            role(mut out, r, on, first)
+            first = false
+        }
+    }
+    let first = true
+    for s in doc.education {
+        if !chosen(on, s.id) { continue }
+        if first { heading(mut out, s.id, "Education") }
+        let as_role = resume.Role { id: s.id.clone(), title: s.credential.clone(), organization: s.institution.clone(), location: s.location.clone(), start: s.start.clone(), end: s.end.clone(), bullets: s.notes.clone() }
+        role(mut out, as_role, on, first)
+        first = false
+    }
+    if chosen(on, "skills") && doc.skills.len() > 0 {
+        heading(mut out, "skills", "Skills")
+        for i in 0..doc.skills.len() {
+            let g = doc.skills[i]
+            let says: Vec<Say> = []
+            if !g.label.is_empty() {
+                says.push(put("skills-$i.label", g.label, .Strong, .Text))
+                says.push(Say { text: ": ", cast: .Strong })
+            }
+            for k in 0..g.items.len() {
+                if k > 0 { says.push(Say { text: ", " }) }
+                says.push(put("skills-$i-$k", g.items[k], .Roman, .Text))
+            }
+            out.push(Block { id: "skills", says: move says, ems: 0.12 })
+        }
+    }
+    out
+}

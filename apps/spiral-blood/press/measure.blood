@@ -1,0 +1,204 @@
+/// Text measured once. A paragraph is shaped at one size and its places to break are kept, so setting
+/// it narrower, wider or larger is arithmetic and a drag never waits for Core Text.
+namespace press
+
+@derive(Copy, Eq)
+pub enum Cast { Roman, Italic, Strong, StrongItalic }
+fn Cast.at(c: Cast) -> u64 { match c { .Roman => 0, .Italic => 1, .Strong => 2, .StrongItalic => 3 } }
+
+/// One run of a paragraph.
+@derive(Eq)
+pub struct Say {
+    /// What it prints, such as `exp-0-b-2` or `exp-0.title`. Empty for the marks between facts.
+    pub spot: str = ""
+    pub text: str = ""
+    pub cast: Cast = .Roman
+    /// Its size as a fraction of the body's.
+    pub scale: f64 = 1.0
+    pub track: f64 = 0.0
+    pub ink: Ink = .Text
+}
+
+/// The size everything is measured at.
+priv const REF: f64 = 10.0
+
+/// Where a line may end: the character the next one starts with, how far along that is, and how far
+/// the ink before it reaches. `cost` is what ending here does to the reader.
+@derive(Copy)
+struct Seam { at: i64, x: f64, ink: f64, cost: f64, hard: bool }
+
+@derive(Copy)
+struct Cutout { from: i64, to: i64, line: mac.Obj }
+
+struct Para {
+    setter: mac.Obj
+    whole: mac.Obj
+    seams: Vec<Seam>
+    /// Lines cut so far, drawn at `REF` and scaled.
+    cut: Vec<Cutout>
+}
+
+/// One line of a paragraph at the reference size.
+@derive(Copy)
+struct Reach { from: i64, to: i64, x: f64, width: f64 }
+
+fn Para.free(p: Para) needs { mac.Cf } {
+    for c in p.cut { mac.Cf.release(c.line) }
+    mac.Cf.release(p.whole)
+    mac.Cf.release(p.setter)
+}
+
+priv fn utf16_len(s: str) -> i64 {
+    let n: i64 = 0
+    for c in s.chars() { n += if c > 0xFFFF { 2 } else { 1 } }
+    n
+}
+
+/// The paragraph `says` makes, measured now if it has not been before.
+fn Press.para(mut p: Press, says: Vec<Say>, family: u64, accent: u32) -> u64 needs { Sys, mac.Cf } {
+    let key: Vec<u8> = []
+    key.push_u32_le(accent)
+    for s in says {
+        key.push_u32_le(s.text.len().to_u32())
+        key.push_str(s.text)
+        key.push_u32_le((s.scale * 1000.0).to_u32() << 12 | (s.track * 1000.0).to_u32())
+        key.push_u32_le((s.cast.at() << 8 | family << 4).to_u32() | (match s.ink { .Text => 0, .Quiet => 1, .Accent => 2 }))
+    }
+    if p.paras.lookup(key) is .Some(i) { return i }
+    let i = p.measured.len()
+    let para = p.measure(says, family, accent)
+    p.measured.push(move para)
+    p.paras.insert(move key, i)
+    i
+}
+
+fn Press.measure(mut p: Press, says: Vec<Say>, family: u64, accent: u32) -> Para needs { Sys, mac.Cf } {
+    let rich = Sys.rich(.None, 0)
+    defer mac.Cf.release(rich)
+    let all = ""
+    for s in says {
+        if s.text.is_empty() { continue }
+        let look = p.look(family * 4 + s.cast.at(), REF * s.scale, s.track, s.ink.rgb(accent))
+        let at = Sys.rich_length(rich)
+        let text = cf_text(s.text)
+        defer mac.Cf.release(text)
+        Sys.rich_replace(rich, move mac.Range { at, len: 0 }, text)
+        Sys.rich_style(rich, move mac.Range { at, len: Sys.rich_length(rich) - at }, look, true)
+        all.push(s.text)
+    }
+    let whole = Sys.whole(rich)
+    Para { setter: Sys.typesetter(rich), whole, seams: seams_of(whole, all), cut: [] }
+}
+
+/// A line ending on one of these leaves the reader hanging, so another place is better.
+priv const SHORT: [str; 14] = ["a", "an", "the", "of", "to", "in", "on", "by", "for", "and", "or", "at", "with", "from"]
+
+priv fn is_short(word: str) -> bool {
+    for s in SHORT { if word == s { return true } }
+    false
+}
+
+priv fn is_figure(word: str) -> bool {
+    let b: [u8] = word
+    for c in b { if c >= '0' && c <= '9' { return true } }
+    false
+}
+
+priv fn seams_of(whole: mac.Obj, all: str) -> Vec<Seam> needs { Sys, mac.Cf } {
+    let units = utf16_len(all)
+    let text = cf_text(all)
+    defer mac.Cf.release(text)
+    let walk = Sys.seams(.None, text, move mac.Range { at: 0, len: units }, LINE_BREAKS, .None)
+    defer mac.Cf.release(walk)
+    let out: Vec<Seam> = []
+    let byte: u64 = 0
+    let at: i64 = 0
+    let last: Option<u64> = .None
+    while Sys.next_seam(walk) != 0 {
+        let token = Sys.seam(walk)
+        let from = byte
+        while at < token.at + token.len && byte < all.len() {
+            let d = std.text.decode_char(all, byte)
+            byte += d.len
+            at += if d.c > 0xFFFF { 2 } else { 1 }
+        }
+        let word = std.text.trim_end(all[from..byte])
+        let spaces = (byte - from - word.len()).to_i64()
+        // A number and what it counts read as one thing, so "€11" never parts from "million".
+        if out.len() > 0 && last is .Some(l) && is_figure(all[l..from]) && !is_figure(word) && all.byte(from - 1) == ' ' { out[out.len() - 1].cost += 0.35 }
+        let ends_short = is_short(word)
+        out.push(Seam { at, x: Sys.offset(whole, at, .None).abs(), ink: Sys.offset(whole, at - spaces, .None).abs(), cost: if ends_short { 0.08 } else { 0.0 }, hard: all.byte(byte - 1) == '\n' && byte < all.len() })
+        last = .Some(from)
+    }
+    if out.is_empty() { out.push(Seam { at: units, x: 0.0, ink: 0.0, cost: 0.0, hard: false }) }
+    out
+}
+priv const LINE_BREAKS: u64 = 3
+
+/// How many lines `width` takes, packing each as full as it goes.
+fn Para.count(p: Para, width: f64) -> u64 {
+    let n: u64 = 1
+    let start = 0.0
+    let before = 0.0
+    let hard = false
+    for s in p.seams {
+        if hard || (s.ink - start > width && before > start) {
+            n += 1
+            start = before
+        }
+        before = s.x
+        hard = s.hard
+    }
+    n
+}
+
+/// The same number of lines, broken where they read best: even edges, no lone word at the end, and no
+/// number cut off from what it counts.
+fn Para.rows(p: Para, width: f64) -> Vec<Reach> {
+    let n = p.seams.len()
+    // The best way to reach each seam: lines used, cost, and the seam before.
+    let lines = Vec.filled<u64>(n + 1, std.u64.MAX)
+    let cost = Vec.filled<f64>(n + 1, std.f64.INFINITY)
+    let back = Vec.filled<u64>(n + 1, 0)
+    lines[0] = 0
+    cost[0] = 0.0
+    for end in 1..n + 1 {
+        let e = p.seams[end - 1]
+        let from = end
+        while from > 0 {
+            from -= 1
+            if from + 1 < end && p.seams[from].hard { break }
+            let start = if from == 0 { 0.0 } else { p.seams[from - 1].x }
+            let ink = e.ink - start
+            if ink > width && from + 1 < end { break }
+            if lines[from] == std.u64.MAX { continue }
+            let slack = ((width - ink) / width).max(0.0)
+            let bad = if end == n || e.hard { if from > 0 && ink < width * 0.18 { 0.5 } else { 0.0 } } else { slack * slack * 4.0 + e.cost }
+            let count = lines[from] + 1
+            let total = cost[from] + bad
+            if count < lines[end] || (count == lines[end] && total < cost[end]) {
+                lines[end] = count
+                cost[end] = total
+                back[end] = from
+            }
+        }
+    }
+    let out: Vec<Reach> = []
+    let end = n
+    while end > 0 {
+        let from = back[end]
+        let start = if from == 0 { 0.0 } else { p.seams[from - 1].x }
+        out.push(Reach { from: if from == 0 { 0 } else { p.seams[from - 1].at }, to: p.seams[end - 1].at, x: start, width: p.seams[end - 1].ink - start })
+        end = from
+    }
+    out.reverse()
+    out
+}
+
+/// The line `r` of paragraph `i`, ready to draw.
+fn Press.line(mut p: Press, i: u64, r: Reach) -> mac.Obj needs { Sys } {
+    for c in p.measured[i].cut { if c.from == r.from && c.to == r.to { return c.line } }
+    let line = Sys.line(p.measured[i].setter, move mac.Range { at: r.from, len: r.to - r.from })
+    p.measured[i].cut.push(Cutout { from: r.from, to: r.to, line })
+    line
+}

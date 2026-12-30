@@ -1,0 +1,86 @@
+/// The bundled faces and every paragraph measured so far. Keep one for the life of the window.
+namespace press
+
+pub const PAGE_WIDTH: f64 = 612.0
+pub const PAGE_HEIGHT: f64 = 792.0
+
+/// Four to a family, in the order of `Cast`.
+priv const FACES: [str; 4] = ["SourceSerif4-Regular", "SourceSerif4-It", "SourceSerif4-Semibold", "SourceSerif4-SemiboldIt"]
+/// Paragraphs kept before those the last page didn't use are let go.
+priv const KEPT: u64 = 4000
+
+@derive(Copy, Eq)
+pub enum Ink { Text, Quiet, Accent }
+priv const TEXT: u32 = 0x1A1A1A
+priv const QUIET: u32 = 0x5C5C5C
+
+fn Ink.rgb(i: Ink, accent: u32) -> u32 { match i { .Text => TEXT, .Quiet => QUIET, .Accent => accent } }
+
+pub struct Press {
+    priv faces: Vec<mac.Obj>
+    /// Attributes for a face, size, tracking and colour.
+    priv looks: Map<u64, mac.Obj>
+    priv paras: Map<Vec<u8>, u64>
+    priv measured: Vec<Para>
+}
+
+/// A bundled face is missing or is not a font.
+@derive(Copy, Eq, Show)
+pub struct NoFaces {}
+
+pub fn Press.open(dir: str) -> Press needs { Sys, mac.Cf, std.sys.Fs } fails { NoFaces } {
+    let faces: Vec<mac.Obj> = []
+    for name in FACES {
+        let file = std.sys.Fs.read(std.path.join(dir, "$name.ttf")) catch { std.sys.IoError { .. } => fail NoFaces {} }
+        let data = mac.Cf.data(.None, file)
+        defer mac.Cf.release(data)
+        let .Some(provider) = Sys.provider(data) else { fail NoFaces {} }
+        defer mac.Cf.release(provider)
+        let .Some(face) = Sys.face(provider) else { fail NoFaces {} }
+        faces.push(face)
+    }
+    Press { faces: move faces, looks: Map.new(), paras: Map.new(), measured: [] }
+}
+
+pub fn Press.close(move p: Press) needs { mac.Cf } {
+    p.forget()
+    for l in p.looks.values_view() { mac.Cf.release(l) }
+    for f in p.faces { mac.Cf.release(f) }
+}
+
+fn Press.forget(mut p: Press) needs { mac.Cf } {
+    for q in p.measured { q.free() }
+    p.measured = []
+    p.paras = Map.new()
+}
+
+/// `text` as a CFString, with tabs and stray control characters turned into spaces.
+priv fn cf_text(text: str) -> mac.Obj needs { Sys } {
+    let b: [u8] = text
+    let odd = false
+    for c in b { odd = odd || (c < 32 && c != '\n') || c == 127 }
+    if !odd { return Sys.text(.None, b, UTF8, false) }
+    let clean: Vec<u8> = [if (c < 32 && c != '\n') || c == 127 { 32 } else { c } for c in b]
+    Sys.text(.None, clean, UTF8, false)
+}
+priv const UTF8: u32 = 0x08000100
+priv const DOUBLE: i64 = 13
+
+fn Press.look(mut p: Press, face: u64, size: f64, track: f64, rgb: u32) -> mac.Obj needs { Sys, mac.Cf } {
+    let key = (size * 20.0).to_u64() << 44 | (track * 1000.0).to_u64() << 32 | face << 24 | rgb.to_u64()
+    if p.looks.lookup(key) is .Some(l) { return l }
+    let font = Sys.font(p.faces[face], size, .None, .None)
+    let color = Sys.color((rgb >> 16 & 255).to_f64() / 255.0, (rgb >> 8 & 255).to_f64() / 255.0, (rgb & 255).to_f64() / 255.0, 1.0)
+    let keys: Vec<mac.Obj> = [cf_text("NSFont"), cf_text("CTForegroundColor")]
+    let values: Vec<mac.Obj> = [font, color]
+    if track > 0.0 {
+        let kern = track * size
+        keys.push(cf_text("NSKern"))
+        values.push(Sys.number(.None, DOUBLE, mut kern))
+    }
+    let look = Sys.dictionary(.None, keys, values, keys.len().to_i64(), Sys.key_calls(), Sys.value_calls())
+    for k in keys { mac.Cf.release(k) }
+    for v in values { mac.Cf.release(v) }
+    p.looks.insert(key, look)
+    look
+}
