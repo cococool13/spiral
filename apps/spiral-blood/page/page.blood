@@ -15,7 +15,8 @@ pub enum Msg {
     Compose { text: str }
     Focus { on: bool }
     Grab
-    Pull { height: f64 }
+    /// The edge is this many points of screen page from where it was grabbed.
+    Pull { by: f64 }
     Drop
     Nudge { longer: bool }
 }
@@ -37,6 +38,7 @@ pub struct Page {
     typing: bool = false
     held: bool = false
     pub pulled: bool = false
+    pulled_from: f64 = 0.0
     goal: Option<f64> = .None
     todo: Vec<Msg> = []
     /// The page has to be set again.
@@ -55,6 +57,9 @@ const KEPT: u64 = 200
 pub const STOPS: [f64; 4] = [116.0, 396.0, 792.0, 1584.0]
 pub const SHORTEST: f64 = 96.0
 pub const TALLEST: f64 = 1584.0
+
+/// How far down the screen page a height reaches, with the space between sheets.
+fn on_screen(height: f64) -> f64 { if height > press.PAGE_HEIGHT { height + APART } else { height } }
 
 pub fn open(move doc: resume.Doc, move cut: resume.Cut) -> Page { Page { doc: move doc, cut: move cut } }
 
@@ -158,9 +163,10 @@ fn Page.join(mut p: Page) -> bool {
 /// Takes one message. What needs the page's geometry or the clipboard waits for `turn`, in order.
 pub fn Page.take(mut p: Page, move m: Msg) {
     match move m {
-        .Grab => { p.remember(); p.pulled = true }
-        .Pull { height } => {
-            let h = height.max(SHORTEST).min(TALLEST)
+        .Grab => { p.remember(); p.pulled = true; p.pulled_from = on_screen(p.cut.height) }
+        .Pull { by } => {
+            let y = p.pulled_from + by
+            let h = (if y > press.PAGE_HEIGHT + APART { y - APART } else { y.min(press.PAGE_HEIGHT) }).max(SHORTEST).min(TALLEST)
             for s in STOPS { if (h - s).abs() < 9.0 { h = s } }
             if h != p.cut.height { p.cut.height = h; p.changed() }
         }

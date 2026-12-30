@@ -11,7 +11,7 @@
 // Blood keeps its store where BLOOD_DB says.
 
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,7 +27,6 @@ const SLICES = [
   { arch: "arm64", target: "macos-arm64" },
   { arch: "x86_64", target: "macos-x64" },
 ];
-const JIT = ["allow-jit", "allow-unsigned-executable-memory", "disable-library-validation"].map((k) => `com.apple.security.cs.${k}`);
 
 const run = (cmd, args, options = {}) => execFileSync(cmd, args, { cwd: root, stdio: "inherit", ...options });
 const read = (cmd, args) => execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -40,49 +39,6 @@ function blood(entry, to) {
     return slice;
   });
   run("lipo", ["-create", ...slices, "-output", to]);
-}
-
-/** llama.cpp's server, the offline model's engine: another project's program, built from its source
- *  once and kept in build/. Pinned, because words/llama.blood passes this version's flags. */
-function llamaServer(to, license) {
-  const tag = "b10375";
-  const kept = join(build, `llama-${tag}`);
-  const program = join(kept, "llama-server");
-  if (!existsSync(program)) {
-    rmSync(kept, { recursive: true, force: true });
-    const source = join(kept, "source");
-    run("git", ["clone", "--quiet", "--depth", "1", "--branch", tag, "https://github.com/ggml-org/llama.cpp.git", source]);
-    const slices = SLICES.map(({ arch }) => {
-      const out = join(kept, arch);
-      run("cmake", [
-        "-S", source, "-B", out,
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DBUILD_SHARED_LIBS=OFF",
-        // Left on, it compiles for this Mac's own chip and stops on older ones.
-        "-DGGML_NATIVE=OFF",
-        // Reachable on this Mac only, so no TLS and no downloads.
-        "-DLLAMA_CURL=OFF",
-        "-DLLAMA_OPENSSL=OFF",
-        "-DLLAMA_BUILD_TESTS=OFF",
-        "-DLLAMA_BUILD_EXAMPLES=OFF",
-        // Spiral only calls the API. The web page would be an unpinned download.
-        "-DLLAMA_BUILD_UI=OFF",
-        "-DLLAMA_USE_PREBUILT_UI=OFF",
-        "-DGGML_METAL=ON",
-        "-DGGML_METAL_EMBED_LIBRARY=ON",
-        `-DCMAKE_OSX_ARCHITECTURES=${arch}`,
-        `-DCMAKE_OSX_DEPLOYMENT_TARGET=${MIN_MACOS}`,
-        // Marks a cross-compile, so build tools are made for this Mac and need no Rosetta.
-        ...(arch === (process.arch === "x64" ? "x86_64" : process.arch) ? [] : ["-DCMAKE_SYSTEM_NAME=Darwin", `-DCMAKE_SYSTEM_PROCESSOR=${arch}`]),
-      ]);
-      run("cmake", ["--build", out, "--target", "llama-server", "-j", "8"]);
-      return join(out, "bin/llama-server");
-    });
-    cpSync(join(source, "LICENSE"), join(kept, "LICENSE"));
-    run("lipo", ["-create", ...slices, "-output", program]);
-  }
-  cpSync(program, to);
-  cpSync(join(kept, "LICENSE"), license);
 }
 
 function plist(at, values) {
@@ -118,15 +74,11 @@ function assemble() {
   const resources = join(app, "Contents/Resources");
   cpSync(join(root, "paper/fonts"), join(resources, "fonts"), { recursive: true });
   cpSync(join(root, "prefs/art"), join(resources, "art"), { recursive: true });
-  mkdirSync(join(resources, "licenses"));
-  llamaServer(join(app, "Contents/MacOS/llama-server"), join(resources, "licenses/llama.cpp.txt"));
 
   plist(join(app, "Contents/Info.plist"), {
     ...shared("Spiral", "app.spiral.wallpaper"),
     CFBundleExecutable: "spiral-wallpaper",
     NSHighResolutionCapable: true,
-    // The offline model answers on http://127.0.0.1.
-    NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
   });
   plist(join(helper, "Contents/Info.plist"), {
     ...shared("Spiral Live", "app.spiral.wallpaper.live"),
@@ -136,33 +88,29 @@ function assemble() {
   });
 }
 
-/** Inside out, because a bundle's signature seals what is in it. Only llama-server gets entitlements.
+/** Inside out, because a bundle's signature seals what is in it. Neither gets entitlements.
  *  An ad hoc signature names each slice by its hash, so the installer, which holds a copy to the
  *  running slice's rule, would refuse the other one. There the bundle id is the rule instead. */
 function sign() {
   const identity = process.env.APPLE_SIGNING_IDENTITY || "-";
-  const one = (path, entitlements, rule = []) =>
+  const one = (path, rule = []) =>
     run("codesign", [
       "--force", "--options", "runtime", "--sign", identity,
       ...(identity === "-" ? [] : ["--timestamp"]),
-      "--entitlements", join(art, `${entitlements}.plist`), ...rule, path,
+      "--entitlements", join(art, "empty.plist"), ...rule, path,
     ]);
-  one(join(app, "Contents/MacOS/llama-server"), "llama-server");
-  one(helper, "empty");
-  one(app, "empty", identity === "-" ? ["-r=designated => identifier \"app.spiral.wallpaper\""] : []);
+  one(helper);
+  one(app, identity === "-" ? ["-r=designated => identifier \"app.spiral.wallpaper\""] : []);
 }
 
 function check() {
   run("codesign", ["--verify", "--deep", "--strict", app]);
   const main = join(app, "Contents/MacOS/spiral-wallpaper");
   const live = join(helper, "Contents/MacOS/Spiral Live");
-  const llama = join(app, "Contents/MacOS/llama-server");
-  for (const program of [main, live, llama]) {
+  for (const program of [main, live]) {
     const arches = read("lipo", ["-archs", program]).trim().split(" ").sort().join(" ");
     const floors = [...read("vtool", ["-show-build", program]).matchAll(/minos (\S+)/g)].map((m) => m[1]);
     if (arches !== "arm64 x86_64" || floors.length !== 2 || floors.some((f) => f !== MIN_MACOS)) throw new Error(`${program}: ${arches}, macOS ${floors}`);
-    const granted = JIT.filter((key) => read("codesign", ["-d", "--entitlements", "-", "--xml", program]).includes(key)).length;
-    if (granted !== (program === llama ? JIT.length : 0)) throw new Error(`${program} has ${granted} of llama-server's entitlements`);
   }
   // Without these mac-dmg would quietly make an image that cannot install itself.
   const bytes = readFileSync(main);

@@ -1,4 +1,4 @@
-/// The wording pass that needs no model. Every rule works on the opening of a bullet and nothing else,
+/// The wording pass. Every rule works on the opening of a bullet and nothing else,
 /// which is what keeps the facts safe: numbers, employers and results live in the body of a sentence,
 /// and nothing here reaches them. Every list is closed and short on purpose.
 namespace resume

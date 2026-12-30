@@ -1,0 +1,103 @@
+/// `SHEET=<folder>`: the page alone in a real window, typed on and pulled by a script, with the time
+/// every step took. Without `SHEET` it opens for a person to try.
+namespace trial.sheet
+
+struct S {
+    page: page.Page
+    sheets: page.Sheets = page.Sheets {}
+    room: ui.Size = ui.Size { w: 900.0, h: 1000.0 }
+    zoom: f32 = 1.2
+}
+
+const TITLE: str = "Spiral page"
+
+fn draw(s: S, mut v: ui.View<page.Msg>) {
+    let room = v.style(ui.Style { bg: .Some(kit.brand.room()) })
+    v.scroll("room", ui.Box { style: room, h: .Fill, align: .Center, pad: ui.Insets { top: 40.0, bottom: 40.0 } }) { mut v => page.draw(s.page, s.sheets, s.zoom, mut v) }
+}
+
+fn ms(ns: u64) -> f64 { (ns / 1000).to_f64() / 1000.0 }
+
+fn say(line: str) needs { std.sys.Stdio } { let _ = (try std.sys.Stdio.write_out("$line\n")).ok() }
+
+fn report(name: str, move all: Vec<u64>) needs { std.sys.Stdio } {
+    if all.is_empty() { return }
+    all.sort()
+    let n = all.len()
+    say("$name: n $n median ${ms(all[n / 2])} p95 ${ms(all[n * 95 / 100])} p99 ${ms(all[n * 99 / 100])} worst ${ms(all[n - 1])} ms")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, mac.Cf, press.Sys } {
+        let pr = press.Press.open("press/fonts") catch { press.NoFaces {} => return 2 }
+        let text = std.sys.Fs.read(std.sys.Env.var("RESUME") ?? "trial/career.txt") catch { std.sys.IoError { .. } => return 3 }
+        let s = S { page: page.open(resume.parse(std.text.from_utf8_lossy(text)), resume.Cut {}) }
+        let folder = std.sys.Env.var("SHEET") ?? ""
+        let r = ui.app.Runner.open<ui.app.Main, page.Msg>()
+        defer r.close()
+        let work: Vec<u64> = []
+        let frames: Vec<u64> = []
+        let step: u64 = 0
+        let last: u64 = 0
+        let line = "exp-0-b-1"
+        while r.next(
+            mut s
+            { _s, mut sh => {
+                sh.window(ui.app.MAIN, TITLE, 900.0, 1040.0)
+                if folder != "" { sh.every("go", std.time.millis(4), .Drop) }
+            } }
+            { _w, s, mut v => draw(s, mut v) }
+            { mut s, move m, mut _cmds => s.page.take(move m) }
+        ) {
+            let now = std.sys.Clock.now()
+            if last > 0 && !s.page.waits() == false { frames.push(now - last) }
+            last = now
+            if folder != "" {
+                let quiet = !s.page.waits()
+                if step < 60 { step += 1 }
+                else if step == 60 {
+                    if quiet {
+                        let _ = r.with_window(ui.app.MAIN, { mut w => { let _ = w.screenshot(std.path.join(folder, "1-open.png")) } })
+                        s.page.at = press.At { spot: line.clone(), byte: 0 }
+                        s.page.anchor = 0
+                        s.page.focused = true
+                        s.page.take(.Key { key: .Move { unit: .Line, right: true, extend: false } })
+                        step += 1
+                    }
+                }
+                else if step < 361 {
+                    let words = " within two years of taking over the network"
+                    let at = (step - 61) % words.len()
+                    s.page.take(.Type { text: words[at..at + 1].clone() })
+                    step += 1
+                }
+                else if step == 361 { if quiet { report("typing: set, move and paint", std.mem.take(mut work)); frames = []; let _ = r.with_window(ui.app.MAIN, { mut w => { let _ = w.screenshot(std.path.join(folder, "2-typed.png")) } }); s.page.take(.Grab); step += 1 } }
+                else if step < 962 {
+                    let t = (step - 362).to_f64() / 600.0
+                    s.page.take(.Pull { by: 0.0 - 660.0 * std.f64.sin(t * std.f64.PI) * 1.0 })
+                    if step == 560 { let _ = r.with_window(ui.app.MAIN, { mut w => { let _ = w.screenshot(std.path.join(folder, "3-pulled.png")) } }) }
+                    step += 1
+                }
+                else if quiet {
+                    report("pulling: set, move and paint", std.mem.take(mut work))
+                    report("pulling: turn to turn", std.mem.take(mut frames))
+                    let _ = r.with_window(ui.app.MAIN, { mut w => { let _ = w.screenshot(std.path.join(folder, "4-back.png")) } })
+                    r.request_quit()
+                }
+            }
+            if s.page.waits() {
+                r.with_window(ui.app.MAIN, { mut w =>
+                    let a = std.sys.Clock.now()
+                    if s.page.turn(mut pr, w, press.folio(), 0xA01A22, a) {
+                        let scale: f32 = if w.window_display() is .Some(d) { d.scale } else { 2.0 }
+                        s.page.paint(mut pr, mut s.sheets, mut w, (press.PAGE_WIDTH.to_f32() * s.zoom * scale).round().to_u64())
+                    }
+                    work.push(std.sys.Clock.now() - a)
+                })
+                r.invalidate_all()
+            }
+        }
+        pr.close()
+        0
+    }
+}

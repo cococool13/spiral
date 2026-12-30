@@ -83,7 +83,7 @@ priv fn names(jobs: [Job]) -> str {
 priv fn name_job(j: Job) -> str {
     match j {
         .Art => "art", .Peek => "peek", .Check => "check", .Retry => "retry", .UseOld { .. } => "old", .Activate { .. } => "activate", .SendCode { .. } => "send"
-        .Redeem { .. } => "redeem", .Forget => "forget", .Provider { .. } => "provider", .SaveProvider { .. } => "save", .DropProvider { .. } => "drop", .Cache => "cache"
+        .Redeem { .. } => "redeem", .Forget => "forget", .Cache => "cache"
         .ClearCache => "clear", .PinState => "pin", .PinOn { .. } => "pin-on", .PinOff => "pin-off", .PinKeep { .. } => "keep", .Copies { .. } => "copies"
         .Rename { .. } => "rename", .Trash { .. } => "trash", .CheckUpdate { quiet } => if quiet { "look" } else { "ask" }, .Install { .. } => "install", .Count { .. } => "count", .Tidy => "tidy"
     }
@@ -299,25 +299,6 @@ test "removing the license asks first, and a failure keeps it" {
         assert s.removing && s.remove_error == "Spiral could not remove the license from this computer. Try again."
         s.take(.Forgot { failed: false, view: .NeedsActivation { offer: .None } })
         assert s.screen() is .Activate
-    }
-}
-
-test "provider keys are dropped once stored and kept to try again when not" {
-    provide { std.sys.MemFs } {
-        let s = fresh(.Some(good()))
-        s.outbox = []
-        send(mut s, .Show { tab: .Tools })
-        assert names(s.outbox) == "provider provider provider"
-        s.outbox = []
-        send(mut s, .PasteEdit { at: 1, change: change(.Paste, 0, 0, "sk-1") })
-        send(mut s, .SavePaste { at: 1 })
-        send(mut s, .SavePaste { at: 1 })
-        assert names(s.outbox) == "save"
-        s.take(.ProviderFailed { at: 1, line: "No." })
-        assert s.pastes[1].error == "No." && s.pastes[1].key.text == "sk-1"
-        s.take(.Provider { at: 1, view: .Present })
-        assert s.pastes[1].key.is_empty() && s.pastes[1].error.is_empty() && s.pastes[1].view == .Some(guard.ProviderView.Present)
-        assert s.pastes[0].view.is_none()
     }
 }
 

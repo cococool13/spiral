@@ -18,26 +18,17 @@ priv layer std.sys.Fs.Cut(stop: str): std.sys.Fs needs { std.sys.Fs } {
     ..
 }
 
-priv const KNOWN: [KnownModel; 1] = [KnownModel { id: "small", file: "small.gguf", bytes: 5 }]
+priv fn run_adopt() -> FileOutcome needs { std.sys.Fs } fails { std.sys.IoError } { adopt(spots("/"))? }
 
-priv fn run_adopt() -> Adopted needs { std.sys.Fs } fails { std.sys.IoError } { adopt(spots("/"), KNOWN)? }
-
-test "resume.json, engine.json and the models move in, once" {
+test "resume.json moves in, once, and whatever else the old app kept stays where it is" {
     provide { std.sys.MemFs } {
         lay("/old/resume.json", "{\"name\":\"Ada\"}")?
-        lay("/old/engine.json", "{\"provider\":\"local\"}")?
-        lay("/old/models/one.gguf", "one")?
-        assert run_adopt()? == Adopted { resume: .Moved, engine: .Moved, models: .Moved }
+        lay("/old/other/large.bin", "large")?
+        assert run_adopt()? is .Moved
         assert text_at("/spiral/resume/resume.json") == "{\"name\":\"Ada\"}"
-        assert text_at("/spiral/resume/engine.json") == "{\"provider\":\"local\"}"
-        assert text_at("/spiral/resume/models/one.gguf") == "one"
-        assert !is_file("/old/resume.json") && !is_file("/old/engine.json") && !is_dir("/old/models")
-        assert run_adopt()? == Adopted {}
-    }
-    provide { std.sys.MemFs } {
-        lay("/old/engine.json", "{}")?
-        assert run_adopt()? == Adopted { engine: .Moved }
-        assert !is_file("/spiral/resume/resume.json")
+        assert !is_file("/old/resume.json") && text_at("/old/other/large.bin") == "large"
+        assert std.sys.Fs.list("/spiral/resume")?.len() == 1
+        assert run_adopt()? is .Absent
     }
 }
 
@@ -45,12 +36,12 @@ test "two different resumes are both kept, and an identical second copy goes" {
     provide { std.sys.MemFs } {
         lay("/spiral/resume/resume.json", "aaaa")?
         lay("/old/resume.json", "bbbb")?
-        lay("/spiral/resume/engine.json", "same")?
-        lay("/old/engine.json", "same")?
-        assert run_adopt()? == Adopted { resume: .Conflict, engine: .Identical }
+        assert run_adopt()? is .Conflict
         assert text_at("/spiral/resume/resume.json") == "aaaa"
         assert text_at("/old/resume.json") == "bbbb"
-        assert !is_file("/old/engine.json")
+        lay("/old/resume.json", "aaaa")?
+        assert run_adopt()? is .Identical
+        assert text_at("/spiral/resume/resume.json") == "aaaa" && !is_file("/old/resume.json")
     }
 }
 
@@ -58,7 +49,7 @@ test "a finished save the old app never renamed is recovered, and a broken one s
     for case in [("{\"contact\":{}}", FileOutcome.Recovered), ("not json", FileOutcome.LeftTemp), ("[]", FileOutcome.LeftTemp)] {
         provide { std.sys.MemFs } {
             lay("/old/resume.json.tmp", case.0)?
-            assert run_adopt()?.resume == case.1
+            assert run_adopt()? == case.1
             let recovered = case.1 is .Recovered
             assert is_file("/spiral/resume/resume.json") == recovered
             assert is_file("/old/resume.json.tmp") == !recovered
@@ -69,63 +60,19 @@ test "a finished save the old app never renamed is recovered, and a broken one s
 test "a move cut short carries on next time" {
     provide { std.sys.MemFs } {
         lay("/old/resume.json", "{\"name\":\"Ada\"}")?
-        lay("/old/engine.json", "{}")?
-        provide { std.sys.Fs.Cut("/spiral/resume/engine.json") } { assert (try run_adopt()).is_err() }
-        assert is_file("/spiral/resume/resume.json") && is_file("/old/engine.json")
-        assert !is_file("/spiral/resume/engine.json")
-        assert run_adopt()? == Adopted { engine: .Moved }
+        provide { std.sys.Fs.Cut("/spiral/resume/resume.json") } { assert (try run_adopt()).is_err() }
+        assert is_file("/old/resume.json") && !is_file("/spiral/resume/resume.json")
+        assert run_adopt()? is .Moved
         assert text_at("/spiral/resume/resume.json") == "{\"name\":\"Ada\"}"
     }
 }
 
-test "from another disk the resume is copied whole and the models are used where they are" {
+test "from another disk the resume is copied whole" {
     provide { std.sys.MemFs } {
         lay("/old/resume.json", "{\"doc\":{}}")?
-        lay("/old/models/small.gguf", "small")?
-        lay("/old/models/two.gguf", "two")?
-        provide { std.sys.Fs.Apart } {
-            assert run_adopt()? == Adopted { resume: .Moved, models: .Referenced { count: 2 } }
-            assert run_adopt()?.models == ModelOutcome.Referenced { count: 2 }
-        }
+        provide { std.sys.Fs.Apart } { assert run_adopt()? is .Moved }
         assert text_at("/spiral/resume/resume.json") == "{\"doc\":{}}"
         assert !is_file("/old/resume.json")
-        assert text_at("/old/models/small.gguf") == "small"
-        assert !is_dir("/spiral/resume/models")
-        assert read_refs("/spiral/resume/models.ref.json") == .Some(ModelRefs { models: [ModelRef { id: "small", path: "/old/models/small.gguf" }, ModelRef { id: "two.gguf", path: "/old/models/two.gguf" }] })
-        assert std.sys.Fs.list("/spiral/resume")?.len() == 2
-    }
-}
-
-test "models join a folder already there by name and size" {
-    provide { std.sys.MemFs } {
-        lay("/spiral/resume/models/one.gguf", "one")?
-        lay("/old/models/one.gguf", "ONE")?
-        lay("/spiral/resume/models/two.gguf", "cut")?
-        lay("/old/models/two.gguf", "the full model")?
-        lay("/spiral/resume/models/small.gguf", "whole")?
-        lay("/old/models/small.gguf", "broken copy")?
-        assert run_adopt()?.models is .Moved
-        assert text_at("/spiral/resume/models/one.gguf") == "one"
-        assert text_at("/spiral/resume/models/two.gguf") == "the full model"
-        assert text_at("/spiral/resume/models/small.gguf") == "whole"
-        assert std.sys.Fs.list("/old/models")?.is_empty()
-        assert run_adopt()?.models is .Already
-    }
-}
-
-test "references join the list already there, and an unreadable list is not taken for done" {
-    provide { std.sys.MemFs } {
-        lay("/spiral/resume/models/keep.gguf", "keep")?
-        lay("/old/models/extra.gguf", "extra")?
-        lay("/spiral/resume/models.ref.json", "{\"models\":[{\"id\":\"old\",\"path\":\"/legacy/old.gguf\"}]}")?
-        provide { std.sys.Fs.Apart } { assert run_adopt()?.models == ModelOutcome.Referenced { count: 1 } }
-        let refs = read_refs("/spiral/resume/models.ref.json") ?? ModelRefs { models: [] }
-        assert refs.models.map({ r => r.id.clone() }) == ["old", "extra.gguf"]
-    }
-    provide { std.sys.MemFs } {
-        lay("/spiral/resume/models.ref.json", "not json")?
-        lay("/old/models/one.gguf", "one")?
-        assert run_adopt()?.models is .Moved
     }
 }
 
@@ -135,16 +82,14 @@ test "an old folder that links to the new one loses nothing, and a chosen root m
         defer std.test.TempDir.close_quiet(move t)
         let at = spots(t.path())
         lay(t.join("spiral/resume/resume.json")?, "{}")?
-        lay(t.join("spiral/resume/models/one.gguf")?, "one")?
         std.sys.Fs.symlink(t.join("spiral/resume")?, at.old_resume)?
-        let _ = adopt(at, KNOWN)?
+        assert adopt(at)? is .Absent
         assert text_at(t.join("spiral/resume/resume.json")?) == "{}"
-        assert text_at(t.join("spiral/resume/models/one.gguf")?) == "one"
 
         let other = Places { root: t.join("two")?, old_resume: t.join("three")?, chosen: true }
         lay(t.join("three/resume.json")?, "{}")?
-        assert adopt(other, KNOWN)? == Adopted {}
+        assert adopt(other)? is .Absent
         assert is_file(t.join("three/resume.json")?) && !is_dir(other.root)
-        assert adopt(Places { chosen: false, ..other.clone() }, KNOWN)?.resume is .Moved
+        assert adopt(Places { chosen: false, ..other.clone() })? is .Moved
     }
 }

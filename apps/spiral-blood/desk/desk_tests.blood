@@ -3,23 +3,9 @@ namespace desk
 const ADA: str = "Ada Lovelace\nada@example.com · (555) 123-4567 · London\n\nSUMMARY\nAnalytical engine programmer with a bias for provable results.\n\nEXPERIENCE\nAnalyst, Admiralty\nPortsmouth\nJan 2021 - Present\n- Was responsible for the first algorithm\n- Cut report turnaround from 9 days to 2\n\nIntern, Difference Works\nJun 2020 - Dec 2020\n- Checked 400 tables of logarithms\n\nPROJECTS\nDifference Engine\n- Drafted the notes\n\nEDUCATION\nUniversity of London\nBSc Mathematics\nCambridge\n2016 - 2019\n- GPA 3.9\n\nLEADERSHIP & ACTIVITIES\nPresident, Mathematical Society\n2018 - 2019\n- Ran a weekly seminar for 60 members\n\nAWARDS\nDe Morgan Medal\n\nSKILLS\nTechnical: Rust, Analysis\n\nINTERESTS\nWeaving, Music\n"
 const FONTS: str = "paper/fonts"
 
-/// No provider has a key, so nothing here can ask for a model.
-layer words.Keys.Empty: words.Keys {
-    fn get(_provider: str) -> Option<std.Redacted<str>> { .None }
-    fn set(_provider: str, _key: std.Redacted<str>) {}
-    fn clear(_provider: str) {}
-}
-layer words.Llama.Never: words.Llama {
-    fn start(_binary: str, _args: Vec<str>) -> u32 { 0 }
-    fn running() -> bool { false }
-    fn stop() {}
-}
-layer mac.Http.Offline: mac.Http {
-    fn send(_r: mac.Request) -> mac.Response fails { mac.HttpError } { fail .Offline }
-}
 layer Signal.Quiet(over: bool): Signal {
-    fn note(_lane: Lane, _percent: u64) {}
-    fn percent(_lane: Lane) -> u64 { 0 }
+    fn note(_percent: u64) {}
+    fn percent() -> u64 { 0 }
     fn stop() {}
     fn stopped() -> bool { over }
 }
@@ -120,6 +106,26 @@ test "a file that fails to open leaves what is open alone" {
     assert s.now.draft == before && s.stage is .Editor && s.notices()[0].wrong
 }
 
+/// Earlier versions kept a model, its settings and a reference list beside the resume.
+test "a folder from an earlier version opens, and only its build cache goes" {
+    provide { std.sys.Host, mac.Cf, paper.Sys, paper.ReadSys, Signal.Quiet(false) } {
+        let temp = std.test.TempDir.with_prefix("desk")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        write_down(root, Draft { doc: resume.parse(ADA), template: "column", tighten: true })?
+        std.sys.Fs.make_dir_all(std.path.join(root, "models"))?
+        std.sys.Fs.make_dir_all(std.path.join(root, "cache/build"))?
+        let kept = ["engine.json", "models.ref.json", "llama.pid", "models/a.gguf"]
+        for name in kept { std.sys.Fs.write(std.path.join(root, name), std.bytes.of_str("mine"))? }
+        assert work(root, FONTS, .Start) is .None
+        for name in kept { assert text_at(std.path.join(root, name)) == "mine" }
+        assert !std.sys.Fs.exists(std.path.join(root, "cache/build"))?
+        let s = open(root, FONTS)
+        assert s.load_error.is_empty() && s.now.draft.doc == resume.parse(ADA) && s.now.draft.tighten
+        assert close(root, mut s)
+    }
+}
+
 test "an empty paste is refused and a closed panel is silent" {
     let s = fresh()
     let _ = tell(mut s, .PasteText)
@@ -156,59 +162,12 @@ test "a typed date keeps the person's words and is read again" {
 test "tightening shows what a line would become and changes it only when asked" {
     let s = opened()
     let before = s.now.draft.doc.clone()
-    s.engine = .Some(rules())
     let _ = tell(mut s, .Tighten)
-    assert s.now.draft.doc == before && s.sheet is .None
+    assert s.now.draft.doc == before
     let id = "exp-0-b-0"
     assert s.reviews.lookup(id) is .Some(r) && r.text != "Was responsible for the first algorithm"
     let _ = tell(mut s, .UseIt { section: .Experience, at: 0, line: 0 })
     assert s.reviews.lookup(id) is .Some(now) && now.text == s.now.draft.doc.experience[0].bullets[0].text
-}
-
-priv fn rules() -> words.Engine { words.Engine { provider: "anthropic", model: "", base_url: "", has_key: false, host: "api.anthropic.com", key_url: "https://console.anthropic.com/settings/keys", needs_setup: false, rules_only: true } }
-
-test "tightening asks for a model once, and rules only answers it" {
-    let s = opened()
-    s.engine = .Some(words.Engine { needs_setup: true, rules_only: false, ..rules() })
-    let _ = tell(mut s, .Tighten)
-    assert s.sheet is .Some(.Pick)
-    s.outbox = []
-    let _ = tell(mut s, .RulesOnly)
-    assert s.busy && s.outbox[0] is .Engine { ask: .Rules, .. }
-    settle(.Engine { engine: rules(), from: .First, said: "" }, mut s)
-    assert s.sheet is .None && !s.busy
-    let _ = tell(mut s, .Tighten)
-    let _ = tell(mut s, .Tighten)
-    assert s.sheet is .None
-    let _ = tell(mut s, .Setup { sheet: .Change })
-    assert s.sheet is .Some(.Change) && s.form is .Some(_)
-}
-
-test "a key is sent once, never logged and never left in the box" {
-    let s = opened()
-    let _ = tell(mut s, .Setup { sheet: .Key })
-    let _ = tell(mut s, .SaveKey)
-    assert !s.busy
-    s.key.set("  sk-abc ")
-    s.outbox = []
-    let _ = tell(mut s, .SaveKey)
-    let _ = tell(mut s, .SaveKey)
-    assert s.outbox.len() == 1
-    assert s.outbox[0] is .Engine { ask: .Key { provider, key, .. }, .. } && provider == "anthropic" && key.expose() == "sk-abc"
-    settle(.Engine { engine: rules(), from: .First, said: "" }, mut s)
-    assert s.key.text.is_empty()
-}
-
-test "one download at a time, and the first model to arrive is the one used" {
-    let s = opened()
-    let _ = tell(mut s, .Setup { sheet: .Download })
-    s.outbox = []
-    let _ = tell(mut s, .Models { what: .Download { id: "a" } })
-    let _ = tell(mut s, .Models { what: .Download { id: "b" } })
-    assert s.outbox.len() == 1 && s.fetching == "a"
-    let row = words.ModelRow { id: "a", name: "A", note: "", size: "1 GB", installed: true, path: "", in_use: true }
-    settle(.Models { rows: [row], fetched: true }, mut s)
-    assert s.fetching.is_empty() && s.outbox[1] is .Engine { ask: .Model { provider, .. }, .. } && provider == "local"
 }
 
 test "an export is counted, shown and cannot be started twice" {
@@ -220,7 +179,7 @@ test "an export is counted, shown and cannot be started twice" {
     assert s.wish is .Nothing
     let _ = tell(mut s, .Dismiss)
     assert s.phase is .Working { .. }
-    settle(.Exported { saved: ["/d/a.pdf", "/d/a.docx"], engine: "", notes: [] }, mut s)
+    settle(.Exported { saved: ["/d/a.pdf", "/d/a.docx"], notes: [] }, mut s)
     assert s.exported == 1 && s.wish is .Reveal { path } && path == "/d/a.pdf"
     let _ = tell(mut s, .Dismiss)
     assert s.phase is .Idle
@@ -267,35 +226,25 @@ test "the summary box edits like a text box" {
     assert !a.take(.Key { key: .Paste }) && !a.take(.Type { text: "z" }) && a.text == "a\nb"
 }
 
-test "a rewrite that moves a fact is refused" {
-    provide { words.Gate.Facts } {
-        assert words.Gate.check("Cut costs by 12% at Google", "Cut costs by 21% at Google") is .Rejected { .. }
-        assert words.Gate.check("Ran 3 teams at Google", "Led 3 teams at Amazon") is .Rejected { .. }
-        assert words.Gate.check("Checked 400 tables", "Checked 400 tables") is .Unchanged
-        assert !words.Gate.openers().is_empty()
-    }
-}
-
-priv fn exports(root: str, dir: str, d: Draft, replace: bool) -> Result<Done, words.Error> needs { std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, mac.Cf, paper.Sys, words.PidSys } {
-    provide { words.Keys.Empty, words.Llama.Never, mac.Http.Offline, Signal.Quiet(false) } { try export(root, FONTS, d, dir, replace) }
+priv fn exports(dir: str, d: Draft, replace: bool) -> Result<Done, NotExported> needs { std.sys.Fs, mac.Cf, paper.Sys } {
+    provide { Signal.Quiet(false) } { try export(FONTS, d, dir, replace) }
 }
 
 priv fn text_at(path: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read(path)).ok().map({ move b => std.bytes.to_str(b) ?? "bytes" }).unwrap_or("gone") }
 
 test "an export writes both files, or says which are there, or leaves everything as it was" {
-    provide { std.sys.Host, mac.Cf, paper.Sys, words.PidSys } {
+    provide { std.sys.Host, mac.Cf, paper.Sys } {
         let temp = std.test.TempDir.with_prefix("desk")?
         defer std.test.TempDir.close_quiet(move temp)
         let dir = temp.path()
-        let root = std.path.join(dir, "data")
         let d = Draft { doc: resume.parse(ADA), template: "column" }
         let stem = std.path.join(dir, paper.export_stem(d.doc))
 
         std.sys.Fs.write("$stem.docx", std.bytes.of_str("mine"))?
-        assert exports(root, dir, d, false) is .Ok(.Taken { files, .. }) && files.len() == 1
+        assert exports(dir, d, false) is .Ok(.Taken { files, .. }) && files.len() == 1
         assert text_at("$stem.docx") == "mine" && text_at("$stem.pdf") == "gone"
 
-        assert exports(root, dir, d, true) is .Ok(.Exported { saved, .. }) && saved == ["$stem.pdf", "$stem.docx"]
+        assert exports(dir, d, true) is .Ok(.Exported { saved, .. }) && saved == ["$stem.pdf", "$stem.docx"]
         for end in ["pdf", "docx"] {
             assert std.sys.Fs.stat("$stem.$end")?.len > 1000
             assert !std.sys.Fs.exists("$stem.$end.part")? && !std.sys.Fs.exists("$stem.$end.old")?
@@ -305,23 +254,22 @@ test "an export writes both files, or says which are there, or leaves everything
         std.sys.Fs.write("$stem.pdf", std.bytes.of_str("mine"))?
         std.sys.Fs.remove("$stem.docx")?
         std.sys.Fs.make_dir_all("$stem.docx")?
-        assert exports(root, dir, d, true) is .Err(e) && e.message.contains("a folder has that name")
+        assert exports(dir, d, true) is .Err(e) && e.why.contains("a folder has that name")
         assert text_at("$stem.pdf") == "mine"
         assert !std.sys.Fs.exists("$stem.pdf.part")? && !std.sys.Fs.exists("$stem.docx.part")?
 
-        assert exports(root, std.path.join(dir, "gone"), d, false) is .Err(e) && e.message.contains("no longer there")
+        assert exports(std.path.join(dir, "gone"), d, false) is .Err(e) && e.why.contains("no longer there")
     }
 }
 
 /// The promise of the whole tool. Only the person's own typing may change a fact.
 test "styles, colours, tightening, exporting and saving never change a fact" {
-    provide { std.sys.Host, mac.Cf, paper.Sys, paper.ReadSys, words.PidSys } {
+    provide { std.sys.Host, mac.Cf, paper.Sys, paper.ReadSys } {
         let temp = std.test.TempDir.with_prefix("desk")?
         defer std.test.TempDir.close_quiet(move temp)
         let root = std.path.join(temp.path(), "data")
         let doc = resume.parse(ADA)
         let s = opened()
-        s.engine = .Some(rules())
         assert s.now.draft.doc == doc
 
         for at in 0..paper.TEMPLATE_IDS.len() { let _ = tell(mut s, .Style { at }); rest(mut s); assert s.now.draft.doc == doc }
@@ -345,7 +293,7 @@ test "styles, colours, tightening, exporting and saving never change a fact" {
             let dir = std.path.join(temp.path(), id)
             std.sys.Fs.make_dir_all(dir)?
             let draft = Draft { template: id.clone(), ..s.now.draft.clone() }
-            let done = exports(root, dir, draft, false)
+            let done = exports(dir, draft, false)
             assert done is .Ok(.Exported { .. }) && draft.doc == doc
             for file in ["pdf", "docx"] {
                 let bytes = std.sys.Fs.read(std.path.join(dir, "${paper.export_stem(doc)}.$file"))?

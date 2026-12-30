@@ -48,18 +48,7 @@ priv layer guard.License.Paid: guard.License {
     fn activate_email(_email: str, _code: str) fails { guard.Refusal } { fail .Network }
     fn clear() fails { guard.Refusal } { fail .Network }
     fn require() {}
-    fn provider(_p: guard.Provider) -> guard.ProviderView { .Absent }
-    fn set_provider(_p: guard.Provider, _key: str) fails { guard.Refusal } { fail .Network }
-    fn clear_provider(_p: guard.Provider) fails { guard.Refusal } { fail .Network }
-    fn provider_key(_p: guard.Provider) -> Option<str> { .None }
 }
-
-priv layer words.Keys.Empty: words.Keys {
-    fn get(_provider: str) -> Option<std.Redacted<str>> { .None }
-    fn set(_provider: str, _key: std.Redacted<str>) fails { words.Error } { fail words.Error { message: "No keys here." } }
-    fn clear(_provider: str) {}
-}
-
 
 priv fn Visit.next(mut m: Visit, now: u64, name: str, mut r: ui.app.Runner<ui.app.Main, app.Msg>) needs { ui.WindowHost } {
     let _ = r.with_window(ui.app.MAIN, { mut w => { let _ = w.screenshot(std.path.join(m.folder, "${m.stage}-$name.png")) } })
@@ -161,7 +150,7 @@ pub fn main() -> u8 {
     provide {
         std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, std.Unsafe
         mac.Cf, mac.Ns, mac.HttpSys, mac.PictureSys, mac.DesktopSys, mac.DropSys, mac.BellSys
-        paper.Sys, paper.ReadSys, words.PidSys, words.FetchSys, guard.BundleSys, live.HelperSys
+        paper.Sys, paper.ReadSys, guard.BundleSys, live.HelperSys
     } {
         let folder = std.sys.Env.var("TRIAL") ?? "build/trial"
         let root = std.path.join(folder, "data")
@@ -171,7 +160,7 @@ pub fn main() -> u8 {
         }
         let .Some(bell) = mac.Bell.open() else { return 2 }
         let code: u8 = 1
-        provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Memory(.Off, false), guard.Vault.Memory, words.Llama.Live, ui.desktop.Host.Memory, desk.Signal.Live(bell), guard.License.Paid, words.Keys.Empty } {
+        provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Memory(.Off, false), guard.Vault.Memory, ui.desktop.Host.Memory, desk.Signal.Live(bell), guard.License.Paid } {
             provide { engine.Net.Live(root.clone()), app.Visitor.Script(folder.clone()) } {
                 app.run(h, bell)
                 code = Verdict.code()

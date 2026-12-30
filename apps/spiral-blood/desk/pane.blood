@@ -129,11 +129,10 @@ priv fn export_sheet(s: State, mut v: ui.View<Msg>) {
                         kit.quiet(mut v, "replace", "Replace", .Replace)
                     }
                 }
-                .Done { saved, engine, notes } => {
+                .Done { saved, notes } => {
                     say(mut v, "Saved the PDF and the Word file. Finder shows them.")
                     v.describe_live_polite()
                     for i in 0..saved.len() { path(mut v, i, saved[i]) }
-                    if !engine.is_empty() { kit.para(mut v, "engine", engine, 12.0, kit.brand.room_mute()) }
                     for i in 0..notes.len() { v.row_at("note", i, ui.Box {}) { mut v => kit.para(mut v, "text", notes[i], 12.0, kit.brand.room_mute()) } }
                     v.row("acts", ui.Box { pad: ui.Insets { top: 4.0 } }) { mut v => kit.quiet(mut v, "done", "Done", .Dismiss) }
                 }

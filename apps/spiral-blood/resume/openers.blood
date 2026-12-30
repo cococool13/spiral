@@ -1,4 +1,4 @@
-/// The openers both wording passes take off. One list, so they cannot drift.
+/// The openers the wording pass takes off.
 namespace resume.openers
 
 /// Empty leading phrases. A phrase comes before any it starts with, because the first match wins.

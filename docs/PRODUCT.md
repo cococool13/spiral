@@ -34,7 +34,7 @@ stated on screen, and has nothing still running afterwards.
 | Module | What it is for |
 | --- | --- |
 | Wallpaper | A wallpaper setter over Wallhaven, museum, space and Commons sources. Click a wallpaper, it downloads and applies. The app quits when the window closes. A Spiral license covers it. |
-| Resume | A resume goes in. A typeset PDF or Word file comes out. The wording can be tightened. No fact is allowed to change. Digit runs and capitalized names are compared in order after every rewrite. |
+| Resume | A resume goes in. A typeset PDF or Word file comes out. The wording can be tightened. No fact is allowed to change. Built-in rules do it: no AI, no model and no key. |
 
 ## Positioning
 
@@ -42,7 +42,7 @@ A neighbouring wallpaper or resume tool can copy a feature list. None of them
 can truthfully copy this: **no account, every network host named on
 screen, and anonymous usage stats you can turn off**. Usage stats are
 privacy-safe: no personal data or content, IP discarded, and you can turn
-them off in Settings. In Resume, a fact that moves is a rejected rewrite.
+them off in Settings. In Resume, nothing rewrites a fact.
 
 The website is a separate product with a separate charter. It may use motion
 and video. The app may not import that ambition, and the site may not import
@@ -84,12 +84,10 @@ Per module:
   can see. On open the app checks its license, asking Spiral's licensing Worker
   about once a week, and the updater may ask GitHub once whether a newer build
   exists. Closing the window quits.
-- Resume's free pass never opens a connection. A model runs only if you add
-  your own API key or download one to disk, and the app names which engine did
-  the work. Titles, employers, dates, schools and numbers are extracted before
-  a model sees anything and checked afterwards.
+- Resume never opens a connection and has no AI. Tightening is a short list of
+  built-in rules that change how a bullet opens and nothing else.
 
-Out of Resume, recorded so later work does not add them: job-description
+Out of Resume, recorded so later work does not add them: AI of any kind, job-description
 tailoring, cover letters, ATS scores, a bundled CJK face.
 
 ## Brand commitments

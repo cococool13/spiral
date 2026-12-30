@@ -1,4 +1,4 @@
-/// Text on more than one line, or a secret on one. The desktop `ui` fields hold a single line, so this
+/// Text on more than one line. The desktop `ui` fields hold a single line, so this
 /// keeps its own caret, selection and undo. Anything that needs glyph widths or the clipboard waits in
 /// `todo` for the main thread, in the order it was typed.
 namespace desk
@@ -32,8 +32,6 @@ priv struct Step { text: str, caret: u64 }
 pub struct Area {
     pub text: str = ""
     pub focused: bool = false
-    /// Drawn as dots, one line, never copied out and never kept for undo.
-    pub secret: bool = false
     /// The size of the box, set by whoever draws it.
     pub width: f32 = 300.0
     pub height: f32 = 116.0
@@ -79,7 +77,6 @@ pub fn Area.set(mut a: Area, text: str) {
 fn Area.range(a: Area) -> (u64, u64) { if a.anchor < a.caret { (a.anchor, a.caret) } else { (a.caret, a.anchor) } }
 
 fn Area.remember(mut a: Area) {
-    if a.secret { return }
     a.redo = []
     if a.undo.len() >= KEPT_STEPS { a.undo.drop_front(1) }
     a.undo.push(Step { text: a.text.clone(), caret: a.caret })
@@ -88,7 +85,6 @@ fn Area.remember(mut a: Area) {
 fn Area.put(mut a: Area, text: str) {
     let (lo, hi) = a.range()
     let clean = text.replace("\r\n", "\n").replace("\r", "\n")
-    if a.secret { clean = clean.replace("\n", "") }
     a.text = "${a.text[..lo]}$clean${a.text[hi..]}"
     a.caret = lo + clean.len()
     a.anchor = a.caret
@@ -238,7 +234,7 @@ pub fn Area.settle(mut a: Area, w: ui.Window) -> bool needs { ui.WindowHost } {
             .Key { key: .Copy } => a.copy_out(w)
             .Key { key: .Cut } => {
                 a.copy_out(w)
-                if !a.secret && a.anchor != a.caret {
+                if a.anchor != a.caret {
                     a.remember()
                     a.put("")
                     changed = true
@@ -260,7 +256,7 @@ pub fn Area.settle(mut a: Area, w: ui.Window) -> bool needs { ui.WindowHost } {
 
 fn Area.copy_out(a: Area, w: ui.Window) needs { ui.WindowHost } {
     let (lo, hi) = a.range()
-    if !a.secret && lo != hi { let _ = w.clipboard_write(a.text[lo..hi]) }
+    if lo != hi { let _ = w.clipboard_write(a.text[lo..hi]) }
 }
 
 fn Area.climb(mut a: Area, w: ui.Window, down: bool, extend: bool) needs { ui.WindowHost } {
@@ -283,12 +279,6 @@ fn Area.advance(a: Area, w: ui.Window, c: std.text.Char, bytes: [u8]) -> f32 nee
 
 /// Splits the text into lines no wider than the box. Only paragraphs that changed are wrapped again.
 fn Area.wrap(mut a: Area, w: ui.Window) needs { ui.WindowHost } {
-    if a.secret {
-        a.lines = [Line { from: 0, to: a.text.len() }]
-        a.stale = false
-        a.wrapped_at = a.width
-        return
-    }
     if !a.stale && a.wrapped_at == a.width { return }
     let old = std.mem.take(mut a.paras)
     if a.wrapped_at != a.width { old = [] }
@@ -364,16 +354,13 @@ fn Area.fit(a: Area, w: ui.Window, move text: str) -> Para needs { ui.WindowHost
 
 /// Where `at` sits on its line, measured from the start of the line.
 fn Area.x_of(a: Area, w: ui.Window, line: u64, at: u64) -> f32 needs { ui.WindowHost } {
-    if a.secret { return a.text[..at].char_count().to_f32() * w.measure_text(DOT, SIZE, ui.FACE_REGULAR, "") }
     let shown = a.shown()
     let l = a.lines[line]
     w.measure_text(shown[l.from..std.num.min(at, shown.len())], SIZE, ui.FACE_REGULAR, "")
 }
-priv const DOT: str = "•"
 
 /// The place in the text nearest `x` on `line`.
 fn Area.at_x(a: Area, w: ui.Window, line: u64, x: f32) -> u64 needs { ui.WindowHost } {
-    if a.secret { return a.text.len() }
     let l = a.lines[line]
     let at = l.from
     let to = std.num.min(l.to, a.text.len())
@@ -442,9 +429,9 @@ pub fn Area.reply(a: Area, e: ui.InputEvent) -> Option<Stroke> {
         .Key { key, .. } => {
             let plain = !e.mods.cmd && !e.mods.ctrl && !e.mods.opt
             match key {
-                .Enter => if plain && !a.secret { .Some(.Type { text: "\n" }) } else { .None }
+                .Enter => if plain { .Some(.Type { text: "\n" }) } else { .None }
                 .Space => if plain { .Some(.Type { text: " " }) } else { .None }
-                .Up | .Down => if a.secret { .None } else { .Some(.Climb { down: key is .Down, extend: e.mods.shift }) }
+                .Up | .Down => .Some(.Climb { down: key is .Down, extend: e.mods.shift })
                 _ => {
                     let k = ui.edit_key(key, e.mods)
                     if k is .Pass { .None } else { .Some(.Key { key: k }) }
@@ -462,7 +449,7 @@ priv fn area_box(a: Area, mut v: ui.View<Msg>, key: str, label: str, box: Which)
         border: .Some(if a.focused { kit.brand.room_paper() } else { kit.brand.room_line() })
     })
     v.stack(key, ui.Box { style: st, w: .Fixed(a.width), h: .Fixed(a.height) }) { mut v =>
-        v.describe(0, if a.secret { label } else { "$label. ${a.text}" })
+        v.describe(0, "$label. ${a.text}")
         let tint = v.style(ui.Style { bg: .Some(kit.brand.glass_500().with_alpha(0.55)), radius: 2.0 })
         for i in 0..a.marks.len() {
             let m = a.marks[i]
@@ -471,11 +458,11 @@ priv fn area_box(a: Area, mut v: ui.View<Msg>, key: str, label: str, box: Which)
             }
         }
         let words = v.style(ui.Style { font: ui.Font.sized(SIZE, ui.FACE_REGULAR), color: .Some(kit.brand.room_paper()) })
-        let shown = if a.secret { DOT.repeat(a.text.char_count()) } else { a.shown() }
+        let shown = a.shown()
         let (first, last) = a.visible()
         for i in first..last {
             let l = a.lines[i]
-            let to = if a.secret { shown.len() } else { std.num.min(l.to, shown.len()) }
+            let to = std.num.min(l.to, shown.len())
             v.row_at("line", i, ui.Box { h: .Hug, pad: ui.Insets { left: PAD_X, top: PAD_Y + i.to_f32() * LINE - a.shift() } }) { mut v =>
                 v.text_box("words", shown[l.from..std.num.max(to, l.from)], .Fixed(a.width), .Fixed(LINE), words)
             }

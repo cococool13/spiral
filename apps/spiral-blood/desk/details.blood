@@ -56,7 +56,6 @@ priv fn details(s: State, side: bool, mut v: ui.View<Msg>) {
 
     kit.rule(mut v, "tighten-rule")
     kit.switch(mut v, "tighten", "Tighten wording", s.now.draft.tighten, .Tighten)
-    model_card(s, mut v)
 }
 
 priv fn add_one(mut v: ui.View<Msg>, key: str, name: str, new: New) {
@@ -168,25 +167,5 @@ priv fn group(g: resume.SkillGroup, at: u64, mut v: ui.View<Msg>) {
         fact(mut v, "category", "Category", g.label, .Category { at })
         label(mut v, "Skills")
         lines(mut v, "items", "Skills", "Add a skill", g.items.view_of(), .Skill { at }, { line => .Skill { at, line } })
-    }
-}
-
-/// What tightening uses, or the offer to choose it. The offer waits until there is a page to see.
-priv fn model_card(s: State, mut v: ui.View<Msg>) {
-    v.col("model", ui.Box { gap: 8.0 }) { mut v =>
-        if !s.card_error.is_empty() { kit.problem(mut v, "error", s.card_error) }
-        let .Some(e) = s.engine else { return }
-        if !e.needs_setup {
-            kit.para(mut v, "mode", mode_of(e), 12.5, kit.brand.room_mute())
-            v.row("change", ui.Box {}) { mut v => kit.link(mut v, "go", "Change model", .Setup { sheet: .Change }) }
-        } else if !s.pages.is_empty() {
-            let st = v.style(kit.ink(12.5, ui.FACE_SEMIBOLD, kit.brand.room_paper()))
-            v.text("offer", "Optional: a model for tightening.", st)
-            kit.para(mut v, "about", "It can shorten lines and never changes a fact. Nothing downloads and no key is sent until you choose one.", 12.5, kit.brand.room_mute())
-            v.row("acts", ui.Box { gap: 8.0, pad: ui.Insets { top: 4.0 } }) { mut v =>
-                kit.quiet(mut v, "later", "Not now", .NotNow)
-                kit.quiet(mut v, "set", "Set up", .Setup { sheet: .Pick })
-            }
-        }
     }
 }

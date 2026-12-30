@@ -43,7 +43,7 @@ fn State.notices(s: State) -> Vec<Notice> {
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("desk", ui.Box { h: .Fill }) { mut v =>
         v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .OpenFile)
-        if s.sheet is .Some(_) { v.key(.Escape, ui.Mods {}, .CloseSetup) } else if s.phase is .Confirm { .. } | .Done { .. } | .Failed { .. } { v.key(.Escape, ui.Mods {}, .Dismiss) }
+        if s.phase is .Confirm { .. } | .Done { .. } | .Failed { .. } { v.key(.Escape, ui.Mods {}, .Dismiss) }
         // Return keeps the old files, so it never replaces one by accident.
         if s.phase is .Confirm { .. } { v.key(.Enter, ui.Mods {}, .Dismiss) }
         if s.stage is .Editor {
@@ -60,7 +60,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 .Editor => editor(s, mut v)
             }
         }
-        if s.sheet is .Some(sheet) { setup(s, sheet, mut v) }
     }
 }
 
