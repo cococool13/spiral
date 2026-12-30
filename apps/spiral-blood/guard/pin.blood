@@ -1,4 +1,4 @@
-/// Pin to every Space, Spiral's side. macOS sets the desktop of the Space in front only, so Spiral
+/// Pin to every Space and the living painting, Spiral's side. macOS sets the desktop of the Space in front only, so Spiral
 /// Live, a menu-bar helper inside the app, sets it again on each Space the person visits. Spiral
 /// writes what to keep in `live/job.json` and waits for the helper's answer in `live/status.json`.
 /// Every function that waits blocks for up to three seconds: call them off the main thread.
@@ -8,17 +8,18 @@ priv const STILLS: [str; 8] = ["jpg", "jpeg", "png", "heic", "heif", "tif", "tif
 priv const ANSWER_TIME: u64 = 3_000_000_000
 
 @derive(Copy, Eq, Show)
-pub enum PinError { NotStill, NotSaved, NotPinned, HelperMissing, HelperFailed, HelperSilent, NoMenuBar }
+pub enum PinError { NotStill, NotSaved, NotPinned, HelperMissing, HelperFailed, HelperSilent, NoMenuBar, NotHung }
 
 pub fn PinError.text(e: PinError) -> str {
     match e {
         .NotStill => "Pin works with a still picture. Set a wallpaper first, then pin it."
-        .NotSaved => "Spiral could not save the pin. Try again."
+        .NotSaved => "Spiral could not save that. Try again."
         .NotPinned => "Pin a wallpaper first."
         .HelperMissing => "Spiral Live is missing from this copy of Spiral. Reinstall Spiral, then try again."
         .HelperFailed => "Spiral could not start Spiral Live. Restart Spiral, then try again."
-        .HelperSilent => "Spiral Live did not answer in 3 seconds. Look for its pin in the menu bar, or restart Spiral."
+        .HelperSilent => "Spiral Live did not answer in 3 seconds. Look for it in the menu bar, or restart Spiral."
         .NoMenuBar => "Spiral Live could not add its menu-bar item, so it stopped. Make room in the menu bar, then try again."
+        .NotHung => "Spiral could not hang this painting. Your wallpaper is as it was."
     }
 }
 
@@ -67,13 +68,60 @@ pub fn Pin.pin(p: Pin, picture: str, fit: live.Fit) -> PinState needs { std.sys.
 /// The helper removes its login item and quits. The picture stays on disk: it is still the desktop
 /// on every Space.
 pub fn Pin.unpin(p: Pin) -> PinState needs { std.sys.Fs, std.sys.Clock, live.Helper } fails { PinError } {
-    let seq = next_seq(live.read_job(p.root))
-    write_job(p.root, live.Job.off(seq))?
+    let before = live.read_job(p.root)
+    let seq = next_seq(before)
+    let job = live.Job.unpin(before, seq)
+    write_job(p.root, job)?
     let was_running = live.Helper.running()
     live.Helper.tell()
     write_line(p.root, "apply", "unpin")
-    if was_running { let _ = wait(p.root, seq, false) }
+    if was_running { let _ = wait(p.root, seq, job.hung().is_some()) }
     p.state()
+}
+
+/// Hangs a living painting over the desktop by its id, in place of the one that hangs. The wallpaper
+/// is not touched. A painting is a folder in the app's `Resources/paintings` or in `<root>/paintings`,
+/// where a fetched one goes. On any failure nothing hangs.
+pub fn Pin.hang(p: Pin, id: str) needs { std.sys.Fs, std.sys.Clock, live.Helper } fails { PinError } {
+    p.need_helper()?
+    let before = live.read_job(p.root)
+    let seq = next_seq(before)
+    write_job(p.root, live.Job.hang(before, seq, .Some(id.clone())))?
+    errdefer p.forget_painting()
+    p.start_or_tell()?
+    let _ = p.answer(seq)?
+    if p.hanging() != .Some(id.clone()) { fail PinError.NotHung }
+    write_line(p.root, "apply", "hang painting")
+}
+
+/// Takes the painting down, so the wallpaper under it shows, and waits until it is. The helper quits
+/// unless a pin needs it.
+///
+/// When the person keeps a still instead: call this once `Stage.settle` has taken the kept picture
+/// and before `Stage.step` says false. The stage hangs in front of the painting and shows that same
+/// picture until macOS draws it, so nothing flashes.
+pub fn Pin.take_down(p: Pin) needs { std.sys.Fs, std.sys.Clock, live.Helper } fails { PinError } {
+    let before = live.read_job(p.root)
+    if before is .None { return }
+    let seq = next_seq(before)
+    let job = live.Job.hang(before, seq, .None)
+    write_job(p.root, job)?
+    if !live.Helper.running() { return }
+    live.Helper.tell()
+    write_line(p.root, "apply", "take down painting")
+    if wait(p.root, seq, job.pinned().is_some()) is .None { fail PinError.HelperSilent }
+}
+
+/// The id of the painting on the desktop now.
+pub fn Pin.hanging(p: Pin) -> Option<str> needs { std.sys.Fs, live.Helper } {
+    if live.Helper.running() { live.read_status(p.root)?.painting.clone() } else { .None }
+}
+
+/// Waits for nothing: the helper may have quit already.
+priv fn Pin.forget_painting(p: Pin) needs { std.sys.Fs, std.sys.Clock, live.Helper } {
+    let before = live.read_job(p.root)
+    let _ = (try live.write_job(p.root, live.Job.hang(before, next_seq(before), .None))).ok()
+    live.Helper.tell()
 }
 
 /// "Keep pinned after restart". The helper adds or removes its own login item.
@@ -126,19 +174,21 @@ priv fn Pin.open(p: Pin) needs { live.Helper } fails { PinError } {
 
 priv fn Pin.answer(p: Pin, seq: u64) -> PinState needs { std.sys.Fs, std.sys.Clock, live.Helper } fails { PinError } {
     let .Some(status) = wait(p.root, seq, true) else { fail PinError.HelperSilent }
-    if no_menu_bar(status) { fail PinError.NoMenuBar }
+    if status.error == .Some(live.MENU_BAR_FAILED) { fail PinError.NoMenuBar }
+    if status.error == .Some(live.HANG_FAILED) && !status.running { fail PinError.NotHung }
     p.state()
 }
 
-/// The helper had no room for its menu-bar item, so it quit instead of running unseen.
-priv fn no_menu_bar(s: live.Status) -> bool { s.error == .Some("menu_bar_failed") }
+/// The helper could not do what it was started for, so it quit.
+priv fn gave_up(s: live.Status) -> bool { !s.running && (s.error == .Some(live.MENU_BAR_FAILED) || s.error == .Some(live.HANG_FAILED)) }
 
-/// Waits for the helper to say it read job `seq` and is as expected, or that it could not start.
-priv fn wait(root: str, seq: u64, running: bool) -> Option<live.Status> needs { std.sys.Fs, std.sys.Clock } {
+/// Waits for the helper to say it read job `seq` and is as expected, or that it could not start. One
+/// that stops must be gone too, or the next job would be told to a helper on its way out.
+priv fn wait(root: str, seq: u64, running: bool) -> Option<live.Status> needs { std.sys.Fs, std.sys.Clock, live.Helper } {
     let start = std.sys.Clock.now()
     loop {
         if live.read_status(root) is .Some(s) {
-            if s.ack >= seq && (s.running == running || no_menu_bar(s)) { return .Some(s.clone()) }
+            if s.ack >= seq && (s.running == running || gave_up(s)) && (s.running || !live.Helper.running()) { return .Some(s.clone()) }
         }
         if std.sys.Clock.now() - start > ANSWER_TIME { return .None }
         std.sys.Clock.sleep(std.time.millis(50))

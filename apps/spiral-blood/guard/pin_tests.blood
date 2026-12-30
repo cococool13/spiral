@@ -26,10 +26,11 @@ priv layer Fake(root: str, mood: Mood, up: bool): live.Helper, Calls needs { std
 priv fn respond(root: str, mood: Mood) -> bool needs { std.sys.Fs } {
     let .Some(job) = live.read_job(root) else { return false }
     if mood is .Silent { return true }
-    let on = job.pinned().is_some() && !(mood is .NoRoom)
-    let error: Option<str> = if mood is .NoRoom { .Some("menu_bar_failed") } else { .None }
+    let painting = if job.hung() == .Some("torn") { Option<str>.None } else { job.hung() }
+    let on = (job.pinned().is_some() || painting.is_some()) && !(mood is .NoRoom)
+    let error: Option<str> = if mood is .NoRoom { .Some(live.MENU_BAR_FAILED) } else if job.hung() != painting { .Some(live.HANG_FAILED) } else { .None }
     let login: live.Login = if job.keep_after_restart { .Enabled } else { .Off }
-    let _ = (try live.write_status(root, live.Status { ack: job.seq, applied: 1, error, login, pid: 1, running: on })).ok()
+    let _ = (try live.write_status(root, live.Status { ack: job.seq, applied: 1, error, login, painting: if on { painting } else { .None }, pid: 1, running: on })).ok()
     on
 }
 
@@ -79,6 +80,33 @@ test "pinning opens the helper, waits for it, and a second pin only tells it" {
         }
         let log = text_at(std.path.join(p.root, "activity.jsonl"))
         assert log.contains("\"action\":\"pin\",\"actor\":\"app\"") && log.contains("\"action\":\"unpin\"") && log.contains("\"action\":\"resumed\"")
+    }
+}
+
+test "a painting goes up and comes down beside a pin, and one that fails is forgotten" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let p = spot(t.path())?
+        let one = picture(t.path(), "one")?
+        provide { std.sys.Clock.Test } {
+            provide { Fake(p.root, .Good, false) } {
+                p.take_down()?
+                assert p.hanging() is .None && Calls.calls().is_empty()
+                p.hang("wheat-field")?
+                assert p.hanging() == .Some("wheat-field") && !p.state().pinned
+                assert p.pin(one, .Fill)?.pinned
+                assert p.hanging() == .Some("wheat-field")
+                assert !p.unpin()?.pinned
+                assert p.hanging() == .Some("wheat-field")
+                p.take_down()?
+                assert p.hanging() is .None && !p.state().running
+                let why: Option<PinError> = try { p.hang("torn")?; .None } catch { e => .Some(e) }
+                assert why == .Some(PinError.NotHung)
+                let .Some(left) = live.read_job(p.root) else { assert false; return }
+                assert left.hung() is .None
+            }
+        }
     }
 }
 

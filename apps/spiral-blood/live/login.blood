@@ -2,6 +2,7 @@ namespace live
 
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "camelCase")
+@repr(u8)
 pub enum Login {
     Off
     Enabled

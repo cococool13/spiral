@@ -29,8 +29,8 @@ fragment float4 f(V i [[stage_in]], constant Crop &c [[buffer(0)]], constant Lig
   return float4(saturate(o), 1); }"
 
 priv const BGRA_SRGB: u64 = 81
-priv const BC7: u64 = 152
-priv const BC7_SRGB: u64 = 153
+priv const RGBA: u64 = 70
+priv const RGBA_SRGB: u64 = 71
 
 /// What the keeper object remembers.
 @derive(Copy)
@@ -61,11 +61,11 @@ priv struct Wall { window: mac.Obj, layer: mac.Obj, place: mac.Rect, scale: f64,
 @repr(transparent)
 pub struct Sun { priv keeper: mac.Obj }
 
-pub layer Everything = { mac.Cf, mac.Ns, SunSys, std.sys.Host }
+pub layer Everything = { mac.Cf, mac.Ns, mac.PictureSys, SunSys, std.sys.Host }
 
 /// Hangs the painting in `folder`, in the light of now. None when a file is missing or this Mac
 /// cannot draw it.
-pub fn Sun.open(folder: str) -> Option<Sun> needs { mac.Cf, mac.Ns, SunSys, std.sys.Fs, std.sys.Clock, std.Unsafe } {
+pub fn Sun.open(folder: str) -> Option<Sun> needs { mac.Cf, mac.Ns, mac.PictureSys, SunSys, std.sys.Fs, std.sys.Clock, std.Unsafe } {
     let card = read_card(folder)?
     let device = SunSys.device()?
     let pipe = pipeline(device)?
@@ -81,7 +81,7 @@ pub fn Sun.open(folder: str) -> Option<Sun> needs { mac.Cf, mac.Ns, SunSys, std.
 
 /// Follows the light from here on. It looks again only when the light will have changed enough to
 /// see, and rests while the painting is covered or the screens are off.
-pub fn Sun.draw(s: Sun) needs { mac.Cf, mac.Ns, SunSys, std.sys.Fs, std.sys.Clock, std.Unsafe } {
+pub fn Sun.draw(s: Sun) needs { mac.Cf, mac.Ns, mac.PictureSys, SunSys, std.sys.Fs, std.sys.Clock, std.Unsafe } {
     s.stop()
     let here = SunSys.default_center(SunSys.center_class())
     let work = SunSys.workspace_center(SunSys.workspace(SunSys.workspace_class()))
@@ -107,6 +107,8 @@ pub fn Sun.close(s: Sun) needs { mac.Cf, SunSys, std.Unsafe } {
     s.stop()
     let r = SunSys.room(s.keeper).read()
     take_down(r.walls)
+    // Gone from the screen when this returns, not a turn later.
+    SunSys.flush(SunSys.transaction_class())
     for o in [r.paint, r.scan, r.folder, r.pipe, r.queue, r.device, s.keeper] { mac.Cf.release(o) }
 }
 
@@ -129,7 +131,7 @@ pub fn sun_rest(this: mac.Obj, _cmd: mac.Selector, _why: Option<mac.Obj>) { prov
 priv fn now() -> f64 needs { std.sys.Clock } { std.time.wall_ns().to_f64() / 1.0e9 }
 
 /// Draws the walls that are in sight and whose light has moved on, then sets the next look.
-priv fn look_again(keeper: mac.Obj, unix: f64) needs { mac.Cf, mac.Ns, SunSys, std.sys.Fs, std.sys.Clock, std.Unsafe } {
+priv fn look_again(keeper: mac.Obj, unix: f64) needs { mac.Cf, mac.Ns, mac.PictureSys, SunSys, std.sys.Fs, std.sys.Clock, std.Unsafe } {
     let r = SunSys.room(keeper).read()
     let place = home()
     let fresh = light(sky(unix, place))
@@ -180,21 +182,21 @@ priv fn fits(walls: mac.Obj) -> bool needs { SunSys, std.Unsafe } {
 
 /// A wall for every screen, drawn before it is shown and before the old ones go, so the desktop
 /// never blinks. False when the pictures cannot be read.
-priv fn hang(keeper: mac.Obj, unix: f64) -> bool needs { mac.Cf, mac.Ns, SunSys, std.sys.Fs, std.sys.Clock, std.Unsafe } {
+priv fn hang(keeper: mac.Obj, unix: f64) -> bool needs { mac.Cf, mac.Ns, mac.PictureSys, SunSys, std.sys.Fs, std.sys.Clock, std.Unsafe } {
     let r = SunSys.room(keeper).read()
     let folder = mac.text(r.folder)
     let screens = SunSys.screens(SunSys.screen_class())
-    let head = try { read_part(std.path.join(folder, "paint.dds"), 0, HEAD)? } catch { std.sys.IoError { .. } => return false }
-    let .Some(whole) = slab(head.view_of(), 1.0e9) else { return false }
-    let shape = whole.w.to_f64() / whole.h.to_f64()
+    let .Some(paint_file) = open_picture(folder, "paint.avif") else { return false }
+    let .Some(scan_file) = open_picture(folder, "relief.avif") else { return false }
+    let shape = paint_file.size.width.to_f64() / paint_file.size.height.to_f64()
     let wide = 0.0
     for i in 0..SunSys.count(screens) {
         let s = SunSys.at(screens, i)
         let f = SunSys.frame(s).size
         wide = std.num.max(wide, std.num.max(f.width, f.height * shape) * SunSys.scale(s))
     }
-    let .Some(paint_) = picture(r.device, std.path.join(folder, "paint.dds"), BC7_SRGB, wide) else { return false }
-    let .Some(scan) = picture(r.device, std.path.join(folder, "relief.dds"), BC7, wide) else { mac.Cf.release(paint_); return false }
+    let .Some(paint_) = picture(r.device, paint_file, RGBA_SRGB, wide) else { return false }
+    let .Some(scan) = picture(r.device, scan_file, RGBA, wide) else { mac.Cf.release(paint_); return false }
     let old = r.walls
     mac.Cf.release(r.paint)
     mac.Cf.release(r.scan)
@@ -295,25 +297,24 @@ priv fn pipeline(device: mac.Obj) -> Option<mac.Obj> needs { mac.Cf, mac.Ns, Sun
     made
 }
 
-/// Straight from the file to the graphics memory, still compressed.
-priv fn picture(device: mac.Obj, path: str, format: u64, wide: f64) -> Option<mac.Obj> needs { SunSys, std.sys.Fs } {
+priv struct File { bytes: Vec<u8>, size: mac.Pixels }
+
+priv fn open_picture(folder: str, name: str) -> Option<File> needs { mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs } {
     try {
-        let head = read_part(path, 0, HEAD)?
-        let s = slab(head.view_of(), wide)?
-        let data = read_part(path, s.at, s.bytes())?
-        if data.len() != s.bytes() { return .None }
-        let t = SunSys.new_texture(device, SunSys.texture_plan(SunSys.texture_class(), format, s.w, s.h, false))?
-        SunSys.upload(t, move Region { x: 0, y: 0, z: 0, w: s.w, h: s.h, d: 1 }, 0, data.view_of(), s.row())
-        .Some(t)
-    } catch { std.sys.IoError { .. } => .None }
+        let bytes = std.sys.Fs.read(std.path.join(folder, name))?
+        let size = mac.size(bytes)?
+        .Some(File { bytes: move bytes, size })
+    } catch { std.sys.IoError { .. } => .None, mac.NotAPicture { .. } => .None }
 }
 
-priv fn read_part(path: str, at: u64, len: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
-    let f = std.sys.Fs.open(path, .Read)?
-    defer std.sys.Fs.close_quiet(move f)
-    let out = std.bytes.Bytes.with_capacity(len)
-    while out.len() < len { if std.sys.Fs.read_at(f, at + out.len(), len - out.len(), mut out)? == 0 { break } }
-    out
+/// In the graphics memory, `wide` pixels across or as many as the file has.
+priv fn picture(device: mac.Obj, file: File, format: u64, wide: f64) -> Option<mac.Obj> needs { mac.Cf, mac.Ns, mac.PictureSys, SunSys } {
+    let w = std.num.min(file.size.width, std.f64.ceil(wide).to_u64())
+    let h = std.num.max(1, file.size.height * w / file.size.width)
+    let p = mac.cover(file.bytes, w, h) catch { mac.NotAPicture { .. } => return .None }
+    let t = SunSys.new_texture(device, SunSys.texture_plan(SunSys.texture_class(), format, w, h, false))?
+    SunSys.upload(t, move Region { x: 0, y: 0, z: 0, w, h, d: 1 }, 0, p.rgba, w * 4)
+    .Some(t)
 }
 
 priv fn keeper_class() -> mac.Class needs { SunSys } {

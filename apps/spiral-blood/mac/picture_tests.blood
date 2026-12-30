@@ -4,6 +4,9 @@ test "a picture decodes to the exact frame, opaque, and text is refused" {
     provide { std.Unsafe, Cf, Ns, PictureSys, std.sys.SystemFs } {
         let file = std.sys.Fs.read("/System/Library/CoreServices/DefaultDesktop.heic")?
         let p = cover(file, 320, 200)?
+        let whole = size(file)?
+        assert whole.width > 320 && whole.height > 200
+        assert (try size("not a picture")).is_err()
         assert p.width == 320 && p.height == 200 && p.rgba.len() == 256000
         assert p.rgba[3] == 255 && p.rgba[255999] == 255
         assert (try cover("not a picture", 8, 8)).is_err()

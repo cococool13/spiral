@@ -85,6 +85,16 @@ function llamaServer(to, license) {
   cpSync(join(kept, "LICENSE"), license);
 }
 
+/** The living painting that ships with the app, made from the museum's scan once and kept in build/.
+ *  The others `catalog/relief.py` makes are for fetching. */
+function painting(name, to) {
+  const made = join(build, "sun", name);
+  if (!existsSync(join(made, "paint.avif"))) {
+    run("uv", ["run", "--with", "numpy,opencv-python-headless,moderngl,DracoPy,imagecodecs", "catalog/relief.py", name]);
+  }
+  cpSync(made, to, { recursive: true });
+}
+
 function plist(at, values) {
   writeFileSync(at, JSON.stringify(values));
   run("plutil", ["-convert", "xml1", at]);
@@ -118,6 +128,7 @@ function assemble() {
   const resources = join(app, "Contents/Resources");
   cpSync(join(root, "paper/fonts"), join(resources, "fonts"), { recursive: true });
   cpSync(join(root, "prefs/art"), join(resources, "art"), { recursive: true });
+  painting("wheat-field", join(resources, "paintings/wheat-field"));
   mkdirSync(join(resources, "licenses"));
   llamaServer(join(app, "Contents/MacOS/llama-server"), join(resources, "licenses/llama.cpp.txt"));
 
@@ -132,7 +143,7 @@ function assemble() {
     ...shared("Spiral Live", "app.spiral.wallpaper.live"),
     CFBundleExecutable: "Spiral Live",
     LSUIElement: true,
-    NSHumanReadableCopyright: "Spiral. Keeps your wallpaper on every Space. No network.",
+    NSHumanReadableCopyright: "Spiral. Keeps your wallpaper on every Space and hangs a living painting. No network.",
   });
 }
 

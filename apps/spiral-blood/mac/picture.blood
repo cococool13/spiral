@@ -14,6 +14,7 @@ pub struct NotAPicture {}
 pub shareable extern service PictureSys {
     priv fn source(d: Obj, options: Option<Obj>) -> Option<Obj> = "CGImageSourceCreateWithData"
     pub fn thumbnail(s: Obj, i: u64, options: Obj) -> Option<Obj> = "CGImageSourceCreateThumbnailAtIndex"
+    priv fn facts(s: Obj, i: u64, options: Option<Obj>) -> Option<Obj> = "CGImageSourceCopyPropertiesAtIndex"
     pub fn image_width(i: Obj) -> u64 = "CGImageGetWidth"
     pub fn image_height(i: Obj) -> u64 = "CGImageGetHeight"
     pub fn color_space(name: Obj) -> Obj = "CGColorSpaceCreateWithName"
@@ -25,6 +26,21 @@ pub shareable extern service PictureSys {
 /// `kCGImageAlphaNoneSkipLast`: every pixel opaque, the fourth byte unused.
 priv const OPAQUE_RGBX: u32 = 5
 pub const HIGH: i32 = 3
+
+/// How large the picture in `file` is, from its first bytes alone.
+pub fn size(file: [u8]) -> Pixels needs { Cf, Ns, PictureSys } fails { NotAPicture } {
+    with_pool() {
+        let data = Cf.data(.None, file)
+        defer Cf.release(data)
+        let .Some(source) = PictureSys.source(data, .None) else { fail NotAPicture {} }
+        defer Cf.release(source)
+        let .Some(facts) = PictureSys.facts(source, 0, .None) else { fail NotAPicture {} }
+        defer Cf.release(facts)
+        let .Some(w) = Ns.dict_get(facts, string("PixelWidth")) else { fail NotAPicture {} }
+        let .Some(h) = Ns.dict_get(facts, string("PixelHeight")) else { fail NotAPicture {} }
+        Pixels { width: Ns.int_value(w).to_u64(), height: Ns.int_value(h).to_u64() }
+    }
+}
 
 /// Each Core Graphics key is a string holding its own name, so workers can use the names directly.
 /// Decodes `file` to exactly `width` by `height`, scaled to cover and centred, over black.

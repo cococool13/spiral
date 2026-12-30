@@ -1,12 +1,12 @@
 """Builds the paintings the sun lights, from museums' 3D scans of their paint.
 
-    uv run --with numpy,opencv-python-headless,moderngl,DracoPy,etcpak catalog/relief.py [ID ...] [--look]
+    uv run --with numpy,opencv-python-headless,moderngl,DracoPy,imagecodecs catalog/relief.py [ID ...] [--look]
 
-Writes build/sun/ID/{paint,relief}.dds and card.json. Downloads are kept in build/scans; delete it when done.
-paint.dds is the museum's photograph. relief.dds is the scan: R,G the surface normal (x right, y down), B the height.
+Writes build/sun/ID/{paint,relief}.avif and card.json. Downloads are kept in build/scans; delete it when done.
+paint.avif is the museum's photograph. relief.avif is the scan: R,G the surface normal (x right, y down), B the height.
 """
 import hashlib, io, json, os, struct, sys, urllib.request
-import cv2, DracoPy, etcpak, moderngl, numpy as np
+import cv2, DracoPy, imagecodecs, moderngl, numpy as np
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../build")
 AGENT = {"User-Agent": "curl/8"}
@@ -224,17 +224,9 @@ def relief(shape, wide):
     return (np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8), gain
 
 
-def dds(path, img, srgb):
-    """BC7 with every smaller size, so a screen reads only the size it needs."""
-    levels = []; w, h = img.shape[1], img.shape[0]; at = img.astype("f4")
-    params = etcpak.BC7CompressBlockParams()
-    while min(at.shape[:2]) >= 256:
-        a = np.clip(at + 0.5, 0, 255).astype(np.uint8); th, tw = a.shape[:2]
-        a = np.dstack([a, np.full((th, tw), 255, np.uint8)]); a = np.pad(a, ((0, -th % 4), (0, -tw % 4), (0, 0)), "edge")
-        levels.append(etcpak.compress_bc7(np.ascontiguousarray(a).tobytes(), a.shape[1], a.shape[0], params))
-        at = cv2.resize(at, (max(1, tw // 2), max(1, th // 2)), interpolation=cv2.INTER_AREA)
-    head = struct.pack("<4s7I44x", b"DDS ", 124, 0xA1007, h, w, len(levels[0]), 0, len(levels)) + struct.pack("<2I4s5I", 32, 4, b"DX10", 0, 0, 0, 0, 0) + struct.pack("<5I", 0x401008, 0, 0, 0, 0)
-    with open(path, "wb") as f: f.write(head + struct.pack("<5I", 99 if srgb else 98, 3, 0, 1, 0) + b"".join(levels))
+def save(path, img, level):
+    """AVIF with whole colour: the relief's three channels are not a picture, so none may be halved."""
+    with open(path, "wb") as f: f.write(imagecodecs.avif_encode(np.ascontiguousarray(img), level=level, speed=3, pixelformat="YUV444"))
 
 
 def build(name, look):
@@ -248,7 +240,8 @@ def build(name, look):
     wide = min(w, 3840); photo = cv2.resize(photo, (wide // 4 * 4, round(wide * h / w) // 4 * 4), interpolation=cv2.INTER_AREA)
     bumps, gain = relief(shape, d["wide"] // 4 * 4); bumps = cv2.resize(bumps, (bumps.shape[1], bumps.shape[0] // 4 * 4), interpolation=cv2.INTER_AREA)
     to = os.path.join(HERE, "sun", name); os.makedirs(to, exist_ok=True)
-    dds(os.path.join(to, "paint.dds"), photo, True); dds(os.path.join(to, "relief.dds"), bumps, False)
+    # Lit from low down and seen at twice the size, these still look like the originals. Lower does not.
+    save(os.path.join(to, "paint.avif"), photo, 75); save(os.path.join(to, "relief.avif"), bumps, 85)
     credit = f"{d['title']}, {d['by']}, {d['year']}. Painting, photograph and 3D scan: {d['museum']}, public domain (CC0)."
     card = dict(id=name, title=d["title"], by=d["by"], year=d["year"], credit=credit, page=d["page"], licence="CC0 1.0", licenceUrl=CC0, licenceWords=d["words"], termsPage=d["terms"], focusX=d["focus"][0], focusY=d["focus"][1])
     with open(os.path.join(to, "card.json"), "w") as f: json.dump(card, f, ensure_ascii=False, indent=2)

@@ -1,5 +1,5 @@
-/// Spiral Live: the menu-bar helper that keeps one picture on every Space, the two files it shares
-/// with Spiral, and the login item both of them use.
+/// Spiral Live: the menu-bar helper that keeps one picture on every Space and hangs a living painting,
+/// the two files it shares with Spiral, and the login item both of them use.
 Package {
     name: "live"
     entry: "live.main"
@@ -24,13 +24,12 @@ Package {
             "NSWorkspace"
             "NSWorkspaceOpenConfiguration"
             "SMAppService"
-            "class_addIvar"
             "class_addMethod"
+            "class_createInstance"
             "notify_post"
             "objc_allocateClassPair"
             "objc_registerClassPair"
-            "object_getInstanceVariable"
-            "object_setInstanceVariable"
+            "object_getIndexedIvars"
             "sel_registerName"
             "spiral_live_*"
             "URLForApplicationWithBundleIdentifier:"
@@ -58,6 +57,7 @@ Package {
             "numberWithBool:"
             "numberWithInteger:"
             "objectAtIndex:"
+            "openURL:"
             "openApplicationAtURL:configuration:completionHandler:"
             "configuration"
             "path"
@@ -90,5 +90,5 @@ Package {
         ]
         macos: Link { frameworks: ["AppKit", "CoreFoundation", "Foundation", "ServiceManagement"] }
     }
-    deps: [Dep { name: "mac", allow_ffi: true }]
+    deps: [Dep { name: "mac", allow_ffi: true }, Dep { name: "sun", allow_ffi: true }]
 }

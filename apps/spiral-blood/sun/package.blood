@@ -6,6 +6,7 @@ Package {
     ffi: Ffi {
         symbols: [
             "CAMetalLayer"
+            "CATransaction"
             "CGColorSpaceCreateWithName"
             "CGWindowLevelForKey"
             "MTLCreateSystemDefaultDevice"
@@ -35,6 +36,7 @@ Package {
             "defaultCenter"
             "drawPrimitives:vertexStart:vertexCount:"
             "endEncoding"
+            "flush"
             "frame"
             "initWithContentRect:styleMask:backing:defer:"
             "invalidate"
