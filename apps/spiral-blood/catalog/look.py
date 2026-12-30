@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from commons import AGENT
 
 MODEL = "google/siglip2-so400m-patch16-256"
-SIDE, BATCH, SHARD = 448, 32, 4096
+SIDE, BATCH, SHARD = 448, 32, 1024
 hold = [0.0]
 
 def fetch(todo, done):
