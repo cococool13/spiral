@@ -127,3 +127,99 @@ priv fn ruled_under(g: Gray, s: Spot) -> Option<(f64, f64)> {
     }
     .None
 }
+
+/// How far before a line a bullet stands, in pixels: a small filled mark at the height of the small
+/// letters, with nothing else to its left. The recogniser leaves some out.
+priv fn mark_before(g: Gray, s: Spot) -> Option<f64> {
+    let long = (s.x1 - s.x0).hypot(s.y1 - s.y0)
+    if long < s.tall * 2.0 || s.tall < 10.0 || s.tall > 200.0 { return .None }
+    let ax = (s.x1 - s.x0) / long
+    let ay = (s.y1 - s.y0) / long
+    let rows = s.tall.to_u64()
+    let reach = (s.tall * 3.4).to_u64()
+    let light: u8 = 0
+    for d in 1..reach { if d % 3 == 0 { for up in 0..rows { if up % 3 == 0 { light = std.num.max(light, at(g, s.x0 - ax * d.to_f64() + ay * up.to_f64(), s.y0 - ay * d.to_f64() - ax * up.to_f64())) } } } }
+    if light < 120 { return .None }
+    let first: Option<u64> = .None
+    let last: u64 = 0
+    let low = rows
+    let high: u64 = 0
+    let ink: u64 = 0
+    for d in 1..reach {
+        let dark: u64 = 0
+        for up in 0..rows {
+            if at(g, s.x0 - ax * d.to_f64() + ay * up.to_f64(), s.y0 - ay * d.to_f64() - ax * up.to_f64()).to_u64() + 70 > light.to_u64() { continue }
+            dark += 1
+            low = std.num.min(low, up)
+            high = std.num.max(high, up)
+        }
+        if dark == 0 { continue }
+        if first is .None { first = .Some(d) }
+        last = d
+        ink += dark
+    }
+    let from = first ?? return .None
+    let wide = (last - from + 1).to_f64()
+    let tall = (high - low + 1).to_f64()
+    let middle = (low + high).to_f64() / 2.0 / s.tall
+    let clear = from.to_f64() > s.tall * 0.12 && (reach - last).to_f64() > s.tall * 0.7
+    let small = wide > s.tall * 0.09 && wide < s.tall * 0.5 && tall < s.tall * 0.5 && tall < wide * 2.0 && middle > 0.2 && middle < 0.72
+    if clear && small && ink.to_f64() > wide * tall * 0.55 { .Some(last.to_f64()) } else { .None }
+}
+
+/// The most points of ink looked at to find how far a page leans.
+priv const MOST_POINTS: u64 = 60_000
+
+/// How far the lines of a page lean from level, in radians, near what the boxes around them say. The rows
+/// of a level page are either full of ink or empty.
+priv fn lean(g: Gray, about: f64) -> Option<f64> {
+    if g.w < 200 || g.h < 200 { return .None }
+    let points: Vec<(f64, f64)> = []
+    // Skips along until the points are few enough.
+    let every: u64 = 3
+    let total: u64 = 0
+    for y in 0..g.h { if y % 8 == 0 { for x in 0..g.w { if x % 8 == 0 && g.bytes[y * g.row + x] < 110 { total += 1 } } } }
+    while total * 64 / every > MOST_POINTS { every += 2 }
+    let n: u64 = 0
+    for y in 0..g.h {
+        n = (y * 7) % every
+        while n < g.w {
+            if g.bytes[y * g.row + n] < 110 && points.len() < MOST_POINTS * 2 { points.push((n.to_f64() - g.w.to_f64() / 2.0, y.to_f64())) }
+            n += every
+        }
+    }
+    // A dark photo, or an empty page.
+    if points.len() < 500 || points.len() >= MOST_POINTS * 2 { return .None }
+    let best = about
+    let most = sharpness(points, about, g)
+    let start = most
+    // A box around a line that leans less than half a degree is drawn level.
+    let reach: i64 = if about == 0.0 { 8 } else { 4 }
+    for (step, reach) in [(0.0015f64, reach), (0.0003f64, 4i64)] {
+        let middle = best
+        for i in 0..reach * 2 + 1 {
+            let a = middle + (i - reach).to_f64() * step
+            let s = sharpness(points, a, g)
+            if s > most {
+                most = s
+                best = a
+            }
+        }
+    }
+    if most > start * 1.05 { .Some(best) } else { .None }
+}
+
+priv fn sharpness(points: Vec<(f64, f64)>, a: f64, g: Gray) -> f64 {
+    let margin = g.w / 20 + 4
+    let rows: Vec<u64> = Vec.filled(g.h + margin * 2, 0)
+    for p in points {
+        let r = p.1 - p.0 * a + margin.to_f64()
+        if r >= 0.0 && r.to_u64() < rows.len() { rows[r.to_u64()] += 1 }
+    }
+    let sum: f64 = 0.0
+    for i in 1..rows.len() {
+        let d = rows[i].to_f64() - rows[i - 1].to_f64()
+        sum += d * d
+    }
+    sum
+}

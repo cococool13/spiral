@@ -1002,6 +1002,10 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     // "Tools: Git, Docker" under another such line.
     if (!whole.bullet || resume.entries.labelled(whole.text()) is .Some(_)) && resume.entries.labelled(text) is .Some(_) && !resume.wrap.dangles(above.text()) { return .None }
     let hangs = near(l.x, whole.x, l.size)
+    // "Second Class Honours (Upper" over "Division) - Mbagathi University".
+    if hangs && l.gap < 1.9 && above.text().count("(") > above.text().count(")") && !text.contains("(") && text.contains(")") { return .Some(0) }
+    // "Accounting - Kutztown Hills" over "University".
+    if hangs && l.gap < 1.9 && !whole.bullet && resume.chars.word_count(text) == 1 && resume.kinds.school(text) >= 3 && resume.kinds.school(resume.chars.last_word(above.text())) < 3 && !resume.chars.any(resume.chars.last_word(above.text()), { c => c >= '0' && c <= '9' }) && !said_ends(above) { return .Some(0) }
     // "Groundwater modeling" over "(MODFLOW)".
     if hangs && l.gap < 1.6 && text.starts_with("(") && text.ends_with(")") && resume.dates.find(text) is .None && !said_ends(above) { return .Some(0) }
     if above.right + l.size > m.right && resume.wrap.breaks_an_address(above.text(), text) { return .Some(0) }
@@ -1044,6 +1048,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     // Where one line runs out of room, the type may change on the next.
     if hangs && resume.wrap.dangles(said) && (!l.bold || above.leads) { return .Some(0) }
     let set_alike = l.bold == above.bold || (above.bold && l.leads)
+    // "Leadership: Staff development, Vendor" over "negotiation, Budgeting": items with commas between.
+    if hangs && listing && l.gap < 1.9 && said.contains(",") && !said.ends_with(",") && text.contains(",") && goes_on_small(text) { return .Some(0) }
     if hangs && !whole.bullet && !listing && l.gap < 1.6 && !resume.wrap.ends_a_sentence(said) && resume.chars.starts(said, { c => resume.chars.is_upper(c) }) && goes_on_small(text) { return .Some(0) }
     if !hangs || !set_alike || l.italic != above.italic { return .None }
     // Lines are not always filled: "trained Royal Navy Officers" over "and Harbour Clerks".

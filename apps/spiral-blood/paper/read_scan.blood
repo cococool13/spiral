@@ -111,6 +111,8 @@ priv struct Spot {
     /// How far under it a line is ruled, and how long that is.
     rule: f64 = 0.0
     rule_long: f64 = 0.0
+    /// How far before it a bullet stands that is not in its text.
+    mark: f64 = 0.0
 }
 
 /// The text in a picture. Sizes come out as if the page were letter paper.
@@ -127,19 +129,22 @@ priv fn seen(image: mac.Obj) -> resume.layout.Sheet needs { ScanSys, Sys, mac.Cf
     // It is as sure of its mistakes as of the rest, so it reads the page again without a dictionary: where
     // the two readings differ, one of them is wrong.
     if !rough { compare_readings(mut found, recognised(image, 0, false, w, h)) }
+    let turn = way_of(found)
     if gray_of(image) is .Some(g) {
+        if turn.abs() < 0.05 { turn = lean(g, turn) ?? turn }
         for f in mut found {
             let s = f.0
             let word = resume.chars.next_word(f.1, 0)
             f.0.heavy = weight(g, s, 0.0, 1.0)
             f.0.heavy_first = weight(g, s, 0.0, word.1.to_f64() / (f.1.len() + 1).to_f64())
+            if !resume.lines.is_bullet(f.1) && mark_before(g, s) is .Some(d) { f.0.mark = d }
             if ruled_under(g, s) is .Some(r) {
                 f.0.rule = r.0
                 f.0.rule_long = r.1
             }
         }
     }
-    resume.layout.Sheet { rough, ..upright(found, w, h, rough) }
+    resume.layout.Sheet { rough, ..upright(found, w, h, turn, rough) }
 }
 
 /// Marks each line with a word in it that the second reading does not have at that height.
@@ -238,13 +243,16 @@ priv fn usual_weight(found: Vec<(Spot, str, bool)>) -> f64 {
 /// Bold type has strokes a third wider than plain type, and a scan blurs that by half at most.
 priv fn is_heavy(weight: f64, usual: f64) -> bool { usual > 0.0 && weight > usual * 1.19 }
 
-/// The lines turned level, whichever way up the page lay.
-priv fn upright(found: Vec<(Spot, str, bool)>, w: f64, h: f64, rough: bool) -> resume.layout.Sheet {
-    // The way most long lines run.
+/// The way most long lines run.
+priv fn way_of(found: Vec<(Spot, str, bool)>) -> f64 {
     let ways: Vec<f64> = []
     for f in found { if f.1.len() >= 8 { ways.push((f.0.y1 - f.0.y0).atan2(f.0.x1 - f.0.x0)) } }
     ways.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
-    let turn = if ways.is_empty() { 0.0 } else { ways[ways.len() / 2] }
+    if ways.is_empty() { 0.0 } else { ways[ways.len() / 2] }
+}
+
+/// The lines turned level, whichever way up the page lay.
+priv fn upright(found: Vec<(Spot, str, bool)>, w: f64, h: f64, turn: f64, rough: bool) -> resume.layout.Sheet {
     let cos = turn.cos()
     let sin = turn.sin()
     let sideways = cos.abs() < 0.7
@@ -269,7 +277,8 @@ priv fn upright(found: Vec<(Spot, str, bool)>, w: f64, h: f64, rough: bool) -> r
         let y = (s.y0 * cos - s.x0 * sin - dy) * k
         let long = (s.x1 - s.x0).hypot(s.y1 - s.y0) * k
         // A box is a line high; its letters are three quarters of that.
-        sheet.pieces.push(resume.layout.Piece { text: text.clone(), x0: x, x1: x + long, y: y - s.tall * k * 0.2, size: (s.tall * k * 0.8).max(4.0), unsure: unsure || rough, heavy: is_heavy(s.heavy, usual) })
+        sheet.pieces.push(resume.layout.Piece { text: text.clone(), x0: x, x1: x + long, y: y - s.tall * k * 0.2, size: (s.tall * k * 0.9).max(4.0), unsure: unsure || rough, heavy: is_heavy(s.heavy, usual) })
+        if s.mark > 0.0 { sheet.pieces.push(resume.layout.Piece { text: "•", x0: x - s.mark * k, x1: x - s.mark * k + 3.0, y: y - s.tall * k * 0.2, size: (s.tall * k * 0.9).max(4.0) }) }
         if s.rule_long > 0.0 { sheet.rules.push(resume.layout.Rule { x0: x, x1: x + s.rule_long * k, y: y + s.rule * k }) }
     }
     // The boxes around one size of type differ by a letter that hangs or stands tall.
@@ -277,7 +286,7 @@ priv fn upright(found: Vec<(Spot, str, bool)>, w: f64, h: f64, rough: bool) -> r
     sizes.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
     if !sizes.is_empty() {
         let usual = sizes[sizes.len() / 2]
-        for p in mut sheet.pieces { if p.size < usual * 1.2 && p.size > usual * 0.76 { p.size = usual } }
+        for p in mut sheet.pieces { if p.size < usual * 1.32 && p.size > usual * 0.7 { p.size = usual } }
     }
     sheet
 }
