@@ -1,0 +1,221 @@
+@ d01 | ats | en
+F dl/src/atsres/templates/docx/ATS-Resume-Template-Classic.docx | https://github.com/poetsc/ats-resume-templates | MIT | word | docx library
+N Rachel Bennett | | rachel.bennett@example.com | (555) 018-4410 | Denver, CO | linkedin.com/in/rachelbennett-ops
+S Business Operations Specialist with 6 years of experience streamlining vendor workflows, inventory forecasting, and cross-functional reporting. Known for turning messy spreadsheets into auditable processes that cut cycle times.
+X Senior Operations Specialist | Summit Supply Group | Denver | Feb 2022 | Present
+- Standardized purchase-order intake across 42 regional suppliers, reducing average approval turnaround from 5 business days to 36 hours
+- Built weekly SQL and Excel variance dashboards tracking $18M in annual inventory, cutting stockout incidents by 31% year over year
+- Coordinated quarterly contract renewals with legal and procurement, securing $210K in recurring volume discounts
+X Operations Coordinator | FrontRange Logistics | Denver | Jun 2019 | Jan 2022
+- Managed daily freight scheduling for 140+ outbound shipments per week with a 98.4% on-time delivery rate
+- Documented 16 standard operating procedures (SOPs) that cut new-hire ramp time from 6 weeks to 3 weeks
+K Operations: Vendor Management; Demand Forecasting; Procurement; SOP Documentation; SLA Tracking
+K Tools: Microsoft Excel (PivotTables, Power Query); SQL; NetSuite ERP; Tableau; Asana
+E Colorado State University | B.S. in Business Administration |  | 2015 | 2019
+@ d02 | academic | en
+F dl/src/atsres/templates/docx/Academic-CV-Template-PhD-Application.docx | https://github.com/poetsc/ats-resume-templates | MIT | word | docx library
+N Elena Marchetti | | e.marchetti@example.edu | (555) 010-0210 | Ann Arbor, MI | 
++ RESEARCH INTERESTS
+. Urban inequality, housing policy and computational social science. Master’s thesis on eviction filings in mid-sized US cities combined court records with census data; interested in extending this work to longitudinal effects on school mobility.
+E University of Michigan | M.A. in Sociology (GPA 3.9/4.0) |  | Sep 2024 | May 2026 (expected)
+- Thesis: “Filing Patterns and Neighborhood Turnover: Evidence from 2.1M Eviction Records”; advisor: Prof. J. Alvarez
+E University of Wisconsin–Madison | B.A. in Sociology and Statistics, summa cum laude |  | Sep 2020 | May 2024
+- Honors thesis on rent burden and commuting time; Phi Beta Kappa
+X Graduate Research Assistant | Population Studies Center, University of Michigan |  | Sep 2024 | Present
+- Built the record-linkage pipeline (R, Python) matching court filings to address histories at 96% precision on a hand-coded sample
+- Co-author on a working paper under review at a peer-reviewed journal; presented preliminary results at the 2025 lab workshop
+X Undergraduate Research Assistant | Institute for Research on Poverty, UW–Madison |  | Jan 2023 | May 2024
+- Cleaned and documented a 12-wave household panel; wrote the public codebook used by 30+ external researchers
++ PUBLICATIONS & PRESENTATIONS
+. Marchetti, E., & Alvarez, J. (under review). Filing patterns and neighborhood turnover. Journal manuscript.
+. Marchetti, E. (2025). Eviction filings and school mobility. Poster, Population Association of America Annual Meeting.
+. Marchetti, E. (2024). Rent burden and commuting time in Wisconsin cities. Undergraduate Research Symposium, UW–Madison (oral).
++ TEACHING EXPERIENCE
+* Graduate Student Instructor | SOC 210 Introduction to Social Statistics |  |  | Fall 2025
+- Led two weekly discussion sections (48 students); median evaluation 4.7/5
+A Rackham Graduate Fellowship (2024–2026)
+A Hilldale Undergraduate Research Fellowship, $3,000 (2023)
+A Dean’s List, all semesters (2020–2024)
+K R (tidyverse, survey); Python (pandas); Stata; SQL; record linkage; GIS (QGIS)
+K Languages: English (native); Italian (fluent); Spanish (intermediate)
++ REFERENCES
+. Prof. J. Alvarez, Department of Sociology, University of Michigan — thesis advisor — jalvarez@example.edu
+. Prof. M. Chen, Population Studies Center, University of Michigan — research supervisor — mchen@example.edu
+. Dr. R. Patel, Institute for Research on Poverty, UW–Madison — former supervisor — rpatel@example.edu
+@ d04 | australian | en
+F dl/src/atsres/templates/docx/Australian-Resume-Template-Classic.docx | https://github.com/poetsc/ats-resume-templates | MIT | word | docx library
+N Lachlan Reid | | lachlan.reid@example.com | 0491 570 156 | Melbourne, VIC | linkedin.com/in/lachlanreid-au
+S Operations and Business Analyst with 6 years across Australian retail logistics and utilities. Experienced in process optimisation, stakeholder engagement, Power BI reporting, and national vendor coordination.
+K Operations Planning; Power BI & SQL; Vendor SLA Management; Budgeting & Forecasting; Stakeholder Engagement; Continuous Improvement
+X Operations Analyst | Southern Cross Logistics Group | Melbourne | Feb 2023 | Present
+- Optimised interstate freight routing across 14 VIC and NSW depots, reducing late-delivery incidents by 21% and saving A$340K annually
+- Built weekly Power BI stock-turn dashboards used by 28 store managers, cutting manual Excel reporting time by 6 hours per week
+- Coordinated quarterly supplier reviews with 9 national carriers to enforce on-time-in-full (OTIF) service agreements
+X Business Support Coordinator | Bayside Energy Retail | Melbourne | Mar 2020 | Jan 2023
+- Streamlined billing exception workflows across customer operations, improving 48-hour resolution rates from 74% to 91%
+- Organised cross-functional UAT testing for a CRM migration covering 45,000 residential customer accounts with zero billing downtime
+E RMIT University | Bachelor of Business (Logistics & Supply Chain Management) |  | 2017 | 2019
++ Referees
+. Professional referees available upon request.
+@ d05 | canadian | en
+F dl/src/atsres/templates/docx/Canadian-Resume-Template-Classic.docx | https://github.com/poetsc/ats-resume-templates | MIT | word | docx library
+N Claire Tremblay | | claire.tremblay@example.com | (416) 555-0194 | Toronto, ON | linkedin.com/in/clairetremblay-ca
+S Project Coordinator with 5 years of experience delivering municipal and commercial infrastructure programmes across Ontario. Skilled in budget tracking, stakeholder reporting, and bilingual (English/French) coordination.
+X Project Coordinator | MapleLeaf Engineering Partners | Toronto, ON | Jan 2023 | Present
+- Coordinated schedules, permits, and monthly cost forecasts across 6 commercial retrofit projects valued between $1.5M and $6M CAD
+- Standardised contractor RFI tracking in Procore, reducing average response time from 7 business days to 2.5 business days
+- Prepared bilingual monthly progress briefs for municipal stakeholders and senior directors with 100% on-time submission
+X Junior Project Administrator | Northern Grid Services | Ottawa, ON | Jun 2020 | Dec 2022
+- Reconciled $4.2M in annual subcontractor invoices against milestone schedules, flagging $68K in duplicate billings prior to payout
+- Organised safety-compliance documentation for 35 field staff ahead of annual provincial audits with zero non-conformances
+K Certifications: CAPM (Project Management Institute, 2022)
+K Languages: English (Fluent); French (Professional Working)
+K Tools: MS Project; Procore; Microsoft Excel; Smartsheet; SharePoint
+E University of Ottawa | Bachelor of Commerce (Honours) |  | 2016 | 2020
+@ d07 | customer | en
+F dl/src/atsres/templates/docx/Customer-Service-Resume-Template-Customer-Success.docx | https://github.com/poetsc/ats-resume-templates | MIT | word | docx library
+N Elena Morales | | elena.morales@example.com | (555) 011-8052 | Seattle, WA | linkedin.com/in/elenamorales-csm
+S B2B SaaS Customer Success Manager overseeing a $3.2M ARR portfolio of 65 mid-market accounts. Track record of 114% Net Revenue Retention (NRR), 95% gross logo retention, and structured 30-60-90 onboarding playbooks.
+X Customer Success Manager | WorkStream HR | Seattle, WA | Feb 2022 | Present
+- Manage 65 mid-market accounts ($3.2M ARR), achieving 114% NRR and 95.4% gross retention over the last 4 quarters
+- Identified seat-expansion and add-on opportunities during quarterly EBRs, driving $485K in expansion ARR alongside Account Executives
+- Redesigned the 30-day onboarding checklist in Gainsight, cutting average time-to-first-value from 26 days to 14 days
+X Onboarding & Implementation Specialist | PulseOps Software | Bellevue, WA | Jun 2019 | Jan 2022
+- Led 110+ customer implementations across HRIS integrations and admin training webinars with a 4.9/5 post-onboarding NPS score
+E University of Washington | B.A. in Business Administration |  | 2015 | 2019
+K Gainsight; Salesforce; ChurnZero; Executive Business Reviews (EBR); Renewal Negotiation; Onboarding Playbooks; SaaS Metrics (NRR, GRR, NPS)
+@ d08 | data | en
+F dl/src/atsres/templates/docx/Data-Analyst-Resume-Template-Entry-Level.docx | https://github.com/poetsc/ats-resume-templates | MIT | word | docx library
+N Sophia Morales | | sophia.morales@example.com | (555) 015-8204 | Chicago, IL | github.com/smorales-data
+S Data Analyst (B.S. in Statistics, 2025) skilled in SQL, Python (pandas), Tableau, and Excel. Experienced turning raw transaction and survey tables into automated dashboards and clear stakeholder recommendations.
+X Data Analytics Intern | Lakefront E-Commerce |  | May 2025 | Dec 2025
+- Wrote PostgreSQL queries joining 1.2M order and return rows to isolate sizing-related return spikes across 4 apparel categories
+- Built a self-serve Tableau dashboard tracking weekly cohort retention and promo ROI, eliminating 4 hours/week of spreadsheet assembly
+- Cleaned inconsistent SKU attributes in Python (pandas), raising catalog reporting coverage from 88% to 99.2%
+P SaaS Subscription Churn & Funnel Analysis (SQL, Python, Power BI) |  |  |  | Feb 2026
+- Analyzed 45,000 simulated user sessions to identify day-7 onboarding drop-offs and quantified a +6% retention scenario from early activation
+P Public Transit On-Time Performance Tracker (Python, BigQuery, Looker Studio) |  |  |  | Nov 2025
+- Automated daily ingestion of GTFS delay feeds and mapped top 15 bottleneck corridors by weather and rush-hour window
+E University of Illinois Chicago | B.S. in Statistics (GPA: 3.74/4.0) |  |  | May 2025
+K SQL (PostgreSQL, BigQuery); Python (pandas, matplotlib); Tableau; Power BI; Excel; A/B Testing; Data Cleaning
+@ d09 | engineering | en
+F dl/src/atsres/templates/docx/Engineering-Resume-Template-Mechanical.docx | https://github.com/poetsc/ats-resume-templates | MIT | word | docx library
+N Daniel Kowalski, EIT | | daniel.kowalski@example.com | (555) 014-6620 | Detroit, MI | linkedin.com/in/danielkowalski-me
+S Mechanical Engineer (EIT) with 5 years in SolidWorks 3D CAD, GD&T (ASME Y14.5), thermal/structural FEA, and DFM for electromechanical assemblies moving from prototype to 50K+/year production.
+X Mechanical Design Engineer | AeroDrive Robotics | Ann Arbor, MI | Apr 2023 | Present
+- Designed die-cast aluminum actuator housing in SolidWorks with full ASME Y14.5 GD&T drawings, cutting unit BOM cost by 19% ($410K/yr savings)
+- Performed ANSYS thermal and modal FEA simulations that lowered peak motor winding temperature by 11°C under continuous load
+- Led DFM reviews with 4 CNC and injection-molding suppliers, reducing pilot-build assembly scrap from 6.2% to 1.4%
+X Associate Mechanical Engineer | Great Lakes Thermal Systems | Detroit, MI | Jun 2021 | Mar 2023
+- Built and instrumented 30+ durability test rigs for HVAC heat-exchanger valves, authoring FMEA and root-cause 8D reports for OEM customers
+E Michigan State University | B.S. in Mechanical Engineering (GPA: 3.7/4.0) |  |  | May 2021
+- Engineer-in-Training (EIT / FE Mechanical Passed) · CSWP Certified SolidWorks Professional
+K SolidWorks; Creo; ANSYS Mechanical (FEA); GD&T (ASME Y14.5); DFM / DFA; Tolerance Stack-Up; CNC & Injection Molding; DFMEA; Minitab
+@ d10 | finance | en
+F dl/src/atsres/templates/docx/Finance-Resume-Template-Financial-Analyst.docx | https://github.com/poetsc/ats-resume-templates | MIT | word | docx library
+N Nathaniel Cole | | nathaniel.cole@example.com | (555) 014-8820 | Chicago, IL | linkedin.com/in/nathanielcole-fin
+S Financial Analyst with 5 years in corporate FP&A and commercial finance. Experienced in 3-statement modeling, variance analysis, $120M+ annual operating budgets, and executive board reporting.
+X Senior Financial Analyst (FP&A) | Midwest Industrial Supply Co. | Chicago, IL | Apr 2023 | Present
+- Own monthly P&L forecasting and variance analysis across a $125M regional distribution division, keeping quarterly EBITDA variance within 1.8%
+- Built a dynamic SKU-level gross-margin model in Excel and Power BI that uncovered $1.4M in freight-passthrough leakage across 60 accounts
+- Partnered with Sales and Operations VPs to prepare quarterly board decks and 3-year capital expenditure plans
+X Financial Analyst | Lakeshore Consumer Brands | Chicago, IL | Jul 2021 | Mar 2023
+- Automated weekly working-capital and DSO reporting with SQL and Power Query, shortening month-end close prep from 5 days to 2.5 days
+- Evaluated 14 trade-promotion proposals totaling $8.2M using NPV and payback models, reallocating 22% of budget to higher-ROI channels
+E University of Illinois Urbana-Champaign | B.S. in Finance |  | 2017 | 2021
+- CFA Level II Candidate · GPA 3.7/4.0
+K 3-Statement Modeling; DCF; Budgeting & Forecasting; Excel (VBA, Power Query); SQL; Power BI; NetSuite; Adaptive Planning
+@ d11 | internship | en
+F dl/src/atsres/templates/docx/Internship-Resume-Template-No-Experience.docx | https://github.com/poetsc/ats-resume-templates | MIT | word | docx library
+N Ethan Brooks | | ethan.brooks@example.com | (555) 016-5520 | Columbus, OH | linkedin.com/in/ethanbrooks-student
+S Second-year Business & Information Systems student (GPA: 3.7) seeking a Summer 2027 Operations or Business Analyst internship. Brings hands-on class project experience in Excel modeling, SQL querying, and campus event coordination.
+E Ohio State University | B.S. in Business Administration (Expected May 2028) |  | Aug 2024 | Present
+- GPA: 3.72/4.0 · Dean’s List (3 semesters)
+- Relevant Coursework: Business Statistics, Financial Accounting, Management Information Systems, Spreadsheet Modeling
+P Local Coffee Roaster Demand Forecast (Excel, SQL — Operations Course Project) |  | Oct 2025 | Dec 2025
+- Cleaned 24 months of mock POS transaction data (18,000 rows) in Excel Power Query to identify seasonal peak SKUs
+- Built a reorder-point spreadsheet that reduced simulated weekly waste by 16%; presented findings to a 30-student seminar
++ CAMPUS LEADERSHIP & PART-TIME WORK
+* Events & Logistics Coordinator | Undergraduate Operations Club |  | Sep 2025 | Present
+- Coordinated venue booking, catering budgets ($2,400), and check-in for 3 employer panels averaging 85 student attendees
+* Front Desk Attendant (12 hrs/week) | Campus Recreation Center |  | Sep 2024 | Present
+- Checked in 300+ visitors per shift, handled membership troubleshooting, and trained 4 new student workers on opening checklists
+K Microsoft Excel (PivotTables, VLOOKUP, Power Query); SQL (basic); PowerPoint; Google Workspace; Canva
+@ d12 | marketing | en
+F dl/src/atsres/templates/docx/Marketing-Resume-Template-Digital-Growth.docx | https://github.com/poetsc/ats-resume-templates | MIT | word | docx library
+N Hannah Morales | | hannah.morales@example.com | (555) 016-2290 | Austin, TX | linkedin.com/in/hannahmorales-mktg
+S Digital & Performance Marketing Manager with 5 years scaling paid search, paid social, and lifecycle email for B2B SaaS and ecommerce brands. Managed $1.8M annual ad spend with measurable CAC reduction.
+X Growth Marketing Manager | ClearPath Workflow Software | Austin, TX | Mar 2023 | Present
+- Managed $1.8M annual Google Ads and LinkedIn paid acquisition budget, growing qualified demo pipeline by 44% while lowering blended CAC by 19%
+- Ran 28 landing-page A/B tests in HubSpot and GA4, lifting paid-search visitor-to-signup conversion from 3.1% to 4.7%
+- Rebuilt 6-step onboarding email sequences in Customer.io, raising 14-day trial-to-paid activation from 11% to 15.5%
+X Digital Marketing Specialist | Red River Outdoor Goods | Austin, TX | Jun 2021 | Feb 2023
+- Scaled Meta and Google Shopping campaigns to 3.8x blended ROAS across 420 SKUs during Q4 holiday peaks
+- Built Looker Studio attribution dashboards connecting GA4, ad spend, and Shopify revenue for weekly executive reviews
+E University of Texas at Austin | B.S. in Advertising |  | 2017 | 2021
+K Google Ads; Meta Ads; LinkedIn Campaign Manager; GA4; HubSpot; Looker Studio; SQL (basics); Ahrefs
+@ d14 | project | en
+F dl/src/atsres/templates/docx/Project-Manager-Resume-Template-IT-Tech.docx | https://github.com/poetsc/ats-resume-templates | MIT | word | docx library
+N Nathaniel Cole, PMP | | nathaniel.cole@example.com | (555) 014-6620 | Austin, TX | linkedin.com/in/nathanielcole-pmp
+S PMP-certified IT Project Manager with 7 years leading cloud migrations, ERP rollouts, and SaaS integrations across engineering, security, and vendor teams ($500K–$4M budgets).
+X Senior IT Project Manager | Redrock Financial Systems |  | Feb 2023 | Present
+- Led a 14-month core billing migration to AWS across 4 engineering squads and 2 external vendors, delivering 3 weeks early and $180K under a $2.6M budget
+- Introduced bi-weekly RAID reviews and automated Jira dependency tracking, cutting cross-team launch blockers by 42%
+- Owned executive steering decks, vendor SOW negotiations, and SOC 2 release readiness gates across 90+ stakeholders
+X Technical Project Manager | Crestline Logistics Tech |  | Jun 2019 | Jan 2023
+- Delivered NetSuite ERP and warehouse scanner rollout across 11 regional hubs with 99.4% order continuity during cutover weekend
+- Reduced average scope-change turnaround from 12 days to 4 days by standardizing impact-sizing templates
+E Texas A&M University | B.S. in Information Systems | | | 2019
++ Certifications
+. PMP (PMI) · CSM
+K Program & Budget Control; RAID Logs; Vendor SOWs; Jira; Confluence; Smartsheet; MS Project; SQL Basics; Change Management
+@ d16 | software | en
+F dl/src/atsres/templates/docx/Software-Engineer-Resume-Template-Backend.docx | https://github.com/poetsc/ats-resume-templates | MIT | word | docx library
+N Hannah Brooks | | hannah.brooks@example.com | (555) 019-3340 | Austin, TX | github.com/hbrooks-eng
+S Backend Software Engineer with 5 years of experience designing high-throughput APIs, payment ledgers, and data pipelines in Go, Python, and PostgreSQL. Focused on reliability, latency reduction, and clean migrations.
+X Senior Backend Engineer | Redwood Commerce | Austin | Mar 2023 | Present
+- Architected an event-driven inventory reservation service (Go, Kafka, PostgreSQL) processing 180K daily orders with 99.98% uptime
+- Led zero-downtime schema migration splitting a 1.2B-row order-events table into monthly partitions, cutting vacuum lock stalls to zero
+- Introduced OpenTelemetry tracing and SLO burn-rate alerts across 9 services, lowering median incident MTTR from 48 minutes to 14 minutes
+- Mentored 3 mid-level engineers through design reviews and established API backward-compatibility standards
+X Backend Software Engineer | ClearLedger Labs | Remote | Jul 2021 | Feb 2023
+- Built double-entry payout reconciliation jobs in Python and Celery handling $14M/month across 3 payment processors
+- Replaced polling webhook consumers with SQS dead-letter queues and exponential backoff, saving ~11 hours/week of manual support triage
+- Cut AWS RDS monthly spend by 28% ($6,400/mo) by right-sizing read replicas and adding Redis read-through caching on hot lookups
+K Languages: Go; Python; TypeScript; SQL
+K Datastores & Messaging: PostgreSQL; Redis; Kafka; Amazon SQS
+K Infrastructure: Docker; Kubernetes; Terraform; AWS (ECS, RDS, S3); OpenTelemetry; Prometheus; GitHub Actions
+E University of Texas at Austin | B.S. in Computer Science |  | 2017 | 2021
+@ d17 | software | en
+F dl/src/atsres/templates/docx/Software-Engineer-Resume-Template-New-Grad.docx | https://github.com/poetsc/ats-resume-templates | MIT | word | docx library
+N Daniel Park | | daniel.park@example.com | (555) 014-8821 | Seattle, WA | github.com/dpark-dev
+S Computer Science graduate (May 2026) with backend internship experience in Go and PostgreSQL. Built production REST APIs and distributed test harnesses; seeking a New Grad Software Engineer role.
+E University of Washington | B.S. in Computer Science (GPA: 3.8/4.0) |  | Sep 2022 | May 2026
+- Coursework: Distributed Systems, Database Internals, Operating Systems, Algorithms, Computer Networks
+- Undergraduate Teaching Assistant (Data Structures, 2 semesters): led weekly lab sections for 35 students
+X Software Engineering Intern (Backend) | Northwind Cloud | Seattle | Jun 2025 | Aug 2025
+- Built an idempotent webhook retry worker in Go and Redis, reducing missed partner notifications by 62% during traffic spikes
+- Indexed two slow PostgreSQL billing queries and eliminated N+1 fetches, cutting p95 invoice-list latency from 780ms to 95ms
+- Added 24 integration tests in GitHub Actions CI, raising service coverage from 64% to 86% before launch
+P Lightweight Distributed Log Aggregator (Go, gRPC, ClickHouse) | LogPulse |  | Jan 2025 | Apr 2025
+- Implemented a buffered gRPC log collector handling 12,000 events/sec on a single 2-vCPU VM with zero dropped batches under backpressure
+- Built a React/TypeScript search UI with live regex filtering and saved query links; 110+ stars on GitHub
+P Course Prerequisite Planner (TypeScript, Next.js, SQLite) | CampusCourse |  | Sep 2024 | Dec 2024
+- Parsed 1,400 university catalog entries into a DAG validator that flags schedule conflicts; used by 420+ students during registration week
+K Languages: Go; Python; TypeScript; Java; SQL
+K Frameworks & Tools: React; Node.js; PostgreSQL; Redis; Docker; gRPC; GitHub Actions; Linux
+@ d18 | teacher | en
+F dl/src/atsres/templates/docx/Teacher-Resume-Template-Elementary.docx | https://github.com/poetsc/ats-resume-templates | MIT | word | docx library
+N Emily Carter, M.S. | | emily.carter@example.com | (555) 017-5503 | Madison, WI | linkedin.com/in/emilycarter-edu
+S Licensed K–6 Elementary Teacher (M.S.) with 5 years teaching 3rd and 4th grade in diverse Title I classrooms. Skilled in differentiated literacy instruction, IEP/504 collaboration, and PBIS classroom management.
++ LICENSURE & EDUCATION
+. Wisconsin Tier II Provisional Educator License — Elementary & Middle Education (Grades K–9, Active)
+. ESL Endorsement · CPR / First Aid Certified
+. University of Wisconsin–Madison — B.S. in Elementary Education (2020) · M.S. in Curriculum & Instruction (2024)
+X 4th Grade Teacher | Oakridge Elementary School | Madison, WI | Aug 2022 | Present
+- Teach reading, math, science, and social studies to 25 students annually using Science of Reading phonics and small-group math stations
+- Raised class reading proficiency on MAP Growth benchmarks from 61% in fall to 82% in spring through targeted Tier 2 intervention groups
+- Collaborate with special education staff and families on 6 active IEPs and 504 plans, maintaining 95%+ parent-teacher conference attendance
+X 3rd Grade Teacher | Meadowbrook Elementary School | Verona, WI | Aug 2020 | Jun 2022
+- Implemented PBIS positive behavior routines that cut classroom office referrals by 40% across two academic years
+K Differentiated Instruction; Science of Reading; IEP/504 Implementation; PBIS; Google Classroom; Seesaw; MAP Growth & i-Ready Data
