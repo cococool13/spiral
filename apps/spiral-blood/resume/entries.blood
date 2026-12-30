@@ -588,9 +588,24 @@ priv fn divided(text: str) -> Vec<(str, str)> {
         } else if in_brackets(part) is .Some(open) {
             out.push((resume.chars.trim(part[..open]).to_owned(), joint.clone()))
             out.push((part[open + 1..part.len() - 1].clone(), " ("))
+        } else if place_before(part) is .Some(end) {
+            out.push((part[..end].clone(), joint.clone()))
+            out.push((resume.chars.trim(part[end..]).to_owned(), " "))
         } else { out.push((part.clone(), joint.clone())) }
     }
     out
+}
+
+/// Where the place ends in "Rochester, NY Director of Information Technology", two parts of a line that
+/// a scan ran together.
+priv fn place_before(part: str) -> Option<u64> {
+    let comma = part.find(", ") ?? return .None
+    let code = resume.chars.first_word(part[comma + 2..])
+    let end = comma + 2 + code.len()
+    if end >= part.len() || !resume.kinds.is_code(code) || resume.kinds.place(part[..end]) < 4 { return .None }
+    let rest = resume.chars.trim(part[end..])
+    if !resume.chars.starts(rest, { c => resume.chars.is_upper(c) }) || std.num.max(resume.kinds.title(rest), resume.kinds.degree(rest)) < 3 { return .None }
+    .Some(end)
 }
 
 /// Where the second name starts in "Staff Nurse (Mercy Hospital, Dublin)". "Certificate (Hons)" has none.

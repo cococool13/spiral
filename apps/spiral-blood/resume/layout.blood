@@ -1008,6 +1008,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     if !whole.bullet && whole.y == above.y && whole.page == above.page && resume.headings.heading_of(above.text()) is .Some(_) && (l.bold != above.bold || (l.size - above.size).abs() > 0.3 || resume.chars.any(above.text(), { c => resume.chars.is_upper(c) }) && !resume.chars.any(above.text(), { c => resume.chars.is_lower(c) })) && resume.headings.heading_of("${above.text()} ${l.cells[0].text}") is .None { return .None }
     // "education & credentials", in small letters, back at the margin under a list.
     if whole.bullet && !near(l.x, whole.x, l.size) && l.x < whole.x && l.gap > 1.5 && !resume.wrap.dangles(above.text()) && resume.headings.heading_of(l.cells[0].text) is .Some(_) { return .None }
+    // Closer still, two words or more make sure of it.
+    if whole.bullet && !near(l.x, whole.x, l.size) && l.x < whole.x && l.gap > 1.1 && !resume.wrap.dangles(above.text()) && resume.chars.word_count(l.cells[0].text) >= 3 && resume.headings.heading_of(l.cells[0].text) is .Some(_) { return .None }
     // "$41 million in" over "revenue": whatever the room between them, only a sentence goes on so.
     if whole.bullet && l.page == above.page && l.gap < 2.6 && l.x > whole.left - l.size && l.x < whole.x + l.size * 2.0 && !resume.wrap.ends_a_sentence(above.text()) && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) && resume.chars.word_count(above.text()) > 3 { return .Some(whole.cells.len() - 1) }
     if above.text().ends_with("-") && !above.text().contains(" ") && l.gap < 1.9 && resume.chars.first_word(l.cells[0].text).contains("@") { return .Some(whole.cells.len() - 1) }

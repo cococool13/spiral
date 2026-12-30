@@ -597,6 +597,8 @@ const TWO: str = "This may hold more than one thing"
 
 /// Marks what is shaped like nothing a person writes: a bracket nobody closed, a name that ends in
 /// "and", dates inside a name, or a line that starts in the middle of a sentence.
+priv const MARKS: str = "A mark here may have been misread"
+
 priv fn doubt_shapes(doc: Doc, mut notes: resume.entries.Notes) {
     doubt_shapes_in("experience", doc.experience, mut notes)
     doubt_shapes_in("projects", doc.projects, mut notes)
@@ -609,6 +611,7 @@ priv fn doubt_shapes(doc: Doc, mut notes: resume.entries.Notes) {
             if is_cut(text) || (lower == 1 && doc.extras[i].lines.len() > 1 && opens_small(text)) { notes.say("extras.$i.lines.$n", CUT) } else if holds_an_entry(text) { notes.say("extras.$i.lines.$n", TWO) }
         }
     }
+    if notes.seen { doubt_marks(doc, mut notes) }
     for i in 0..doc.education.len() {
         let s: view School = doc.education[i]
         for (field, text) in [("institution", s.institution.clone()), ("credential", s.credential.clone()), ("location", s.location.clone())] { if let_doubt(text) is .Some(why) { notes.say("education.$i.$field", why) } }
@@ -633,6 +636,33 @@ priv fn doubt_shapes_in(place: str, roles: [Role], mut notes: resume.entries.Not
         for n in 0..r.bullets.len() {
             let text: view str = r.bullets[n].text
             if holds_an_entry(text) { notes.say("$place.$i.bullets.$n", TWO) } else if is_cut(text) || (lower == 1 && r.bullets.len() > 1 && opens_small(text)) { notes.say("$place.$i.bullets.$n", CUT) }
+        }
+    }
+}
+
+/// What a picture leaves behind where a mark was misread: a quote that opens and never closes, one title
+/// of a list without its quotes, "CA: Chapter President" and "SEEP/W. LPILE".
+priv fn doubt_marks(doc: Doc, mut notes: resume.entries.Notes) {
+    for i in 0..doc.extras.len() {
+        let lines: view Vec<Bullet> = doc.extras[i].lines
+        let quoted = [true for b in lines if b.text.count("\"") >= 2].len()
+        for n in 0..lines.len() {
+            let marks = lines[n].text.count("\"")
+            if marks % 2 == 1 || (marks == 0 && quoted * 2 >= lines.len() && lines.len() > 1) { notes.say("extras.$i.lines.$n", MARKS) }
+        }
+        doubt_marks_in("extras.$i.entries", doc.extras[i].entries, mut notes)
+    }
+    doubt_marks_in("experience", doc.experience, mut notes)
+    doubt_marks_in("projects", doc.projects, mut notes)
+    for i in 0..doc.skills.len() { for n in 0..doc.skills[i].items.len() { if doc.skills[i].items[n].contains(". ") && resume.chars.word_count(doc.skills[i].items[n]) <= 6 { notes.say("skills.$i.items.$n", TWO) } } }
+}
+
+priv fn doubt_marks_in(place: str, roles: [Role], mut notes: resume.entries.Notes) {
+    for i in 0..roles.len() {
+        for (field, text) in [("title", roles[i].title.clone()), ("organization", roles[i].organization.clone())] {
+            let first = resume.chars.first_word(text)
+            let odd = resume.chars.ends(text, { c => c == ':' || c == ';' }) || text.ends_with(".") && !resume.chars.last_word(text)[..resume.chars.last_word(text).len() - 1].contains(".") && resume.chars.last_word(text).len() > 6
+            if odd || first.len() == 3 && first.ends_with(":") && resume.kinds.is_code(first[..2]) || resume.kinds.is_code(text) || resume.kinds.place(text) >= 4 { notes.say("$place.$i.$field", MARKS) }
         }
     }
 }

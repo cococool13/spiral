@@ -7,6 +7,7 @@ priv fn mended(text: str) -> str {
     let changed = false
     for i in 0..words.len() {
         let w = mended_word(words[i])
+        w = short_year(w)
         // "Type ! Systems" is a Roman one.
         if w == "!" && i > 0 && i + 1 < words.len() { w = "I" }
         if i > 0 && resume.kinds.is_code(resume.chars.trim_end_by(w, { c => !resume.chars.is_letter(c) })) && resume.chars.starts(words[i - 1], { c => resume.chars.is_upper(c) }) && words[i - 1].len() > 3 && (words[i - 1].ends_with(".") || words[i - 1].ends_with(":") || words[i - 1].ends_with(";")) {
@@ -19,6 +20,20 @@ priv fn mended(text: str) -> str {
         }
     }
     if changed { std.text.join(words, " ") } else { text.clone() }
+}
+
+/// "Jul'18", "'oo" and "'II": a month and the last two figures of its year.
+priv fn short_year(w: str) -> str {
+    let at = w.find("'") ?? return w.clone()
+    if at + 3 > w.len() || (at + 3 < w.len() && resume.chars.starts(w[at + 3..], { c => resume.chars.is_alnum(c) || c == '\'' })) { return w.clone() }
+    let month = at >= 3 && resume.dates.split("${resume.chars.trim_end_by(w[..at], { c => c == '.' })} 2001 - 2002") is .Some(r) && r.rest == ""
+    if at > 0 && !month { return w.clone() }
+    let year = ""
+    for i in at + 1..at + 3 {
+        let b = w.byte(i)
+        if resume.chars.is_digit(b) { year.push(w[i..i + 1]) } else if b == 'o' || b == 'O' { year.push("0") } else if b == 'I' || b == 'l' { year.push("1") } else { return w.clone() }
+    }
+    "${w[..at]}${if month { " " } else { "" }}'$year${w[at + 3..]}"
 }
 
 /// Whether a full stop could be missing at the end: of a sentence, or of "P.E" and "N. L".
@@ -78,13 +93,15 @@ priv const ALIKE: [(u8, str); 6] = [('c', "e"), ('e', "c"), ('o', "a"), ('a', "o
 /// Whether a word of a page is most likely another misread by a letter: "Engincer" and "Bochelor". The
 /// other is one Spiral knows, or one the page has twice.
 priv fn is_slip(w: str, page: Map<str, u64>) -> bool {
-    if w.len() < 5 || w.len() > 24 || (page.get(w) ?? 0) > 1 || resume.chars.any(w, { c => c < 'a' || c > 'z' }) || is_known(w) { return false }
+    let twice = (page.get(w) ?? 0) > 1
+    if w.len() < 5 || w.len() > 24 || resume.chars.any(w, { c => c < 'a' || c > 'z' }) || is_known(w) { return false }
     for i in 0..w.len() {
         for (seen, meant) in ALIKE {
             // "alumno" and "alumna" are both words.
             if w.byte(i) != seen || (i + 1 == w.len() && (seen == 'o' || seen == 'a')) { continue }
             let other = "${w[..i]}$meant${w[i + 1..]}"
-            if (page.get(other) ?? 0) > 1 || is_known(other) { return true }
+            // A misread a page has twice is still one when the other is a word Spiral knows.
+            if is_known(other) || (!twice && (page.get(other) ?? 0) >= 1) { return true }
         }
     }
     false

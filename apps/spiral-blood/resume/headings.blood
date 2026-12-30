@@ -1846,7 +1846,7 @@ pub fn heading_of(line: str) -> Option<Section> {
 }
 
 /// Words that name a kind of section wherever they stand in a heading. Small letters without accents.
-priv const NAMES: [(str, Section); 112] = [
+priv const NAMES: [(str, Section); 123] = [
     ("experience", .Experience), ("employment", .Experience), ("work", .Experience), ("career", .Experience), ("history", .Experience), ("jobs", .Experience), ("positions", .Experience)
     ("education", .Education), ("schooling", .Education), ("school", .Education), ("schools", .Education), ("schule", .Education), ("ecole", .Education), ("escuela", .Education), ("scuola", .Education), ("skola", .Education), ("academics", .Education), ("studies", .Education), ("degrees", .Education), ("qualifications", .Education), ("ausbildung", .Education), ("studium", .Education), ("formation", .Education), ("etudes", .Education), ("formazione", .Education), ("istruzione", .Education), ("formacion", .Education), ("estudios", .Education), ("opleiding", .Education), ("utbildning", .Education), ("edukacja", .Education), ("wyksztalcenie", .Education)
     ("projects", .Projects), ("project", .Projects), ("projets", .Projects), ("projekte", .Projects), ("progetti", .Projects), ("proyectos", .Projects), ("projekty", .Projects)
@@ -1855,7 +1855,7 @@ priv const NAMES: [(str, Section); 112] = [
     ("interests", .Interests), ("hobbies", .Interests), ("pastimes", .Interests), ("pursuits", .Interests), ("leisure", .Interests), ("loisirs", .Interests), ("interets", .Interests), ("freizeit", .Interests), ("interessen", .Interests), ("hobbys", .Interests), ("interessi", .Interests), ("intereses", .Interests), ("aficiones", .Interests), ("zainteresowania", .Interests), ("pasje", .Interests), ("passions", .Interests)
     ("leadership", .Leadership), ("extracurriculars", .Leadership), ("extracurricular", .Leadership)
     ("summary", .Summary), ("profile", .Summary), ("overview", .Summary), ("introduction", .Summary), ("objective", .Summary), ("profil", .Summary), ("objectif", .Summary)
-    ("licenses", .More), ("licences", .More), ("certifications", .More), ("certificates", .More), ("credentials", .More), ("publications", .More), ("patents", .More), ("languages", .More), ("volunteering", .More), ("volunteer", .More), ("presentations", .More), ("exhibitions", .More), ("affiliations", .More), ("memberships", .More), ("training", .More), ("teaching", .More), ("research", .More), ("courses", .More), ("service", .More)
+    ("licenses", .More), ("licences", .More), ("certifications", .More), ("certificates", .More), ("credentials", .More), ("publications", .More), ("patents", .More), ("languages", .More), ("volunteering", .More), ("volunteer", .More), ("presentations", .More), ("exhibitions", .More), ("affiliations", .More), ("memberships", .More), ("training", .More), ("teaching", .More), ("research", .More), ("courses", .More), ("service", .More), ("articles", .More), ("boards", .More), ("books", .More), ("catalogs", .More), ("catalogues", .More), ("essays", .More), ("grants", .More), ("lectures", .More), ("licensure", .More), ("panels", .More), ("talks", .More)
 ]
 /// Words that say which, and not what.
 priv const WHICH: [str; 58] = [
