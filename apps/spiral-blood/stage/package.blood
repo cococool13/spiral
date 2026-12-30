@@ -1,0 +1,69 @@
+/// A picture on the real desktop: seen at once, kept on a click, and always undone.
+Package {
+    name: "stage"
+    entry: "stage.main"
+    test_caps: [.Fs, .Env]
+    ffi: Ffi {
+        symbols: [
+            "CALayer"
+            "CATransaction"
+            "CATransition"
+            "CFRunLoopRunInMode"
+            "CGBitmapContextCreate"
+            "CGBitmapContextCreateImage"
+            "CGColorSpaceCopyPropertyList"
+            "CGImageDestinationAddImage"
+            "CGImageDestinationCreateWithURL"
+            "CGImageDestinationFinalize"
+            "CGImageSourceCreateWithURL"
+            "CGWindowLevelForKey"
+            "CGWindowListCopyWindowInfo"
+            "IOSurfaceCreate"
+            "IOSurfaceGetBaseAddress"
+            "IOSurfaceGetBytesPerRow"
+            "IOSurfaceLock"
+            "IOSurfaceSetValue"
+            "IOSurfaceUnlock"
+            "NSApplication"
+            "NSColor"
+            "NSNumber"
+            "NSWindow"
+            "NSWorkspace"
+            "accessibilityDisplayShouldReduceMotion"
+            "addAnimation:forKey:"
+            "addSublayer:"
+            "alloc"
+            "begin"
+            "clearColor"
+            "commit"
+            "contentView"
+            "flush"
+            "initWithContentRect:styleMask:backing:defer:"
+            "layer"
+            "new"
+            "numberWithDouble:"
+            "orderFrontRegardless"
+            "orderOut:"
+            "setActivationPolicy:"
+            "setBackgroundColor:"
+            "setCollectionBehavior:"
+            "setContents:"
+            "setDisableActions:"
+            "setDuration:"
+            "setFrame:"
+            "setIgnoresMouseEvents:"
+            "setLevel:"
+            "setOpaque:"
+            "setWantsLayer:"
+            "sharedApplication"
+            "sharedWorkspace"
+            "windowNumber"
+        ]
+        macos: Link { frameworks: ["AppKit", "CoreFoundation", "CoreGraphics", "ImageIO", "IOSurface", "QuartzCore"] }
+    }
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "engine" }
+        Dep { name: "mac", allow_ffi: true }
+    ]
+}

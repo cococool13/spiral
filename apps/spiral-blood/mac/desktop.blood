@@ -33,11 +33,11 @@ pub service Desktop {
 pub extern service DesktopSys {
     @objc_class("NSWorkspace") priv fn workspace_class() -> Class
     @objc("sharedWorkspace") priv fn shared(cls: Class) -> Obj
-    @objc_class("NSScreen") priv fn screen_class() -> Class
-    @objc("screens") priv fn screens(cls: Class) -> Obj
-    @objc("localizedName") priv fn name(s: Obj) -> Obj
-    @objc("frame") priv fn frame(s: Obj) -> Rect
-    @objc("backingScaleFactor") priv fn scale(s: Obj) -> f64
+    @objc_class("NSScreen") pub fn screen_class() -> Class
+    @objc("screens") pub fn screens(cls: Class) -> Obj
+    @objc("localizedName") pub fn name(s: Obj) -> Obj
+    @objc("frame") pub fn frame(s: Obj) -> Rect
+    @objc("backingScaleFactor") pub fn scale(s: Obj) -> f64
     @objc("desktopImageURLForScreen:") priv fn picture(w: Obj, s: Obj) -> Option<Obj>
     @objc("desktopImageOptionsForScreen:") priv fn options(w: Obj, s: Obj) -> Option<Obj>
     @objc("setDesktopImageURL:forScreen:options:error:") priv fn set_picture(w: Obj, u: Obj, s: Obj, o: Obj, mut e: Option<Obj>) -> bool
@@ -46,7 +46,7 @@ pub extern service DesktopSys {
 }
 
 priv const SCALE_NONE: i64 = 2
-priv const SCALE_PROPORTIONAL: i64 = 3
+pub const SCALE_PROPORTIONAL: i64 = 3
 
 /// The saved screen for a live one: same name and position, else same name, else same position,
 /// else the only one saved.
