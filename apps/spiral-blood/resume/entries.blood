@@ -23,6 +23,8 @@ pub struct Notes {
     pub flags: Vec<resume.Flag> = []
     /// Which name comes first in the jobs, when all of them agree: more than zero for the title.
     order: i64 = 0
+    /// It was read off a picture, where words go missing.
+    pub seen: bool = false
 }
 pub fn Notes.say(mut n: Notes, place: str, why: str) { n.flags.push(resume.Flag { place: place.clone(), why: why.clone() }) }
 
@@ -919,7 +921,7 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
         role.start = e.head.start.clone()
         role.end = e.head.end.clone()
         role.location = e.head.place.clone()
-        if e.head.place_guessed { notes.say("$at.location", "“${role.location}” may not be a place") }
+        if e.head.place_guessed && notes.seen { notes.say("$at.location", "“${role.location}” may not be a place") }
         let n = e.names.clone()
         // Under an employer's own line every job is one name, whatever commas it has.
         under = under && e.head.atoms.len() == 1 || waiting is .Some(_)
@@ -1028,7 +1030,7 @@ pub fn schools_of(lines: [resume.layout.Line], place: str, mut notes: Notes) -> 
             continue
         }
         let s = resume.School { id: resume.entry_id("edu", i), start: e.head.start.clone(), end: e.head.end.clone(), location: e.head.place.clone() }
-        if e.head.place_guessed { notes.say("$at.location", "“${s.location}” may not be a place") }
+        if e.head.place_guessed && notes.seen { notes.say("$at.location", "“${s.location}” may not be a place") }
         if n.second != "" {
             let side = n.sides + usual
             let degree_first = side > 0
@@ -1055,7 +1057,7 @@ pub fn schools_of(lines: [resume.layout.Line], place: str, mut notes: Notes) -> 
         if e.head.unsure { notes.say(at, UNCLEAR) }
         for link in e.head.links { add(mut s.notes, s.id, link.clone()) }
         for text in n.more {
-            if names_something(text) { notes.say("$at.notes.${s.notes.len()}", "This stood beside the school’s name") }
+            if notes.seen && names_something(text) { notes.say("$at.notes.${s.notes.len()}", "This stood beside the school’s name") }
             add(mut s.notes, s.id, text.clone())
         }
         for k in e.body {

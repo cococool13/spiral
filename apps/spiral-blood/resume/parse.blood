@@ -269,7 +269,7 @@ priv fn parts_of(flows: [resume.layout.Flow], seen: bool, mut header: Vec<resume
     if seen { for f in flows { for l in f.lines { if !l.bullet && l.cells.len() == 1 && l.gap > 1.7 && resume.headings.heading_of(l.said) is .Some(_) { edges.push(l.x) } } } }
     let room = if seen { room_above(flows) } else { std.f64.INFINITY }
     for n in 0..flows.len() {
-        let lines: view Vec<resume.layout.Line> = flows[n].lines
+        let lines: Vec<resume.layout.Line> = flows[n].lines.clone()
         // Whether entries with dates carry on after a line, before the next heading.
         let entries_follow: Vec<bool> = Vec.filled(lines.len(), false)
         let i = lines.len()
@@ -292,6 +292,8 @@ priv fn parts_of(flows: [resume.layout.Flow], seen: bool, mut header: Vec<resume
         let named = false
         let reached = false
         for i in 0..lines.len() {
+            // "• Career Experience": a speck, or a drop in the paper, before a heading.
+            if seen && lines[i].bullet && lines[i].cells.len() == 1 && lines[i].gap > 1.5 && i + 1 < lines.len() && !lines[i + 1].bullet && resume.headings.heading_of(lines[i].said) is .Some(s) && s != .Skills { lines[i].bullet = false }
             let l: view resume.layout.Line = lines[i]
             let known: Option<(Look, u64)> = if seen { .None } else { usual }
             let found = opened(l, if i > 0 { .Some(lines[i - 1].clone()) } else { .None }, if i + 1 < lines.len() { .Some(lines[i + 1].clone()) } else { .None }, known, dates_first, body, named || n > 0 || parts.len() > 0 || reached, if parts.len() > 0 { parts[parts.len() - 1].section } else { .Contact })
@@ -408,7 +410,7 @@ priv fn ends_in_stop(s: str) -> bool { s.ends_with(".") || s.ends_with("!") || s
 
 priv fn understood(flows: [resume.layout.Flow], seen: bool) -> Intake {
     let doc = Doc {}
-    let notes = resume.entries.Notes {}
+    let notes = resume.entries.Notes { seen }
     let header: Vec<resume.layout.Line> = []
     let parts = parts_of(flows, seen, mut header)
     if parts.is_empty() && first_entry(header) is .Some(at) {
@@ -435,6 +437,7 @@ priv fn understood(flows: [resume.layout.Flow], seen: bool) -> Intake {
     }
     for p in 0..parts.len() { if by_content(parts, p) is .Some(section) { parts[p].section = section } }
     set_skills_apart(mut parts)
+    if seen && set_jobs_apart(mut parts) { notes.say("experience", "The heading over these jobs was not found") }
     if !placed { header = resume.wrap.rejoin(header, .None) }
     resume.contact.read(header, seen, mut doc, mut notes)
     for f in flows { resume.contact.fill_missing(f.lines, mut doc.contact) }
@@ -606,7 +609,7 @@ priv fn doubt_shapes(doc: Doc, mut notes: resume.entries.Notes) {
     for i in 0..doc.skills.len() {
         for n in 0..doc.skills[i].items.len() {
             let item: view str = doc.skills[i].items[n]
-            if resume.chars.word_count(item) >= 9 || resume.wrap.ends_a_sentence(item) && resume.chars.word_count(item) >= 4 { notes.say("skills.$i.items.$n", "This may be no skill") }
+            if notes.seen && resume.chars.word_count(item) >= 9 || resume.wrap.ends_a_sentence(item) && resume.chars.word_count(item) >= 4 { notes.say("skills.$i.items.$n", "This may be no skill") }
         }
     }
     for i in 0..doc.awards.len() { if is_cut(doc.awards[i]) { notes.say("awards.$i", CUT) } }
@@ -639,7 +642,7 @@ priv fn holds_an_entry(s: str) -> bool {
 priv fn let_doubt(name: str) -> Option<str> {
     if name == "" { return .None }
     if is_cut(name) || opens_small(name) && name.contains(" ") && !name.starts_with("dir. ") { return .Some(CUT) }
-    if resume.chars.word_count(name) > 14 || name.contains(" | ") || resume.dates.split(name) is .Some(r) && r.start.year is .Some(_) && r.end.year is .Some(_) { return .Some(TWO) }
+    if resume.chars.word_count(name) > 14 || name.contains(" | ") { return .Some(TWO) }
     .None
 }
 
@@ -713,6 +716,31 @@ priv fn are_awards(lines: [resume.layout.Line]) -> bool {
         if ["medal", "award", "prize", "of the year", "scholarship", "trophy", "nominee", "finalist", "winner"].any({ w => low.contains(w) }) { prizes += 1 }
     }
     prizes > 0 && prizes * 2 >= lines.len()
+}
+
+/// A picture that lost the word "Experience" leaves the jobs under the heading before it: a summary, a
+/// list of skills or a school with jobs in it gives them up.
+priv fn set_jobs_apart(mut parts: Vec<Part>) -> bool {
+    if parts.any({ p => p.section == .Experience }) { return false }
+    for n in 0..parts.len() {
+        if ![resume.headings.Section.Summary, .Skills, .Interests, .Education, .Contact].any({ s => s == parts[n].section }) { continue }
+        let first: Option<u64> = .None
+        let jobs: u64 = 0
+        for b in resume.entries.blocks_of(parts[n].lines) {
+            let head = [parts[n].lines[i].clone() for i in b.head]
+            let job = head.any({ l => l.dated() }) && !resume.entries.is_school(head) && head.any({ l => l.cells.any({ c => resume.kinds.title(c.text) >= 3 }) })
+            if job && first is .None { first = .Some(b.head[0]) }
+            if job { jobs += 1 }
+        }
+        if first is .Some(at) && jobs >= 2 {
+            let rest = parts[n].lines[at..].to_vec()
+            parts[n].lines.truncate(at)
+            // Each kind of section is gathered from all of them, so where this one stands does not matter.
+            parts.push(Part { section: .Experience, title: "", lines: rest })
+            return true
+        }
+    }
+    false
 }
 
 /// "Education & Skills" holds schools and a list: the list goes to the skills.
