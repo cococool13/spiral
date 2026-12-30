@@ -26,6 +26,7 @@ pub extern service SunSys {
     @objc_class("NSNotificationCenter") priv fn center_class() -> mac.Class
     @objc_class("NSWorkspace") priv fn workspace_class() -> mac.Class
     @objc_class("CAMetalLayer") priv fn metal_class() -> mac.Class
+    @objc_class("CATransaction") priv fn transaction_class() -> mac.Class
     @objc_class("MTLRenderPipelineDescriptor") priv fn pipe_class() -> mac.Class
     @objc_class("MTLRenderPassDescriptor") priv fn pass_class() -> mac.Class
     @objc_class("MTLTextureDescriptor") priv fn texture_class() -> mac.Class
@@ -78,6 +79,7 @@ pub extern service SunSys {
     @objc("newTextureWithDescriptor:") priv fn new_texture(d: mac.Obj, p: mac.Obj) -> Option<mac.Obj>
     @objc("replaceRegion:mipmapLevel:withBytes:bytesPerRow:") priv fn upload(t: mac.Obj, move r: Region, mip: u64, @ptr bytes: [u8], row: u64)
 
+    @objc("flush") priv fn flush(c: mac.Class)
     @objc("setDevice:") priv fn set_device(l: mac.Obj, d: mac.Obj)
     @objc("setPixelFormat:") priv fn format(l: mac.Obj, f: u64)
     @objc("setColorspace:") priv fn set_space(l: mac.Obj, s: mac.Obj)

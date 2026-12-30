@@ -10,6 +10,76 @@ priv layer Desk.Memory(move start: Vec<Option<str>>, stuck: Option<u64>): Desk {
     }
 }
 
+/// An easel that takes any painting but `torn`.
+priv layer Easel.Memory(move start: Option<str>): Easel {
+    let now: std.sync.Mutex<Option<str>> = std.sync.Mutex.new(move start)
+    fn hangs() -> Option<str> { now.with({ mut n => n.clone() }) }
+    fn hang(name: str) -> bool {
+        if name == "torn" { return false }
+        now.with({ mut n => n = .Some(name.clone()) })
+        true
+    }
+    fn take_down() { now.with({ mut n => n = .None }) }
+}
+
+test "a painting hangs beside a pin, comes back after log-in, and leaves nothing running when it is down" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("live")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let one = t.join("one.jpg")?
+        std.sys.Fs.write(one, [1])?
+        provide { Desk.Memory([.Some("/other.jpg")], .None), Easel.Memory(.None), LoginItem.Memory(.Off, false) } {
+            let m = Memory {}
+            write_job(root, Job.hang(.None, 1, .Some("wheat")))?
+            assert on_change(root, mut m, true) is .None
+            assert Easel.hangs() == .Some("wheat") && LoginItem.status() is .Enabled
+            // The person's own wallpaper is not touched.
+            assert Desk.shown() == [.Some("/other.jpg")] && m.applied == 0
+            let .Some(s) = read_status(root) else { assert false; return }
+            assert s.running && s.painting == .Some("wheat") && s.pinned is .None && s.error is .None
+
+            write_job(root, Job.pin(read_job(root), 2, one, .Fill))?
+            assert on_change(root, mut m, true) is .None
+            assert Easel.hangs() == .Some("wheat") && Desk.shown() == [.Some(one.clone())]
+            // One that cannot be shown leaves the pin and the painting before it.
+            write_job(root, Job.hang(read_job(root), 3, .Some("torn")))?
+            assert on_change(root, mut m, true) is .None
+            let .Some(torn) = read_status(root) else { assert false; return }
+            assert torn.error == .Some(HANG_FAILED) && torn.painting == .Some("wheat")
+
+            write_job(root, Job.hang(read_job(root), 4, .None))?
+            assert on_change(root, mut m, true) is .None
+            assert Easel.hangs() is .None && LoginItem.status() is .Off
+            write_job(root, Job.hang(read_job(root), 5, .Some("wheat")))?
+            assert on_change(root, mut m, true) is .None
+            write_job(root, Job.unpin(read_job(root), 6))?
+            assert on_change(root, mut m, true) is .None
+            assert Easel.hangs() == .Some("wheat")
+            write_job(root, Job.hang(read_job(root), 7, .None))?
+            assert on_change(root, mut m, true) == .Some("unpinned")
+            assert Easel.hangs() is .None && LoginItem.status() is .Off
+            let .Some(end) = read_status(root) else { assert false; return }
+            assert !end.running && end.ack == 7 && end.painting is .None
+        }
+    }
+}
+
+test "a painting that cannot be shown ends a helper with nothing else to do" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("live")?
+        defer std.test.TempDir.close_quiet(move t)
+        write_job(t.path(), Job.hang(.None, 1, .Some("torn")))?
+        provide { Desk.Memory([.None], .None), Easel.Memory(.None), LoginItem.Memory(.Enabled, false) } {
+            let m = Memory {}
+            assert on_change(t.path(), mut m, true) == .Some(HANG_FAILED)
+            assert LoginItem.status() is .Off
+            let .Some(s) = read_status(t.path()) else { assert false; return }
+            assert !s.running && s.error == .Some(HANG_FAILED)
+        }
+    }
+}
+
 test "a pin reaches the screens that lack it, a new job moves it, and turning it off stops the helper" {
     provide { std.sys.Host } {
         let t = std.test.TempDir.with_prefix("live")?
@@ -22,7 +92,7 @@ test "a pin reaches the screens that lack it, a new job moves it, and turning it
         let job = Job.pin(.None, 7, one, .Fill)
         job.keep_after_restart = true
         write_job(root, job)?
-        provide { Desk.Memory([.Some(one.clone()), .Some("/other.jpg"), .None], .None), LoginItem.Memory(.Off, false) } {
+        provide { Desk.Memory([.Some(one.clone()), .Some("/other.jpg"), .None], .None), Easel.Memory(.None), LoginItem.Memory(.Off, false) } {
             let m = Memory {}
             assert on_change(root, mut m, true) is .None
             assert m == Memory { started: true, seq: 7, applied: 2, login: .Enabled }
@@ -59,7 +129,7 @@ test "a refused screen and a refused login item are reported, and a bare build n
         let job = Job.pin(.None, 7, one, .Fill)
         job.keep_after_restart = true
         write_job(root, job)?
-        provide { Desk.Memory([.None, .None], .Some(1)), LoginItem.Memory(.Off, true) } {
+        provide { Desk.Memory([.None, .None], .Some(1)), Easel.Memory(.None), LoginItem.Memory(.Off, true) } {
             let m = Memory {}
             assert on_change(root, mut m, true) is .None
             let .Some(s) = read_status(root) else { assert false; return }
@@ -77,7 +147,7 @@ test "a picture that went missing stops the helper but keeps the login item" {
         let t = std.test.TempDir.with_prefix("live")?
         defer std.test.TempDir.close_quiet(move t)
         write_job(t.path(), Job.pin(.None, 1, "/nowhere/gone.jpg", .Fill))?
-        provide { Desk.Memory([.None], .None), LoginItem.Memory(.Enabled, false) } {
+        provide { Desk.Memory([.None], .None), Easel.Memory(.None), LoginItem.Memory(.Enabled, false) } {
             let m = Memory {}
             assert on_change(t.path(), mut m, true) == .Some("file_missing")
             assert LoginItem.status() is .Enabled
@@ -86,17 +156,26 @@ test "a picture that went missing stops the helper but keeps the login item" {
     }
 }
 
-test "the menu says what is on and offers three things" {
-    provide { mac.Cf, mac.Ns, AppSys } {
+test "the menu names what is on and how to end it" {
+    provide { std.Unsafe, mac.Cf, mac.Ns, AppSys } {
         let .Some(d) = make_delegate() else { assert false; return }
-        let menu = make_menu(d)
-        let titles: Vec<str> = []
-        for i in 0..AppSys.item_count(menu) { titles.push(mac.text(AppSys.title(AppSys.item_at(menu, i)))) }
-        assert titles == ["Spiral", "Wallpaper pinned to all Spaces", "", "Unpin", "Open Spiral", "", "Quit"]
-        let m = Memory { started: true, seq: 1761487200000, applied: 3, login: .RequiresApproval }
-        remember(d, m)
-        assert remembered(d) == m
-        mac.Cf.release(menu)
+        let credit = "Mount Sainte-Victoire, Paul Cézanne, c. 1904. Painting, photograph and 3D scan: The Cleveland Museum of Art, public domain (CC0)."
+        for case in [
+            (true, Option<str>.None, ["Spiral", "Wallpaper pinned to all Spaces", "", "Unpin", "Open Spiral", "", "Quit"].to_vec())
+            (false, .Some(credit), ["Spiral", "Mount Sainte-Victoire, Paul Cézanne, c. 1904", "Painting, photograph and 3D scan: The Cleveland Museum of Art, public domain (CC0).", "", "About this painting", "Put my old wallpaper back", "Open Spiral"].to_vec())
+            (true, .Some("One"), ["Spiral", "One", "Wallpaper pinned to all Spaces", "", "About this painting", "Put my old wallpaper back", "Unpin", "Open Spiral"].to_vec())
+        ] {
+            let menu = make_menu(d, case.0, case.1)
+            let titles: Vec<str> = []
+            for i in 0..AppSys.item_count(menu) { titles.push(mac.text(AppSys.title(AppSys.item_at(menu, i)))) }
+            assert titles == case.2
+            mac.Cf.release(menu)
+        }
+        let h = AppSys.held(d).read()
+        assert h.memory == Memory {} && !h.ended && !h.hangs
+        h.memory = Memory { started: true, seq: 1761487200000, applied: 3, login: .RequiresApproval }
+        AppSys.held(d).write(h)
+        assert AppSys.held(d).read().memory == h.memory
         mac.Cf.release(d)
     }
 }

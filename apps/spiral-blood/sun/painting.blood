@@ -1,6 +1,6 @@
 namespace sun
 
-/// A painting made by `catalog/relief.py`: a folder with `card.json`, `paint.dds` and `relief.dds`.
+/// A painting made by `catalog/relief.py`: a folder with `card.json`, `paint.avif` and `relief.avif`.
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
 pub struct Card {
@@ -30,30 +30,4 @@ pub fn crop(painting: f64, screen: f64, focus_x: f64, focus_y: f64) -> Crop {
     let x = std.num.clamp(focus_x - w / 2.0, 0.0, 1.0 - w)
     let y = std.num.clamp(focus_y - h / 2.0, 0.0, 1.0 - h)
     Crop { x: x.to_f32(), y: y.to_f32(), w: w.to_f32(), h: h.to_f32() }
-}
-
-/// One size of a compressed picture inside its file.
-@derive(Copy, Eq, Show)
-pub struct Slab { pub at: u64, pub w: u64, pub h: u64 }
-
-/// Sixteen bytes for every four by four pixels.
-pub fn Slab.row(s: Slab) -> u64 { (s.w + 3) / 4 * 16 }
-pub fn Slab.bytes(s: Slab) -> u64 { s.row() * ((s.h + 3) / 4) }
-
-priv const HEAD: u64 = 148
-
-priv fn word(head: [u8], at: u64) -> u64 { head[at].to_u64() + head[at + 1].to_u64() * 256 + head[at + 2].to_u64() * 65536 }
-
-/// The smallest size that is still sharp when `wide` pixels are wanted across, or the largest there
-/// is. None when this is not one of our files.
-pub fn slab(head: [u8], wide: f64) -> Option<Slab> {
-    if head.len() < HEAD || word(head, 0) != 0x534444 { return .None }
-    let best = Slab { at: HEAD, w: word(head, 16), h: word(head, 12) }
-    let next = best
-    for _i in 1..word(head, 28) {
-        next = Slab { at: next.at + next.bytes(), w: std.num.max(1, next.w / 2), h: std.num.max(1, next.h / 2) }
-        if next.w.to_f64() < wide * 0.95 { break }
-        best = next
-    }
-    .Some(best)
 }

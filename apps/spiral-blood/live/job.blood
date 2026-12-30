@@ -19,12 +19,15 @@ pub enum Fit { Fill, Fit, Center }
 @derive(Eq, Show, std.Json)
 pub struct Still { pub fit: Fit, pub path: str }
 
-/// What to keep on every Space. `mode` stays text so a helper meeting a mode it does not know
+/// What Spiral Live is for: a picture to keep on every Space, a painting to hang, or both. `mode` stays text so a helper meeting a mode it does not know
 /// does nothing instead of guessing.
 @derive(Eq, Show, std.Json)
 pub struct Job {
     @std.Json(rename: "keepAfterRestart") pub keep_after_restart: bool
     pub mode: str
+    /// The painting that hangs over the desktop, by the name of its folder. A file from before
+    /// there were paintings has none.
+    @std.Json(omit_empty: true) pub painting: Option<str> = .None
     /// Grows with every write; the helper echoes it, so Spiral knows its change was seen.
     pub seq: u64
     pub still: Option<Still> = .None
@@ -33,10 +36,27 @@ pub struct Job {
 
 pub fn Job.off(seq: u64) -> Job { Job { keep_after_restart: false, mode: "off", seq, v: VERSION } }
 
+priv fn Job.next(before: Option<Job>, seq: u64) -> Job {
+    match before { .Some(b) => Job { seq, ..b.clone() }, .None => Job.off(seq) }
+}
+
 /// A pin of `path`. Whether to keep it after a restart carries over from the job before.
 pub fn Job.pin(before: Option<Job>, seq: u64, path: str, fit: Fit) -> Job {
-    let keep = match before { .Some(b) => b.keep_after_restart, .None => false }
-    Job { keep_after_restart: keep, mode: PIN, seq, still: .Some(Still { fit, path: path.clone() }), v: VERSION }
+    Job { mode: PIN, still: .Some(Still { fit, path: path.clone() }), v: VERSION, ..Job.next(before, seq) }
+}
+
+/// Ends the pin. A painting stays up.
+pub fn Job.unpin(before: Option<Job>, seq: u64) -> Job { Job { painting: Job.next(before, seq).painting, ..Job.off(seq) } }
+
+/// Hangs `painting`, or with none takes down the one that hangs. A pin stays on.
+pub fn Job.hang(before: Option<Job>, seq: u64, painting: Option<str>) -> Job {
+    Job { painting: painting.clone(), v: VERSION, ..Job.next(before, seq) }
+}
+
+/// The painting to hang. A name that could lead out of its folder is no painting.
+pub fn Job.hung(j: Job) -> Option<str> {
+    let name = j.painting?
+    if j.v != VERSION || name.is_empty() || name.starts_with(".") || name.contains("/") { .None } else { .Some(name.clone()) }
 }
 
 /// The picture to keep, or none when there is nothing to do.
@@ -46,6 +66,10 @@ pub fn Job.pinned(j: Job) -> Option<Still> {
     if still.path.starts_with("/") { .Some(still.clone()) } else { .None }
 }
 
+/// The errors that end the helper instead of the job.
+pub const MENU_BAR_FAILED: str = "menu_bar_failed"
+pub const HANG_FAILED: str = "hang_failed"
+
 /// `status.json`: what the helper last did. Never written on a timer.
 @derive(Eq, Show, std.Json)
 pub struct Status {
@@ -54,6 +78,8 @@ pub struct Status {
     pub applied: u64
     pub error: Option<str> = .None
     @std.Json(rename: "loginItem") pub login: Login
+    /// The painting that hangs now.
+    @std.Json(omit_empty: true) pub painting: Option<str> = .None
     pub pid: u32
     pub pinned: Option<str> = .None
     pub running: bool
@@ -95,12 +121,15 @@ pub fn root_from(args: [str], variable: Option<str>, home: str) -> str {
 }
 
 @derive(Eq, Show)
-pub enum Decision { Pin(Still), Stop { reason: str } }
+pub enum Decision { Do { pin: Option<Still>, painting: Option<str> }, Stop { reason: str } }
 
 pub fn decide(job: Option<Job>) -> Decision needs { std.sys.Fs } {
     let .Some(j) = job else { return .Stop("no_job") }
-    let .Some(still) = j.pinned() else { return .Stop("unpinned") }
-    if std.sys.Fs.exists(still.path) ?? false { .Pin(still) } else { .Stop("file_missing") }
+    let pin = j.pinned()
+    let painting = j.hung()
+    let there = match pin { .Some(still) => std.sys.Fs.exists(still.path) ?? false, .None => false }
+    if there || painting.is_some() { return .Do { pin: if there { pin } else { .None }, painting } }
+    .Stop(if pin.is_some() { "file_missing" } else { "unpinned" })
 }
 
 /// The screens, by position, that do not show the still yet. Setting only these keeps a Space

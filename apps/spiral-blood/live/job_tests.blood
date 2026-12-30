@@ -34,6 +34,19 @@ test "an unknown mode, version or a relative path is not guessed at" {
     assert bad
 }
 
+test "a painting is a plain name, and a file from before there were paintings has none" {
+    let old = std.json.decode<Job>(PIN_FIXTURE)?
+    assert old.hung() is .None
+    let job = Job.hang(.Some(old.clone()), 5, .Some("wheat-field"))
+    let back = std.json.decode<Job>(std.json.encode(job))?
+    assert back.hung() == .Some("wheat-field") && back.pinned() == old.pinned() && back.seq == 5
+    assert Job.hang(.Some(job.clone()), 6, .None).hung() is .None
+    assert Job.unpin(.Some(job.clone()), 6).hung() == .Some("wheat-field") && Job.unpin(.Some(job.clone()), 6).pinned() is .None
+    for name in ["", ".", "..", "../x", "/tmp/x", "a/b", ".hidden"] { assert Job.hang(.None, 1, .Some(name.clone())).hung() is .None }
+    job.v = 2
+    assert job.hung() is .None
+}
+
 test "no job, no pin or no file stops the helper, and says which" {
     provide { std.sys.Host } {
         let t = std.test.TempDir.with_prefix("live")?
@@ -43,7 +56,8 @@ test "no job, no pin or no file stops the helper, and says which" {
         assert decide(.Some(Job.off(2))) == .Stop("unpinned")
         assert decide(.Some(Job.pin(.None, 1, file, .Fit))) == .Stop("file_missing")
         std.sys.Fs.write(file, [1])?
-        assert decide(.Some(Job.pin(.None, 1, file, .Fit))) == .Pin(Still { fit: .Fit, path: file.clone() })
+        assert decide(.Some(Job.pin(.None, 1, file, .Fit))) == .Do { pin: .Some(Still { fit: .Fit, path: file.clone() }), painting: .None }
+        assert decide(.Some(Job.hang(.None, 1, .Some("wheat")))) == .Do { pin: .None, painting: .Some("wheat") }
         assert read_job(t.path()) is .None
     }
 }
