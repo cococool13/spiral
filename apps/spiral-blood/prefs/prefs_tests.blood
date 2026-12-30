@@ -149,7 +149,7 @@ test "a choice that cannot be saved stays on the picker and says so" {
             assert s.save_error.is_empty()
             s.place = .Settings
             s.take(.License { view: good() })
-            for m in [Msg.Share, Msg.AtLogin, Msg.AutoCheck, Msg.Fit { fit: .Center }] {
+            for m in [Msg.Share, Msg.AtLogin, Msg.AutoCheck] {
                 let before = s.general
                 send(mut s, m.clone())
                 assert s.general != before
@@ -474,7 +474,7 @@ test "a renamed copy saves that it is done and closes, and keeping the name asks
         send(mut s, .KeepName)
         act(here, mut s)
         assert s.settings.rename_choice() is .Declined
-        finish(mut s, .Renamed)
+        settle(.Renamed, mut s)
         assert s.quit && guard.Settings.open(here.places).rename_choice() is .Done
     }
 }

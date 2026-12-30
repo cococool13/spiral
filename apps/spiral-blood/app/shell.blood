@@ -1,7 +1,6 @@
 namespace app
 
 pub enum Msg {
-    Wall { m: wall.Msg }
     Desk { m: desk.Msg }
     Prefs { m: prefs.Msg }
     Rang
@@ -9,39 +8,33 @@ pub enum Msg {
 }
 
 pub enum Job {
-    Wall { j: wall.Job }
+    Strip { j: strip.Job }
     Desk { j: desk.Job }
     Prefs { j: prefs.Job }
     /// Starts the pin's helper again when Wallpaper opens.
     Resume
     /// Moves the pin to the picture now on the desktop.
-    Follow { picture: str, fit: live.Fit }
+    Follow { picture: str }
 }
 
 pub enum Done {
-    Wall { d: wall.Done }
+    Strip { d: strip.Done }
     Desk { d: desk.Done }
     Prefs { d: prefs.Done }
 }
 
 pub struct State {
     pub prefs: prefs.State
-    pub wall: wall.State
     pub desk: desk.State
     pub rang: bool = false
-    /// Wallpaper has been on screen, so it may ask the network.
-    pub looked: bool = false
-    applied: u64 = 0
     exported: u64 = 0
 }
 
-pub fn State.new(move prefs: prefs.State, move wall: wall.State, move desk: desk.State) -> State {
-    let s = State { prefs, wall, desk }
+pub fn State.new(move prefs: prefs.State, move desk: desk.State) -> State {
+    let s = State { prefs, desk }
     let root = ui.key("root")
     s.prefs.room = root.child("prefs")
-    s.wall.room = root.child("wall")
     s.desk.home = root.child("desk")
-    s.wall.tools = root.child("over").child("pill").child("tools")
     s
 }
 
@@ -50,9 +43,7 @@ pub fn State.tool(s: State) -> Option<guard.Tool> { if s.prefs.screen() is .Room
 
 /// Counts what the tools did since the last turn.
 pub fn State.count(mut s: State) {
-    if s.wall.applied > s.applied { s.prefs.note(.WallpaperApplied) }
     if s.desk.exported > s.exported { s.prefs.note(.ResumeExported) }
-    s.applied = s.wall.applied
     s.exported = s.desk.exported
 }
 
@@ -61,15 +52,12 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { style: ground, h: .Fill }) { mut v =>
         let screen = s.prefs.screen()
         match screen {
-            .Room => if s.prefs.active is .Resume {
-                v.scope("desk", { move m => .Desk { m } }) { mut v => desk.draw(s.desk, mut v) }
-            } else {
-                v.scope("wall", { move m => .Wall { m } }) { mut v => wall.draw(s.wall, mut v) }
-            }
+            // Wallpaper is on the desktop itself, in `strip`.
+            .Room => if s.prefs.active is .Resume { v.scope("desk", { move m => .Desk { m } }) { mut v => desk.draw(s.desk, mut v) } }
             .Checking => {}
             _ => v.scope("prefs", { move m => .Prefs { m } }) { mut v => prefs.draw(s.prefs, mut v) }
         }
-        let covered = match s.tool() { .Some(.Wallpaper) => s.wall.covers(), .Some(.Resume) => s.desk.sheet.is_some(), .None => screen is .Picker || screen is .Activate }
+        let covered = if s.tool().is_some() { s.desk.sheet.is_some() } else { screen is .Picker || screen is .Activate }
         if !covered {
             pill(s, mut v)
             for i in 0..s.prefs.tools.len() {
@@ -85,11 +73,7 @@ priv fn pill(s: State, mut v: ui.View<Msg>) {
     v.col("over", ui.Box { style: over, gap: 12.0, align: .Center }) { mut v =>
         v.row("bar", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
             bar(s, mut v)
-            match s.tool() {
-                .Some(.Wallpaper) => v.scope("main", { move m => .Wall { m } }) { mut v => wall.dome(s.wall, mut v) }
-                .Some(.Resume) => v.scope("main", { move m => .Desk { m } }) { mut v => desk.dome(s.desk, mut v) }
-                .None => {}
-            }
+            if s.tool() is .Some(.Resume) { v.scope("main", { move m => .Desk { m } }) { mut v => desk.dome(s.desk, mut v) } }
             let ready = s.prefs.update_ready()
             if !ready.is_empty() { kit.quiet(mut v, "update", ready, .Prefs { m: .Settings }) }
         }
@@ -112,7 +96,6 @@ priv fn bar(s: State, mut v: ui.View<Msg>) {
     })
     let tool = s.tool()
     v.row("pill", ui.Box { style: glass, w: .Hug, h: .Fixed(52.0), gap: 6.0, align: .Center }) { mut v =>
-        if tool is .Some(.Wallpaper) { v.scope("tools", { move m => .Wall { m } }) { mut v => wall.tools(s.wall, mut v) } }
         kit.well(mut v, "settings", "Settings", "gearshape", s.prefs.screen() is .Settings, .Prefs { m: .Settings })
         v.stack("tabs", ui.Box { w: .Hug, h: .Fixed(40.0) }) { mut v =>
             for i in 0..s.prefs.tools.len() {
@@ -158,11 +141,6 @@ priv fn tab(tool: guard.Tool, on: bool, mut v: ui.View<Msg>) {
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
-        .Wall { m } => {
-            let own: ui.Cmds<wall.Msg> = ui.Cmds.new()
-            wall.update(mut s.wall, move m, mut own)
-            relay(move own, mut cmds, { move m => .Wall { m } })
-        }
         .Desk { m } => {
             let own: ui.Cmds<desk.Msg> = ui.Cmds.new()
             desk.update(mut s.desk, move m, mut own)
@@ -172,7 +150,6 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let own: ui.Cmds<prefs.Msg> = ui.Cmds.new()
             prefs.update(mut s.prefs, move m, mut own)
             relay(move own, mut cmds, { move m => .Prefs { m } })
-            s.wall.fit = s.prefs.general.fit
         }
         .Rang => s.rang = true
         .Tick => {}

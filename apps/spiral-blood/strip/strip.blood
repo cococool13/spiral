@@ -1,0 +1,793 @@
+/// Pictures along the bottom of the desktop. Rest on one and the desktop is it, click and it stays,
+/// move away and the old one is back.
+namespace strip
+
+pub enum Wish { Resume, Settings, Quit }
+
+/// What the rest of the app has to say on the glass.
+pub struct Around { pub resume: bool, pub settings: str }
+
+priv enum Holding { Nothing, Asked, Picture }
+/// One layer and the picture it holds.
+priv struct Slot { tile: Tile, at: Option<u64> = .None, holding: Holding = .Nothing, seen: bool = false, left: f64 = 0.0, wide: f64 = 0.0, grown: bool = false }
+
+/// Main thread only. Send what is in `outbox` and `asks` to workers, and hand their answers to `take`.
+pub struct Strip {
+    root: str
+    sheet: Sheet
+    band: Band = Band {}
+    slots: Vec<Slot> = []
+    stage: Option<stage.Stage> = .None
+    pub outbox: Vec<Job> = []
+    pub asks: Vec<Ask> = []
+    pub wish: Option<Wish> = .None
+    /// Grows each time a wallpaper was kept or put back.
+    pub applied: u64 = 0
+    entered: bool = false
+    begun: bool = false
+    /// Less motion, as macOS was told.
+    still: bool = false
+
+    text: str = ""
+    turn: u64 = 0
+    /// Everything the last search found, and whether an answer has come at all.
+    all: Vec<Shot> = []
+    answered: bool = false
+    /// Found, and shown once its first pictures are ready.
+    coming: Option<Vec<Shot>> = .None
+    came_at: u64 = 0
+    /// Where the band was before the search.
+    home: f64 = 0.0
+    /// Why nobody can be asked for pictures now, or empty.
+    outage: str = ""
+    retry_at: u64 = 0
+    said: str = ""
+    problem: str = ""
+
+    small_out: Vec<u64> = []
+    large_out: Vec<(u64, u64)> = []
+    /// Copies that will not come.
+    refused: Vec<(u64, u64)> = []
+    /// What `slots` was last filled for.
+    held_for: str = ""
+    version: u64 = 0
+    listed: str = ""
+
+    /// Pointed at, by the pointer or the keys.
+    aim: Option<u64> = .None
+    by_keys: bool = false
+    on_credit: bool = false
+    rested: u64 = 0
+    /// Nothing is looked at until the pointer has moved since the band came.
+    armed: bool = false
+    came: f64 = 0.0
+    typing: bool = false
+    there: f64 = 1.0
+    /// On the desktop now, and how good.
+    on: Option<u64> = .None
+    grade: Grade = .Small
+    looked: u64 = 0
+    cutting: u64 = 0
+    sharpening: bool = false
+    /// Clicked, and waiting for a copy good enough to keep.
+    keep: Option<Shot> = .None
+    kept_at: u64 = 0
+    /// Cut and written, and set once the band has gone, so that nothing it does is felt.
+    ready: Vec<(Shot, stage.Done)> = []
+    changing: bool = false
+    stepped: u64 = 0
+    can_back: bool = false
+    look_back: u64 = 0
+
+    had_keys: bool = false
+    running: bool = false
+    last_due: f64 = 0.0
+    edge_x: f64 = -1.0
+    edge_since: u64 = 0
+    dock: f64 = 0.0
+}
+
+// Milliseconds.
+priv const REST: f64 = 70.0
+priv const SWAP: f64 = 90.0
+priv const HUGE_AFTER: f64 = 350.0
+priv const AHEAD_AFTER: f64 = 150.0
+priv const KEEP_WAIT: f64 = 8000.0
+priv const EDGE_REST: f64 = 250.0
+/// Long enough on the Dock itself that it is not the Dock that is wanted.
+priv const DOCK_REST: f64 = 1000.0
+priv const RETRY: u64 = 5_000_000_000
+/// Requests to Commons at once.
+priv const SMALL_ASKS: u64 = 3
+priv const LARGE_ASKS: u64 = 2
+priv const DECODES: u64 = 5
+priv const MOST_SLOTS: u64 = 72
+
+priv fn since(from: u64) -> f64 needs { std.sys.Clock } { (std.sys.Clock.now() - from).to_f64() / 1.0e6 }
+
+pub fn open(root: str) -> Strip needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
+    let s = Strip { root: root.clone(), sheet: Sheet.open() }
+    s.ask("")
+    s
+}
+
+/// The band takes the app, and comes.
+pub fn Strip.enter(mut s: Strip) needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
+    if s.entered { return }
+    s.entered = true
+    s.sheet.enter(!s.begun)
+    s.show()
+}
+
+/// The big window takes the app. A picture only looked at goes.
+pub fn Strip.leave(mut s: Strip) needs { Sys, stage.Sys, mac.Cf, mac.Ns, std.sys.Clock } {
+    if !s.entered { return }
+    s.entered = false
+    s.go()
+    s.band.lift = ROOM
+    s.running = false
+    s.sheet.leave()
+}
+
+/// Something the person clicked is still on its way to the desktop.
+pub fn Strip.busy(s: Strip) -> bool { s.keep.is_some() || s.cutting != 0 || !s.ready.is_empty() || s.changing }
+
+pub fn Strip.close(move s: Strip) needs { Sys, stage.Sys, mac.Cf, std.sys.Clock } {
+    let Strip { sheet, stage, .. } = move s
+    if stage is .Some(g) { g.close() }
+    sheet.close()
+}
+
+priv fn Strip.show(mut s: Strip) needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
+    let _ = s.sheet.follow()
+    s.band.wide = s.sheet.desk.free.size.width
+    s.band.shown = true
+    s.still = calm()
+    s.armed = false
+    s.by_keys = false
+    s.typing = false
+    s.came = s.sheet.pointer().x
+    s.there = 1.0
+    s.had_keys = false
+    s.held_for = ""
+    s.paint()
+    s.sheet.show()
+}
+
+/// The band goes down. What was only looked at goes too; what was clicked stays.
+priv fn Strip.go(mut s: Strip) needs { Sys, stage.Sys, mac.Cf, mac.Ns } {
+    s.band.shown = false
+    s.aim = .None
+    s.on_credit = false
+    s.problem = ""
+    if s.keep.is_none() { s.unlook() }
+}
+
+/// Does something with the stage, once there is one.
+priv fn Strip.staged(mut s: Strip, act: (mut stage.Stage) -> () from { act }) {
+    if move s.stage.take() is .Some(g) {
+        act(mut g)
+        s.stage = .Some(move g)
+    }
+}
+
+priv fn Strip.unlook(mut s: Strip) needs { stage.Sys, mac.Cf, mac.Ns } {
+    if s.on.is_none() { return }
+    s.on = .None
+    s.staged({ g => g.away() })
+}
+
+priv fn Strip.ask(mut s: Strip, text: str) needs { std.sys.Clock } {
+    s.turn += 1
+    s.asks.push(Ask { turn: s.turn, text: text.clone() })
+}
+
+priv fn Strip.shot(s: Strip, at: u64) -> Option<Shot> { s.all.find_index({ x => x.at == at }).map({ move i => s.all[i].clone() }) }
+
+/// One turn: waits for something to happen or a frame to be due, then does what follows from it.
+pub fn Strip.run(mut s: Strip, around: Around) needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
+    let events = s.sheet.wait(s.patience(), s.there > 0.5 && s.band.shown)
+    let frame = false
+    let typed = false
+    for e in move events {
+        match e {
+            .Frame => frame = true
+            .Typed => typed = true
+            .Scroll { by, exact } => if s.band.shown { s.band.scroll(by, exact) }
+            _ => s.act(move e)
+        }
+    }
+    if !s.entered { s.carry_on(); return }
+    if typed || s.text.is_empty() != s.sheet.text().is_empty() { s.read_field() }
+    if s.band.shown || !s.band.away() { s.move_on(frame) } else { s.watch_edge() }
+    s.carry_on()
+    if s.band.away() { return }
+    s.fill_slots()
+    s.paint()
+    s.glass(around)
+}
+
+/// What goes on without the band, too: a click is kept while the big window is open.
+pub fn Strip.carry_on(mut s: Strip) needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
+    s.look_after()
+    s.fetch()
+    s.settle_kept()
+}
+
+/// How long nothing needs to happen.
+priv fn Strip.patience(s: Strip) -> f64 needs { std.sys.Clock } {
+    if !s.asks.is_empty() || !s.outbox.is_empty() { return 0.0 }
+    if s.running { return 0.1 }
+    if s.coming.is_some() || s.changing || !s.ready.is_empty() { return 0.01 }
+    if s.band.away() { return 0.1 }
+    if s.aim.is_some() && s.aim != s.on { return std.num.max(REST - since(s.rested), 1.0) / 1000.0 }
+    0.1
+}
+
+priv fn Strip.act(mut s: Strip, move e: In) needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
+    match e {
+        .Quit => s.wish = .Some(.Quit)
+        .Resume => s.wish = .Some(.Resume)
+        .Settings => s.wish = .Some(.Settings)
+        .Back => s.put_back()
+        .Reopen => if !s.band.shown { s.show() }
+        _ => if s.band.shown { s.act_on_band(move e) }
+    }
+}
+
+priv fn Strip.act_on_band(mut s: Strip, move e: In) needs { Sys, stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
+    match e {
+        .Move => {
+            let x = s.sheet.pointer().x
+            if std.f64.abs(x - s.came) > 4.0 {
+                s.armed = true
+                s.by_keys = false
+                s.typing = false
+                s.on_credit = false
+            }
+        }
+        .Click => {
+            let p = s.sheet.pointer()
+            if s.sheet.on_credit(p) && s.aim is .Some(at) { s.open_credit(at) } else if s.band.under(p.x, p.y) is .Some(i) { s.choose(s.band.shots[i].at) }
+        }
+        .Left | .Right => {
+            let by: i64 = if e is .Left { -1 } else { 1 }
+            let now: Option<u64> = match s.aim { .Some(at) => s.band.find(at), .None => .None }
+            let next = match now {
+                .Some(i) => s.band.beside(i, by)
+                .None => {
+                    let seen = s.band.seen(0.0)
+                    seen.find_index({ v => v.left >= s.band.offset }).map({ move k => seen[k].i })
+                }
+            }
+            if next is .Some(i) { s.point(i) }
+        }
+        .Up => if s.aim.is_some() { s.on_credit = true }
+        .Down => s.on_credit = false
+        .Return => match s.aim {
+            .Some(at) => if s.on_credit { s.open_credit(at) } else { s.choose(at) }
+            .None => if !s.band.shots.is_empty() { s.act_on_band(.Right) }
+        }
+        .Escape => if s.text.is_empty() { s.go() } else {
+            s.sheet.set_text("")
+            s.read_field()
+        }
+        .Pressed { at } => s.choose(at)
+        .Credit => if s.aim is .Some(at) { s.open_credit(at) }
+        _ => {}
+    }
+}
+
+/// The keys point at picture `i`.
+priv fn Strip.point(mut s: Strip, i: u64) needs { Sys, mac.Cf, mac.Ns, std.sys.Clock } {
+    let at = s.band.shots[i].at
+    s.by_keys = true
+    s.typing = false
+    s.on_credit = false
+    s.came = s.sheet.pointer().x
+    s.aim = .Some(at)
+    s.rested = std.sys.Clock.now()
+    s.band.reveal(i, s.still)
+    s.sheet.speak("${s.band.shots[i].name()}, ${s.band.shots[i].maker()}")
+}
+
+priv fn Strip.open_credit(s: Strip, at: u64) needs { Sys, mac.Cf, mac.Ns } {
+    if s.shot(at) is .Some(x) { open_page(core.commons.page_url(x.title)) }
+}
+
+priv fn Strip.read_field(mut s: Strip) needs { Sys, mac.Cf, mac.Ns, std.sys.Clock } {
+    let text = s.sheet.text()
+    if text == s.text { return }
+    if s.text.is_empty() { s.home = s.band.offset }
+    s.text = text.clone()
+    s.typing = true
+    s.problem = ""
+    s.ask(text)
+}
+
+// Moving and pointing.
+
+priv fn Strip.move_on(mut s: Strip, frame: bool) needs { Sys, stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
+    let p = s.sheet.pointer()
+    let along = p.x >= 0.0 && p.x <= s.band.wide
+    let over = along && p.y >= -200.0 && p.y <= TALL + 30.0
+    if frame {
+        let due = s.sheet.due()
+        let seconds = if s.last_due > 0.0 { std.num.clamp(due - s.last_due, 0.0, 0.05) } else { 0.008 }
+        s.last_due = due
+        s.band.step(seconds, if over && !s.by_keys { .Some(p.x) } else { .None }, s.still)
+        let goal = if s.browsing() { 0.0 } else { 1.0 }
+        s.there = if s.still { goal } else { toward(s.there, goal, 12.0, seconds) }
+        if std.f64.abs(s.there - goal) < 0.01 { s.there = goal }
+    }
+    if s.band.away() {
+        s.sheet.hide()
+        s.running = false
+        s.last_due = 0.0
+        s.sheet.yield()
+        for slot in mut s.slots { slot.drop() }
+        s.held_for = ""
+        return
+    }
+    if s.band.shown {
+        if !s.by_keys {
+            let under = s.band.under(p.x, p.y)
+            let credit = under.is_none() && s.sheet.on_credit(p)
+            s.on_credit = credit
+            let now = if credit { s.aim } else { under.map({ move i => s.band.shots[i].at }) }
+            if now != s.aim {
+                s.aim = now
+                s.rested = std.sys.Clock.now()
+            }
+            if now.is_none() && (!over || p.y > TALL + 20.0) { s.unlook() }
+        }
+        // Typing goes elsewhere now, so the band has no more to do here.
+        if s.sheet.has_keys() { s.had_keys = true } else if s.had_keys { s.go() }
+    }
+    let end = s.band.wide * 0.06
+    let gliding = over && !s.by_keys && s.band.round() && (p.x < end || p.x > s.band.wide - end)
+    let run = s.band.moving() || gliding || s.there != (if s.browsing() { 0.0 } else { 1.0 })
+    if run != s.running {
+        s.running = run
+        s.sheet.run(run)
+        if !run { s.last_due = 0.0 }
+    }
+}
+
+priv fn Strip.browsing(s: Strip) -> bool { s.aim.is_some() && !s.typing && (s.armed || s.by_keys) }
+
+/// Rest on the bottom edge and the band comes back. A Dock that hides there comes out first, and
+/// keeps the part of the edge it covers unless the pointer stays on.
+priv fn Strip.watch_edge(mut s: Strip) needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let .Some(x) = edge() else { s.edge_x = -1.0; return }
+    if s.edge_x < 0.0 { s.dock = dock_delay() * 1000.0 }
+    if std.f64.abs(x - s.edge_x) > 3.0 {
+        s.edge_x = x
+        s.edge_since = now
+        return
+    }
+    let rest = since(s.edge_since) - s.dock
+    if rest > DOCK_REST || rest > EDGE_REST && !on_dock() { s.show() }
+}
+
+// The desktop.
+
+priv fn best(s: Shot, most: Grade) -> (str, Grade) {
+    if most is .Huge && !s.huge.is_empty() { return (s.huge.clone(), .Huge) }
+    if !(most is .Small) && !s.large.is_empty() { return (s.large.clone(), .Large) }
+    (s.small.clone(), .Small)
+}
+
+/// The width that fills the biggest screen, of the ones Commons makes.
+priv fn needed(s: Shot) -> u64 needs { mac.Desktop } {
+    let screen = mac.Desktop.largest() ?? mac.Pixels { width: 1920, height: 1080 }
+    if s.width > core.commons.LARGE && s.picture("").side(screen.width, screen.height) > core.commons.LARGE { core.commons.HUGE } else { core.commons.LARGE }
+}
+
+priv fn Strip.look_after(mut s: Strip) needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
+    if s.stage.is_none() {
+        // After the band has been drawn once, so it comes sooner.
+        if s.answered && s.begun {
+            s.stage = .Some(stage.open(s.root))
+            s.see_back()
+        }
+        s.begun = true
+        return
+    }
+    if s.aim is .Some(at) && s.on != .Some(at) && s.band.shown && (s.armed || s.by_keys) && since(s.rested) >= REST {
+        if s.shot(at) is .Some(x) { s.look(x) }
+    }
+    if s.on is .Some(at) && !s.sharpening && s.cutting == 0 && s.keep.is_none() {
+        if s.shot(at) is .Some(x) {
+            let b = best(x, .Huge)
+            if rank(b.1) > rank(s.grade) { s.send(x, .Sharpen, b.0, b.1) }
+        }
+    }
+    if s.look_back != 0 && std.sys.Clock.now() > s.look_back { s.see_back() }
+}
+
+priv fn rank(g: Grade) -> u64 { match g { .Small => 0, .Large => 1, .Huge => 2 } }
+
+priv fn Strip.see_back(mut s: Strip) needs { mac.Desktop } {
+    s.look_back = 0
+    s.can_back = mac.Desktop.capture().any({ d => d.path.starts_with("${engine.wallpapers(s.root)}/") })
+}
+
+priv fn Strip.look(mut s: Strip, x: Shot) needs { stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
+    let b = best(x, .Large)
+    if b.0.is_empty() { return }
+    s.keep_now()
+    s.on = .Some(x.at)
+    s.grade = b.1
+    s.looked = std.sys.Clock.now()
+    s.send(x, .Look, b.0, b.1)
+}
+
+priv fn Strip.send(mut s: Strip, x: Shot, what: Cutting, file: str, grade: Grade) needs { stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
+    let job: Option<stage.Job> = .None
+    s.staged({ g => { job = match what { .Look => .Some(g.look(x.picture(file))), .Sharpen => g.sharpen(file), .Keep => g.keep(file) } } })
+    if move job is .Some(j) {
+        s.cutting += 1
+        if what is .Sharpen { s.sharpening = true }
+        s.outbox.push(.Stage { shot: x.clone(), what, grade, job: move j })
+    }
+}
+
+/// Clicked: it is on the desktop at once and stays, and the band goes.
+priv fn Strip.choose(mut s: Strip, at: u64) needs { Sys, stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
+    let .Some(x) = s.shot(at) else { return }
+    if s.stage.is_none() || best(x, .Huge).0.is_empty() { return }
+    if s.on != .Some(at) { s.look(x) }
+    s.keep = .Some(x)
+    s.kept_at = std.sys.Clock.now()
+    s.go()
+}
+
+/// Keeps what was clicked from the best copy there is.
+priv fn Strip.keep_now(mut s: Strip) needs { stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
+    let .Some(k) = s.keep.take() else { return }
+    let x = s.shot(k.at) ?? k
+    let b = best(x, .Huge)
+    s.send(x, .Keep, b.0, b.1)
+    s.on = .None
+}
+
+priv fn Strip.settle_kept(mut s: Strip) needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
+    if s.keep is .Some(k) {
+        let x = s.shot(k.at) ?? k.clone()
+        let width = needed(x)
+        let here = if width == core.commons.HUGE { !x.huge.is_empty() } else { !x.large.is_empty() }
+        if here || s.refused.contains((x.at, width)) || !s.outage.is_empty() || since(s.kept_at) > KEEP_WAIT { s.keep_now() }
+    }
+    if !s.band.moving() {
+        for r in move std.mem.take(mut s.ready) {
+            let (x, done) = move r
+            if s.settle(move done) {
+                s.changing = true
+                s.outbox.push(.Note { shot: x })
+            }
+        }
+    }
+    if s.stage.is_none() || since(s.stepped) < (if s.changing { 30.0 } else { 250.0 }) || s.band.moving() { return }
+    s.stepped = std.sys.Clock.now()
+    let busy = false
+    s.staged({ g => { busy = g.step() } })
+    if s.changing && !busy {
+        s.changing = false
+        s.applied += 1
+        s.see_back()
+    }
+}
+
+/// Hands a finished job to the stage. False, and a sentence, when the desktop stayed as it was.
+priv fn Strip.settle(mut s: Strip, move done: stage.Done) -> bool needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
+    let why: Option<stage.Failed> = .None
+    if move s.stage.take() is .Some(g) {
+        g.settle(move done) catch { e => why = .Some(e) }
+        s.stage = .Some(move g)
+    }
+    if why is .Some(e) {
+        s.on = .None
+        s.complain(e)
+        return false
+    }
+    true
+}
+
+priv fn Strip.complain(mut s: Strip, why: stage.Failed) needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
+    let line = match why {
+        // It is left out like any other that does not answer.
+        .NotAPicture | .NothingToUndo => return
+        .Disk => "The disk is full, so your wallpaper was not changed"
+        .Moving => "macOS could not put your moving wallpaper back, so it was not replaced"
+        .Refused { screen } => "macOS did not change the wallpaper on $screen"
+    }
+    if !s.band.shown && s.entered { s.show() }
+    s.problem = line.clone()
+    s.sheet.speak(line)
+}
+
+priv fn Strip.put_back(mut s: Strip) needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
+    // A click not yet kept is the change to undo.
+    if s.keep.take().is_some() { s.unlook(); return }
+    s.on = .None
+    let why: Option<stage.Failed> = .None
+    s.staged({ g => g.back() catch { e => why = .Some(e) } })
+    if why is .Some(e) { s.complain(e) } else { s.changing = true }
+    s.armed = false
+    s.came = s.sheet.pointer().x
+    s.look_back = std.sys.Clock.now() + 400_000_000
+}
+
+// Pictures.
+
+/// Takes one answer from a worker.
+pub fn Strip.take(mut s: Strip, move d: Done) needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
+    match move d {
+        .Found { turn, shots } => if turn == s.turn {
+            s.all = shots
+            s.answered = true
+            s.refused = []
+            s.came_at = std.sys.Clock.now()
+            s.coming = .Some(s.here())
+        }
+        .Small { at, path, tile, code } => {
+            s.small_out.retain({ a => a != at })
+            if !path.is_empty() { s.know(at, .Small, path) }
+            let slot = s.slots.find_index({ x => x.at == .Some(at) })
+            if tile is .Some(image) {
+                if slot is .Some(k) {
+                    s.slots[k].holding = .Picture
+                    let layer = s.slots[k].tile
+                    draw(0.0) { layer.fill(.Some(image)) }
+                } else { mac.Cf.release(image) }
+            } else if slot is .Some(k) { s.slots[k].holding = .Nothing }
+            if code.is_empty() { s.reached() } else { s.failed(at, code) }
+        }
+        .Large { at, width, path, code } => {
+            s.large_out.retain({ p => !(p.0 == at && p.1 == width) })
+            if path.is_empty() { s.refused.push((at, width)) } else { s.know(at, if width == core.commons.LARGE { .Large } else { .Huge }, path) }
+            if out_of_reach(code) { s.lost(code) }
+        }
+        .Stage { shot, what, grade, done } => {
+            s.cutting -= 1
+            match what {
+                .Keep => s.ready.push((shot, move done))
+                _ => {
+                    if what is .Sharpen { s.sharpening = false }
+                    let ok = s.settle(move done)
+                    if ok && what is .Sharpen && s.on == .Some(shot.at) { s.grade = grade }
+                    if !ok { s.forget(shot.at) }
+                }
+            }
+        }
+    }
+}
+
+priv fn out_of_reach(code: str) -> bool { code == "offline" || code == "rate_limited" }
+
+/// The pictures that can be shown now: all of them, or without a connection those already here.
+priv fn Strip.here(s: Strip) -> Vec<Shot> { if s.outage.is_empty() { s.all.clone() } else { s.all.filter({ x => !x.small.is_empty() }) } }
+
+priv fn Strip.know(mut s: Strip, at: u64, grade: Grade, path: str) {
+    for list in [0u64, 1] {
+        let i = if list == 0 { s.all.find_index({ x => x.at == at }) } else { s.band.find(at) }
+        let .Some(k) = i else { continue }
+        let x = if list == 0 { s.all[k].clone() } else { s.band.shots[k].clone() }
+        match grade { .Small => x.small = path.clone(), .Large => x.large = path.clone(), .Huge => x.huge = path.clone() }
+        if list == 0 { let _ = try s.all.replace(k, move x) } else { let _ = try s.band.shots.replace(k, move x) }
+    }
+}
+
+/// Its files are gone or broken: fetch them again.
+priv fn Strip.forget(mut s: Strip, at: u64) {
+    for g in [Grade.Small, Grade.Large, Grade.Huge] { s.know(at, g, "") }
+}
+
+priv fn Strip.failed(mut s: Strip, at: u64, code: str) needs { Sys, mac.Cf, std.sys.Clock } {
+    if out_of_reach(code) { s.lost(code); return }
+    s.all.retain({ x => x.at != at })
+    if s.coming is .Some(c) { s.coming = .Some(c.filter({ x => x.at != at })) }
+    s.relist()
+}
+
+priv fn Strip.lost(mut s: Strip, code: str) needs { Sys, mac.Cf, std.sys.Clock } {
+    s.retry_at = std.sys.Clock.now() + RETRY
+    let first = s.outage.is_empty()
+    s.outage = code.clone()
+    if first { s.relist() }
+}
+
+priv fn Strip.reached(mut s: Strip) needs { Sys, mac.Cf, std.sys.Clock } {
+    if s.outage.is_empty() || std.sys.Clock.now() < s.retry_at { return }
+    s.outage = ""
+    s.relist()
+}
+
+/// Pictures went or came back: the rest close up around the pointer.
+priv fn Strip.relist(mut s: Strip) needs { Sys, mac.Cf } {
+    if s.coming.is_some() { s.coming = .Some(s.here()); return }
+    let list = s.here()
+    s.band.change(move list, s.sheet.pointer().x)
+    s.version += 1
+    s.held_for = ""
+    if s.aim is .Some(at) { if s.band.find(at).is_none() { s.aim = .None } }
+    s.place(if s.still { 0.0 } else { 0.25 })
+}
+
+/// Shows what was found once its first pictures are ready, so no empty place flashes by.
+priv fn Strip.swap(mut s: Strip) needs { Sys, stage.Sys, mac.Cf, mac.Ns, std.sys.Clock } {
+    let .Some(next) = s.coming.take() else { return }
+    let ahead = Band { wide: s.band.wide }
+    ahead.fill(next.clone())
+    if s.text.is_empty() && s.home != 0.0 { ahead.offset = s.home }
+    let first = ahead.seen(0.0).map({ v => ahead.shots[v.i].at })
+    let ready = first.all({ at => s.slots.any({ x => x.at == .Some(at) && x.holding is .Picture }) })
+    if !ready && !s.band.shots.is_empty() && since(s.came_at) < SWAP {
+        s.hold(first)
+        s.coming = .Some(move next)
+        return
+    }
+    s.band.fill(move next)
+    if s.text.is_empty() && s.home != 0.0 && s.band.round() { s.band.offset = s.home }
+    s.version += 1
+    s.held_for = ""
+    s.aim = .None
+    s.by_keys = false
+    s.armed = false
+    s.came = s.sheet.pointer().x
+    s.unlook()
+}
+
+/// Keeps a layer for each picture worth having ready.
+priv fn Strip.fill_slots(mut s: Strip) needs { Sys, stage.Sys, mac.Cf, mac.Ns, std.sys.Clock } {
+    s.swap()
+    let key = "${s.version} ${std.f64.floor(s.band.offset / 32.0).to_i64()} ${s.band.onward} ${s.coming.is_some()}"
+    if key == s.held_for { return }
+    s.held_for = key
+    let want = s.band.wanted(s.sheet.pointer().x).map({ i => s.band.shots[i].at })
+    s.hold(want)
+}
+
+priv fn Slot.drop(mut slot: Slot) needs { Sys, mac.Cf } {
+    slot.at = .None
+    slot.holding = .Nothing
+    slot.seen = false
+    slot.tile.hide()
+    slot.tile.fill(.None)
+}
+
+priv fn Strip.hold(mut s: Strip, want: Vec<u64>) needs { Sys, mac.Cf } {
+    let showing = s.band.seen(0.0).map({ v => s.band.shots[v.i].at })
+    let next: u64 = 0
+    draw(0.0) {
+        for at in want {
+            if s.slots.any({ x => x.at == .Some(at) }) { continue }
+            while next < s.slots.len() {
+                let taken = match s.slots[next].at { .Some(a) => want.contains(a) || showing.contains(a), .None => false }
+                if !taken { break }
+                next += 1
+            }
+            if next == s.slots.len() {
+                if next == MOST_SLOTS { break }
+                s.slots.push(Slot { tile: s.sheet.tile() })
+            }
+            s.slots[next].drop()
+            s.slots[next].at = .Some(at)
+        }
+    }
+}
+
+/// Sends for what is missing, the most wanted first.
+priv fn Strip.fetch(mut s: Strip) needs { mac.Desktop, Sys, std.sys.Clock } {
+    if !s.band.away() || s.keep.is_some() {
+        let tall = std.f64.round(TALL * s.sheet.desk.scale).to_u64()
+        let asking = s.small_out.filter({ at => match s.shot(at) { .Some(x) => x.small.is_empty(), .None => true } }).len()
+        for k in 0..s.slots.len() {
+            let .Some(at) = s.slots[k].at else { continue }
+            if !(s.slots[k].holding is .Nothing) || s.small_out.contains(at) { continue }
+            let .Some(x) = s.shot(at) else { continue }
+            if x.small.is_empty() {
+                if asking >= SMALL_ASKS || !s.outage.is_empty() { continue }
+                asking += 1
+            } else if s.small_out.len() - asking >= DECODES { continue }
+            s.slots[k].holding = .Asked
+            s.small_out.push(at)
+            let wide = std.f64.round(x.wide() * s.sheet.desk.scale).to_u64()
+            s.outbox.push(.Small { shot: x, width: wide, height: tall })
+        }
+    }
+    if !s.outage.is_empty() {
+        if std.sys.Clock.now() < s.retry_at || s.band.away() { return }
+        s.retry_at = std.sys.Clock.now() + RETRY
+        if s.all.find_index({ x => x.small.is_empty() }) is .Some(i) {
+            let x = s.all[i].clone()
+            s.retry_at = 0
+            s.small_out.push(x.at)
+            s.outbox.push(.Small { shot: x, width: 32, height: 32 })
+            s.retry_at = std.sys.Clock.now()
+        }
+        return
+    }
+    if s.keep is .Some(k) { s.want(k.at, needed(k), LARGE_ASKS + 1) }
+    let .Some(at) = s.on else { return }
+    let .Some(x) = s.shot(at) else { return }
+    s.want(at, core.commons.LARGE, LARGE_ASKS)
+    if since(s.looked) > HUGE_AFTER && needed(x) == core.commons.HUGE { s.want(at, core.commons.HUGE, LARGE_ASKS) }
+    // Then the ones the pointer may rest on next, the way it is going first.
+    if since(s.rested) < AHEAD_AFTER || std.f64.abs(s.band.speed) > 200.0 { return }
+    let .Some(i) = s.band.find(at) else { return }
+    let way: i64 = if s.band.onward { 1 } else { -1 }
+    for by in [way, -way, way * 2] { if s.band.beside(i, by) is .Some(n) { s.want(s.band.shots[n].at, core.commons.LARGE, LARGE_ASKS) } }
+}
+
+priv fn Strip.want(mut s: Strip, at: u64, width: u64, most: u64) {
+    let .Some(x) = s.shot(at) else { return }
+    let here = if width == core.commons.LARGE { !x.large.is_empty() } else { !x.huge.is_empty() }
+    if here || s.large_out.len() >= most || s.large_out.contains((at, width)) || s.refused.contains((at, width)) { return }
+    s.large_out.push((at, width))
+    s.outbox.push(.Large { shot: x, width })
+}
+
+// Drawing.
+
+priv fn Strip.paint(mut s: Strip) needs { Sys, mac.Cf } {
+    draw(0.0) { s.sheet.slide(s.band.offset, s.band.lift) }
+    s.place(if s.still { 0.0 } else { 0.12 })
+}
+
+/// Puts each picture in its place. One that was already in view moves there over `seconds`.
+priv fn Strip.place(mut s: Strip, seconds: f64) needs { Sys, mac.Cf } {
+    let seen = s.band.seen(TALL)
+    let slides: Vec<u64> = []
+    draw(0.0) {
+        for k in 0..s.slots.len() {
+            let at = s.slots[k].at
+            let spot: Option<u64> = if at is .Some(a) { seen.find_index({ v => s.band.shots[v.i].at == a }) } else { .None }
+            let .Some(n) = spot else {
+                if s.slots[k].seen {
+                    s.slots[k].seen = false
+                    s.slots[k].tile.hide()
+                }
+                continue
+            }
+            let left = seen[n].left
+            let wide = s.band.shots[seen[n].i].wide()
+            let grown = s.aim == at && s.band.shown
+            let slot = s.slots[k]
+            if slot.seen && slot.left == left && slot.grown == grown && slot.wide == wide { continue }
+            let was = slot.seen
+            s.slots[k].seen = true
+            s.slots[k].left = left
+            s.slots[k].wide = wide
+            s.slots[k].grown = grown
+            if was && seconds > 0.0 { slides.push(k) } else { s.slots[k].tile.place(left, wide, grown) }
+        }
+    }
+    if slides.is_empty() { return }
+    draw(seconds) { for k in slides { s.slots[k].tile.place(s.slots[k].left, s.slots[k].wide, s.slots[k].grown) } }
+}
+
+priv fn Strip.glass(mut s: Strip, around: Around) needs { Sys, mac.Cf, mac.Ns } {
+    let line = if !s.problem.is_empty() { s.problem.clone() } else if !s.answered || s.coming.is_some() || !s.band.shots.is_empty() { "" } else if !s.outage.is_empty() { core.sentence(core.UserError { code: s.outage.clone() }, "Wikimedia Commons") } else if s.text.is_empty() { "No pictures yet" } else { "Nothing found" }
+    draw(0.0) {
+        s.sheet.glass(s.can_back, around.resume, around.settings, s.band.lift, s.there)
+        let shown: Option<u64> = if s.browsing() && s.band.shown { s.aim } else { .None }
+        let place: Option<u64> = match shown { .Some(at) => s.band.find(at), .None => .None }
+        if place is .Some(i) {
+            let left = 0.0
+            for v in s.band.seen(TALL) { if v.i == i { left = v.left - s.band.offset } }
+            s.sheet.credit(.Some(s.band.shots[i].clone()), left, s.on_credit)
+        } else { s.sheet.credit(.None, 0.0, false) }
+        if line != s.said {
+            s.said = line.clone()
+            s.sheet.say(line)
+        }
+    }
+    if s.band.moving() || !s.band.shown { return }
+    let key = "${s.version} ${s.band.offset} ${s.aim.is_some()}"
+    if key == s.listed { return }
+    s.listed = key
+    s.sheet.list(s.band.seen(0.0).map({ v => (s.band.shots[v.i].clone(), v.left - s.band.offset) }))
+}

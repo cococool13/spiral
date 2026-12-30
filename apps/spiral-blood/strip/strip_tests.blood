@@ -1,0 +1,138 @@
+namespace strip
+
+priv fn shot(at: u64, by: str) -> Shot { Shot { at, id: "c-$at", title: "Bird_$at.jpg", by: by.clone(), licence: "CC0", width: 3840, height: 2560 } }
+priv fn row(n: u64) -> Vec<Shot> {
+    let out: Vec<Shot> = []
+    for i in 0..n { out.push(shot(i, "p$i")) }
+    out
+}
+priv fn band(n: u64) -> Band {
+    let b = Band { wide: 1000.0, shown: true, lift: 0.0 }
+    b.fill(row(n))
+    b
+}
+priv fn entry(title: str, width: u64, height: u64) -> find.Entry { find.Entry { at: 0, source: "commons", id: "1", title: title.clone(), by: "A", licence: "CC0", width, height } }
+
+test "a full band goes round and never shows a gap" {
+    let b = band(12)
+    for _i in 0..400 {
+        b.scroll(-97.0, true)
+        let seen = b.seen(0.0)
+        assert seen[0].left <= b.offset + GAP
+        let last = seen[seen.len() - 1]
+        assert last.left + b.shots[last.i].wide() + GAP >= b.offset + b.wide
+        for k in 1..seen.len() { assert std.f64.abs(seen[k].left - seen[k - 1].left - b.shots[seen[k - 1].i].wide() - GAP) < 0.001 }
+    }
+}
+
+test "a few pictures stand in the middle and do not scroll" {
+    let b = band(2)
+    b.scroll(500.0, true)
+    let seen = b.seen(0.0)
+    assert seen.len() == 2
+    let left = seen[0].left - b.offset
+    let right = b.wide - (seen[1].left - b.offset + b.shots[1].wide())
+    assert std.f64.abs(left - right) < 0.001
+}
+
+test "the pointer finds the picture it is on, and nothing between two or above them" {
+    let b = band(12)
+    assert b.under(5.0, 100.0) == .Some(0)
+    assert b.under(b.shots[0].wide() + 5.0, 100.0) == .None
+    assert b.under(b.shots[0].wide() + GAP + 1.0, 100.0) == .Some(1)
+    assert b.under(5.0, FOOT + TALL + 5.0) == .None
+}
+
+test "a picture that will not come closes up, and the one at the pointer stays where it is" {
+    let b = band(12)
+    b.scroll(700.0, true)
+    let under = b.under(500.0, 100.0) ?? 99
+    let at = b.shots[under].at
+    let was = 0.0
+    for s in b.seen(0.0) { if s.i == under { was = s.left - b.offset } }
+    let rest = b.shots.filter({ s => s.at != at + 1 && s.at != at - 1 })
+    b.change(move rest, 500.0)
+    let now = -1.0
+    for s in b.seen(0.0) { if b.shots[s.i].at == at { now = s.left - b.offset } }
+    assert std.f64.abs(now - was) < 0.001
+    let seen = b.seen(0.0)
+    for k in 1..seen.len() { assert std.f64.abs(seen[k].left - seen[k - 1].left - b.shots[seen[k - 1].i].wide() - GAP) < 0.001 }
+}
+
+test "the ends glide, the middle rests, and a hidden band is still" {
+    let b = band(12)
+    for _i in 0..60 { b.step(0.008, .Some(999.0), false) }
+    assert b.speed > 400.0
+    assert b.onward
+    for _i in 0..400 { b.step(0.008, .Some(500.0), false) }
+    assert b.speed == 0.0
+    b.shown = false
+    for _i in 0..200 { b.step(0.008, .Some(999.0), false) }
+    assert b.away()
+    b.shown = true
+    b.step(0.008, .None, true)
+    assert !b.moving()
+}
+
+test "keys bring a picture clear of the end" {
+    let b = band(12)
+    b.reveal(6, true)
+    let x = 0.0
+    for s in b.seen(0.0) { if s.i == 6 { x = s.left - b.offset } }
+    assert x >= 60.0
+    assert x + b.shots[6].wide() <= 940.0
+    assert b.beside(11, 1) == .Some(0)
+    assert band(2).beside(1, 1) == .None
+}
+
+test "what is wanted starts at the pointer and goes on the way the band moves" {
+    let b = band(30)
+    b.scroll(10.0, true)
+    let want = b.wanted(0.0)
+    assert want[0] == 0
+    let seen = b.seen(0.0)
+    assert want[seen.len()] == seen[seen.len() - 1].i + 1
+    let one = want.clone()
+    one.sort()
+    for k in 1..one.len() { assert one[k] != one[k - 1] }
+}
+
+test "nobody's pictures come close together, and none is lost" {
+    let all: Vec<Shot> = []
+    for i in 0..10u64 { all.push(shot(i, "same")) }
+    for i in 10..100u64 { all.push(shot(i, "p$i")) }
+    let out = mixed(move all, 200)
+    assert out.len() == 100
+    assert out[0].at == 0
+    let last = 0
+    for i in 1..80 {
+        if out[i].by == "same" {
+            assert i - last > APART
+            last = i
+        }
+    }
+}
+
+test "only a wide picture every Mac reads" {
+    assert fits(entry("A.JPG", 3840, 2160))
+    assert !fits(entry("A.svg", 3840, 2160))
+    assert !fits(entry("A.jpg", 1600, 900))
+    assert !fits(entry("A.jpg", 3000, 4000))
+    assert !fits(entry("A.jpg", 12000, 2000))
+}
+
+test "credit names the picture, its maker, its licence and its page" {
+    let s = Shot { title: "Heron_taking off.jpg", ..shot(3, "Ada") }
+    assert s.name() == "Heron taking off"
+    assert s.maker() == "Ada, CC0"
+    assert s.credit().page == .Some("https://commons.wikimedia.org/wiki/File:Heron_taking_off.jpg")
+}
+
+test "a search that matches nothing shows nothing, and a weak tail is left out" {
+    let way: Vec<f32> = [1.0, 0.0, 0.0]
+    let full = 127 * 127
+
+    assert near_enough(way, hits([full * 3 / 10, full * 2 / 10])).is_empty()
+    assert near_enough(way, hits([full * 9 / 10, full * 6 / 10, full * 5 / 10])).len() == 2
+}
+priv fn hits(scores: [i32]) -> Vec<find.Hit> { scores.to_vec().map({ s => find.Hit { at: 0, score: s } }) }

@@ -63,7 +63,6 @@ pub enum Msg {
     Share
     AtLogin
     AutoCheck
-    Fit { fit: live.Fit }
     Pin
     Keep
     ClearCache
@@ -312,7 +311,6 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Share => { s.general.analytics_opt_out = !s.general.analytics_opt_out; s.save() }
         .AtLogin => { s.general.launch_at_login = !s.general.launch_at_login; s.save() }
         .AutoCheck => { s.general.auto_update_check = !s.general.auto_update_check; s.save() }
-        .Fit { fit } => if fit != s.general.fit { s.general.fit = fit; s.save() }
         .Pin => if s.pinning is .Idle {
             let .Some(p) = s.pin else { return }
             s.pinning = .Pin
