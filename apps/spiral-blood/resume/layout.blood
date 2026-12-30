@@ -494,7 +494,12 @@ priv fn judged(s: Sheet, run: [u64], x: f64) -> Option<Gutter> {
 priv fn begin_level(s: Sheet, left: Vec<u64>, right: Vec<u64>) -> bool {
     let a: view Piece = s.pieces[left[0]]
     let b: view Piece = s.pieces[right[0]]
-    (a.y - b.y).abs() < 1.0 && resume.headings.heading_of(a.text) is .Some(_) && resume.headings.heading_of(b.text) is .Some(_)
+    if (a.y - b.y).abs() >= 1.0 { return false }
+    let one = resume.headings.heading_of(a.text) is .Some(_)
+    let two = resume.headings.heading_of(b.text) is .Some(_)
+    // "GET IN TOUCH" beside "BACKGROUND": a name nobody knows, set the same way.
+    let capitals = [a, b].all({ p => resume.chars.word_count(p.text) <= 4 && resume.chars.any(p.text, { c => resume.chars.is_upper(c) }) && !resume.chars.any(p.text, { c => resume.chars.is_lower(c) || c >= '0' && c <= '9' }) })
+    one && two || (one || two) && a.bold == b.bold && (a.size - b.size).abs() < 0.1 && capitals
 }
 
 /// Where two columns start. A name and an address set to the right, over the headings of both, are still
@@ -920,6 +925,14 @@ priv fn goes_on_small(text: str) -> bool {
 
 priv fn starts_with_a_date(s: str) -> bool { resume.chars.starts(s, { c => c >= '0' && c <= '9' }) && resume.dates.find(resume.chars.first_word(s)) is .Some(_) }
 
+/// "2015 - 2019 | Froid de l'Estuaire": a whole range of dates, a mark, and a name.
+priv fn opens_with_a_range(s: str) -> bool {
+    let r = resume.dates.split(s) ?? return false
+    if r.start.raw == "" || r.end.raw == "" || !s.starts_with(r.start.raw) { return false }
+    let rest = resume.chars.trim_start(s[(s.find(r.end.raw) ?? 0) + r.end.raw.len()..])
+    resume.chars.starts(rest, { c => c == '|' || c == 0xB7 || c == 0x2022 || c == 0x2014 })
+}
+
 priv fn near(a: f64, b: f64, size: f64) -> bool { (a - b).abs() <= size * ALIGNED }
 
 /// Whether a date was broken between the two.
@@ -983,6 +996,10 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     if above.cells.len() > 1 && whole.cells.len() == above.cells.len() && l.gap < 1.9 && near(l.x, above.cells[0].x0, l.size) && above.cells[0].text.ends_with("-") && resume.dates.find(above.cells[0].text) is .None && resume.chars.word_count(above.cells[0].text) > 1 && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) { return .Some(0) }
     // "2025 — Ash Weather" over "2022 — Slow Heat".
     if starts_with_a_date(whole.text()) && starts_with_a_date(l.cells[0].text) && l.gap > 0.6 && !resume.wrap.dangles(above.text()) { return .None }
+    // "févr. 2015 - mars 2019 | Froid de l'Estuaire" under a list: an entry that opens with its dates.
+    if !resume.wrap.dangles(above.text()) && opens_with_a_range(l.cells[0].text) { return .None }
+    // "RECENT PROJECTS" over "forecastkit".
+    if !whole.bullet && whole.y == above.y && whole.page == above.page && resume.headings.heading_of(above.text()) is .Some(_) && (l.bold != above.bold || (l.size - above.size).abs() > 0.3 || resume.chars.any(above.text(), { c => resume.chars.is_upper(c) }) && !resume.chars.any(above.text(), { c => resume.chars.is_lower(c) })) && resume.headings.heading_of("${above.text()} ${l.cells[0].text}") is .None { return .None }
     // "$41 million in" over "revenue": whatever the room between them, only a sentence goes on so.
     if whole.bullet && l.page == above.page && l.gap < 2.6 && l.x > whole.left - l.size && l.x < whole.x + l.size * 2.0 && !resume.wrap.ends_a_sentence(above.text()) && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) && resume.chars.word_count(above.text()) > 3 { return .Some(whole.cells.len() - 1) }
     if above.text().ends_with("-") && !above.text().contains(" ") && l.gap < 1.9 && resume.chars.first_word(l.cells[0].text).contains("@") { return .Some(whole.cells.len() - 1) }
@@ -1011,6 +1028,10 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
         }
         return .None
     }
+    // "Labor relations, Public" over "speaking".
+    if listing && !whole.bullet && near(l.x, whole.x, l.size) && l.gap < 1.9 && above.text().count(",") >= 2 && !above.text().ends_with(",") && goes_on_small(text) && !resume.wrap.ends_a_sentence(above.text()) { return .Some(0) }
+    // "Textile History Quarterly 51, no." over "2 (2020): 144–169.": a reference with its end still to come.
+    if within is .Some(.More) && !whole.bullet && l.gap < 1.6 && (near(l.x, whole.x, l.size) || l.x > whole.x && l.x < whole.x + l.size * 5.0) && resume.wrap.is_sentence(whole.text()) && !resume.wrap.ends_a_sentence(above.text()) && above.right > (m.right - whole.x) * 0.6 + whole.x && resume.chars.starts(text, { c => c >= '0' && c <= '9' }) && !starts_with_a_date(text) && resume.wrap.ends_a_sentence(text) { return .Some(0) }
     // "Charles River Business" over "School". A heading stands farther off or is set another way.
     let set_apart = l.gap > 1.45 || l.bold != above.bold || (l.size - above.size).abs() > 0.3 || l.ruled
     if resume.headings.heading_of(text) is .Some(_) && (set_apart || (whole.bullet && !resume.chars.starts(text, { c => resume.chars.is_lower(c) }))) && !(whole.bullet && resume.wrap.dangles(above.text())) { return .None }

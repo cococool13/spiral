@@ -247,6 +247,7 @@ priv fn is_body(l: resume.layout.Line) -> bool {
         return resume.chars.word_count(rest) > 16 && resume.wrap.ends_a_sentence(l.said)
     }
     if l.cells.len() > 1 { return false }
+    if l.said.contains(" dir. ") && words <= 12 { return false }
     // "$3,200,000; Principal Investigator".
     if resume.chars.starts(l.said, { c => c == '$' || c == 0xA3 || c == 0x20AC }) && resume.dates.find(l.said) is .None { return true }
     // "Key Achievements:" opens a list inside the entry.
@@ -318,9 +319,10 @@ pub fn blocks_of(lines: [resume.layout.Line]) -> Vec<Block> {
     for i in 0..lines.len() {
         if !dated[i] || i + 1 >= lines.len() || !dated[i + 1] || lines[i + 1].gap > 1.8 || lines[i].bullet { continue }
         let l: view resume.layout.Line = lines[i]
+        let below = resume.dates.find(lines[i + 1].said) is .Some(d) && d.rest == ""
         let last: view str = l.cells[l.cells.len() - 1].text
         let own = resume.dates.find(l.cells[0].text)
-        if own is .Some(r) && resume.chars.word_count(r.rest) >= 3 && (l.cells.len() == 1 && lines[i + 1].only_dates() || l.cells.len() == 2 && resume.dates.find(last) is .None && resume.kinds.place(last) >= 2) { dated[i] = false }
+        if own is .Some(r) && resume.chars.word_count(r.rest) >= 3 && (l.cells.len() == 1 && below || l.cells.len() == 2 && resume.dates.find(last) is .None && resume.kinds.place(last) >= 2) { dated[i] = false }
     }
     // How many lines stand above the dates in an entry, wherever that is plain.
     let above: Vec<u64> = Vec.filled(6, 0)
