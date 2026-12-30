@@ -34,7 +34,7 @@ pub service Visitor {
 /// How long the licence may take before the big window says it is being looked at.
 priv const CHECKING_NS: u64 = 600_000_000
 /// How long a picture that was clicked may hold Spiral open after it was told to quit.
-priv const LAST_NS: u64 = 12_000_000_000
+priv const LAST_NS: u64 = 16_000_000_000
 
 /// Opens Spiral and runs until it is closed: the band on the desktop for Wallpaper, the window for the rest.
 pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, mac.DesktopSys, mac.DropSys, ui.WindowHost, ui.desktop.Host, desk.Signal, words.Keys, words.Llama, words.PidSys, words.FetchSys, paper.Sys, paper.ReadSys, guard.License, guard.Vault, guard.BundleSys, live.Helper, live.LoginItem, engine.Net, mac.Http, mac.Desktop, mac.Cf, mac.Ns, mac.PictureSys, mac.BellSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {

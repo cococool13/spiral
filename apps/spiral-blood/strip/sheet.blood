@@ -202,7 +202,7 @@ pub fn Sheet.open() -> Sheet needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
         Sys.add(Sys.layer(view), line)
         let clock = mac.Cf.retain(Sys.link(view, hand, Sys.selector(c"frame:")))
         Sys.pause(clock, true)
-        Sys.join(clock, Sys.run_loop(Sys.loop_class()), mac.string("kCFRunLoopCommonModes"))
+        Sys.join(clock, Sys.run_loop(Sys.loop_class()), mac.string("kCFRunLoopDefaultMode"))
         Sheet { app, hand, window, view, rail, glass, field, buttons, credit, line, clock, menu: make_menu(hand), desk }
     }
 }

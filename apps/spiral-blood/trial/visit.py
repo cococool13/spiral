@@ -40,6 +40,12 @@ CMD, ESC, RETURN, LEFT, RIGHT, UP, Z, Q = 1 << 20, 53, 36, 123, 124, 126, 6, 12
 class Back(Exception): "Someone is at the Mac."
 
 
+def front():
+    name = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()
+    said = subprocess.run(["lsappinfo", "info", "-only", "pid", name], capture_output=True, text=True).stdout
+    return int((re.findall(r"\d+", said) or [0])[-1])
+
+
 def idle():
     return int(re.search(r'"HIDIdleTime" = (\d+)', subprocess.check_output(["ioreg", "-c", "IOHIDSystem"], text=True)).group(1)) / 1e9
 
@@ -122,15 +128,20 @@ class Hand:
             self.send(mouse_event(None, 5, p, 0)); self.last = (p.x, p.y)
             if steps > 1: time.sleep(pause)
 
-    def click(self):
+    def ours(self):
+        """Keys and clicks go to whatever is in front, so the band has to be."""
         self.mine()
+        if not self.band() or front() != self.app.pid: raise RuntimeError(f"the band is not in front, {front()} is")
+
+    def click(self):
+        self.ours()
         for kind in (1, 2): self.send(mouse_event(None, kind, Point(*self.last), 0)); time.sleep(.03)
 
     def wheel(self, by, exact=True):
         self.mine(); self.send(wheel_event(None, 0 if exact else 1, 2, 0 if exact else by, by if exact else 0, 0))
 
     def key(self, code, flags=0, text=None):
-        self.mine()
+        self.ours()
         for down in (True, False):
             e = key_event(None, code, down); set_flags(e, flags)
             if text: b = text.encode("utf-16-le"); set_text(e, len(b) // 2, b)
@@ -217,7 +228,7 @@ def visit(h):
     h.click()
     gone, ms = h.until(lambda: not h.band())
     h.check(f"a click sent the band away in {ms:.0f} ms", gone)
-    kept, ms = h.until(lambda: "data/wallpapers" in json.dumps(chosen(), default=str) or chosen() != h.before, 12)
+    kept, ms = h.until(lambda: f"{h.folder}/data/wallpapers/" in str(chosen()), 12)
     h.check(f"macOS keeps the clicked picture after {ms:.0f} ms", kept)
     time.sleep(1)
     h.move(mid - 400, band["y"] + band["h"] - 100, 6)
@@ -311,11 +322,22 @@ def flashes(h):
     raw = b"".join(f for _, f in frames[::step][:48])
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", "240x150", "-i", "-", "-vf", "tile=8x6", "-frames:v", "1", os.path.join(h.folder, "frames.png")], input=raw)
     h.where = band
-    h.shoot("after-click"); h.check("macOS keeps the clicked picture", not h.same())
+    h.shoot("after-click"); h.check("macOS keeps the clicked picture", f"{h.folder}/data/wallpapers/" in str(chosen()))
     h.move(mid - 900, band["y"] + band["h"] - 40, 6); h.move(mid - 900, band["y"] + band["h"] + 400, 6)
     back, ms = h.until(h.band); h.check(f"the edge brought the band back after {ms:.0f} ms", back)
     h.move(mid, band["y"] - 200, 8); h.key(Z, CMD); same, ms = h.until(h.same, 8)
     h.check(f"Command+Z put the old desktop back after {ms:.0f} ms", same)
+
+
+def opening(h):
+    """Who is in front while the band comes, and whether it stays."""
+    last, t = None, time.time()
+    while time.time() - t < 5:
+        b = h.band()
+        now = (front(), bool(b), bool(b and any(pixels(b["x"] + b["w"] // 2 - 400, b["y"] + b["h"] - 100, 800, 1, b["id"])[3::4])))
+        if now != last: print(f"{(time.time() - h.began) * 1000:.0f} ms: in front {now[0]}{' (Spiral)' if now[0] == h.app.pid else ''}, band {now[1]}, pictures {now[2]}"); last = now
+        h.mine(); time.sleep(.02)
+    h.check("the band and its pictures stay", now[2])
 
 
 def launches(h):
