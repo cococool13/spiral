@@ -256,6 +256,7 @@ priv fn is_body(l: resume.layout.Line) -> bool {
     // "Career Center · Machinist Certificate, 8,000 hours · Brecksville, OH".
     let parts = divided(l.said)
     if parts.len() >= 3 && !parts.any({ p => resume.chars.word_count(p.0) > 8 }) && parts.any({ p => resume.kinds.place(p.0) >= 2 }) { return false }
+    if parts.len() == 2 && words <= 12 && resume.kinds.place(parts[1].0) >= 3 { return false }
     let shaped = resume.wrap.is_heading_shaped(l.said)
     if opens_with_a_verb(l.said) && words >= 3 && !(shaped && l.bold) { return true }
     if words > 16 { return true }
@@ -313,6 +314,14 @@ pub fn blocks_of(lines: [resume.layout.Line]) -> Vec<Block> {
     }
     let dated: Vec<bool> = []
     for i in 0..lines.len() { dated.push(!body[i] && has_date(lines[i])) }
+    // "Tulsa Interiors 1920–1940" over "2008", or beside a town: those years are part of the name.
+    for i in 0..lines.len() {
+        if !dated[i] || i + 1 >= lines.len() || !dated[i + 1] || lines[i + 1].gap > 1.8 || lines[i].bullet { continue }
+        let l: view resume.layout.Line = lines[i]
+        let last: view str = l.cells[l.cells.len() - 1].text
+        let own = resume.dates.find(l.cells[0].text)
+        if own is .Some(r) && resume.chars.word_count(r.rest) >= 3 && (l.cells.len() == 1 && lines[i + 1].only_dates() || l.cells.len() == 2 && resume.dates.find(last) is .None && resume.kinds.place(last) >= 2) { dated[i] = false }
+    }
     // How many lines stand above the dates in an entry, wherever that is plain.
     let above: Vec<u64> = Vec.filled(6, 0)
     let i: u64 = 0
@@ -408,6 +417,7 @@ priv struct Head {
     /// The line the dates are on.
     dates_at: u64 = 0
     terms: Vec<Atom> = []
+    links: Vec<str> = []
 }
 
 const DIVIDERS: [str; 9] = [" — ", " – ", " - ", " | ", " • ", " · ", " @ ", " // ", " ‖ "]
@@ -545,12 +555,19 @@ priv fn in_brackets(part: str) -> Option<u64> {
     if !part.ends_with(")") { return .None }
     let open = part.rfind(" (") ?? return .None
     let inside: view str = part[open + 2..part.len() - 1]
-    if open == 0 || inside.contains("(") || inside.contains(")") || !resume.wrap.is_heading_shaped(inside) { return .None }
+    if open == 0 || inside.contains("(") || inside.contains(")") { return .None }
+    if is_link(inside) { return .Some(open + 1) }
     let outside: view str = part[..open]
     // "Massachusetts Institute of Technology (MIT)" and "Lattice (HR Software)" are one name.
-    let named = resume.chars.word_count(inside) >= 2 && (resume.kinds.school(inside) >= 4 && std.num.max(resume.kinds.title(outside), resume.kinds.degree(outside)) >= 3 || resume.kinds.employer(inside) >= 4 && resume.kinds.title(outside) >= 3)
+    let named = resume.chars.word_count(inside) >= 2 && resume.wrap.is_heading_shaped(inside) && (resume.kinds.school(inside) >= 4 && std.num.max(resume.kinds.title(outside), resume.kinds.degree(outside)) >= 3 || resume.kinds.employer(inside) >= 4 && resume.kinds.title(outside) >= 3)
     let placed = resume.kinds.place_at_end(inside) is .Some(at) && at > 0 && resume.kinds.place(inside) < 3
     if named || placed { .Some(open + 1) } else { .None }
+}
+
+/// "github.com/ada/engine", and nothing else.
+priv fn is_link(s: str) -> bool {
+    let found = resume.contact.links(s)
+    found.len() == 1 && found[0].from == 0 && found[0].to + 1 >= s.len()
 }
 
 /// Takes the place out of the parts: one that is nothing else, or the end of one.
@@ -615,7 +632,7 @@ priv fn guess_place(mut h: Head, usual: u64, needs: u64, ends: bool) {
         }
     }
     // Beside the dates, under the names.
-    if h.atoms.len() >= 2 {
+    if h.atoms.len() > 2 || (h.atoms.len() == 2 && is_town_shaped(h.atoms[1].text) && !h.atoms[1].text.contains("-")) {
         let i = h.atoms.len() - 1
         if h.atoms[i].line == h.dates_at && h.start.raw != "" && !h.atoms.any({ a => a.line == h.dates_at && a.slot != h.atoms[i].slot }) && h.atoms[i].line > h.atoms[i - 1].line && could_be_place(h.atoms[i].text) {
             h.take(i)
@@ -822,6 +839,11 @@ priv fn entries_of(kind: Kind, lines: [resume.layout.Line]) -> Vec<Entry> {
         let k = h.atoms.len()
         while k > 0 {
             k -= 1
+            if h.atoms.len() > 1 && is_link(h.atoms[k].text) {
+                h.links.push(h.atoms[k].text.clone())
+                h.atoms = [h.atoms[i].clone() for i in 0..h.atoms.len() if i != k]
+                continue
+            }
             if h.atoms.len() > 1 && resume.chars.listed(TERMS, std.text.lower(h.atoms[k].text)) { h.terms.push((try h.atoms.remove(k)).ok() ?? continue) }
         }
         if h.slot > 0 { slots.insert(h.slot, (slots.lookup(h.slot) ?? 0) + 1) }
@@ -932,7 +954,7 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
                 continue
             }
             if names_employer { role.organization = n.first.clone() } else { role.title = n.first.clone() }
-            if !names_employer && over != "" {
+            if !names_employer && over != "" && section != "proj" {
                 role.organization = over.clone()
                 if role.location == "" { role.location = over_place.clone() }
                 if waiting is .None && i > 0 { notes.say("$at.organization", "Taken from the job above") }
@@ -940,10 +962,18 @@ pub fn roles_of(lines: [resume.layout.Line], section: str, place: str, mut notes
         }
         waiting = .None
         for t in e.head.terms { n.more.push(t.text.clone()) }
+        // A link stands for who it was for when nobody is named.
+        let links = e.head.links.clone()
+        let body = e.body.clone()
+        if section != "exp" && role.title != "" && links.is_empty() && !body.is_empty() && !lines[body[0]].bullet && is_link(lines[body[0]].said) {
+            links.push(lines[body[0]].said.clone())
+            if role.organization == "" { body = body[1..].to_vec() } else { links.clear() }
+        }
+        for link in links { if role.organization == "" && section != "exp" { role.organization = link.clone() } else { n.more.push(link.clone()) } }
         if e.head.unsure { notes.say(at, UNCLEAR) }
         for text in n.more { add(mut role.bullets, role.id, text.clone()) }
         if n.more.len() > 0 { for b in 0..n.more.len() { notes.say("$at.bullets.$b", "This stood beside the job’s name") } }
-        for k in e.body {
+        for k in body {
             if lines[k].unsure { notes.say("$at.bullets.${role.bullets.len()}", UNCLEAR) }
             add(mut role.bullets, role.id, lines[k].said.clone())
         }
@@ -1014,6 +1044,7 @@ pub fn schools_of(lines: [resume.layout.Line], place: str, mut notes: Notes) -> 
             }
         }
         if e.head.unsure { notes.say(at, UNCLEAR) }
+        for link in e.head.links { add(mut s.notes, s.id, link.clone()) }
         for text in n.more {
             notes.say("$at.notes.${s.notes.len()}", "This stood beside the school’s name")
             add(mut s.notes, s.id, text.clone())
@@ -1049,11 +1080,11 @@ pub fn holds_entries(lines: [resume.layout.Line], title: str) -> bool {
     let apart = blocks.count({ b => b.head.any({ k => {
         let l: view resume.layout.Line = lines[k]
         let across = l.cells.len() == 2 && is_year(l.cells[1].text) && resume.dates.find(l.cells[0].text) is .None
-        l.placed && !l.bullet && (across && title_and_organization(l.cells[0].text).1 != "" || k != b.head[0] && blocks.len() >= 2 && resume.dates.find(l.said) is .Some(_))
+        l.placed && !l.bullet && (across && (title_and_organization(l.cells[0].text).1 != "" || blocks.len() >= 2 && b.head.len() == 2 && k == b.head[0]) || k != b.head[0] && blocks.len() >= 2 && resume.dates.find(l.said) is .Some(_))
     } }) })
     let low = resume.headings.plain(title)
     if apart > 0 && apart * 3 >= blocks.len() * 2 && !["publica", "patent", "talk", "present", "langu"].any({ w => low.contains(w) }) { return true }
-    for word in ["certif", "licen", "publica", "patent", "langu", "idiom", "sprach", "lingu", "talk", "grant", "member", "clip", "record", "present", "zertif", "admission", "break", "referenc", "clearance", "student", "mentee", "supervis", "advisee"] { if low.contains(word) { return false } }
+    for word in ["certif", "licen", "publica", "patent", "langu", "idiom", "sprach", "lingu", "talk", "grant", "member", "clip", "record", "present", "zertif", "admission", "break", "referenc", "clearance", "student", "mentee", "supervis", "advisee", "kurs", "cours", "corso", "curso", "szkolen", "training"] { if low.contains(word) { return false } }
     let named: u64 = 0
     for b in blocks {
         if b.head.is_empty() { continue }

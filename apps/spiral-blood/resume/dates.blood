@@ -33,10 +33,10 @@ const PERIODS: [str; 30] = [
     "primavera", "verano", "otono", "invierno", "fruhjahr", "fruhling", "sommer", "herbst", "wintersemester", "sommersemester", "michaelmas", "hilary", "trinity", "circa"
 ]
 
-const OPEN: [str; 37] = [
+const OPEN: [str; 38] = [
     "present", "currently", "current", "now", "ongoing", "today", "date", "aujourd'hui", "aujourd’hui", "actuel", "actuellement", "heute", "actualidad"
     "actual", "actualmente", "presente", "atual", "atualmente", "oggi", "attuale", "heden", "nu", "obecnie", "momento", "hoje", "fecha"
-    "aktuell", "jetzt", "laufend", "derzeit", "vigente", "attualmente", "corrente", "actuelle", "teraz", "huidig", "momentan"
+    "aktuell", "jetzt", "laufend", "derzeit", "vigente", "attualmente", "corrente", "actuelle", "teraz", "huidig", "momentan", "nadal"
 ]
 /// Several words that say the same.
 const OPEN_PHRASES: [str; 19] = ["in corso", "en cours", "en curso", "bis heute", "em curso", "à ce jour", "ce jour", "pågående", "nåværende", "nuværende", "i dag", "idag", "to date", "this day", "dias atuais", "dzisiaj", "teraz", "halen", "nykyinen"]

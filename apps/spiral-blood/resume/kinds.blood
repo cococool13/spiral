@@ -29,7 +29,7 @@ pub fn words_of(s: str) -> Vec<str> {
 priv const JOINTS: [str; 24] = ["a", "at", "auf", "chez", "da", "das", "de", "del", "der", "des", "di", "do", "du", "en", "for", "fur", "im", "in", "of", "para", "pour", "to", "van", "von"]
 
 /// Endings that make a word a job in German, French, Spanish, Portuguese and Italian.
-priv const JOB_ENDINGS: [str; 14] = ["ingenieurin", "ingenieur", "leiterin", "leiter", "assistentin", "assistent", "berater", "beraterin", "techniker", "technikerin", "entwickler", "entwicklerin", "manager", "managerin"]
+priv const JOB_ENDINGS: [str; 16] = ["ingenieurin", "ingenieur", "leiterin", "leiter", "assistentin", "assistent", "berater", "beraterin", "techniker", "technikerin", "entwickler", "entwicklerin", "manager", "managerin", "trice", "teur"]
 
 priv fn is_title_word(w: str) -> bool {
     if listed(TITLES, w) { return true }
@@ -155,7 +155,7 @@ priv fn part(s: str) -> i64 {
         // "London SE3".
         let district = last.len() >= 2 && last.len() <= 4 && resume.chars.starts(last, { c => resume.chars.is_upper(c) }) && resume.chars.is_digit(last.byte(last.len() - 1)) && !resume.chars.any(last, { c => resume.chars.is_lower(c) || !resume.chars.is_alnum(c) })
         if (is_postcode(last) || district) && head.len() > 0 { return part(head) }
-        if is_postcode(words[0]) && !resume.chars.any(words[0], { c => resume.chars.is_letter(c) }) && words.len() <= 4 { return 2 }
+        if is_postcode(words[0]) && !resume.chars.any(words[0], { c => resume.chars.is_letter(c) }) && words.len() <= 4 { return if words[0].len() == 5 && could_be_town(t[words[0].len()..]) { 3 } else { 2 } }
         if resume.chars.same_at(low, 0, "greater ") { return part(t[8..]) }
     }
     0

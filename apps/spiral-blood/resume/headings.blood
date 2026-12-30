@@ -1979,6 +1979,12 @@ pub fn kind_of(title: str) -> Section {
     found
 }
 
+/// "Activities and interests", "Activités et loisirs".
+pub fn names_a_pastime(title: str) -> bool {
+    let low = plain(title)
+    low.contains("interest") || low.contains("interes") || SIGNS.any({ s => s.1 == .Interests && low.contains(s.0) })
+}
+
 /// Whether any word of a heading says what it holds.
 pub fn says_something(title: str) -> bool {
     let low = plain(title)

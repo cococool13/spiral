@@ -89,6 +89,17 @@ pub struct Line {
 }
 
 pub fn Line.settle(mut l: Line) {
+    // "Jul.   2016 – present": a month set a wide gap from its year.
+    let k: u64 = 1
+    while k < l.cells.len() {
+        let month = resume.chars.last_word(l.cells[k - 1].text)
+        let alone = month.len() == l.cells[k - 1].text.len() || resume.dates.find(l.cells[k - 1].text) is .Some(_)
+        if alone && resume.dates.month_number(resume.chars.trim_end_by(month, { c => c == '.' })) is .Some(_) && resume.chars.starts(l.cells[k].text, { c => c == '1' || c == '2' }) && resume.dates.find(l.cells[k].text) is .Some(_) {
+            l.cells[k].text = "${l.cells[k - 1].text} ${l.cells[k].text}"
+            l.cells[k].x0 = l.cells[k - 1].x0
+            l.cells = [l.cells[i].clone() for i in 0..l.cells.len() if i + 1 != k]
+        } else { k += 1 }
+    }
     l.said = l.text()
     l.chars = l.said.char_count()
     l.when = resume.dates.split(l.said)
@@ -1051,6 +1062,7 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     if hangs && resume.wrap.dangles(said) && (!l.bold || above.leads) { return .Some(0) }
     let set_alike = l.bold == above.bold || (above.bold && l.leads)
     // "Leadership: Staff development, Vendor" over "negotiation, Budgeting": items with commas between.
+    if hangs && listing && l.gap < 1.9 && !whole.bullet && said.count(",") >= 2 && !said.ends_with(",") && goes_on_small(text) && !resume.wrap.ends_a_sentence(said) { return .Some(0) }
     if hangs && listing && l.gap < 1.9 && said.contains(",") && !said.ends_with(",") && text.contains(",") && goes_on_small(text) { return .Some(0) }
     if hangs && !whole.bullet && !listing && l.gap < 1.6 && !resume.wrap.ends_a_sentence(said) && resume.chars.starts(said, { c => resume.chars.is_upper(c) }) && goes_on_small(text) { return .Some(0) }
     if !hangs || !set_alike || l.italic != above.italic { return .None }

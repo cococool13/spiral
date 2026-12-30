@@ -604,7 +604,7 @@ priv fn has(parts: [Part], section: resume.headings.Section) -> bool { parts.any
 /// "Works in Progress", or a name nobody knows.
 priv fn by_content(parts: [Part], at: u64) -> Option<resume.headings.Section> {
     let p: view Part = parts[at]
-    if resume.headings.plain(p.title).contains("interest") && p.section == .Leadership && p.lines.all({ l => is_list(l) || resume.entries.items_of(l.said).len() >= 2 && !l.dated() }) { return .Some(.Interests) }
+    if p.section == .Leadership && resume.headings.names_a_pastime(p.title) && !p.lines.is_empty() && p.lines.all({ l => is_list(l) || resume.entries.items_of(l.said).len() >= 2 && !l.dated() }) { return .Some(.Interests) }
     if resume.headings.plain(p.title) == "qualifications" && !p.lines.is_empty() {
         if p.lines.all({ l => is_list(l) }) { return .Some(.Skills) }
         if !p.lines.any({ l => l.dated() || resume.dates.find(l.said) is .Some(_) }) { return .Some(.Summary) }
@@ -625,7 +625,7 @@ priv fn by_content(parts: [Part], at: u64) -> Option<resume.headings.Section> {
         if unknown && dated * 2 > blocks.len() && !has(parts, .Experience) && p.section == .More { return .Some(.Experience) }
     }
     // "Hello" over a paragraph about the person, ahead of everything they did.
-    if p.section == .More && !has(parts, .Summary) && !parts[..at].any({ q => q.section != .More && q.section != .Contact && q.section != .Skills }) && is_prose(p.lines) { return .Some(.Summary) }
+    if p.section == .More && !has(parts, .Summary) && !parts[..at].any({ q => q.section == .Experience || q.section == .Projects || q.section == .Leadership }) && is_prose(p.lines) { return .Some(.Summary) }
     if unknown && p.section == .More && p.lines.all({ l => is_list(l) }) && !has(parts, .Skills) { return .Some(.Skills) }
     .None
 }

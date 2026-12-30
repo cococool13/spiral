@@ -6,10 +6,10 @@ namespace resume.wrap
 const WRAP_LENGTH: u64 = 45
 
 /// Words no sentence ends on.
-const DANGLING: [str; 41] = [
+const DANGLING: [str; 49] = [
     "the", "a", "an", "and", "or", "of", "for", "with", "from", "by", "as", "at", "that", "which", "into", "using",
     "including", "between", "within", "than", "via", "per", "across", "und", "oder", "der", "die", "das", "für", "mit",
-    "von", "et", "le", "la", "les", "des", "du", "de", "el", "con", "para"
+    "von", "di", "della", "dei", "delle", "da", "dos", "das", "zu", "et", "le", "la", "les", "des", "du", "de", "el", "con", "para"
 ]
 
 /// Words a sentence seldom ends on, though "helped customers log in" does.
