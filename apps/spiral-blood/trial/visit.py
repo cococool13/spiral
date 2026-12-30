@@ -53,7 +53,7 @@ def idle():
 
 def locked():
     """Behind the login window there is no desktop to try anything on."""
-    return b"<key>IOConsoleLocked</key>\n\t<true/>" in subprocess.check_output(["ioreg", "-n", "Root", "-d1", "-a"])
+    return plistlib.loads(subprocess.check_output(["ioreg", "-n", "Root", "-d1", "-a"])).get("IOConsoleLocked", False)
 
 
 def windows(pid=None):
