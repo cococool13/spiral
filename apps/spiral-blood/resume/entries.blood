@@ -412,6 +412,13 @@ pub fn blocks_of(lines: [resume.layout.Line]) -> Vec<Block> {
         let words = resume.chars.word_count(lines[i].said)
         if words >= 2 && words <= 8 && resume.wrap.is_heading_shaped(lines[i].said) && !resume.wrap.ends_a_sentence(lines[i].said) && !lines[i].said.contains(":") && !is_grade(lines[i].said) { body[i] = false }
     }
+    // "Senior Software Engineer for local e-commerce platform" where the entries around it have their title.
+    for i in 1..lines.len() {
+        let l: view resume.layout.Line = lines[i]
+        if !body[i] || !l.placed || l.bullet || body[i - 1] || !lines[i - 1].dated() || l.chars > 90 || i + 1 >= lines.len() || !(l.bold || l.italic) || lines[i + 1].bold == l.bold && lines[i + 1].italic == l.italic { continue }
+        let alike = [k for k in 1..lines.len()].count({ k => k != i && !body[k] && lines[k - 1].dated() && !body[k - 1] && !lines[k].dated() && lines[k].bold == l.bold && lines[k].italic == l.italic && (lines[k].x - l.x).abs() < 1.0 })
+        if alike >= 2 { body[i] = false }
+    }
     // "JavaScript, React, REST APIs" under the bullets of a job is what it was done with.
     for i in 1..lines.len() {
         let l: view resume.layout.Line = lines[i]
@@ -1073,6 +1080,7 @@ priv fn entries_of(kind: Kind, lines: [resume.layout.Line], main: bool) -> Vec<E
     }
     if main && !manner.labels {
         keep_whole(mut heads)
+        take_bracketed(mut heads)
         settle_together(kind, mut heads)
     }
     for h in mut heads {
@@ -1136,6 +1144,36 @@ priv fn seatings(n: u64) -> Vec<Seats> {
         }
     }
     out
+}
+
+/// "British Embassy (Jakarta, Indonesia)" over "University of Durham (Durham)": what most entries end a name
+/// with in brackets is where they were, when one of them is a place anybody knows.
+priv fn take_bracketed(mut heads: Vec<(Head, Vec<u64>, str)>) {
+    let ends: Vec<Option<(u64, u64)>> = []
+    let sure = false
+    for h in heads {
+        let found: Option<(u64, u64)> = .None
+        if h.0.place == "" { for k in 0..h.0.atoms.len() {
+            let text: view str = h.0.atoms[k].text
+            if found is .Some(_) || !text.ends_with(")") { continue }
+            let open = text.rfind(" (") ?? continue
+            let inside: view str = text[open + 2..text.len() - 1]
+            if open == 0 || inside.contains("(") || resume.chars.word_count(inside) > 6 || resume.chars.any(inside, { c => c >= '0' && c <= '9' }) || !resume.chars.starts(inside, { c => resume.chars.is_upper(c) }) { continue }
+            if std.num.max(resume.kinds.title(inside), std.num.max(resume.kinds.employer(inside), std.num.max(resume.kinds.school(inside), resume.kinds.degree(inside)))) >= 3 || resume.kinds.degree(text[..open]) >= 3 { continue }
+            if resume.kinds.place(inside) >= 2 || resume.kinds.place_at_end(text) is .Some(_) { sure = true }
+            found = .Some((k, open))
+        } }
+        ends.push(found)
+    }
+    let many = ends.count({ e => e is .Some(_) })
+    if !sure || many < 2 || many * 10 < heads.len() * 6 { return }
+    for i in 0..heads.len() {
+        let (k, open) = ends[i] ?? continue
+        let text = heads[i].0.atoms[k].text.clone()
+        heads[i].0.place = text[open + 2..text.len() - 1].clone()
+        heads[i].0.atoms[k].text = resume.chars.trim(text[..open]).to_owned()
+        heads[i].0.slot = heads[i].0.atoms[k].slot + heads[i].0.atoms[k].nth
+    }
 }
 
 /// "Contractor — Tower Rescue" where the other entries have one name in that place, and the rest of

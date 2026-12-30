@@ -760,8 +760,10 @@ priv fn judged(s: Sheet, run: [u64], x: f64) -> Option<Gutter> {
 priv fn are_ends_of_rows(s: Sheet, left: Vec<u64>, right: Vec<u64>) -> bool {
     if right.len() * 2 > left.len() { return false }
     let first = s.pieces[right[0]].clone()
-    if right.any({ i => (s.pieces[i].x1 - first.x1).abs() > 1.5 }) { return false }
-    if right.all({ i => (s.pieces[i].x0 - first.x0).abs() < 2.0 }) { return false }
+    if right.all({ i => (s.pieces[i].x0 - first.x0).abs() < 2.0 }) {
+        // Set level on the left instead, a column of its own would hold more than one line for each entry.
+        if right.len() < 3 || right.any({ i => s.pieces[i].heads }) || [k for k in 1..right.len()].any({ k => s.pieces[right[k]].y - s.pieces[right[k - 1]].y < s.pieces[right[k]].size * 2.8 }) { return false }
+    } else if right.any({ i => (s.pieces[i].x1 - first.x1).abs() > 1.5 }) { return false }
     right.all({ i => left.any({ k => (s.pieces[k].y - s.pieces[i].y).abs() < s.pieces[i].size * SAME_ROW }) }) && [true for k in 1..right.len() if s.pieces[right[k]].y - s.pieces[right[k - 1]].y > s.pieces[right[k]].size * 1.9].len() * 10 >= (right.len() - 1) * 8
 }
 
@@ -815,6 +817,7 @@ priv fn listed(s: Sheet, run: [u64], x: f64) -> Option<Gutter> {
     if r.alone * 10 < right.len() * 3 && l.alone * 10 < left.len() * 3 { return .None }
     // Short names, each with what it stands for beside it.
     if l.alone == 0 && l.wide < r.wide * 0.6 { return .None }
+    if r.named == 0 && are_ends_of_rows(s, left, right) { return .None }
     let height = s.pieces[right[0]].size
     .Some(Gutter { x: x - 0.5, top: r.top - height * SAME_ROW, foot: r.foot + height * SAME_ROW, column: false, weight: left.len() + right.len() })
 }
@@ -906,7 +909,7 @@ priv fn place(s: Sheet, n: u64, blocks: Vec<Block>, runs_on: bool, mut out: Vec<
     for b in blocks {
         let lines = rows(s, n, b.some)
         if lines.is_empty() { continue }
-        let m = measure(lines)
+        let m = Measure { seen: s.seen, ..measure(lines) }
         for l in mut lines { l.measure = m }
         let x0 = std.f64.INFINITY
         let x1: f64 = 0.0
@@ -1116,7 +1119,7 @@ priv fn push_line(move l: Line, mut out: Vec<Line>) {
 
 /// How wide the text of a flow and of the lists in it runs, and where the lines that are not bullets start.
 @derive(Copy)
-priv struct Measure { right: f64 = 0.0, next: f64 = 0.0, heads: f64 = 0.0, listed: f64 = 0.0, lead: f64 = 0.0 }
+priv struct Measure { right: f64 = 0.0, next: f64 = 0.0, heads: f64 = 0.0, listed: f64 = 0.0, lead: f64 = 0.0, seen: bool = false }
 
 priv fn measure(lines: Vec<Line>) -> Measure {
     let right: f64 = 0.0
@@ -1344,7 +1347,7 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     // Closer still, two words or more make sure of it.
     if whole.bullet && !near(l.x, whole.x, l.size) && l.x < whole.x && l.gap > 1.1 && !resume.wrap.dangles(above.text()) && resume.chars.word_count(l.cells[0].text) >= 3 && resume.headings.heading_of(l.cells[0].text) is .Some(_) { return .None }
     // "$41 million in" over "revenue": whatever the room between them, only a sentence goes on so.
-    if whole.bullet && l.page == above.page && l.gap < 2.6 && (l.size - above.size).abs() <= l.size * 0.16 && l.x > whole.left - l.size && l.x < whole.x + l.size * 2.0 && !resume.wrap.ends_a_sentence(above.text()) && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) && resume.chars.word_count(above.text()) > 3 { return .Some(whole.cells.len() - 1) }
+    if whole.bullet && l.page == above.page && l.gap < 2.6 && (m.seen || (l.size - above.size).abs() <= l.size * 0.16) && l.x > whole.left - l.size && l.x < whole.x + l.size * 2.0 && !resume.wrap.ends_a_sentence(above.text()) && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) && resume.chars.word_count(above.text()) > 3 { return .Some(whole.cells.len() - 1) }
     if above.text().ends_with("-") && !above.text().contains(" ") && l.gap < 1.9 && resume.chars.first_word(l.cells[0].text).contains("@") { return .Some(whole.cells.len() - 1) }
     // "linkedin.com/in/meilin-abernethy-" over "example".
     if above.cells.len() == whole.cells.len() && (l.page == above.page && l.gap < 3.0) && l.text().char_count() < 40 && above.text().ends_with("-") && resume.wrap.breaks_an_address(above.text(), l.text()) { return .Some(whole.cells.len() - 1) }
@@ -1355,7 +1358,7 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     let text: view str = l.cells[0].text
     let end = whole.cells.len() - 1
     // "Museum Director and Curator" over "Santa Fe, New Mexico".
-    if !whole.bullet && text.contains(",") && !resume.chars.any(text, { c => c == '(' || c == ')' }) && resume.chars.is_alnum(resume.chars.before(above.cells[0].text, above.cells[0].text.len()).c) && !resume.wrap.dangles(above.cells[0].text) && resume.kinds.place(text) >= 4 && resume.kinds.school(text) < 3 && resume.kinds.place(above.text()) < 2 { return .None }
+    if !whole.bullet && text.contains(",") && (text.count(",") == 1 || resume.kinds.place(text[..text.find(",") ?? 0]) >= 1) && ![" - ", " – ", " — ", " | ", " • ", " · "].any({ m => text.contains(m) }) && !resume.chars.any(text, { c => c == '(' || c == ')' }) && resume.chars.is_alnum(resume.chars.before(above.cells[0].text, above.cells[0].text.len()).c) && !resume.wrap.dangles(above.cells[0].text) && resume.kinds.place(text) >= 4 && resume.kinds.school(text) < 3 && resume.kinds.place(above.text()) < 2 { return .None }
     if above.cells.len() > 1 || end > 0 {
         // Under one of several parts: the rest of that part, when it was plainly cut short.
         for c in 0..whole.cells.len() {

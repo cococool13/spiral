@@ -84,3 +84,35 @@ test "a word cut in two beside its dates is one word" {
     let r = page([bold(40.0, 40.0, "Ada Lovelace"), bold(40.0, 80.0, "EXPERIENCE"), at(40.0, 100.0, "Admiralty Engine Works, London: Project Man-"), at(480.0, 100.0, "2014 - 2017"), at(40.0, 113.0, "ager"), at(40.0, 128.0, "• Wrote the first algorithm of the engine")])
     std.test.assert_msg(r.text.contains("Project Manager") && r.doc.experience.len() == 1, r.text)
 }
+
+test "headings are told by the room above them, whatever they are called" {
+    let pieces: Vec<resume.layout.Piece> = [at(50.0, 40.0, "Ada Vale"), at(50.0, 54.0, "ada@example.com")]
+    let y = 90.0
+    for (name, lines) in [("My Path", "Clerk, Acme Corp\n2019 - 2021\nPorter, Marlow House\n2016 - 2019"), ("Learning", "BA in History, University of York\n2012 - 2015"), ("The Kit", "Python, Go, SQL, Rust, Bash"), ("Likes", "Rowing, Chess, Tomatoes")] {
+        pieces.push(bold(50.0, y, name))
+        for l in std.text.split(lines, "\n") {
+            y += 14.0
+            pieces.push(at(50.0, y, l))
+        }
+        y += 34.0
+    }
+    let r = page(pieces)
+    assert [j.title.clone() for j in r.doc.experience] == ["Clerk", "Porter"]
+    assert r.doc.education.len() == 1 && r.doc.skills.len() == 1
+    assert r.doc.interests == ["Rowing", "Chess", "Tomatoes"]
+}
+
+test "titles set against the right edge belong to the entries across from them" {
+    let pieces: Vec<resume.layout.Piece> = [at(50.0, 40.0, "Ada Vale"), at(50.0, 54.0, "ada@example.com"), bold(50.0, 90.0, "Experience")]
+    let y = 104.0
+    for (org, title, when) in [("Acme Corp", "Clerk", "2019 - 2021"), ("Marlow House", "Porter", "2016 - 2019"), ("Tynedale Mill", "Carter", "2012 - 2016")] {
+        pieces.push(at(50.0, y, org))
+        pieces.push(at(480.0, y, title))
+        pieces.push(at(50.0, y + 14.0, when))
+        pieces.push(at(60.0, y + 28.0, "• Carried 90 trunks to the river and back."))
+        y += 50.0
+    }
+    let r = page(pieces)
+    let said: Vec<str> = ["${j.title} @ ${j.organization}" for j in r.doc.experience]
+    std.test.assert_msg(said == ["Clerk @ Acme Corp", "Porter @ Marlow House", "Carter @ Tynedale Mill"], "$said ${r.text}")
+}

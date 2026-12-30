@@ -721,7 +721,7 @@ priv fn settle_by_content(mut parts: Vec<Part>) {
         if p.title == "" || ![resume.headings.Section.More, .Awards, .Summary, .Leadership].any({ s => s == p.section }) || ["volunt", "publicat", "certif", "teach", "talk"].any({ w => resume.headings.plain(p.title).contains(w) }) { continue }
         if p.section == .Leadership && resume.headings.heading_of(p.title) is .Some(_) { continue }
         let (blocks, schools, dated) = entries_in(p.lines)
-        if dated > 0 { others += 1 }
+        if dated > 0 || p.lines.any({ l => !l.bullet && resume.dates.find(l.said) is .Some(d) && d.rest == "" }) { others += 1 }
         if dated > most && (dated >= 2 || dated * 2 >= blocks) && (taught || schools * 2 <= blocks) {
             most = dated
             jobs = .Some(at)
@@ -748,7 +748,7 @@ priv fn by_shape(parts: [Part], at: u64) -> Option<resume.headings.Section> {
     if ahead && !has(parts, .Summary) && (is_prose(p.lines) || at == 0 && is_said(p.lines)) { return .Some(.Summary) }
     let list = !names_a_list(p.title) && are_groups(resume.entries.with_plain_marks(p.lines))
     // One short list more, once the skills are told: what somebody does on weekends.
-    if list && at > 0 && has(parts, .Skills) && !has(parts, .Interests) && p.lines.len() <= 2 && !p.lines.any({ l => l.said.contains(":") }) { return .Some(.Interests) }
+    if list && parts[..at].any({ q => q.section == .Skills && !q.lines.is_empty() }) && !has(parts, .Interests) && p.lines.len() <= 2 && !p.lines.any({ l => l.said.contains(":") }) { return .Some(.Interests) }
     if !names_a_list(p.title) && !has(parts, .Skills) && (list || p.lines.len() >= 6 && p.lines.all({ l => resume.chars.word_count(l.said) <= 5 && l.cells.len() <= 3 && !l.dated() && resume.dates.find(l.said) is .None && !resume.wrap.ends_a_sentence(l.said) })) { return .Some(.Skills) }
     .None
 }

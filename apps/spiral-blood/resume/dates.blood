@@ -410,7 +410,9 @@ priv fn stands_apart(s: str, f: Found) -> bool {
     if ends && starts { return true }
     let sign = if before.len() > 0 { resume.chars.before(before, before.len()).c } else { std.text.Char(32) }
     let wide = before.len() + 1 < f.from
-    if ends { return !f.bare || wide || is_joint(sign) || sign == '(' || sign == '[' || sign == '-' }
+    // "Oakland Lakes College (Rochester, MI) 2009", "Raleigh, NC 2011".
+    let placed = sign == ')' || f.from > 5 && resume.kinds.is_code(resume.chars.last_word(before)) && resume.chars.trim_end(before[..before.len() - 2]).ends_with(",")
+    if ends { return !f.bare || wide || placed || is_joint(sign) || sign == '(' || sign == '[' || sign == '-' }
     if starts {
         let next = std.text.decode_char(after, 0).c
         return !f.bare || is_joint(next) || is_dash(next) || next == ')' || s.matches_at(f.to, "  ")

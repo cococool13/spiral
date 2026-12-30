@@ -65,7 +65,7 @@ pub fn manner_of(lines: [resume.layout.Line]) -> Manner {
         let named = false
         for i in 0..lines.len() {
             if !near[i] || mark == ": " && !dated[i] { continue }
-            let said: view str = lines[i].cells[0].text
+            let said: view str = lines[i].cells[named_in(lines[i])].text
             let times = said.count(mark)
             if times == 0 { continue }
             // "Title / Employer / City": it ends in a place, or starts with one.
@@ -84,9 +84,12 @@ pub fn manner_of(lines: [resume.layout.Line]) -> Manner {
         let sure = false
         for i in 0..lines.len() {
             if !near[i] { continue }
-            let said: view str = lines[i].cells[0].text
+            let said: view str = lines[i].cells[named_in(lines[i])].text
             let at = said.find(word) ?? continue
             let what: view str = said[..at]
+            // "Senior Researcher, Center for Early Learning": the word is part of a name that has begun.
+            let begun: view str = resume.chars.trim_by(what[what.rfind(",") ?? 0..], { c => c == ',' || resume.chars.is_space(c) })
+            if resume.chars.word_count(begun) == 1 && std.num.max(resume.kinds.employer(begun), resume.kinds.school(begun)) >= 2 && begun.len() < what.len() { continue }
             if what.contains(" at ") || resume.kinds.title(what) < 3 && resume.kinds.degree(what) < 3 || !resume.chars.starts(said[at + word.len()..], { c => resume.chars.is_upper(c) }) { continue }
             once += 1
             sure = sure || resume.kinds.place(said[(said.rfind(" in ") ?? at) + 4..]) >= 3
@@ -97,3 +100,6 @@ pub fn manner_of(lines: [resume.layout.Line]) -> Manner {
 }
 
 priv fn has_date(l: resume.layout.Line) -> bool { l.cells.any({ c => resume.dates.find(c.text) is .Some(_) }) }
+
+/// The part of a line that names something: not the dates in front of it.
+priv fn named_in(l: resume.layout.Line) -> u64 { if l.cells.len() > 1 && resume.dates.find(l.cells[0].text) is .Some(d) && d.rest == "" { 1 } else { 0 } }
