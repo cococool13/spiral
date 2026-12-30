@@ -83,7 +83,7 @@ pub fn breaks_an_address(line: str, next: str) -> bool {
 /// Whether `next` reads as a line of its own under a line that had room left.
 pub fn opens_afresh(line: str, next: str) -> bool {
     if dangles(line) || starts_lower(next) || (next.contains(")") && line.count("(") > line.count(")")) { return false }
-    ends_a_sentence(line) || !resume.chars.starts(next, { c => resume.chars.is_lower(c) || resume.chars.is_numeric(c) || c == '(' })
+    ends_a_sentence(line) && !resume.chars.starts(next, { c => resume.chars.is_numeric(c) }) || !resume.chars.starts(next, { c => resume.chars.is_lower(c) || resume.chars.is_numeric(c) || c == '(' })
 }
 
 /// Long and wordy, the way a heading or an address is not.

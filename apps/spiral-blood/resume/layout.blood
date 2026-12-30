@@ -44,6 +44,8 @@ pub struct Cell {
     pub x1: f64 = 0.0
     pub bold: bool = false
     pub italic: bool = false
+    /// Its last words are.
+    ends_bold: bool = false
 }
 
 /// One line as a person reads it.
@@ -639,13 +641,16 @@ priv fn lines_of(s: Sheet, page: u64, row: Vec<u64>, margin: Option<Piece>, labe
         let dates = s.seen && last > 0 && !breaks_a_date(l.cells[last - 1].text, text) && (is_aside(l.cells[last - 1].text) || is_aside(text))
         // "January, 2006 to June," in the margin, close to the job it is across from.
         if !dates && last == 1 && !s.whole && p.x0 - l.cells[0].x1 > p.size * 0.12 && l.cells[0].text.len() < 28 && resume.dates.split(l.cells[0].text) is .None && resume.chars.starts(text, { c => resume.chars.is_upper(c) }) && l.cells[0].text.contains(" to ") && is_half_a_range(l.cells[0].text) && !is_half_a_range(text) { dates = true }
-        if last > 0 && !dates && p.x0 - l.cells[last - 1].x1 < p.size * (if s.seen { JOINED } else { 0.7 }) {
+        // Lines set to both edges have wide spaces after a full stop.
+        let spread = last > 0 && !s.seen && !is_aside(text) && p.x0 - l.cells[last - 1].x1 < p.size * 1.6 && resume.wrap.ends_a_sentence(l.cells[last - 1].text) && resume.chars.word_count(l.cells[last - 1].text) >= 4
+        if last > 0 && !dates && (spread || p.x0 - l.cells[last - 1].x1 < p.size * (if s.seen { JOINED } else { 0.7 })) {
             if p.x0 - l.cells[last - 1].x1 > p.size * 0.12 && !l.cells[last - 1].text.ends_with(" ") { l.cells[last - 1].text.push(" ") }
             l.cells[last - 1].text.push(text)
             l.cells[last - 1].x1 = p.x1
             l.cells[last - 1].bold = l.cells[last - 1].bold && p.bold
             l.cells[last - 1].italic = l.cells[last - 1].italic && p.italic
-        } else { l.cells.push(Cell { text: move text, x0: x, x1: p.x1, bold: p.bold, italic: p.italic }) }
+            l.cells[last - 1].ends_bold = p.bold
+        } else { l.cells.push(Cell { text: move text, x0: x, x1: p.x1, bold: p.bold, italic: p.italic, ends_bold: p.bold }) }
     }
     push_line(move l, mut out)
 }
@@ -818,7 +823,7 @@ priv fn wrapped(move lines: Vec<Line>) -> Vec<Line> {
             above = l
             continue
         }
-        if last > 0 && !(within is .Some(.Skills) && is_next_item(above, l)) && carries_on(out[last - 1], above, l, above.measure) is .Some(cell) {
+        if last > 0 && !(within is .Some(.Skills) && is_next_item(above, l)) && carries_on(out[last - 1], above, l, above.measure, within is .Some(.Skills)) is .Some(cell) {
             let text = l.cells[0].text.clone()
             let x1 = l.cells[0].x1
             above = l
@@ -832,6 +837,12 @@ priv fn wrapped(move lines: Vec<Line>) -> Vec<Line> {
         out.push(move l)
     }
     out
+}
+
+/// "1,500" over "hours": no name starts with a small letter. "iPhone" and "dir. M. Oyelaran" do.
+priv fn goes_on_small(text: str) -> bool {
+    let word = resume.chars.first_word(text)
+    resume.chars.starts(word, { c => resume.chars.is_lower(c) }) && !resume.chars.any(word, { c => resume.chars.is_upper(c) || c == '.' || c == '@' || c == '/' || c == ':' })
 }
 
 priv fn starts_with_a_date(s: str) -> bool { resume.chars.starts(s, { c => c >= '0' && c <= '9' }) && resume.dates.find(resume.chars.first_word(s)) is .Some(_) }
@@ -851,6 +862,7 @@ priv fn breaks_a_date(first: str, second: str) -> bool {
 priv fn breaks_a_place(first: str, second: str) -> bool {
     if resume.chars.word_count(second) > 3 { return false }
     let opens = ["South", "North", "New", "San", "Los", "Las", "El", "Santa", "Saint", "St.", "Fort", "United", "Côte", "Costa", "Buenos", "Rio", "São", "Hong"].any({ w => resume.chars.last_word(first) == w })
+    if opens && first.contains(",") && resume.chars.word_count(second) == 1 && resume.chars.starts(second, { c => resume.chars.is_upper(c) }) { return true }
     if !opens && resume.chars.trim_by(resume.chars.first_word(second), { c => c == ',' }) != "City" { return false }
     let from: u64 = 0
     for mark in ["|", "·", "•", "  "] { from = std.num.max(from, (first.rfind(mark) ?? 0)) }
@@ -861,7 +873,7 @@ priv fn breaks_a_place(first: str, second: str) -> bool {
 priv fn is_next_item(above: Line, l: Line) -> bool {
     let a = above.text()
     let b = l.text()
-    !a.contains(",") && !b.contains(",") && !a.contains(":") && !resume.wrap.dangles(a) && resume.chars.starts(b, { c => resume.chars.is_upper(c) }) && resume.chars.word_count(b) <= 4
+    !a.contains(",") && !b.contains(",") && !a.contains(":") && !resume.wrap.dangles(a) && resume.chars.any(resume.chars.first_word(b), { c => resume.chars.is_upper(c) }) && resume.chars.word_count(b) <= 4
 }
 
 /// A school over a degree, or a job over an employer: two names, however little room there was.
@@ -878,7 +890,7 @@ priv fn are_two_names(a: str, whole: str) -> bool {
 
 /// Which part of `whole` the line `l` is the rest of, if of any. `above` is the last line of `whole` on
 /// the page.
-priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure) -> Option<u64> {
+priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, listing: bool) -> Option<u64> {
     if l.whole || l.bullet || l.cells.len() != 1 || above.ruled || above.cells.is_empty() { return .None }
     // "1983 — 1988 · Groningen," over "Netherlands".
     if l.gap < 1.6 && near(l.x, above.x, l.size) && above.text().ends_with(",") && above.cells.len() == whole.cells.len() && resume.kinds.place(l.cells[0].text) >= 3 { return .Some(whole.cells.len() - 1) }
@@ -905,7 +917,7 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure) -> Option<u64>
         }
         // The first part of a line runs as far as the next one lets it: "M.Sc. in Computer" over
         // "Science", with the dates across from them.
-        if above.cells.len() > 1 && end == above.cells.len() - 1 && !l.bullet && l.gap < 1.5 && near(above.cells[0].x0, l.x, l.size) && l.bold == above.cells[0].bold && l.italic == above.cells[0].italic {
+        if above.cells.len() > 1 && end == above.cells.len() - 1 && !l.bullet && l.gap < 1.5 && near(above.cells[0].x0, l.x, l.size) && l.bold == above.cells[0].ends_bold && l.italic == above.cells[0].italic {
             let c: view Cell = above.cells[0]
             let word = (l.right - l.x) * resume.chars.first_word(text).char_count().to_f64() / std.num.max(text.char_count(), 1).to_f64()
             if c.x1 - c.x0 > l.size * 6.0 && c.x1 + word > above.cells[1].x0 - l.size && !are_two_names(c.text, text) && resume.dates.find(text) is .None { return .Some(0) }
@@ -921,7 +933,7 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure) -> Option<u64>
     if above.right + l.size > m.right && resume.wrap.breaks_an_address(above.text(), text) { return .Some(0) }
     if hangs && breaks_a_date(whole.cells[0].text, text) { return .Some(0) }
     // Dates, alone or beside a place, are a line of their own.
-    if !whole.bullet && resume.dates.find(text) is .Some(d) && resume.chars.word_count(d.rest) <= 5 && !resume.wrap.dangles(above.text()) && (d.rest == "" || resume.kinds.place(resume.chars.trim_by(d.rest, { c => !resume.chars.is_alnum(c) })) >= 1) { return .None }
+    if !whole.bullet && resume.dates.find(text) is .Some(d) && resume.chars.word_count(d.rest) <= 5 && !resume.wrap.dangles(above.text()) && (d.rest == "" || resume.chars.any(d.rest, { c => resume.chars.is_letter(c) }) && resume.kinds.place(resume.chars.trim_by(d.rest, { c => !resume.chars.is_alnum(c) })) >= 1) { return .None }
     // Would its first word have fitted on the line above?
     let words = l.right - l.x
     let first = words * resume.chars.first_word(text).char_count().to_f64() / std.num.max(text.char_count(), 1).to_f64()
@@ -950,8 +962,9 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure) -> Option<u64>
         return if resume.wrap.dangles(said) || (resume.chars.starts(text, { c => resume.chars.is_lower(c) }) && !resume.chars.starts(said, { c => resume.chars.is_lower(c) })) { .Some(0) } else { .None }
     }
     // Where one line runs out of room, the type may change on the next.
-    if hangs && resume.wrap.dangles(said) && !l.bold { return .Some(0) }
+    if hangs && resume.wrap.dangles(said) && (!l.bold || above.leads) { return .Some(0) }
     let set_alike = l.bold == above.bold || (above.bold && l.leads)
+    if hangs && !whole.bullet && !listing && l.gap < 1.6 && !resume.wrap.ends_a_sentence(said) && resume.chars.starts(said, { c => resume.chars.is_upper(c) }) && goes_on_small(text) { return .Some(0) }
     if !hangs || !set_alike || l.italic != above.italic { return .None }
     // A title that begins a line of its own, under a name.
     if !resume.wrap.dangles(said) && resume.chars.word_count(text) == 1 && resume.kinds.title(text) >= 4 && resume.kinds.title(said) == 0 && resume.kinds.employer(said) < 2 && resume.chars.starts(text, { c => resume.chars.is_upper(c) }) && resume.chars.word_count(said) <= 3 { return .None }

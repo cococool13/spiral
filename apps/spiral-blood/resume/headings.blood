@@ -12,7 +12,7 @@ pub enum Section {
 /// The names people type, lowercase, without accents and with `&` spelled out: English, Spanish,
 /// French, German, Portuguese, Italian and Dutch. In the order of their letters with the spaces left
 /// out, because `section_named` halves the list to find one.
-const HEADINGS: [(str, Section); 807] = [
+const HEADINGS: [(str, Section); 808] = [
     ("abilita", .Skills)
     ("about", .Summary)
     ("about me", .Summary)
@@ -294,6 +294,7 @@ const HEADINGS: [(str, Section); 807] = [
     ("get in touch", .Contact)
     ("governance", .More)
     ("grants", .More)
+    ("grants and awards", .More)
     ("grants and contracts", .More)
     ("grants and fellowships", .More)
     ("grants and funding", .More)
@@ -940,7 +941,7 @@ priv fn section_named(key: Key) -> Option<Section> {
         if side == .Equal {
             // Letters spread with no gap between words arrive as one word, "WORKEXPERIENCE".
             let one_word = !key.text.contains(" ")
-            return if one_word || key.text == name { .Some(HEADINGS[mid].1) } else { .None }
+            return if one_word || key.text == name || key.text.replace(" s", "s") == name { .Some(HEADINGS[mid].1) } else { .None }
         }
         if side == .Greater { lo = mid + 1 } else { hi = mid }
     }
@@ -951,7 +952,19 @@ priv fn section_named(key: Key) -> Option<Section> {
 /// heading would cut the entry it belongs to in half.
 pub fn heading_of(line: str) -> Option<Section> {
     if resume.lines.is_bullet(line) { return .None }
-    section_named(key_of(line))
+    section_named(key_of(line[number_before(line)..]))
+}
+
+/// Where the name starts in "II. EXPERIENCE", "3. Projects" or "B) Education".
+pub fn number_before(line: str) -> u64 {
+    let word = resume.chars.first_word(line)
+    if word.len() < 2 || word.len() > 5 || word.len() >= line.len() || !line.starts_with(word) || !(word.ends_with(".") || word.ends_with(")")) { return 0 }
+    let number: view str = word[..word.len() - 1]
+    let roman = !resume.chars.any(number, { c => c != 'I' && c != 'V' && c != 'X' })
+    let digits = number.len() <= 2 && !resume.chars.any(number, { c => c < '0' || c > '9' })
+    let letter = number.len() == 1 && resume.chars.starts(number, { c => c >= 'A' && c <= 'H' })
+    if !roman && !digits && !letter { return 0 }
+    word.len() + resume.chars.start_without(line[word.len()..], { c => resume.chars.is_space(c) })
 }
 
 /// "RESEARCH IN TERESTS" with its spaces where they belong: letters set apart leave a gap that looks like

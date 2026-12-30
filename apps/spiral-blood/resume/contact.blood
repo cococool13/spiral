@@ -459,7 +459,7 @@ pub fn read(header: [resume.layout.Line], seen: bool, mut doc: resume.Doc, mut n
         parts = without_part(parts, at)
         // "Engineer | Writer" on one line is one headline.
         while at < parts.len() && parts[at].line == line {
-            doc.headline.push(" | ")
+            doc.headline.push(if header[line].said.contains("${doc.headline} / ${parts[at].text}") { " / " } else { " | " })
             doc.headline.push(parts[at].text)
             parts = without_part(parts, at)
         }
