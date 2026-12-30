@@ -109,11 +109,13 @@ priv fn size_of(path: str) -> (u64, u64) needs { Sys, mac.Cf, mac.Ns, mac.Pictur
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, mac.Cf, mac.Ns, mac.PictureSys, mac.DesktopSys, std.Unsafe, Sys, CheckSys } {
-        provide { mac.Desktop.Live } {
+        provide { mac.Desktop.Live, Choice.Live(std.sys.Env.var("HOME") ?? "/") } {
             let args = std.os.args()
             if args.len() < 2 { say("usage: stage <full picture> <preview> [hold]"); return 2 }
             let before = mac.Desktop.capture()
-            if before.is_empty() || before.any({ s => s.scaling.is_none() }) { say("this desktop is not a plain picture, so it was left alone"); return 2 }
+            let .Some(list) = Choice.read() else { say("macOS's list of wallpapers cannot be read, so the desktop was left alone"); return 2 }
+            let moving = before.any({ s => s.scaling.is_none() })
+            say(if moving { "starting from a moving wallpaper" } else { "starting from a plain picture" })
             std.sys.Fs.create_dir(LOCK) catch { std.sys.IoError { .. } => { say("another check has the desktop"); return 2 } }
             defer std.sys.Fs.remove(LOCK) catch { std.sys.IoError { .. } => {} }
             let size = size_of(args[0])
@@ -122,17 +124,28 @@ pub fn main() -> u8 {
             defer std.test.TempDir.close_quiet(move t)
             let ok = try visit(t.path(), args[0], Picture { preview: args[1].clone(), width: size.0, height: size.1 }, args.len() > 2)
             if mac.Desktop.capture() != before {
-                let _ = try mac.Desktop.restore(before)
-                pump(0.5)
+                if moving { let _ = try Choice.write(list) } else { let _ = try mac.Desktop.restore(before) }
+                pump(1.0)
             }
-            let same = mac.Desktop.capture() == before
+            let same = mac.Desktop.capture() == before && match_lists(list, Choice.read() ?? [])
             say(if same { "wallpaper is as it was: ${before[0].path}" } else { "WALLPAPER DIFFERS" })
             if (ok.ok() ?? false) && same { 0 } else { 1 }
         }
     }
 }
 
-priv fn visit(root: str, full: str, picture: Picture, hold: bool) -> bool needs { CheckSys, Sys, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Failed } {
+/// The same choice in every Space, on every display, screen savers included.
+priv fn match_lists(a: [u8], b: [u8]) -> bool needs { mac.Cf, mac.Ns, Sys } {
+    mac.with_pool() {
+        let .Some(x) = parse(a) else { return false }
+        defer mac.Cf.release(x)
+        let .Some(y) = parse(b) else { return false }
+        defer mac.Cf.release(y)
+        alike(x, y)
+    }
+}
+
+priv fn visit(root: str, full: str, picture: Picture, hold: bool) -> bool needs { CheckSys, Sys, Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Failed } {
     let s = open(root)
     let e = Eye { ours: Sys.number(s.panes[0].window), system: system_window(), folder: root.clone(), started: std.sys.Clock.now() }
     pump(0.1)
@@ -140,7 +153,7 @@ priv fn visit(root: str, full: str, picture: Picture, hold: bool) -> bool needs 
     if hold {
         say("memory at rest ${memory()}")
         for n in 0..20u64 {
-            s.look(picture)?
+            s.settle(aside(s.look(picture)))?
             pump(0.05)
             if n == 0 { say("with a preview ${memory()}") }
             if s.sharpen(full) is .Some(job) { s.settle(aside(job))? }
@@ -153,27 +166,32 @@ priv fn visit(root: str, full: str, picture: Picture, hold: bool) -> bool needs 
         s.close()
         return false
     }
-    let began = 0.0
-    let returned = 0.0
-    let looked = false
-    let first = watch(e, 0.8) {
-        if !looked && ms(e.started) > 200.0 {
-            looked = true
-            say("look at ${std.sys.Clock.wall().ns / 1000000} ms by the clock")
-            began = ms(e.started)
-            let _ = try s.look(picture)
-            returned = ms(e.started)
-        }
+    let slowest = 0.0
+    let longest = 0.0
+    for n in 0..12u64 {
+        if n == 0 { say("first look at ${std.sys.Clock.wall().ns / 1000000} ms by the clock") }
+        let from = std.sys.Clock.now()
+        let job = s.look(picture)
+        let call = ms(from)
+        let done = aside(job)
+        let answer = std.sys.Clock.now()
+        s.settle(move done)?
+        slowest = std.num.max(slowest, std.num.max(call, ms(answer)))
+        longest = std.num.max(longest, ms(from))
+        pump(if n == 0 { 0.4 } else { 0.03 })
     }
-    let shown = first.filter({ x => x.ours })
-    let seen = shown.find_index({ x => apart(x, shown[0]) >= 4 }) ?? 0
-    say("look: ${returned - began} ms in the call, on screen when a capture taken ${shown[seen].from - began} to ${shown[seen].to - began} ms after it looked")
+    say("look: at most $slowest ms at once on the main thread, handed to the screen within $longest ms")
 
     let from = std.sys.Clock.now()
     if s.sharpen(full) is .Some(job) { s.settle(aside(job))? }
     say("sharp after ${ms(from)} ms on another thread")
     pump(0.4)
 
+    let loose = std.path.join(engine.wallpapers(root), "1x1/loose.heic")
+    try {
+        std.sys.Fs.make_dir_all(std.path.join(engine.wallpapers(root), "1x1"))?
+        std.sys.Fs.write(loose, [1])?
+    } catch { std.sys.IoError { .. } => fail .Disk }
     let clicked = std.sys.Clock.now()
     let .Some(job) = s.keep(full) else { return false }
     let done = aside(job)
@@ -188,14 +206,19 @@ priv fn visit(root: str, full: str, picture: Picture, hold: bool) -> bool needs 
     if refused is .Some(why) { fail why }
     let sound = handover(over)
     say("our picture left ${left - ms(e.started) + ms(clicked)} ms after the click")
+    let swept = !(std.sys.Fs.exists(loose) ?? true) && s.kept.any({ k => std.sys.Fs.exists(k) ?? false })
+    say(if swept { "the copy nothing points at was deleted, the one in use was not" } else { "THE COPIES WERE NOT SWEPT" })
+    let pressed = std.sys.Clock.now()
     s.back()?
+    say("back took ${ms(pressed)} ms")
+    while s.step() { pump(0.01) }
     pump(0.6)
-    s.look(picture)?
+    s.settle(aside(s.look(picture)))?
     let missing = false
     if s.keep("/no/such.jpg") is .Some(job) { s.settle(aside(job)) catch { why => missing = why is .NotAPicture } }
     say("an unreadable picture ${if missing && !s.step() { "changes nothing" } else { "WAS NOT REFUSED" }}")
     s.close()
-    sound && missing
+    sound && missing && swept
 }
 
 /// True when macOS's own window already showed the picture before ours went, and nothing between was

@@ -12,7 +12,11 @@ priv struct Pane { place: Place, window: mac.Obj, layer: mac.Obj }
 @derive(Copy, Eq, Show)
 priv enum Keeping { No, Cutting, Set { at: u64 }, Taken { at: u64 } }
 
-/// Main thread only.
+@derive(Copy, Eq, Show)
+priv enum Glass { Clear, Preview, Sharp }
+
+/// Main thread only. `look`, `sharpen` and `keep` give a job: run it with `work` on another thread and
+/// hand the answer to `settle`.
 pub struct Stage {
     root: str
     panes: Vec<Pane> = []
@@ -21,11 +25,11 @@ pub struct Stage {
     turn: u64 = 0
     keeping: Keeping = .No
     kept: Vec<str> = []
-    /// The picture leaves the glass once macOS draws the kept one.
+    /// The picture leaves the glass once macOS draws what is under it.
     leaving: bool = false
+    glass: Glass = .Clear
 }
 
-priv const PREVIEW: u64 = 1920
 priv const LOOK: f64 = 0.16
 priv const SHARPEN: f64 = 0.25
 /// Measured: macOS draws 4 to 170 ms after it reports the new picture. Both are the same picture,
@@ -46,26 +50,24 @@ pub fn open(root: str) -> Stage needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
     s
 }
 
-/// Shows the picture now, from its preview. The desktop itself does not change.
-pub fn Stage.look(mut s: Stage, picture: Picture) needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, mac.DesktopSys } fails { Failed } {
+/// The work that shows the picture, from its preview. The desktop itself does not change.
+pub fn Stage.look(mut s: Stage, picture: Picture) -> Job needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
     s.follow_screens()
-    s.preview(picture)?
     s.picture = .Some(picture.clone())
     s.turn += 1
     s.leaving = false
+    s.job(picture, picture.preview, .Look)
 }
 
-/// The work that makes what is shown sharp, or nothing when nothing is.
-pub fn Stage.sharpen(s: Stage, full: str) -> Option<Job> { s.job(full, false) }
+/// The work that makes the picture looked at sharp, or nothing when there is none.
+pub fn Stage.sharpen(s: Stage, full: str) -> Option<Job> { .Some(s.job(s.picture.clone()?, full, .Sharpen)) }
 
-/// The work that makes what is shown the wallpaper. The picture stays up until macOS draws it.
+/// The work that makes the picture looked at the wallpaper. It stays up until macOS draws it.
 pub fn Stage.keep(mut s: Stage, full: str) -> Option<Job> {
-    let job = s.job(full, true)
-    if job.is_some() {
-        s.keeping = .Cutting
-        s.leaving = true
-    }
-    job
+    let job = s.job(s.picture.clone()?, full, .Keep)
+    s.keeping = .Cutting
+    s.leaving = true
+    .Some(move job)
 }
 
 /// Back to what was there. A picture being kept leaves by itself.
@@ -74,20 +76,25 @@ pub fn Stage.away(mut s: Stage) needs { Sys, mac.Cf, mac.Ns } {
 }
 
 /// Takes a finished job. A kept picture is set here, and on any failure the old wallpaper is back.
-pub fn Stage.settle(mut s: Stage, move done: Done) needs { Sys, mac.Cf, mac.Ns, mac.Desktop, std.sys.Fs, std.sys.Clock } fails { Failed } {
-    errdefer if done.keep { s.give_up() }
+pub fn Stage.settle(mut s: Stage, move done: Done) needs { Sys, Choice, mac.Cf, mac.Ns, mac.Desktop, std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let current = done.turn == s.turn && s.picture.is_some()
+    errdefer if done.aim is .Keep || done.aim is .Look && current { s.give_up() }
     let cuts = (move done.cuts)?
     defer release(cuts)
-    if done.turn == s.turn && s.picture.is_some() { s.show(SHARPEN, cuts) }
-    if !done.keep { return }
+    // A preview can come in after the sharp copy.
+    if current && !(done.aim is .Look && s.glass is .Sharp) {
+        let fresh = done.aim is .Look
+        s.show(if fresh { LOOK } else { SHARPEN }, cuts)
+        s.glass = if fresh { .Preview } else { .Sharp }
+    }
+    if !(done.aim is .Keep) { return }
     let next = cuts.map({ c => mac.Screen { name: c.place.name.clone(), index: c.place.index, path: c.path.clone(), scaling: .Some(mac.SCALE_PROPORTIONAL), clipping: .Some(true) } })
     change(s.root, next)?
-    s.kept = next.map({ n => n.path.clone() })
-    s.keeping = .Set { at: std.sys.Clock.now() }
+    s.wait_for(next.map({ n => n.path.clone() }))
 }
 
-/// Call once a turn. True while a kept picture still needs turns.
-pub fn Stage.step(mut s: Stage) -> bool needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Clock } {
+/// Call once a turn. True while the desktop is changing and needs more turns.
+pub fn Stage.step(mut s: Stage) -> bool needs { Sys, Choice, mac.Cf, mac.Ns, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
     s.follow_screens()
     let now = std.sys.Clock.now()
     match s.keeping {
@@ -100,10 +107,16 @@ pub fn Stage.step(mut s: Stage) -> bool needs { Sys, mac.Cf, mac.Ns, mac.Picture
     s.keeping != .No
 }
 
-/// Puts back the wallpaper from before Spiral's last change. Each call goes one change further.
-pub fn Stage.back(mut s: Stage) needs { Sys, mac.Cf, mac.Ns, mac.Desktop, std.sys.Fs } fails { Failed } {
+/// Puts back the wallpaper from before Spiral's last change. Each call goes one change further. A moving
+/// one needs macOS to start its agent again, so what is there now stays on the glass meanwhile.
+pub fn Stage.back(mut s: Stage) needs { Sys, Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, std.sys.Fs, std.sys.Clock } fails { Failed } {
     s.give_up()
-    step_back(s.root)?
+    let root = s.root.clone()
+    let restarted = step_back(root) { s.cover() } catch { why => { s.give_up(); fail why } }
+    if restarted is .Some(paths) {
+        s.leaving = true
+        s.wait_for(paths)
+    }
 }
 
 /// Takes the glass away. Settle a job that is still out first, or its picture is not kept.
@@ -113,14 +126,20 @@ pub fn Stage.close(move s: Stage) needs { Sys, mac.Cf, std.sys.Clock } {
     drop_panes(s.panes)
 }
 
-priv fn Stage.job(s: Stage, full: str, keep: bool) -> Option<Job> {
-    let picture = s.picture.clone()?
-    .Some(Job { turn: s.turn, root: s.root.clone(), picture, full: full.clone(), screens: s.panes.map({ p => p.place.clone() }), keep })
+priv fn Stage.job(s: Stage, picture: Picture, file: str, aim: Aim) -> Job {
+    Job { turn: s.turn, root: s.root.clone(), picture: picture.clone(), file: file.clone(), screens: s.panes.map({ p => p.place.clone() }), aim }
 }
 
-priv fn Stage.finish(mut s: Stage) needs { Sys, mac.Cf, mac.Ns } {
+/// Holds the glass until macOS draws these.
+priv fn Stage.wait_for(mut s: Stage, paths: [str]) needs { std.sys.Clock } {
+    s.kept = paths.to_vec()
+    s.keeping = .Set { at: std.sys.Clock.now() }
+}
+
+priv fn Stage.finish(mut s: Stage) needs { Sys, Choice, mac.Cf, mac.Ns, std.sys.Fs } {
     s.keeping = .No
-    if s.leaving { s.clear(0.0) }
+    if s.leaving { s.clear(LOOK) }
+    sweep(s.root, s.kept)
 }
 
 priv fn Stage.give_up(mut s: Stage) needs { Sys, mac.Cf, mac.Ns } {
@@ -128,20 +147,22 @@ priv fn Stage.give_up(mut s: Stage) needs { Sys, mac.Cf, mac.Ns } {
     s.clear(0.0)
 }
 
-priv fn Stage.preview(s: Stage, picture: Picture) needs { Sys, mac.Cf, mac.Ns, mac.PictureSys } fails { Failed } {
+/// Lays the kept pictures the screens show now on the glass.
+priv fn Stage.cover(mut s: Stage) needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop } {
     mac.with_pool() {
-        let .Some(whole) = decode(picture.preview, PREVIEW) else { fail .NotAPicture }
-        defer mac.Cf.release(whole)
         let cuts: Vec<Cut> = []
         defer release(cuts)
-        for p in s.panes {
-            let c = picture.crop(p.place.width, p.place.height)
-            let w = std.f64.ceil(c.width * mac.PictureSys.image_width(whole).to_f64()).to_u64()
-            let h = std.f64.ceil(c.height * mac.PictureSys.image_height(whole).to_f64()).to_u64()
-            let .Some(surface) = draw(whole, c, w, h) else { fail .NotAPicture }
-            cuts.push(Cut { place: p.place.clone(), surface })
+        for d in mac.Desktop.capture() {
+            if !d.path.starts_with("${engine.wallpapers(s.root)}/") { continue }
+            for p in s.panes {
+                if p.place.index != d.index { continue }
+                let .Some(whole) = decode(d.path, std.num.max(p.place.width, p.place.height)) else { continue }
+                defer mac.Cf.release(whole)
+                if draw(whole, Crop { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }, p.place.width, p.place.height) is .Some(surface) { cuts.push(Cut { place: p.place.clone(), surface }) }
+            }
         }
-        s.show(LOOK, cuts)
+        s.show(0.0, cuts)
+        s.glass = .Sharp
     }
 }
 
@@ -153,9 +174,10 @@ priv fn Stage.show(s: Stage, seconds: f64, cuts: [Cut]) needs { Sys, mac.Cf, mac
 
 priv fn Stage.clear(mut s: Stage, seconds: f64) needs { Sys, mac.Cf, mac.Ns } {
     s.leaving = false
-    if s.picture.is_none() { return }
     s.picture = .None
     s.turn += 1
+    if s.glass is .Clear { return }
+    s.glass = .Clear
     repaint(seconds, s.panes) { p => Sys.contents(p.layer, .None) }
 }
 
@@ -179,13 +201,14 @@ priv fn repaint(seconds: f64, panes: [Pane], f: (Pane) -> () from { f }) needs {
     }
 }
 
-/// Fresh glass when a screen came, went, moved or changed size, with the preview back on it.
-priv fn Stage.follow_screens(mut s: Stage) needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, mac.DesktopSys } {
+/// Fresh, clear glass when a screen came, went, moved or changed size. The next look fills it.
+priv fn Stage.follow_screens(mut s: Stage) needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
     if s.panes.map({ p => p.place.clone() }) == places() { return }
     drop_panes(s.panes)
     s.panes = panes()
+    s.glass = .Clear
+    s.picture = .None
     s.turn += 1
-    if s.picture is .Some(p) { s.preview(p) catch { _ => {} } }
 }
 
 priv fn places() -> Vec<Place> needs { mac.Cf, mac.Ns, mac.DesktopSys } {

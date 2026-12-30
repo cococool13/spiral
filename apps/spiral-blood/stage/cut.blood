@@ -4,15 +4,20 @@ namespace stage
 /// is gone when released. Core Animation keeps every `CGImage` it is given, up to 350 MB of them.
 priv struct Cut { place: Place, surface: mac.Obj, path: str = "" }
 
+@derive(Copy, Eq, Show)
+priv enum Aim { Look, Sharpen, Keep }
+
 /// Slow work for a thread that is not the main one.
-pub struct Job { turn: u64, root: str, picture: Picture, full: str, screens: Vec<Place>, keep: bool }
+pub struct Job { turn: u64, root: str, picture: Picture, file: str, screens: Vec<Place>, aim: Aim }
 
-pub struct Done { turn: u64, keep: bool, cuts: Result<Vec<Cut>, Failed> }
+pub struct Done { turn: u64, aim: Aim, cuts: Result<Vec<Cut>, Failed> }
 
-/// Decodes the full picture once and cuts it for each screen. A kept one is also written to disk.
+/// Decodes the picture once and cuts it for each screen. A kept one is also written to disk.
 pub fn work(job: Job) -> Done needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs } {
-    Done { turn: job.turn, keep: job.keep, cuts: try cut_all(job) }
+    Done { turn: job.turn, aim: job.aim, cuts: try cut_all(job) }
 }
+
+priv const PREVIEW: u64 = 1920
 
 priv fn cut_all(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs } fails { Failed } {
     mac.with_pool() { cut_each(job)? }
@@ -21,14 +26,18 @@ priv fn cut_all(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureSy
 priv fn cut_each(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs } fails { Failed } {
     let side: u64 = 1
     for s in job.screens { side = std.num.max(side, job.picture.side(s.width, s.height)) }
-    let .Some(whole) = decode(job.full, side) else { fail .NotAPicture }
+    if job.aim is .Look { side = std.num.min(side, PREVIEW) }
+    let .Some(whole) = decode(job.file, side) else { fail .NotAPicture }
     defer mac.Cf.release(whole)
     let cuts: Vec<Cut> = []
     errdefer release(cuts)
     for s in job.screens {
-        let .Some(surface) = draw(whole, job.picture.crop(s.width, s.height), s.width, s.height) else { fail .NotAPicture }
+        let c = job.picture.crop(s.width, s.height)
+        // A preview is drawn no larger than it is; the window server stretches it for nothing.
+        let k = if job.aim is .Look { std.num.min(c.width * mac.PictureSys.image_width(whole).to_f64() / s.width.to_f64(), 1.0) } else { 1.0 }
+        let .Some(surface) = draw(whole, c, std.f64.ceil(s.width.to_f64() * k).to_u64(), std.f64.ceil(s.height.to_f64() * k).to_u64()) else { fail .NotAPicture }
         cuts.push(Cut { place: s.clone(), surface })
-        if job.keep { cuts[cuts.len() - 1].path = write(job, s, surface)? }
+        if job.aim is .Keep { cuts[cuts.len() - 1].path = write(job, s, surface)? }
     }
     cuts
 }
@@ -92,7 +101,7 @@ priv const QUALITY: f64 = 0.95
 /// `wallpapers/3440x1440/<name>.heic`: screens of one size share it, and its name is still the picture's id.
 priv fn write(job: Job, s: Place, surface: mac.Obj) -> str needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs } fails { Failed } {
     let folder = std.path.join(engine.wallpapers(job.root), "${s.width}x${s.height}")
-    let name = std.path.file_name(job.full) ?? "picture"
+    let name = std.path.file_name(job.file) ?? "picture"
     let stem = match try std.text.rsplit_once(name, ".") { .Ok(p) => p.before.clone(), .Err(_) => name.clone() }
     let path = std.path.join(folder, "$stem.heic")
     std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { .. } => fail .Disk }

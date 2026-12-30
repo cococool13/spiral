@@ -52,4 +52,14 @@ pub shareable extern service Sys {
     priv fn destination(u: mac.Obj, kind: mac.Obj, count: u64, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageDestinationCreateWithURL"
     priv fn add_image(d: mac.Obj, i: mac.Obj, options: mac.Obj) = "CGImageDestinationAddImage"
     priv fn finalize(d: mac.Obj) -> bool = "CGImageDestinationFinalize"
+
+    @objc("allKeys") priv fn all_keys(d: mac.Obj) -> mac.Obj
+    priv fn parse(alloc: Option<mac.Obj>, data: mac.Obj, how: u64, format: Option<mac.Obj>, error: Option<mac.Obj>) -> Option<mac.Obj> = "CFPropertyListCreateWithData"
+    priv fn write_list(alloc: Option<mac.Obj>, list: mac.Obj, format: i64, how: u64, error: Option<mac.Obj>) -> Option<mac.Obj> = "CFPropertyListCreateData"
+    priv fn equal(a: mac.Obj, b: mac.Obj) -> bool = "CFEqual"
+    priv fn type_of(o: mac.Obj) -> u64 = "CFGetTypeID"
+    priv fn dict_type() -> u64 = "CFDictionaryGetTypeID"
+    priv fn array_type() -> u64 = "CFArrayGetTypeID"
+    priv fn data_type() -> u64 = "CFDataGetTypeID"
+    priv fn string_type() -> u64 = "CFStringGetTypeID"
 }
