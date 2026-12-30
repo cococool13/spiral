@@ -66,7 +66,10 @@ pub fn read(sheets: [resume.layout.Sheet]) -> Intake {
 }
 
 /// A number alone on its line: the page it stands on.
-priv fn is_folio(l: resume.layout.Line) -> bool { !l.bullet && l.chars <= 2 && !resume.chars.any(l.said, { c => c < '0' || c > '9' }) }
+priv fn is_folio(l: resume.layout.Line) -> bool {
+    let number = resume.chars.trim_by(l.said, { c => c == '-' || c == 0x2013 || c == 0x2014 || c == '|' || resume.chars.is_space(c) })
+    number.len() > 0 && number.len() <= 2 && (!l.bullet || l.said.len() > number.len()) && !resume.chars.any(number, { c => c < '0' || c > '9' })
+}
 
 /// The page as plain text, in the order it is read.
 priv fn as_text(flows: [resume.layout.Flow]) -> str {
@@ -595,7 +598,7 @@ priv fn has_details(lines: [resume.layout.Line]) -> bool {
     lines.any({ l => resume.contact.email(l.said, 0) is .Some(_) || resume.contact.spelled_email(l.said) is .Some(_) || resume.contact.phone(l.said) is .Some(_) || !resume.contact.links(l.said).is_empty() })
 }
 
-priv fn has(parts: [Part], section: resume.headings.Section) -> bool { parts.any({ q => q.section == section && resume.headings.heading_of(q.title) is .Some(_) }) }
+priv fn has(parts: [Part], section: resume.headings.Section) -> bool { parts.any({ q => q.section == section && resume.headings.says_something(q.title) }) }
 
 /// What a heading that could stand over several things holds, by the lines under it: "Qualifications",
 /// "Works in Progress", or a name nobody knows.
@@ -673,8 +676,8 @@ priv fn is_list(l: resume.layout.Line) -> bool {
 /// "Ada Lovelace 1 / 2".
 priv fn counts_pages(line: str) -> bool {
     let slash = line.rfind("/") ?? return false
-    let last = resume.chars.trim(line[slash + 1..])
-    let before = resume.chars.last_word(resume.chars.trim(line[..slash]))
+    let last = resume.chars.trim_by(line[slash + 1..], { c => c == ')' || resume.chars.is_space(c) })
+    let before = resume.chars.trim_start_by(resume.chars.last_word(resume.chars.trim(line[..slash])), { c => c == '(' })
     [last, before].all({ s => s.len() > 0 && s.len() <= 2 && !resume.chars.any(s, { c => c < '0' || c > '9' }) })
 }
 

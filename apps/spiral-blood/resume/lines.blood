@@ -30,7 +30,9 @@ pub fn is_mark(c: std.text.Char) -> bool {
 }
 
 /// A mark only with a space after it: "+1 415" is a number and "»Buch«" a title.
-priv fn needs_space(c: std.text.Char) -> bool { c == '+' || c == '>' || c == '~' || c == '=' || c == 0xB7 || c == 0xBB || c == 0x203A || c == 0x2192 || c == 0x21D2 }
+priv fn needs_space(c: std.text.Char) -> bool { c == '+' || c == '>' || c == '~' || c == '=' || c == 0xB7 || c == 0xBB || c == 0x203A || is_sign(c) }
+/// Arrows, shapes and ornaments, whichever a designer liked.
+priv fn is_sign(c: std.text.Char) -> bool { (c >= 0x2190 && c <= 0x22FF) || (c >= 0x2300 && c <= 0x23FF) || (c >= 0x2500 && c <= 0x27BF) || (c >= 0x27E0 && c <= 0x2BFF) }
 priv fn is_spaced_mark(line: str) -> bool {
     if line.len() < 3 { return false }
     let d = std.text.decode_char(line, 0)

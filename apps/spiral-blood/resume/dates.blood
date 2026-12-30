@@ -147,6 +147,14 @@ priv fn numeric(s: str, at: u64) -> Option<Found> {
                 if closes_at(s, next) { return .Some(Found { from: at, to: next, year, month: .Some(month) }) }
             }
         }
+        // "2020 Jan – Today".
+        let next = skip_space(s, to)
+        let end = word_end(s, next)
+        if next > to && end > next && month_number(s[next..end]) is .Some(m) && !resume.chars.starts(s[next..], { c => resume.chars.is_lower(c) }) {
+            let stop = if end < s.len() && s.byte(end) == '.' { end + 1 } else { end }
+            let past = skip_space(s, stop)
+            if closes_at(s, stop) && !digit_at(s, past) && (past == s.len() || divided(s, stop) is .Some(_) || !resume.chars.is_letter(std.text.decode_char(s, past).c)) { return .Some(Found { from: at, to: stop, year, month: .Some(m) }) }
+        }
         return if closes_at(s, to) { .Some(Found { from: at, to, year, bare: true }) } else { .None }
     }
     if to > at + 2 { return .None }
