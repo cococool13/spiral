@@ -58,20 +58,6 @@ priv fn weight(g: Gray, s: Spot, from: f64, to: f64) -> f64 {
     }
     if light.to_u64() < dark.to_u64() + 60 { return 0.0 }
     let span = (light - dark).to_f64()
-    // The rows with the most ink in them are the small letters, whatever hangs or stands out of the box.
-    let filled: Vec<f64> = []
-    for up in 0..rows {
-        let sum: f64 = 0.0
-        for d in first..last { if d % 2 == 0 { sum += (light - std.num.min(at(g, s.x0 + ax * d.to_f64() + ay * up.to_f64(), s.y0 + ay * d.to_f64() - ax * up.to_f64()), light)).to_f64() } }
-        filled.push(sum)
-    }
-    let most: f64 = 0.0
-    for f in filled { most = most.max(f) }
-    let low: u64 = 0
-    while low + 1 < rows && filled[low] < most * 0.5 { low += 1 }
-    let high = rows - 1
-    while high > low && filled[high] < most * 0.5 { high -= 1 }
-    let inset = (high - low) / 5
     let ink: f64 = 0.0
     let strokes: u64 = 0
     for up in rows * 28 / 100..rows * 62 / 100 {

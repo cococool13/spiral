@@ -968,6 +968,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     if !l.dated() && breaks_a_place(above.text(), l.cells[0].text) && above.cells.len() == whole.cells.len() { return .Some(whole.cells.len() - 1) }
     // "Interagency lead-" over "ership".
     if l.gap < 1.9 && (l.x - above.x).abs() < l.size * 2.0 && !whole.bullet && above.text().ends_with("-") && resume.chars.word_count(above.text()) > 1 && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) && resume.dates.find(above.text()) is .None { return .Some(0) }
+    // And with its dates across: "Project Man-" over "ager".
+    if above.cells.len() > 1 && whole.cells.len() == above.cells.len() && l.gap < 1.9 && near(l.x, above.cells[0].x0, l.size) && above.cells[0].text.ends_with("-") && resume.dates.find(above.cells[0].text) is .None && resume.chars.word_count(above.cells[0].text) > 1 && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) { return .Some(0) }
     // "2025 — Ash Weather" over "2022 — Slow Heat".
     if starts_with_a_date(whole.text()) && starts_with_a_date(l.cells[0].text) && l.gap > 0.6 && !resume.wrap.dangles(above.text()) { return .None }
     // "$41 million in" over "revenue": whatever the room between them, only a sentence goes on so.

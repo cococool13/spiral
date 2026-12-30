@@ -129,6 +129,10 @@ priv fn seen(image: mac.Obj) -> resume.layout.Sheet needs { ScanSys, Sys, mac.Cf
     // It is as sure of its mistakes as of the rest, so it reads the page again without a dictionary: where
     // the two readings differ, one of them is wrong.
     if !rough { compare_readings(mut found, recognised(image, 0, false, w, h)) }
+    // And where both make the same mistake, the word is a letter away from one that makes sense.
+    let page: Map<str, u64> = Map.new()
+    for f in found { for w in plain_words(f.1) { page.insert(w.clone(), (page.get(w) ?? 0) + 1) } }
+    for f in mut found { f.2 = f.2 || plain_words(f.1).any({ w => is_slip(w, page) }) }
     let turn = way_of(found)
     if gray_of(image) is .Some(g) {
         if turn.abs() < 0.05 { turn = lean(g, turn) ?? turn }
@@ -278,7 +282,13 @@ priv fn upright(found: Vec<(Spot, str, bool)>, w: f64, h: f64, turn: f64, rough:
         let y = (s.y0 * cos - s.x0 * sin - dy) * k
         let long = (s.x1 - s.x0).hypot(s.y1 - s.y0) * k
         // A box is a line high; its letters are three quarters of that.
-        sheet.pieces.push(resume.layout.Piece { text: text.clone(), x0: x, x1: x + long, y: y - s.tall * k * 0.2, size: (s.tall * k * 0.9).max(4.0), unsure: unsure || rough, heavy: is_heavy(s.heavy, usual) })
+        let whole = resume.layout.Piece { text: text.clone(), x0: x, x1: x + long, y: y - s.tall * k * 0.2, size: (s.tall * k * 0.9).max(4.0), unsure: unsure || rough, heavy: is_heavy(s.heavy, usual) }
+        // "Project Man- 2014 - 2017" over "ager": the dates stand across from a word cut in two.
+        if resume.dates.split(text) is .Some(d) && d.rest.len() > 2 && text.starts_with(d.rest) && d.rest.ends_with("-") && !d.rest.ends_with(" -") {
+            let at = x + long * d.rest.len().to_f64() / text.len().to_f64()
+            sheet.pieces.push(resume.layout.Piece { text: d.rest.clone(), x1: at, ..whole.clone() })
+            sheet.pieces.push(resume.layout.Piece { text: resume.chars.trim(text[d.rest.len()..]).to_owned(), x0: at + whole.size * 2.0, ..whole.clone() })
+        } else { sheet.pieces.push(whole) }
         if s.mark > 0.0 { sheet.pieces.push(resume.layout.Piece { text: "•", x0: x - s.mark * k, x1: x - s.mark * k + 3.0, y: y - s.tall * k * 0.2, size: (s.tall * k * 0.9).max(4.0) }) }
         if s.rule_long > 0.0 { sheet.rules.push(resume.layout.Rule { x0: x, x1: x + s.rule_long * k, y: y + s.rule * k }) }
     }

@@ -80,3 +80,10 @@ test "a stop may be missing after a sentence, and not after a state or a word" {
     assert may_stop("Wrote the first algorithm of all") && may_stop("Ada Lovelace, P.E")
     assert !may_stop("Tampa, FL") && !may_stop("EDUCATION") && !may_stop("Wrote it all down.") && !may_stop("")
 }
+
+test "a word one letter from a known one is a slip" {
+    let page: Map<str, u64> = Map.new()
+    for (w, n) in [("engineering", 1u64), ("harbour", 3), ("horbour", 1), ("alumna", 2)] { page.insert(w.clone(), n) }
+    for w in ["engincer", "bochelor", "horbour"] { std.test.assert_msg(is_slip(w, page), w) }
+    for w in ["engineer", "bachelor", "harbour", "alumno", "tables", "ada", "göteborg", ""] { std.test.assert_msg(!is_slip(w, page), w) }
+}
