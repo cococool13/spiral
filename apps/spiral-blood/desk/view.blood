@@ -220,13 +220,13 @@ priv fn tools(s: State, p: page.Page, mut v: ui.View<Msg>) {
     }
 }
 
-/// The first line of a job ad that says something, short enough for one line.
+/// The first line of a job ad that says something, short enough for two lines.
 priv fn heading_of(ad: str) -> str {
     for l in ad.lines() {
         let t = resume.chars.trim(l).to_owned()
         if t.len() > 2 {
             let out = ""
-            for w in t.split(" ") { if out.len() + w.len() < 23 { out = if out.is_empty() { w.clone() } else { "$out $w" } } else { break } }
+            for w in t.split(" ") { if out.len() + w.len() < 56 { out = if out.is_empty() { w.clone() } else { "$out $w" } } else { break } }
             return out
         }
     }

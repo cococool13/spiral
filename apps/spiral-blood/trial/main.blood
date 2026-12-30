@@ -63,6 +63,9 @@ priv layer app.Visitor.Script(move folder: str, only: str, career: str, move dro
     fn code() -> u8 { visit.with({ mut m => m.exit }) }
 }
 
+/// An ad to fit the page to.
+priv const JOB: str = "Head of Safety and Compliance\n\nYou will own depot safety, audits, incident reporting and driver training across our sites, and work with regulators.\n\nWhat we ask\n- A record of cutting incidents\n- Experience of audits and training\n- Budgets"
+
 priv fn say(line: str) needs { std.sys.Stdio } {
     try { std.sys.Stdio.write_out("trial: $line\n")? } catch { std.sys.IoError { .. } => {} }
 }
@@ -179,10 +182,16 @@ priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.M
         }
         10 => {
             m.next(now, "pulled", mut r)
-            press(mut s, mut r, .Desk { m: .Scratch })
+            touch(mut s, mut r, .Leave)
+            touch(mut s, mut r, .Job { text: JOB })
             return
         }
         11 => {
+            m.next(now, "job", mut r)
+            press(mut s, mut r, .Desk { m: .Scratch })
+            return
+        }
+        12 => {
             m.next(now, "scratch", mut r)
             press(mut s, mut r, .Prefs { m: .Settings })
             return
@@ -215,6 +224,10 @@ pub fn main() -> u8 {
         let folder = std.sys.Env.var("TRIAL") ?? "build/trial"
         let career = std.bytes.to_str((try std.sys.Fs.read("trial/career.txt")).ok() ?? []) ?? ""
         let root = std.path.join(folder, "data")
+        // What an older Spiral left, for Settings to offer.
+        let old = std.path.join(root, "resume/models")
+        let _ = (try std.sys.Fs.make_dir_all(old)).ok()
+        let _ = (try std.sys.Fs.write(std.path.join(old, "old.gguf"), std.Vec.filled(3_000_000, 0))).ok()
         let h = app.Home {
             here: prefs.Here { places: guard.places(.Some(root.clone()), "/tmp"), home: "/tmp", art: "prefs/art", shop: guard.Shop { device: "trial" }, test_run: true }
             fonts: "press/fonts"
