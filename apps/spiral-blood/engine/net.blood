@@ -2,6 +2,10 @@ namespace engine
 
 priv const MAX_HOPS: u64 = 5
 priv const DAY_NS: i64 = 86_400_000_000_000
+/// How long a host that says it is asked too much, and not until when, is left alone; and the longest
+/// any host is.
+priv const PAUSE_S: u64 = 60
+priv const LONGEST_S: u64 = 3600
 
 /// One question for a source's API.
 pub struct Call {
@@ -51,6 +55,8 @@ priv struct Bucket { tokens: f64, last: u64 }
 priv struct Budget {
     /// By API host.
     buckets: Map<str, Bucket> = Map.new()
+    /// Until when a host asked to be left alone.
+    paused: Map<str, u64> = Map.new()
     /// Old answers are cleared before the first request, not while the window opens.
     swept: bool = false
 }
@@ -114,10 +120,14 @@ pub layer Net.Live(move root: str): Net needs { mac.Http, std.sys.Fs, std.sys.Cl
 
     fn asset(url: str, action: str, item: str) -> Vec<u8> fails { core.UserError } {
         let .Some(source) = core.source_of(item) else { fail core.UserError { code: "unknown" } }
+        let host = host_of(url)
+        let now = std.sys.Clock.now()
+        if budget.with({ mut b => now < (b.paused.lookup_str(host) ?? 0) }) { fail core.UserError { code: "rate_limited" } }
         let landed = std.sync.SingleFlight.run_cloned(flights, url.clone(), { => {
             let got = try fetch(url)
+            if got is .Err(e) && e.code == "rate_limited" { budget.with({ mut b => { b.paused.insert(host.clone(), now + pause(e.detail)) } }) }
             let result: Result<u64, str> = match got { .Ok(b) => .Ok(b.len()), .Err(e) => .Err(e.code.clone()) }
-            let entry = request(action, source.id, host_of(url), .Some(item.clone()), result)
+            let entry = request(action, source.id, host, .Some(item.clone()), result)
             log.with({ mut _n => append(root, entry) })
             got
         } }) catch { std.tasks.Cancelled { .. } => fail core.UserError { code: "download" } }
@@ -235,13 +245,19 @@ priv fn fetch(url: str) -> Vec<u8> needs { mac.Http } fails { core.UserError } {
             _ => fail core.UserError { code: "download" }
         }
         if r.status >= 200 && r.status < 300 { return r.body }
-        if r.status == 429 { fail core.UserError { code: "rate_limited" } }
+        if r.status == 429 || r.status == 503 && !r.retry_after.is_empty() { fail core.UserError { code: "rate_limited", detail: r.retry_after } }
         if r.status == 404 { fail core.UserError { code: "missing" } }
         if r.status < 300 || r.status >= 400 || r.location.is_empty() { fail core.UserError { code: "download" } }
         let next = std.url.resolve(at, r.location) catch { std.Malformed { .. } => fail core.UserError { code: "download" } }
         at = next.href()
     }
     fail core.UserError { code: "download" }
+}
+
+/// `Retry-After` in nanoseconds. A date, which it may also be, counts as not said.
+priv fn pause(said: str) -> u64 {
+    let seconds = (try std.num.parse_u64(said.trim())).ok() ?? PAUSE_S
+    std.num.clamp(seconds, 1, LONGEST_S) * 1_000_000_000
 }
 
 priv fn host_of(url: str) -> str { try { std.url.parse(url)?.host } catch { std.Malformed { .. } => "?" } }

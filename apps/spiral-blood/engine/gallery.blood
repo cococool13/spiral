@@ -102,6 +102,17 @@ pub fn stage(root: str, item: core.Item) needs { Net, std.sys.Fs } fails { core.
     keep_newest(staging(root), STAGED)
 }
 
+/// The picture at one width, fetched before it is asked for. Each width has a folder, so a file's name
+/// is still the picture's id. Returns its path.
+pub fn ahead(root: str, item: core.Item, width: u64, most: u64) -> str needs { Net, std.sys.Fs } fails { core.UserError } {
+    if !core.id_ok(item.id) { fail core.UserError { code: "unknown" } }
+    let dir = std.path.join(staging(root), "$width")
+    if find(dir, item.id) is .Some(path) { return path }
+    let path = download(dir, item)?
+    keep_newest(dir, most)
+    path
+}
+
 priv fn download(dir: str, item: core.Item) -> str needs { Net, std.sys.Fs } fails { core.UserError } {
     let bytes = Net.asset(item.full, "download", item.id)?
     write(dir, "${item.id}.${core.image_ext(bytes) ?? "jpg"}", bytes)?

@@ -347,3 +347,9 @@ test "copies go once no Space, display or step points at them" {
         assert !there(paths[4]) && !there(stray) && there(saved) && there(whole)
     }
 }
+
+test "the next picture shows from its preview even when the last one was sharp" {
+    let s = Stage { root: "", glass: .Sharp, picture: .Some(Picture { preview: "a.jpg", width: 3, height: 2 }) }
+    begin(mut s, Picture { preview: "b.jpg", width: 3, height: 2 })
+    assert s.glass is .Preview
+}

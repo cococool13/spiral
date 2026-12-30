@@ -6,7 +6,7 @@ priv layer mac.Http.Table(move answers: Vec<(str, mac.Response)>): mac.Http, Ask
     fn send(r: mac.Request) -> mac.Response fails { mac.HttpError } {
         asked.with({ mut a => a.push(r.url.clone()) })
         for a in answers {
-            if r.url.starts_with(a.0) { return mac.Response { status: a.1.status, location: a.1.location.clone(), body: a.1.body.clone() } }
+            if r.url.starts_with(a.0) { return mac.Response { status: a.1.status, location: a.1.location.clone(), retry_after: a.1.retry_after.clone(), body: a.1.body.clone() } }
         }
         fail .Offline
     }
@@ -861,5 +861,42 @@ test "two downloads of one file both land, and leave nothing else behind" {
         let landed = std.tasks.for_n_bounded(400, 8, { _i => (try write(dir, "w-a.sm.jpg", std.bytes.of_str("thumb"))).is_ok() })
         assert landed.all({ ok => ok })
         assert std.sys.Fs.list(dir)?.len() == 1
+    }
+}
+
+test "a host that asks to be left alone is, and other hosts are not" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("spiral")?
+        defer std.test.TempDir.close_quiet(move t)
+        let busy = mac.Response { status: 429, retry_after: "120" }
+        provide { mac.Http.Table([("https://upload.wikimedia.org", move busy), ("https://th.wallhaven.cc", jpeg())]) } {
+            provide { engine.Net.Live(t.path().clone()) } {
+                for n in 0..3u64 {
+                    let code = try { let _ = engine.Net.asset("https://upload.wikimedia.org/$n.jpg", "thumb", "c-1")?; "ok" } catch { core.UserError { code, .. } => code }
+                    assert code == "rate_limited"
+                }
+                assert Asked.urls().len() == 1
+                assert engine.Net.asset("https://th.wallhaven.cc/l.jpg", "thumb", "w-abc")?.len() == 8
+            }
+        }
+        assert pause("120") == 120_000_000_000 && pause("Wed, 21 Oct 2026 07:28:00 GMT") == 60_000_000_000 && pause("999999") == 3_600_000_000_000
+    }
+}
+
+test "pictures fetched ahead are kept by width, the newest few, under their own name" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("spiral")?
+        defer std.test.TempDir.close_quiet(move t)
+        provide { mac.Http.Table([("https://upload.wikimedia.org", jpeg())]) } {
+            provide { engine.Net.Live(t.path().clone()) } {
+                for n in 0..4u64 {
+                    let item = core.Item { id: "c-$n", resolution: "", thumb_small: "", thumb_large: "", full: "https://upload.wikimedia.org/$n.jpg" }
+                    assert engine.ahead(t.path(), item, 1920, 2)?.ends_with("staging/1920/c-$n.jpg")
+                    assert engine.ahead(t.path(), item, 1920, 2)?.ends_with("staging/1920/c-$n.jpg")
+                }
+                assert Asked.urls().len() == 4
+                assert std.sys.Fs.list(std.path.join(t.path(), "staging/1920"))?.len() == 2
+            }
+        }
     }
 }

@@ -121,3 +121,13 @@ priv fn write(job: Job, s: Place, surface: mac.Obj) -> str needs { Sys, mac.Cf, 
     std.sys.Fs.rename("$path.part", path) catch { std.sys.IoError { .. } => fail .Disk }
     path
 }
+
+/// The picture filling exactly this many pixels, for a layer to show. Give it back with `mac.Cf.release`.
+/// Any thread.
+pub fn tile(picture: Picture, width: u64, height: u64) -> Option<mac.Obj> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys } {
+    mac.with_pool() {
+        let .Some(whole) = decode(picture.preview, picture.side(width, height)) else { return .None }
+        defer mac.Cf.release(whole)
+        draw(whole, picture.crop(width, height), width, height)
+    }
+}

@@ -5,6 +5,8 @@ pub fn thumbs(root: str) -> str { std.path.join(root, "thumbs") }
 pub fn wallpapers(root: str) -> str { std.path.join(root, "wallpapers") }
 /// Full pictures fetched before they are asked for.
 pub fn staging(root: str) -> str { std.path.join(root, "staging") }
+/// The search model and the shelf of known pictures.
+pub fn catalog(root: str) -> str { std.path.join(root, "catalog") }
 
 priv const EXTENSIONS: [str; 3] = ["jpg", "png", "webp"]
 
