@@ -1,0 +1,136 @@
+/// The museum's pictures as textures the graphics chip draws straight from. Drawing from the AVIF
+/// itself would hold four times the memory for as long as the painting hangs.
+namespace sun
+
+/// `pack` writes each block of 4 by 4 pixels as BC7, mode 6: two colours and sixteen steps between
+/// them, on the line through the block's colours. `grade` writes one channel as BC4: two values and
+/// eight steps. The relief's three channels go their own ways, so one line through them loses strokes.
+priv const PACKER: str = "#include <metal_stdlib>
+using namespace metal;
+struct Level { uint mip, w, h, at, channel, stride; };
+constant float steps[16] = {0,4,9,13,17,21,26,30,34,38,43,47,51,55,60,64};
+struct End { uint3 c; uint p; };
+static End snap(float3 v) {
+  End best; float least = 1e9;
+  for (uint p = 0; p < 2; p++) { float3 q = clamp(round((v - p) / 2), 0.0, 127.0), d = q * 2 + p - v; float e = dot(d, d); if (e < least) { least = e; best = End{uint3(q), p}; } }
+  return best;
+}
+static void put(thread uint4 &o, thread uint &at, uint v, uint n) { uint i = at / 32, s = at % 32; o[i] |= v << s; if (s + n > 32) o[i + 1] |= v >> (32 - s); at += n; }
+kernel void pack(uint2 g [[thread_position_in_grid]], texture2d<float> t [[texture(0)]], device uint4 *out [[buffer(0)]], constant Level &l [[buffer(1)]]) {
+  if (g.x >= (l.w + 3) / 4 || g.y >= (l.h + 3) / 4) return;
+  float3 c[16], mean = 0;
+  for (uint i = 0; i < 16; i++) { c[i] = t.read(min(g * 4 + uint2(i & 3, i >> 2), uint2(l.w, l.h) - 1), l.mip).rgb * 255; mean += c[i] / 16; }
+  float3 a = 0, b = 0;
+  for (uint i = 0; i < 16; i++) { float3 d = c[i] - mean; a += d * d; b += d.xyz * d.yzx; }
+  float3x3 m = float3x3(float3(a.x, b.x, b.z), float3(b.x, a.y, b.y), float3(b.z, b.y, a.z));
+  float3 line = a.x > a.y ? (a.x > a.z ? m[0] : m[2]) : (a.y > a.z ? m[1] : m[2]);
+  for (int k = 0; k < 8; k++) { float n = length(line); if (n < 1e-6) { line = float3(0.577); break; } line = m * (line / n); }
+  line = normalize(line + 1e-9);
+  float low = 1e9, high = -1e9;
+  for (uint i = 0; i < 16; i++) { float d = dot(c[i] - mean, line); low = min(low, d); high = max(high, d); }
+  float3 from = mean + line * low, to = mean + line * high;
+  float least = 1e12; End e0 = snap(from), e1 = snap(to); uint pick[16] = {};
+  for (int round_ = 0; round_ < 4; round_++) {
+    End n0 = snap(clamp(from, 0.0, 255.0)), n1 = snap(clamp(to, 0.0, 255.0)); float3 p0 = float3(n0.c * 2 + n0.p), p1 = float3(n1.c * 2 + n1.p);
+    float3 shown[16]; for (uint j = 0; j < 16; j++) shown[j] = floor(((64 - steps[j]) * p0 + steps[j] * p1 + 32) / 64);
+    float total = 0; uint now[16]; float aa = 0, ab = 0, bb = 0; float3 ac = 0, bc = 0;
+    for (uint i = 0; i < 16; i++) {
+      float near_ = 1e9; for (uint j = 0; j < 16; j++) { float3 d = shown[j] - c[i]; float e = dot(d, d); if (e < near_) { near_ = e; now[i] = j; } }
+      total += near_; float w = steps[now[i]] / 64, u = 1 - w; aa += u * u; ab += u * w; bb += w * w; ac += u * c[i]; bc += w * c[i];
+    }
+    if (total < least) { least = total; e0 = n0; e1 = n1; for (uint i = 0; i < 16; i++) pick[i] = now[i]; }
+    float whole = aa * bb - ab * ab; if (abs(whole) < 1e-6) break;
+    from = (ac * bb - bc * ab) / whole; to = (bc * aa - ac * ab) / whole;
+  }
+  // The first step is written one bit short, so it has to be in the lower half.
+  if (pick[0] > 7) { End e = e0; e0 = e1; e1 = e; for (uint i = 0; i < 16; i++) pick[i] = 15 - pick[i]; }
+  uint4 o = 0; uint at = 0; put(o, at, 64, 7);
+  for (int k = 0; k < 3; k++) { put(o, at, e0.c[k], 7); put(o, at, e1.c[k], 7); }
+  put(o, at, 127, 7); put(o, at, 127, 7); put(o, at, e0.p, 1); put(o, at, e1.p, 1);
+  for (uint i = 0; i < 16; i++) put(o, at, pick[i], i == 0 ? 3 : 4);
+  out[l.at + g.y * ((l.w + 3) / 4) + g.x] = o;
+}
+kernel void grade(uint2 g [[thread_position_in_grid]], texture2d<float> t [[texture(0)]], device uint2 *out [[buffer(0)]], constant Level &l [[buffer(1)]]) {
+  if (g.x >= (l.w + 3) / 4 || g.y >= (l.h + 3) / 4) return;
+  float v[16], high = 0, low = 255;
+  for (uint i = 0; i < 16; i++) { v[i] = t.read(min(g * 4 + uint2(i & 3, i >> 2), uint2(l.w, l.h) - 1), l.mip)[l.channel] * 255; high = max(high, v[i]); low = min(low, v[i]); }
+  uint a = uint(round(high)), b = uint(round(low)); ulong o = a | b << 8;
+  if (a > b) for (uint i = 0; i < 16; i++) { uint k = uint(clamp(round((a - v[i]) / (a - b) * 7), 0.0, 7.0)); o |= ulong(k == 0 ? 0 : k == 7 ? 1 : k + 1) << (16 + 3 * i); }
+  out[l.at + (g.y * ((l.w + 3) / 4) + g.x) * l.stride] = uint2(o & 0xffffffff, o >> 32);
+}"
+
+@derive(Copy)
+@repr(C)
+priv struct Level { mip: u32, w: u32, h: u32, at: u32, channel: u32, stride: u32 }
+
+/// Writes the painting in `folder` to `to`, whole or not at all. Takes some 300 MB while it works, so
+/// give it a process of its own.
+pub fn unpack(folder: str, to: str) -> bool needs { mac.Cf, mac.Ns, mac.PictureSys, SunSys, std.sys.Fs, std.Unsafe } {
+    let part = "$to.part"
+    try {
+        if std.sys.Fs.exists(part)? { std.sys.Fs.remove_tree(part)? }
+        std.sys.Fs.make_dir_all(part)?
+        let paint = std.sys.Fs.read(std.path.join(folder, "paint.avif"))?
+        let relief = std.sys.Fs.read(std.path.join(folder, "relief.avif"))?
+        for plane in [Plane.Paint, .Lean, .Height] {
+            let .Some(file) = packed(if plane is .Paint { paint } else { relief }, plane) else { return false }
+            std.sys.Fs.write(std.path.join(part, plane.file()), file)?
+        }
+        if std.sys.Fs.exists(to)? { std.sys.Fs.remove_tree(to)? }
+        std.sys.Fs.rename(part, to)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// A DDS file with every smaller size down to `SMALLEST`, so a screen reads only the size it needs.
+priv fn packed(file: [u8], plane: Plane) -> Option<Vec<u8>> needs { mac.Cf, mac.Ns, mac.PictureSys, SunSys, std.Unsafe } {
+    let size = (try mac.size(file)).ok()?
+    let p = (try mac.cover(file, size.width, size.height)).ok()?
+    let sizes: Vec<Slab> = []
+    let end = HEAD
+    let (w, h) = (size.width, size.height)
+    while sizes.is_empty() || std.num.min(w, h) >= SMALLEST {
+        let s = Slab { at: end, w, h, block: plane.block() }
+        end += s.bytes()
+        sizes.push(s)
+        w /= 2
+        h /= 2
+    }
+    mac.with_pool() {
+        let device = SunSys.device()?
+        let work = pipeline(device, PACKER, if plane is .Paint { "pack" } else { "grade" })?
+        let t = SunSys.new_texture(device, SunSys.texture_plan(SunSys.texture_class(), RGBA, size.width, size.height, true))?
+        SunSys.upload(t, move Region { x: 0, y: 0, z: 0, w: size.width, h: size.height, d: 1 }, 0, p.rgba, size.width * 4)
+        let out = SunSys.new_buffer(device, end - HEAD, 0)?
+        let b = SunSys.buffer(SunSys.queue(device))
+        let blit = SunSys.blitter(b)
+        SunSys.shrink(blit, t)
+        SunSys.end(blit)
+        let e = SunSys.worker(b)
+        SunSys.use_work(e, work)
+        SunSys.give_texture(e, t, 0)
+        SunSys.give_buffer(e, out, 0, 0)
+        // Red and green lie side by side in one block.
+        let channels: Vec<u64> = match plane { .Paint => [0], .Lean => [0, 1], .Height => [2] }
+        for i in 0..sizes.len() {
+            let s = sizes[i]
+            for n in 0..channels.len() {
+                let level = Level { mip: i.to_u32(), w: s.w.to_u32(), h: s.h.to_u32(), at: ((s.at - HEAD) / (s.block / channels.len()) + n).to_u32(), channel: channels[n].to_u32(), stride: channels.len().to_u32() }
+                SunSys.give_level(e, level, std.mem.size_of<Level>(), 1)
+                SunSys.spread(e, move Span { w: s.w / 32 + 1, h: s.h / 32 + 1, d: 1 }, move Span { w: 8, h: 8, d: 1 })
+            }
+        }
+        SunSys.end(e)
+        SunSys.commit(b)
+        SunSys.wait(b)
+        let bytes = Vec.filled<u8>(end, 0)
+        for (at, v) in [(0u64, 0x20534444u64), (12, size.height), (16, size.width), (28, sizes.len())] {
+            for i in 0..4 { bytes[at + i] = (v >> (i * 8) & 255).to_u8() }
+        }
+        let _ = SunSys.copy(mut bytes[HEAD..], SunSys.contents(out), end - HEAD)
+        .Some(bytes)
+    }
+}
+
+priv const RGBA: u64 = 70
+priv const SMALLEST: u64 = 256

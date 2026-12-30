@@ -31,8 +31,10 @@ test "a painting hangs beside a pin, comes back after log-in, and leaves nothing
         std.sys.Fs.write(one, [1])?
         provide { Desk.Memory([.Some("/other.jpg")], .None), Easel.Memory(.None), LoginItem.Memory(.Off, false) } {
             let m = Memory {}
+            for name in ["wheat", "olive", "olive.part"] { std.sys.Fs.make_dir_all(std.path.join(textures_folder(root), name))? }
             write_job(root, Job.hang(.None, 1, .Some("wheat")))?
             assert on_change(root, mut m, true) is .None
+            assert std.sys.Fs.list(textures_folder(root))?.map({ f => f.name.clone() }) == ["wheat"]
             assert Easel.hangs() == .Some("wheat") && LoginItem.status() is .Enabled
             // The person's own wallpaper is not touched.
             assert Desk.shown() == [.Some("/other.jpg")] && m.applied == 0
@@ -59,6 +61,7 @@ test "a painting hangs beside a pin, comes back after log-in, and leaves nothing
             write_job(root, Job.hang(read_job(root), 7, .None))?
             assert on_change(root, mut m, true) == .Some("unpinned")
             assert Easel.hangs() is .None && LoginItem.status() is .Off
+            assert std.sys.Fs.list(textures_folder(root))?.is_empty()
             let .Some(end) = read_status(root) else { assert false; return }
             assert !end.running && end.ack == 7 && end.painting is .None
         }

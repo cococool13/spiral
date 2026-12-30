@@ -42,6 +42,7 @@ Package {
             "count"
             "defaultCenter"
             "desktopImageURLForScreen:"
+            "executablePath"
             "fileURLWithPath:"
             "imageWithSystemSymbolName:accessibilityDescription:"
             "initWithTitle:action:keyEquivalent:"

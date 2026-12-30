@@ -38,6 +38,7 @@ pub extern service AppSys {
     @objc("terminate:") priv fn terminate(a: mac.Obj, from: Option<mac.Obj>)
     @objc("mainBundle") priv fn main_bundle(cls: mac.Class) -> mac.Obj
     @objc("bundleIdentifier") priv fn bundle_id(b: mac.Obj) -> Option<mac.Obj>
+    @objc("executablePath") priv fn program(b: mac.Obj) -> mac.Obj
     @objc("bundlePath") priv fn bundle_path(b: mac.Obj) -> mac.Obj
     @objc("systemStatusBar") priv fn bar(cls: mac.Class) -> mac.Obj
     @objc("statusItemWithLength:") priv fn status_item(b: mac.Obj, length: f64) -> Option<mac.Obj>
@@ -146,14 +147,22 @@ pub service Easel {
 }
 
 /// `holder` is the delegate: what hangs has to outlive the event that hung it.
-priv layer Easel.Live(holder: mac.Obj, root: str): Easel needs { mac.Cf, mac.Ns, mac.PictureSys, AppSys, sun.SunSys, std.sys.Fs, std.sys.Clock, std.Unsafe } {
+priv layer Easel.Live(holder: mac.Obj, root: str): Easel needs { mac.Cf, mac.Ns, AppSys, sun.SunSys, std.sys.Fs, std.sys.Clock, std.sys.Process, std.Unsafe } {
     fn hangs() -> Option<str> {
         let h = AppSys.held(holder).read()
         if h.hangs { .Some(mac.text(h.painting)) } else { .None }
     }
     fn hang(name: str) -> bool {
         mac.with_pool() {
-            let .Some(new) = sun.Sun.open(painting_folder(root, name)) else { return false }
+            let (folder, textures) = (painting_folder(root, name), std.path.join(textures_folder(root), name))
+            let new = match sun.Sun.open(folder, textures) {
+                .Some(s) => s
+                .None => {
+                    if !unpack_apart(folder, textures) { return false }
+                    let .Some(s) = sun.Sun.open(folder, textures) else { return false }
+                    s
+                }
+            }
             new.draw()
             let h = AppSys.held(holder).read()
             if h.hangs { h.close() }
@@ -180,6 +189,25 @@ priv fn painting_folder(root: str, name: str) -> str needs { mac.Cf, mac.Ns, App
         if std.sys.Fs.exists(ours) ?? false { return ours }
     }
     std.path.join(root, "paintings/$name")
+}
+
+/// Unpacks in a process of its own, which takes its 300 MB with it.
+priv fn unpack_apart(folder: str, textures: str) -> bool needs { mac.Cf, mac.Ns, AppSys, std.sys.Process } {
+    let c = std.sys.command(mac.text(AppSys.program(AppSys.main_bundle(AppSys.bundle_class()))))
+    c.args = [UNPACK, folder.clone(), textures.clone()]
+    let out = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => return false }
+    out.status is .Code(0)
+}
+
+priv const UNPACK: str = "--unpack"
+
+priv fn textures_folder(root: str) -> str { std.path.join(root, "paint-cache") }
+
+/// Frees the 20 MB of every painting but the one that hangs.
+priv fn sweep(root: str, hangs: Option<str>) needs { std.sys.Fs } {
+    for f in std.sys.Fs.list(textures_folder(root)) ?? [] {
+        if hangs != .Some(f.name.clone()) { let _ = (try std.sys.Fs.remove_tree(std.path.join(textures_folder(root), f.name))).ok() }
+    }
 }
 
 /// What the helper remembers between two events.
@@ -218,6 +246,7 @@ pub fn on_change(root: str, mut m: Memory, bundled: bool) -> Option<str> needs {
         }
         .None => Easel.take_down()
     }
+    if changed { sweep(root, Easel.hangs()) }
     if first { log(root, Line { kind: "live", action: "started", reason: .Some(if pin.is_some() { "pin_still" } else { "painting" }) }) }
     if changed && bundled {
         // A painting that hangs at log-out hangs again after log-in.
@@ -234,6 +263,7 @@ pub fn on_change(root: str, mut m: Memory, bundled: bool) -> Option<str> needs {
 }
 
 priv fn stop(root: str, mut m: Memory, why: str, error: Option<str>, bundled: bool) -> Option<str> needs { LoginItem, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    sweep(root, .None)
     if why != "file_missing" && bundled { m.login = sync_login(root, false) }
     report(root, m, .None, .None, error)
     log(root, Line { kind: "live", action: "stopped", reason: .Some(why.clone()) })
@@ -316,7 +346,7 @@ priv fn refresh_twice(this: mac.Obj) needs { Machine } {
 }
 
 priv layer Everything = { mac.Cf, mac.Ns, mac.PictureSys, AppSys, DeskSys, LoginSys, sun.SunSys, std.sys.Host, Desk.Live, LoginItem.Live }
-priv bundle Machine = { mac.Cf, mac.Ns, mac.PictureSys, AppSys, sun.SunSys, Desk, LoginItem, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.Unsafe }
+priv bundle Machine = { mac.Cf, mac.Ns, AppSys, sun.SunSys, Desk, LoginItem, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.Unsafe }
 
 @c_fn("spiral_live_changed")
 pub fn live_changed(this: mac.Obj, _cmd: mac.Selector, _note: Option<mac.Obj>) { provide { std.Unsafe, Everything } { refresh_twice(this) } }
@@ -507,6 +537,8 @@ priv fn watch(who: mac.Obj) needs { AppSys, mac.Cf, mac.Ns } {
 
 pub fn main() -> u8 {
     provide { std.Unsafe, Everything, HelperSys } {
+        let args = std.os.args()
+        if args.len() == 3 && args[0] == UNPACK { return if sun.unpack(args[1], args[2]) { 0 } else { 1 } }
         let root = our_root()
         let bundled = is_bundled()
         if bundled && another(std.sys.Process.pid()) {
