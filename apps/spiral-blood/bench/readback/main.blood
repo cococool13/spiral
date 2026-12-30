@@ -2,14 +2,15 @@
 /// it, both files, and what the page says.
 namespace readback
 
-const HEIGHTS: [f64; 3] = [396.0, 792.0, 1584.0]
+/// `HEIGHTS=116,1000` asks for other ones.
+const HEIGHTS: str = "396,792,1584"
 
 @derive(std.Json)
 struct Row { sheet: u64, x: f64, y: f64, width: f64, size: f64, height: f64, beside: bool, text: str }
 @derive(std.Json)
 struct Fact { spot: str, text: str }
 @derive(std.Json)
-struct Page { style: str, height: f64, sheets: u64, facts: Vec<Fact>, headings: Vec<str>, rows: Vec<Row>, pdf_ms: f64, word_ms: f64 }
+struct Page { style: str, height: f64, sheets: u64, facts: Vec<Fact>, rows: Vec<Row>, pdf_ms: f64, word_ms: f64 }
 
 /// A record as the page itself ranks it, with the parts it has no opinion on last.
 fn order(d: resume.Doc) -> Vec<str> {
@@ -78,19 +79,20 @@ pub fn main() -> u8 fails { std.sys.IoError, resume.Unreadable, press.NoFaces } 
             let stem = (std.path.file_name(file) ?? file).replace(".json", "")
             for id in press.STYLES {
                 let look = press.style(id)
-                for h in HEIGHTS {
-                    let f = p.fit(doc, ids, look, 0x8A1C1C, h)
+                for tall in (std.sys.Env.var("HEIGHTS") ?? HEIGHTS).split(",") {
+                    let h = (std.num.parse_u64(tall) ?? 792).to_f64()
+                    let f = p.fit(doc, ids, look, press.accent("oxblood"), h)
                     let at = std.path.join(to, "$stem-${look.id}-${h.to_u64()}")
                     let a = std.sys.Clock.now()
                     let pdf = p.pdf(f, doc)
                     let b = std.sys.Clock.now()
-                    let word = p.word(f, doc, fonts)
+                    let word = p.word(f, doc)
                     let c = std.sys.Clock.now()
                     std.sys.Fs.write("$at.pdf", pdf)?
                     std.sys.Fs.write("$at.docx", word)?
-                    let page = Page { style: look.id.clone(), height: h, sheets: f.sheets, facts: [], headings: [], rows: [], pdf_ms: (b - a).to_f64() / 1_000_000.0, word_ms: (c - b).to_f64() / 1_000_000.0 }
+                    let page = Page { style: look.id.clone(), height: h, sheets: f.sheets, facts: [], rows: [], pdf_ms: (b - a).to_f64() / 1_000_000.0, word_ms: (c - b).to_f64() / 1_000_000.0 }
                     for b in f.blocks {
-                        if b.name == "title" { page.headings.push(b.says[0].text.clone()) }
+                        if b.name == "title" { page.facts.push(Fact { spot: "heading", text: b.says[0].text.clone() }) }
                         for s in b.says { if !s.spot.is_empty() { page.facts.push(Fact { spot: s.spot.clone(), text: s.text.clone() }) } }
                     }
                     for l in f.lines { page.rows.push(Row { sheet: l.sheet, x: l.x, y: l.y, width: l.width, size: l.type_size, height: l.height, beside: !(f.blocks[l.block].place is .Body), text: p.words(f, l) }) }

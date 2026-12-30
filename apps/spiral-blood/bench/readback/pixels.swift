@@ -2,7 +2,7 @@
 import CoreGraphics
 import Foundation
 let dir = URL(fileURLWithPath: CommandLine.arguments[1])
-var pages = 0, wrong = 0, worst = 0.0
+var pages = 0, wrong = 0, worst = 0.0, strict = 0.0
 for file in try! FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).filter({ $0.pathExtension == "pdf" }).sorted(by: { $0.path < $1.path }) {
   let stem = file.deletingPathExtension().path
   let pdf = CGPDFDocument(file as CFURL)!
@@ -17,18 +17,25 @@ for file in try! FileManager.default.contentsOfDirectory(at: dir, includingPrope
     let c = CGContext(data: &rgba, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     c.scaleBy(x: 2, y: 2)
     c.drawPDFPage(page)
-    var off = 0, ink = 0
+    var off = 0, ink = 0, far = 0
     ppm.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
       for k in 0..<(w * h) {
         let a = Int(p[head + 1 + k * 3 + 1]), b = Int(rgba[k * 4 + 1])
         if a < 128 || b < 128 { ink += 1 }
-        if abs(a - b) > 64 { off += 1 }
+        if abs(a - b) <= 64 { continue }
+        off += 1
+        // Core Graphics rounds where letters stand, so ink may sit in the pixel beside. More than that is a fault.
+        var here = false, there = false
+        for y in max(0, k / w - 1)...min(h - 1, k / w + 1) { for x in max(0, k % w - 1)...min(w - 1, k % w + 1) { let q = y * w + x
+          if abs(a - Int(rgba[q * 4 + 1])) <= 64 { here = true }; if abs(b - Int(p[head + 1 + q * 3 + 1])) <= 64 { there = true } } }
+        if !here || !there { far += 1 }
       }
     }
-    let share = Double(off) / Double(max(ink, 1))
+    let share = Double(far) / Double(max(ink, 1))
+    strict = max(strict, Double(off) / Double(max(ink, 1)))
     worst = max(worst, share); pages += 1
-    if share > 0.02 { wrong += 1; print(stem, i, "ink off", share) }
+    if share > 0.005 { wrong += 1; print(stem, i, "ink off", share) }
   }
   if FileManager.default.fileExists(atPath: "\(stem)-\(pdf.numberOfPages).ppm") { print("missing page", stem); wrong += 1 }
 }
-print("pages \(pages), wrong \(wrong), worst share of ink off by more than a quarter: \(worst)")
+print("pages \(pages), wrong \(wrong), worst share of ink more than a pixel out: \(worst), different at all: \(strict)")

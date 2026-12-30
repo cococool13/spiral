@@ -59,7 +59,7 @@ def texts(at, files, crowd):
 def entries(page):
     held = collections.OrderedDict()
     for f in page["facts"]:
-        m = re.match(r"((?:exp|edu|proj|lead)-\d+)(?:\.(\w+)|-b-\d+)$", f["spot"])
+        m = re.match(r"((?:exp|edu|proj|lead|more)-\d+)(?:\.(\w+)|-b-\d+)$", f["spot"])
         if m:
             e = held.setdefault(m[1], {"lines": []})
             if m[2]: e[m[2]] = f["text"]
@@ -68,6 +68,7 @@ def entries(page):
 
 def told(tally, kind, ok, note):
     tally[kind][0] += ok; tally[kind][1] += 1
+    look = tally["styles"].setdefault(note.split("-")[1], [0, 0]); look[0] += ok; look[1] += 1
     if not ok: tally["missed"].append((kind, note))
 
 def score_text(page, text, tally, stem):
@@ -135,7 +136,7 @@ def from_simple(page, r, tally, stem):
                 if v: told(tally, f"in {part}", within(v, r.get(part, "")), f"{stem} {key}: {v[:60]!r}")
 
 def tallies(at, files, crowd):
-    out = collections.OrderedDict(); new = lambda: collections.defaultdict(lambda: [0, 0], {"missed": []})
+    out = collections.OrderedDict(); new = lambda: collections.defaultdict(lambda: [0, 0], {"missed": [], "styles": {}})
     read, open_resume, simple = texts(at, files, crowd)
     for who, by in read.items():
         a, b = out.setdefault(("text", who), new()), out.setdefault(("fields", f"linear reader on {who}"), new())
@@ -149,8 +150,9 @@ def tallies(at, files, crowd):
             if k == kind: from_simple(pages[stem], r, t, stem)
     return out
 
-def share(t): 
-    good = sum(v[0] for k, v in t.items() if k != "missed"); of = sum(v[1] for k, v in t.items() if k != "missed")
+EXTRA = ("missed", "styles")
+def share(t):
+    good = sum(v[0] for k, v in t.items() if k not in EXTRA); of = sum(v[1] for k, v in t.items() if k not in EXTRA)
     return f"{100 * good / max(of, 1):5.1f}% of {of}"
 
 if __name__ == "__main__":
@@ -162,7 +164,8 @@ if __name__ == "__main__":
         for (k, who), t in ours.items():
             if k != kind: continue
             p = simplest[k, who]
-            print(f"  {who:36} {share(t):>18}   {share(p):>18}   " + "  ".join(f"{n} {100 * v[0] / v[1]:.1f}/{100 * p[n][0] / max(p[n][1], 1):.1f}" for n, v in t.items() if n != "missed" and v[1]))
+            print(f"  {who:36} {share(t):>18}   {share(p):>18}   " + "  ".join(f"{n} {100 * v[0] / v[1]:.1f}/{100 * p[n][0] / max(p[n][1], 1):.1f}" for n, v in t.items() if n not in EXTRA and v[1]))
+            print(" " * 6 + "  ".join(f"{n} {100 * v[0] / v[1]:.1f}/{100 * p['styles'][n][0] / p['styles'][n][1]:.1f}" for n, v in sorted(t["styles"].items())))
     if worst:
         for (k, who), t in ours.items():
             print(f"\n== {who}: {len(t['missed'])} missed"); print("\n".join(f"  {a}: {b}" for a, b in t["missed"][:worst]))

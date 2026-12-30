@@ -51,6 +51,8 @@ priv const QUIET: u32 = 0x5C5C5C
 fn Ink.rgb(i: Ink, accent: u32) -> u32 { match i { .Text => TEXT, .Quiet => QUIET, .Accent => accent } }
 
 pub struct Press {
+    /// Where the font files are, for the PDF and Word to carry along.
+    priv dir: str
     priv faces: Vec<mac.Obj>
     /// Attributes for a face, size, tracking and colour.
     priv looks: Map<u64, mac.Obj>
@@ -66,14 +68,14 @@ pub fn Press.open(dir: str) -> Press needs { Sys, mac.Cf, std.sys.Fs } fails { N
     let faces: Vec<mac.Obj> = []
     for name in FACES {
         let file = std.sys.Fs.read(std.path.join(dir, "$name.ttf")) catch { std.sys.IoError { .. } => fail NoFaces {} }
-        let data = mac.Cf.data(.None, unjoined(move file))
+        let data = mac.Cf.data(.None, file)
         defer mac.Cf.release(data)
         let .Some(provider) = Sys.provider(data) else { fail NoFaces {} }
         defer mac.Cf.release(provider)
         let .Some(face) = Sys.face(provider) else { fail NoFaces {} }
         faces.push(face)
     }
-    Press { faces: move faces, looks: Map.new(), paras: Map.new(), measured: [] }
+    Press { dir: dir.clone(), faces: move faces, looks: Map.new(), paras: Map.new(), measured: [] }
 }
 
 pub fn Press.close(move p: Press) needs { mac.Cf } {

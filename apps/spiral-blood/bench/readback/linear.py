@@ -55,6 +55,18 @@ def read(text):
                         head.insert(0, ls[back]); taken.add(back); back -= 1
                     if not head and i + 1 < len(ls): head = [ls[i + 1]]; taken.add(i + 1)
                     elif entry: entry["lines"] = [x for x in entry["lines"] if x not in head]
+                else:
+                    # An employer or a title can have a line of its own, above the dated one or under it.
+                    cue = DEGREE if part == "edu" else ROLE
+                    known = split_head(rest, part == "edu")
+                    if not (known[0] and known[1]):
+                        short = lambda k: 0 <= k < len(ls) and k not in taken and not re.match(r"[•–-] ?", ls[k]) and not ls[k].endswith(".") and len(ls[k].split()) <= 12 and not RANGE.search(ls[k])
+                        near = [k for k in (i - 1, i + 1) if short(k)]
+                        wants = (lambda l: PLACE.search(l)) if cue.search(rest) else (lambda l: cue.search(l))
+                        near.sort(key=lambda k: not wants(ls[k]))
+                        if near:
+                            k = near[0]; head.append(ls[k]); taken.add(k)
+                            if entry and k < i: entry["lines"] = [x for x in entry["lines"] if x != ls[k]]
                 who, what, place = split_head("\t".join(head), part == "edu")
                 entry = {"who": who, "what": what, "place": place, "start": m["a"], "end": end, "lines": []}
                 out[part].append(entry)

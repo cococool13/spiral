@@ -12,35 +12,30 @@ def parts(page):
     """[(kind, text)] with kind one of name, text, head, bold, bullet, gap."""
     f = OrderedDict((x["spot"], x["text"]) for x in page["facts"])
     out = [("name", f.get("name", ""))]
-    for k in ("headline", "email", "phone", "location"): 
+    for k in ("headline", "email", "phone", "location"):
         if f.get(k): out.append(("text", f[k]))
     out += [("text", v) for k, v in f.items() if k.startswith("link-")]
     if f.get("summary"): out += [("head", "SUMMARY"), ("text", f["summary"])]
-    done, titles = set(), {"exp": "EXPERIENCE", "proj": "PROJECTS", "lead": "LEADERSHIP", "edu": "EDUCATION"}
-    extra = [h for h in page["headings"] if h not in ("Experience", "Projects", "Leadership", "Education", "Skills")]
-    last = None
-    for spot, text in f.items():
-        section = spot.split("-")[0]
-        if section in titles or section == "more":
-            key = spot.split("-")[1] if section == "more" else section
-            if (section, key) != last:
-                out.append(("head", titles.get(section) or extra.pop(0).upper())); last = (section, key)
-            if "-b-" in spot: out.append(("bullet", text)); continue
-            entry = spot.split(".")[0]
-            if entry in done: continue
-            done.add(entry)
-            get = lambda k: f.get(f"{entry}.{k}", "")
-            out.append(("gap", ""))
-            for kind, t in (("bold", get("who")), ("text", get("what")), ("text", " - ".join(x for x in (get("start"), get("end")) if x)), ("text", get("place"))):
-                if t: out.append((kind, t))
-        elif section == "skills":
-            if last != ("skills",): out.append(("head", "SKILLS")); last = ("skills",); groups = OrderedDict()
-            i = spot.split("-")[1].split(".")[0]; groups.setdefault(i, ["", []])
-            if spot.endswith(".label"): groups[i][0] = text
-            else: groups[i][1].append(text)
-    if last == ("skills",) or any(k.startswith("skills-") for k in f):
-        at = next(i for i, x in enumerate(out) if x == ("head", "SKILLS"))
-        out[at + 1:at + 1] = [("text", (g + ": " if g else "") + ", ".join(v)) for g, v in groups.values()]
+    done, groups = set(), None
+    for x in page["facts"]:
+        spot, text = x["spot"], x["text"]
+        if spot == "heading": out.append(("head", text.upper())); groups = None; continue
+        if spot in ("name", "headline", "email", "phone", "location", "summary") or spot.startswith("link-"): continue
+        if spot.startswith(("skills-", "interests-")):
+            # One line to a group: its label, then all of it.
+            group = spot.split(".")[0].rsplit("-", 1)[0] if not spot.endswith(".label") else spot.split(".")[0]
+            if group != groups: out.append(("text", "")); groups = group
+            was = out[-1][1]
+            out[-1] = ("text", text + ": " if spot.endswith(".label") else was + (", " if was and not was.endswith(": ") else "") + text)
+            continue
+        if "." not in spot: out.append(("bullet", text)); continue
+        entry = spot.split(".")[0]
+        if entry in done: continue
+        done.add(entry)
+        get = lambda k: f.get(f"{entry}.{k}", "")
+        out.append(("gap", ""))
+        for kind, t in (("bold", get("who")), ("text", get("what")), ("text", " - ".join(x for x in (get("start"), get("end")) if x)), ("text", get("place"))):
+            if t: out.append((kind, t))
     return out
 
 def write(page, stem):

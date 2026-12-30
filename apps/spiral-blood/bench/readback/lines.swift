@@ -57,12 +57,13 @@ for file in list(dir, "xml") {
     style.minimumLineHeight = gap.at("line")! / 20; style.maximumLineHeight = gap.at("line")! / 20
     let stops = pr.one("tabs")?.elements(forName: "w:tab").filter { $0.attribute(forName: "w:val")!.stringValue == "right" }.count ?? 0
     style.tabStops = (pr.one("tabs")?.elements(forName: "w:tab") ?? []).map { NSTextTab(textAlignment: $0.attribute(forName: "w:val")!.stringValue == "right" ? .right : .left, location: $0.at("pos")! / 20) }
+    if pr.one("bidi") != nil { style.tabStops = style.tabStops.map { NSTextTab(textAlignment: $0.alignment == .right ? .left : .right, location: $0.location) } }
     switch pr.one("jc")?.attribute(forName: "w:val")?.stringValue { case "center": style.alignment = .center; case "right": style.alignment = .right; default: style.alignment = pr.one("bidi") != nil ? .right : .left }
     let text = NSTextStorage()
     // Zero would turn kerning off, not leave it alone.
     for r in try! p.nodes(forXPath: ".//w:r") as! [XMLElement] {
       let f = r.one("rPr")!, bits = (f.one("b") != nil ? 2 : 0) + (f.one("i") != nil ? 1 : 0), family = f.one("rFonts")!.attribute(forName: "w:ascii")!.stringValue!
-      guard let face = faces[family]?[bits] else { note("\(name): no \(family) \(bits)"); continue }
+      let face = faces[family]?[bits] ?? NSFontManager.shared.font(withFamily: family, traits: bits > 1 ? .boldFontMask : [], weight: 5, size: 10)?.fontName ?? "Helvetica"
       let rgb = Int(f.one("color")!.attribute(forName: "w:val")!.stringValue!, radix: 16)!
       let s = r.one("tab") != nil ? "\t" : r.one("t")!.attribute(forName: "text")!.stringValue!
       text.append(NSAttributedString(string: f.one("caps") != nil ? s.uppercased() : s, attributes: [.font: NSFont(name: face, size: f.one("sz")!.at("val")! / 2)!, .kern: max(abs((f.one("spacing")?.at("val") ?? 0) / 20), 1e-6) * ((f.one("spacing")?.at("val") ?? 0) < 0 ? -1 : 1), .paragraphStyle: style, .strikethroughStyle: f.one("strike") != nil ? 1 : 0, .foregroundColor: NSColor(srgbRed: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255, alpha: 1)]))
@@ -79,13 +80,13 @@ for file in list(dir, "xml") {
       layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: box)) { rect, _, _, glyphs, _ in
         let r = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         var s = all.substring(with: r), from = r.location
-        if r.location == 0, let t = s.range(of: "\t"), all.components(separatedBy: "\t").count - 1 > stops { from += s[..<t.upperBound].utf16.count; s = String(s[t.upperBound...]) }
+        if r.location == 0, hang > 0, let t = s.range(of: "\t"), all.components(separatedBy: "\t").count - 1 > stops { from += s[..<t.upperBound].utf16.count; s = String(s[t.upperBound...]) }
         // A date at the far edge comes after the words.
         s = String(s.prefix { $0 != "\t" })
         have.append((s, sheet, x0 + Double(layout.location(forGlyphAt: layout.glyphIndexForCharacter(at: from)).x + rect.minX), y + Double(rect.minY)))
       }
       y += Double(layout.usedRect(for: box).height)
-      if y > sections[paper].one("pgSz")!.at("h")! / 20 - margin("bottom") + 0.05 { over += 1; note("\(name): runs over page \(sheet + 1)") }
+      if y > sections[paper].one("pgSz")!.at("h")! / 20 - margin("bottom") + 0.05 { over += 1; note("\(name): runs over page \(sheet + 1) by \(y - sections[paper].one("pgSz")!.at("h")! / 20 + margin("bottom"))") }
     } else { framed += 1; y -= first ? 0 : (gap.at("before") ?? 0) / 20 }
     if pr.one("sectPr") != nil { paper += 1; sheet += 1; y = margin("top"); first = true }
   }

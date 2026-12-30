@@ -27,7 +27,7 @@ priv fn cf_dictionary(keys: [str], values: Vec<mac.Obj>) -> mac.Obj needs { Sys,
 }
 
 /// The file, or nothing if Core Graphics can't make one.
-pub fn Press.pdf(mut p: Press, f: Fitted, doc: resume.Doc) -> Vec<u8> needs { Sys, mac.Cf } {
+pub fn Press.pdf(mut p: Press, f: Fitted, doc: resume.Doc) -> Vec<u8> needs { Sys, mac.Cf, std.sys.Fs } {
     let data = Sys.growing(.None, 0)
     defer mac.Cf.release(data)
     let to = Sys.consumer(data)
@@ -40,6 +40,8 @@ pub fn Press.pdf(mut p: Press, f: Fitted, doc: resume.Doc) -> Vec<u8> needs { Sy
     let spoken = cf_dictionary(["CGPDFTagPropertyLanguageText"], [cf_text(language(f))])
     defer mac.Cf.release(spoken)
     let all = pieces(f)
+    let twins: Vec<Twin> = []
+    defer for t in twins { mac.Cf.release(t.face) }
     for sheet in 0..f.sheets {
         let tall = sheet_height(f.height, sheet)
         let box: Vec<u8> = []
@@ -63,7 +65,7 @@ pub fn Press.pdf(mut p: Press, f: Fitted, doc: resume.Doc) -> Vec<u8> needs { Sy
             if point && !marked { Sys.tag(c, LIST_ITEM, .None) }
             Sys.tag(c, part.element(), .None)
             for i in piece.from..piece.to {
-                p.engrave(c, f.lines[i], tall)
+                p.engrave(c, mut twins, f.lines[i], tall, if i + 1 < piece.to { .None } else if part is .Name || (part is .Section && block.place is .Rail) { .Some((0.0, REF * -1.4)) } else { .Some((f.lines[i].width * REF / f.lines[i].size, 0.0)) })
             }
             Sys.untag(c)
             marked = part == .Mark
@@ -98,9 +100,29 @@ fn Press.link(p: Press, c: mac.Obj, f: Fitted, s: Say, to: str, sheet: u64, tall
     }
 }
 
+/// A face of ours as the PDF carries it. Its glyphs are the same, and `unjoined` says what is not.
+priv struct Twin { name: str, face: mac.Obj }
+
+/// `font` in its twin's face. One the page borrowed from the Mac stays as it is.
+priv fn Press.twin(p: Press, mut twins: Vec<Twin>, font: mac.Obj) -> mac.Obj needs { Sys, mac.Cf, std.sys.Fs } {
+    let name = name_of(font)
+    if twins.find_index({ t => t.name == name }) is .Some(i) { return Sys.font(twins[i].face, Sys.font_size(font), .None, .None) }
+    let .Some(i) = p.ours(name) else { return mac.Cf.retain(font) }
+    let file = std.sys.Fs.read(std.path.join(p.dir, "${FACES[i]}.ttf")) catch { std.sys.IoError { .. } => return mac.Cf.retain(font) }
+    let data = mac.Cf.data(.None, unjoined(move file))
+    defer mac.Cf.release(data)
+    let .Some(from) = Sys.provider(data) else { return mac.Cf.retain(font) }
+    defer mac.Cf.release(from)
+    let .Some(face) = Sys.face(from) else { return mac.Cf.retain(font) }
+    twins.push(Twin { name: move name, face })
+    Sys.font(face, Sys.font_size(font), .None, .None)
+}
+
 /// Draws a line as glyphs. Core Text would draw the same marks, but it cuts each joined pair such as
 /// "fi" out of its word, and programs that read the file back lose it.
-fn Press.engrave(mut p: Press, c: mac.Obj, l: Placed, tall: f64) needs { Sys, mac.Cf } {
+/// `end` is where the space that closes the paragraph goes, in the line's own measure. Below the line, it
+/// tells a reader that what comes next is not part of it.
+fn Press.engrave(mut p: Press, c: mac.Obj, mut twins: Vec<Twin>, l: Placed, tall: f64, end: Option<(f64, f64)>) needs { Sys, mac.Cf, std.sys.Fs } {
     let line = p.line(l.para, Reach { from: l.from, to: l.to, x: l.start, width: 0.0 })
     let runs = Sys.runs(line)
     let font_key = cf_text("NSFont")
@@ -120,7 +142,21 @@ fn Press.engrave(mut p: Press, c: mac.Obj, l: Placed, tall: f64) needs { Sys, ma
         Sys.glyphs(run, move mac.Range { at: 0, len: 0 }, mut glyphs)
         Sys.places(run, move mac.Range { at: 0, len: 0 }, mut places)
         if Sys.value(look, color_key) is .Some(ink) { Sys.fill_color(c, ink) }
-        if Sys.value(look, font_key) is .Some(font) { Sys.draw_glyphs(font, glyphs, places, n, c) }
+        let .Some(shown) = Sys.value(look, font_key) else { continue }
+        let font = p.twin(mut twins, shown)
+        defer mac.Cf.release(font)
+        // A PDF counts in thousandths of the size. In a font that does not, each letter is a little out,
+        // so every word is put in its place afresh.
+        let whole = Sys.units(font) == 1000
+        let gap = [0u16]
+        let _ = Sys.glyph_of(font, [32], mut gap, 1)
+        let from: u64 = 0
+        for at in 0..n {
+            if at + 1 < n && (whole || !(glyphs[at] == gap[0] && glyphs[at + 1] != gap[0])) { continue }
+            Sys.draw_glyphs(font, glyphs[from..at + 1], places[from * 2..(at + 1) * 2], at + 1 - from, c)
+            from = at + 1
+        }
+        if end is .Some((x, y)) && i + 1 == Sys.count(runs) { Sys.draw_glyphs(font, gap, [x, y], 1, c) }
     }
     Sys.restore(c)
 }
