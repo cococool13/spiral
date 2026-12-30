@@ -1,0 +1,186 @@
+/// The parts of AppKit and Core Animation the band is made of. Only `sheet.blood` calls them.
+namespace strip
+
+pub shareable extern service Sys {
+    @objc_class("NSApplication") priv fn app_class() -> mac.Class
+    @objc_class("NSPanel") priv fn panel_class() -> mac.Class
+    @objc_class("NSView") priv fn view_class() -> mac.Class
+    @objc_class("NSObject") priv fn object_class() -> mac.Class
+    @objc_class("NSEvent") priv fn event_class() -> mac.Class
+    @objc_class("NSWindow") priv fn any_window_class() -> mac.Class
+    @objc_class("NSDate") priv fn date_class() -> mac.Class
+    @objc_class("NSColor") priv fn color_class() -> mac.Class
+    @objc_class("NSFont") priv fn font_class() -> mac.Class
+    @objc_class("NSMenu") priv fn menu_class() -> mac.Class
+    @objc_class("NSMenuItem") priv fn item_class() -> mac.Class
+    @objc_class("NSTextField") priv fn field_class() -> mac.Class
+    @objc_class("NSButton") priv fn button_class() -> mac.Class
+    @objc_class("NSMutableArray") priv fn list_class() -> mac.Class
+    @objc_class("NSMutableAttributedString") priv fn rich_class() -> mac.Class
+    @objc_class("NSAppearance") priv fn look_class() -> mac.Class
+    @objc_class("NSRunLoop") priv fn loop_class() -> mac.Class
+    @objc_class("NSWorkspace") priv fn workspace_class() -> mac.Class
+    @objc_class("NSTrackingArea") priv fn area_class() -> mac.Class
+    @objc_class("NSAccessibilityElement") priv fn spoken_class() -> mac.Class
+    @objc_class("CALayer") priv fn layer_class() -> mac.Class
+    @objc_class("CATextLayer") priv fn text_class() -> mac.Class
+    @objc_class("CAGradientLayer") priv fn gradient_class() -> mac.Class
+    @objc_class("CATransaction") priv fn transaction_class() -> mac.Class
+
+    @objc("alloc") priv fn alloc(c: mac.Class) -> mac.Obj
+    @objc("new") priv fn new(c: mac.Class) -> mac.Obj
+
+    // The app and its events.
+    @objc("sharedApplication") priv fn shared(c: mac.Class) -> mac.Obj
+    @objc("setActivationPolicy:") priv fn policy(a: mac.Obj, p: i64) -> bool
+    @objc("finishLaunching") priv fn launched(a: mac.Obj)
+    @objc("activateIgnoringOtherApps:") priv fn activate(a: mac.Obj, on: bool)
+    @objc("deactivate") priv fn deactivate(a: mac.Obj)
+    @objc("delegate") priv fn delegate(a: mac.Obj) -> Option<mac.Obj>
+    @objc("setDelegate:") priv fn set_delegate(a: mac.Obj, d: Option<mac.Obj>)
+    @objc("mainMenu") priv fn main_menu(a: mac.Obj) -> Option<mac.Obj>
+    @objc("setMainMenu:") priv fn set_main_menu(a: mac.Obj, m: Option<mac.Obj>)
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") priv fn next_event(a: mac.Obj, mask: u64, until: mac.Obj, mode: mac.Obj, take: bool) -> Option<mac.Obj>
+    @objc("sendEvent:") priv fn send(a: mac.Obj, e: mac.Obj)
+    @objc("postEvent:atStart:") priv fn post(a: mac.Obj, e: mac.Obj, first: bool)
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:") priv fn note(c: mac.Class, kind: u64, move at: mac.Point, flags: u64, time: f64, window: i64, context: Option<mac.Obj>, sub: i16, one: i64, two: i64) -> Option<mac.Obj>
+    @objc("dateWithTimeIntervalSinceNow:") priv fn soon(c: mac.Class, s: f64) -> mac.Obj
+    @objc("type") priv fn kind(e: mac.Obj) -> u64
+    @objc("subtype") priv fn sub(e: mac.Obj) -> i16
+    @objc("data1") priv fn one(e: mac.Obj) -> i64
+    @objc("data2") priv fn two(e: mac.Obj) -> i64
+    @objc("window") priv fn window_of(e: mac.Obj) -> Option<mac.Obj>
+    @objc("windowNumber") priv fn number(w: mac.Obj) -> i64
+    @objc("keyCode") priv fn key(e: mac.Obj) -> u16
+    @objc("modifierFlags") priv fn flags(e: mac.Obj) -> u64
+    @objc("charactersIgnoringModifiers") priv fn letters(e: mac.Obj) -> Option<mac.Obj>
+    @objc("scrollingDeltaX") priv fn dx(e: mac.Obj) -> f64
+    @objc("scrollingDeltaY") priv fn dy(e: mac.Obj) -> f64
+    @objc("hasPreciseScrollingDeltas") priv fn precise(e: mac.Obj) -> bool
+    @objc("mouseLocation") priv fn mouse(c: mac.Class) -> mac.Point
+    @objc("windowNumberAtPoint:belowWindowWithWindowNumber:") priv fn window_at(c: mac.Class, move p: mac.Point, below: i64) -> i64
+    priv fn windows(which: u32, under: u32) -> mac.Obj = "CGWindowListCopyWindowInfo"
+    priv fn setting(key: mac.Obj, app: mac.Obj) -> Option<mac.Obj> = "CFPreferencesCopyAppValue"
+    priv fn reread(app: mac.Obj) -> bool = "CFPreferencesAppSynchronize"
+    @objc("doubleValue") priv fn float(n: mac.Obj) -> f64
+    @objc("sharedWorkspace") priv fn workspace(c: mac.Class) -> mac.Obj
+    @objc("accessibilityDisplayShouldReduceMotion") priv fn calm(w: mac.Obj) -> bool
+    @objc("openURL:") priv fn open_page(w: mac.Obj, u: mac.Obj) -> bool
+
+    // Screens and the frame clock.
+    @objc("visibleFrame") priv fn visible(s: mac.Obj) -> mac.Rect
+    @objc("displayLinkWithTarget:selector:") priv fn link(s: mac.Obj, target: mac.Obj, action: mac.Selector) -> mac.Obj
+    @objc("addToRunLoop:forMode:") priv fn join(l: mac.Obj, r: mac.Obj, mode: mac.Obj)
+    @objc("setPaused:") priv fn pause(l: mac.Obj, on: bool)
+    @objc("invalidate") priv fn end(l: mac.Obj)
+    @objc("targetTimestamp") priv fn due(l: mac.Obj) -> f64
+    @objc("currentRunLoop") priv fn run_loop(c: mac.Class) -> mac.Obj
+
+    // The window.
+    @objc("initWithContentRect:styleMask:backing:defer:") priv fn init_window(w: mac.Obj, move r: mac.Rect, style: u64, backing: u64, later: bool) -> mac.Obj
+    @objc("setLevel:") priv fn level(w: mac.Obj, n: i64)
+    @objc("setCollectionBehavior:") priv fn behave(w: mac.Obj, n: u64)
+    @objc("setOpaque:") priv fn opaque(w: mac.Obj, on: bool)
+    @objc("setHasShadow:") priv fn shadow(w: mac.Obj, on: bool)
+    @objc("setHidesOnDeactivate:") priv fn hides(w: mac.Obj, on: bool)
+    @objc("setReleasedWhenClosed:") priv fn frees(w: mac.Obj, on: bool)
+    @objc("setAppearance:") priv fn set_look(w: mac.Obj, a: mac.Obj)
+    @objc("appearanceNamed:") priv fn look(c: mac.Class, name: mac.Obj) -> mac.Obj
+    @objc("setBackgroundColor:") priv fn ground(w: mac.Obj, c: mac.Obj)
+    @objc("contentView") priv fn view(w: mac.Obj) -> mac.Obj
+    @objc("setContentView:") priv fn set_view(w: mac.Obj, v: mac.Obj)
+    @objc("setTitle:") priv fn set_title(w: mac.Obj, s: mac.Obj)
+    @objc("setFrame:display:") priv fn move_window(w: mac.Obj, move r: mac.Rect, now: bool)
+    @objc("makeKeyAndOrderFront:") priv fn front(w: mac.Obj, from: Option<mac.Obj>)
+    @objc("orderFrontRegardless") priv fn front_anyway(w: mac.Obj)
+    @objc("orderOut:") priv fn out(w: mac.Obj, from: Option<mac.Obj>)
+    @objc("isKeyWindow") priv fn is_key(w: mac.Obj) -> bool
+    @objc("makeFirstResponder:") priv fn focus(w: mac.Obj, v: mac.Obj) -> bool
+    @objc("fieldEditor:forObject:") priv fn editor(w: mac.Obj, make: bool, whom: mac.Obj) -> Option<mac.Obj>
+
+    // Views and layers.
+    @objc("setWantsLayer:") priv fn wants_layer(v: mac.Obj, on: bool)
+    @objc("layer") priv fn layer(v: mac.Obj) -> mac.Obj
+    @objc("setLayer:") priv fn set_layer(v: mac.Obj, l: mac.Obj)
+    @objc("addSubview:") priv fn add_view(v: mac.Obj, k: mac.Obj)
+    @objc("initWithRect:options:owner:userInfo:") priv fn init_area(a: mac.Obj, move r: mac.Rect, options: u64, owner: mac.Obj, info: Option<mac.Obj>) -> mac.Obj
+    @objc("addTrackingArea:") priv fn track(v: mac.Obj, a: mac.Obj)
+    @objc("addSublayer:") priv fn add(l: mac.Obj, k: mac.Obj)
+    @objc("setFrame:") priv fn place(o: mac.Obj, move r: mac.Rect)
+    @objc("setHidden:") priv fn hide(o: mac.Obj, on: bool)
+    @objc("setPosition:") priv fn put(l: mac.Obj, move p: mac.Point)
+    @objc("setAnchorPoint:") priv fn anchor(l: mac.Obj, move p: mac.Point)
+    @objc("setContents:") priv fn contents(l: mac.Obj, i: Option<mac.Obj>)
+    @objc("setContentsScale:") priv fn sharp(l: mac.Obj, s: f64)
+    @objc("setCornerRadius:") priv fn round(l: mac.Obj, r: f64)
+    @objc("setMasksToBounds:") priv fn mask(l: mac.Obj, on: bool)
+    @objc("setZPosition:") priv fn z(l: mac.Obj, n: f64)
+    @objc("setOpacity:") priv fn opacity(l: mac.Obj, o: f32)
+    @objc("setAlphaValue:") priv fn alpha(v: mac.Obj, a: f64)
+    @objc("setColors:") priv fn colors(l: mac.Obj, list: mac.Obj)
+    @objc("setTruncationMode:") priv fn cut(l: mac.Obj, s: mac.Obj)
+    @objc("begin") priv fn begin(c: mac.Class)
+    @objc("commit") priv fn commit(c: mac.Class)
+    @objc("flush") priv fn flush(c: mac.Class)
+    @objc("setAnimationDuration:") priv fn pace(c: mac.Class, s: f64)
+    @objc("setDisableActions:") priv fn still(c: mac.Class, on: bool)
+
+    // Words and buttons.
+    @objc("colorWithSRGBRed:green:blue:alpha:") priv fn rgb(c: mac.Class, r: f64, g: f64, b: f64, a: f64) -> mac.Obj
+    @objc("CGColor") priv fn cg(c: mac.Obj) -> mac.Obj
+    @objc("systemFontOfSize:weight:") priv fn font(c: mac.Class, size: f64, weight: f64) -> mac.Obj
+    @objc("initWithString:attributes:") priv fn init_rich(s: mac.Obj, text: mac.Obj, how: mac.Obj) -> mac.Obj
+    @objc("appendAttributedString:") priv fn append(s: mac.Obj, more: mac.Obj)
+    @objc("size") priv fn size(s: mac.Obj) -> mac.Extent
+    @objc("setString:") priv fn string(l: mac.Obj, s: Option<mac.Obj>)
+    @objc("stringValue") priv fn typed(f: mac.Obj) -> mac.Obj
+    @objc("setStringValue:") priv fn set_typed(f: mac.Obj, s: mac.Obj)
+    @objc("setPlaceholderAttributedString:") priv fn hint(f: mac.Obj, s: mac.Obj)
+    @objc("setFont:") priv fn set_font(o: mac.Obj, f: mac.Obj)
+    @objc("setTextColor:") priv fn ink(f: mac.Obj, c: mac.Obj)
+    @objc("setBezeled:") priv fn bezel(f: mac.Obj, on: bool)
+    @objc("setBordered:") priv fn border(f: mac.Obj, on: bool)
+    @objc("setDrawsBackground:") priv fn fills(f: mac.Obj, on: bool)
+    @objc("setFocusRingType:") priv fn ring(f: mac.Obj, n: u64)
+    @objc("setUsesSingleLineMode:") priv fn single(f: mac.Obj, on: bool)
+    @objc("setInsertionPointColor:") priv fn caret(e: mac.Obj, c: mac.Obj)
+    @objc("hasMarkedText") priv fn composing(e: mac.Obj) -> bool
+    @objc("buttonWithTitle:target:action:") priv fn button(c: mac.Class, title: mac.Obj, target: mac.Obj, action: mac.Selector) -> mac.Obj
+    @objc("setAttributedTitle:") priv fn title(b: mac.Obj, s: mac.Obj)
+    @objc("setTag:") priv fn set_tag(o: mac.Obj, n: i64)
+    @objc("tag") priv fn tag(o: mac.Obj) -> i64
+
+    // Menus.
+    @objc("addItem:") priv fn add_item(m: mac.Obj, i: mac.Obj)
+    @objc("initWithTitle:") priv fn init_menu(m: mac.Obj, title: mac.Obj) -> mac.Obj
+    @objc("initWithTitle:action:keyEquivalent:") priv fn init_item(i: mac.Obj, title: mac.Obj, action: Option<mac.Selector>, key: mac.Obj) -> mac.Obj
+    @objc("setSubmenu:") priv fn submenu(i: mac.Obj, m: mac.Obj)
+    @objc("setTarget:") priv fn target(i: mac.Obj, t: Option<mac.Obj>)
+
+    // What VoiceOver reads.
+    @objc("addObject:") priv fn push(a: mac.Obj, o: mac.Obj)
+    @objc("setAccessibilityRole:") priv fn set_role(o: mac.Obj, role: mac.Obj)
+    @objc("setAccessibilityLabel:") priv fn set_label(o: mac.Obj, s: mac.Obj)
+    @objc("setAccessibilityIdentifier:") priv fn set_name(o: mac.Obj, s: mac.Obj)
+    @objc("accessibilityIdentifier") priv fn name(o: mac.Obj) -> mac.Obj
+    @objc("setAccessibilityParent:") priv fn set_parent(o: mac.Obj, p: mac.Obj)
+    @objc("setAccessibilityFrameInParentSpace:") priv fn set_spot(o: mac.Obj, move r: mac.Rect)
+    @objc("setAccessibilityChildren:") priv fn set_children(o: mac.Obj, all: mac.Obj)
+    priv fn tell(o: mac.Obj, what: mac.Obj, info: mac.Obj) = "NSAccessibilityPostNotificationWithUserInfo"
+
+    // Our own classes. Each method only posts an event, so everything arrives in one queue.
+    @c_symbol("spiral_strip_yes") priv fn yes_imp() -> std.ffi.CFn<fn(mac.Obj, mac.Selector) -> bool>
+    @c_symbol("spiral_strip_frame") priv fn frame_imp() -> std.ffi.CFn<fn(mac.Obj, mac.Selector, mac.Obj) -> ()>
+    @c_symbol("spiral_strip_press") priv fn press_imp() -> std.ffi.CFn<fn(mac.Obj, mac.Selector, mac.Obj) -> ()>
+    @c_symbol("spiral_strip_quit") priv fn quit_imp() -> std.ffi.CFn<fn(mac.Obj, mac.Selector, mac.Obj) -> u64>
+    @c_symbol("spiral_strip_reopen") priv fn reopen_imp() -> std.ffi.CFn<fn(mac.Obj, mac.Selector, mac.Obj, bool) -> bool>
+    @c_symbol("spiral_strip_spoken") priv fn spoken_imp() -> std.ffi.CFn<fn(mac.Obj, mac.Selector) -> bool>
+    priv fn selector(name: std.ffi.CStr) -> mac.Selector = "sel_registerName"
+    priv fn new_class(parent: mac.Class, name: std.ffi.CStr, extra: u64) -> Option<mac.Class> = "objc_allocateClassPair"
+    priv fn register(c: mac.Class) = "objc_registerClassPair"
+    priv fn find_class(name: std.ffi.CStr) -> Option<mac.Class> = "objc_getClass"
+    priv fn on_ask(c: mac.Class, s: mac.Selector, imp: std.ffi.CFn<fn(mac.Obj, mac.Selector) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn on_send(c: mac.Class, s: mac.Selector, imp: std.ffi.CFn<fn(mac.Obj, mac.Selector, mac.Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn on_quit(c: mac.Class, s: mac.Selector, imp: std.ffi.CFn<fn(mac.Obj, mac.Selector, mac.Obj) -> u64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn on_reopen(c: mac.Class, s: mac.Selector, imp: std.ffi.CFn<fn(mac.Obj, mac.Selector, mac.Obj, bool) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+}

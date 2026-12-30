@@ -1,17 +1,13 @@
 namespace trial
 
-/// `TRIAL=<folder>`: one visit in the real window with the real picture sources. First run, gallery,
-/// set a wallpaper, put the desktop back, build a resume, open Settings. A screenshot of each step
-/// lands in the folder. Exits 0 only when the desktop ends as it began.
-///
-/// macOS reports a moving or system wallpaper as a stand-in still with no placement, and no public
-/// call can put it back, so that desktop is left alone.
+/// `TRIAL=<folder>`: one visit in the real app. This script presses what the big window has; the band is
+/// used from outside by `visit.py`, with the real pointer and keys, and its Resume button hands the visit
+/// back. Exits 0 only when every step came.
 priv struct Visit {
     folder: str
     exit: u8 = 0
     stage: u64 = 0
     since: u64 = 0
-    before: Vec<mac.Screen> = []
 }
 
 priv const PATIENCE_NS: u64 = 30_000_000_000
@@ -54,6 +50,14 @@ priv layer guard.License.Paid: guard.License {
     fn provider_key(_p: guard.Provider) -> Option<str> { .None }
 }
 
+/// `OFFLINE=1`: a Mac without a connection.
+priv layer mac.Http.Cut(off: bool): mac.Http needs { mac.Http } {
+    fn send(r: mac.Request) -> mac.Response fails { mac.HttpError } {
+        if off { fail .Offline }
+        mac.Http.send(r)?
+    }
+}
+
 priv layer words.Keys.Empty: words.Keys {
     fn get(_provider: str) -> Option<std.Redacted<str>> { .None }
     fn set(_provider: str, _key: std.Redacted<str>) fails { words.Error } { fail words.Error { message: "No keys here." } }
@@ -69,7 +73,7 @@ priv fn Visit.next(mut m: Visit, now: u64, name: str, mut r: ui.app.Runner<ui.ap
 
 priv service Verdict { fn code() -> u8 }
 
-priv layer app.Visitor.Script(move folder: str): app.Visitor, Verdict needs { ui.WindowHost, mac.Desktop, std.sys.Clock, std.sys.Stdio } {
+priv layer app.Visitor.Script(move folder: str): app.Visitor, Verdict needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio } {
     let visit: std.sync.Mutex<Visit> = first_look(folder)
     fn here() -> bool { true }
     fn step(mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>) { visit.with({ mut m => m.step(mut s, mut r) }) }
@@ -84,11 +88,10 @@ priv fn press(mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>, move
     let _ = r.send(mut s, ui.app.MAIN, move msg, { mut s, move m, mut cmds => app.update(mut s, move m, mut cmds) })
 }
 
-priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>) needs { ui.WindowHost, mac.Desktop, std.sys.Clock, std.sys.Stdio } {
+priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>) needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio } {
     let now = std.sys.Clock.now()
     if m.since == 0 {
         m.since = now
-        m.before = mac.Desktop.capture()
     }
     let waited = now - m.since
     if waited < SETTLE_NS { return }
@@ -98,41 +101,19 @@ priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.M
             press(mut s, mut r, .Prefs { m: .Continue })
             return
         }
-        1 => if s.wall.pictures.len() >= 12 && !s.wall.loading {
-            say("${s.wall.items.len()} found, ${s.wall.pictures.len()} pictures shown")
-            m.next(now, "gallery", mut r)
-            if m.before.any({ d => d.scaling.is_none() }) {
-                say("this desktop is not a plain picture, so it was left alone")
-                m.stage = 3
-            } else {
-                press(mut s, mut r, .Wall { m: .Set { at: 0 } })
-            }
+        1 => {
+            if s.tool() is .Some(.Resume) { m.next(now, "resume", mut r) }
+            // As long as whoever is on the band takes.
             return
         }
-        2 => if s.wall.applied > 0 && s.wall.setting.is_empty() {
-            let set = mac.Desktop.capture()
-            say("desktop is ${std.path.file_name(set[0].path) ?? ""}, says “${s.wall.toast}”")
-            if set == m.before || !set[0].path.contains(s.wall.current) { m.exit = 1 }
-            m.next(now, "set", mut r)
-            press(mut s, mut r, .Wall { m: .Undo })
-            return
-        }
-        3 => {
-            let same = mac.Desktop.capture() == m.before
-            say(if same { "desktop is as it was" } else { "DESKTOP DIFFERS" })
-            if !same { m.exit = 1 }
-            m.next(now, "back", mut r)
-            press(mut s, mut r, .Prefs { m: .Open { tool: .Resume } })
-            return
-        }
-        4 => {
-            m.next(now, "resume", mut r)
+        2 => {
             press(mut s, mut r, .Desk { m: .PasteText })
             press(mut s, mut r, .Desk { m: .Write { box: .Paste, stroke: .Type { text: SAMPLE } } })
             press(mut s, mut r, .Desk { m: .ReadPaste })
+            m.stage += 1
             return
         }
-        5 => if s.desk.stage is .Editor && !s.desk.pages.is_empty() {
+        3 => if s.desk.stage is .Editor && !s.desk.pages.is_empty() {
             say("resume of ${s.desk.now.draft.doc.contact.name}: ${s.desk.pages.len()} page")
             m.next(now, "editor", mut r)
             press(mut s, mut r, .Prefs { m: .Settings })
@@ -145,22 +126,16 @@ priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.M
         }
     }
     if waited > PATIENCE_NS {
-        say("gave up at step ${m.stage}: ${s.wall.error ?? s.wall.toast} ${s.desk.read_error} ${s.desk.page_error}")
+        say("gave up at step ${m.stage}: ${s.desk.read_error} ${s.desk.page_error}")
         m.exit = 1
-        if s.wall.applied > 0 && m.stage < 4 {
-            press(mut s, mut r, .Wall { m: .Restore })
-            m.stage = 3
-            m.since = now
-        } else {
-            r.request_quit()
-        }
+        r.request_quit()
     }
 }
 
 pub fn main() -> u8 {
     provide {
         std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, std.Unsafe
-        mac.Cf, mac.Ns, mac.HttpSys, mac.PictureSys, mac.DesktopSys, mac.DropSys, mac.BellSys
+        mac.Cf, mac.Ns, mac.HttpSys, mac.PictureSys, mac.DesktopSys, mac.DropSys, mac.BellSys, strip.Sys, stage.Sys
         paper.Sys, paper.ReadSys, words.PidSys, words.FetchSys, guard.BundleSys, live.HelperSys
     } {
         let folder = std.sys.Env.var("TRIAL") ?? "build/trial"
@@ -172,10 +147,10 @@ pub fn main() -> u8 {
         let .Some(bell) = mac.Bell.open() else { return 2 }
         let code: u8 = 1
         provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Memory(.Off, false), guard.Vault.Memory, words.Llama.Live, ui.desktop.Host.Memory, desk.Signal.Live(bell), guard.License.Paid, words.Keys.Empty } {
-            provide { engine.Net.Live(root.clone()), app.Visitor.Script(folder.clone()) } {
+            provide { mac.Http.Cut(std.sys.Env.var("OFFLINE") is .Some(_)) } { provide { engine.Net.Live(root.clone()), app.Visitor.Script(folder.clone()) } {
                 app.run(h, bell)
                 code = Verdict.code()
-            }
+            } }
         }
         bell.close()
         code

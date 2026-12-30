@@ -53,10 +53,16 @@ pub fn open(root: str) -> Stage needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
 /// The work that shows the picture, from its preview. The desktop itself does not change.
 pub fn Stage.look(mut s: Stage, picture: Picture) -> Job needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
     s.follow_screens()
+    begin(mut s, picture)
+    s.job(picture, picture.preview, .Look)
+}
+
+priv fn begin(mut s: Stage, picture: Picture) {
     s.picture = .Some(picture.clone())
     s.turn += 1
     s.leaving = false
-    s.job(picture, picture.preview, .Look)
+    // What is sharp now is the last picture.
+    if s.glass is .Sharp { s.glass = .Preview }
 }
 
 /// The work that makes the picture looked at sharp, or nothing when there is none.

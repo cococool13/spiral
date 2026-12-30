@@ -176,3 +176,11 @@ test "history written by the Tauri app still reads" {
     assert h.undo[0][0].path == "/b.jpg"
     assert std.json.encode(h) == old
 }
+
+test "a Commons file is found from its title alone" {
+    // Checked against upload.wikimedia.org, 2026-12-30.
+    assert core.commons.file_url("048 Eiger at end of Sunset Photo by Giles Laurent.jpg", 500, 7952) == "https://upload.wikimedia.org/wikipedia/commons/thumb/2/2c/048_Eiger_at_end_of_Sunset_Photo_by_Giles_Laurent.jpg/500px-048_Eiger_at_end_of_Sunset_Photo_by_Giles_Laurent.jpg"
+    // No wider than asked for: the file itself.
+    assert !core.commons.file_url("a.jpg", 3840, 3840).contains("/thumb/")
+    assert core.commons.page_url("A b?.jpg") == "https://commons.wikimedia.org/wiki/File:A_b%3F.jpg"
+}

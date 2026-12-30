@@ -110,3 +110,32 @@ priv fn item(file: File, floor: core.Size) -> Option<core.Item> {
         })
     })
 }
+
+/// The widths Commons makes. Anything else is refused.
+pub const SMALL: u64 = 500
+pub const LARGE: u64 = 1920
+pub const HUGE: u64 = 3840
+
+/// Where a file is, `width` pixels across or whole when it is no wider. Worked out from its title, so
+/// nobody is asked.
+pub fn file_url(title: str, width: u64, whole: u64) -> str {
+    let name = title.replace(" ", "_")
+    let sum = std.crypto.md5(std.bytes.of_str(name))
+    let folder = ""
+    for i in 0..2u64 {
+        let digit = if i == 0 { sum[0] >> 4 } else { sum[0] & 15 }
+        folder.push_byte(std.enc.hex_digit_lower(digit.to_u64()))
+    }
+    let safe = ""
+    std.url.encode_component(mut safe, name)
+    let base = "https://upload.wikimedia.org/wikipedia/commons"
+    let at = "${folder[..1]}/$folder/$safe"
+    if width < whole { "$base/thumb/$at/${width}px-$safe" } else { "$base/$at" }
+}
+
+/// The page that says who made it and how it may be used.
+pub fn page_url(title: str) -> str {
+    let url = "https://commons.wikimedia.org/wiki/File:"
+    std.url.encode_component(mut url, title.replace(" ", "_"))
+    url
+}

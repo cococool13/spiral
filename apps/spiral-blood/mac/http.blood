@@ -32,6 +32,8 @@ pub fn Cancel.close(c: Cancel) needs { Cf } { Cf.release(c.progress) }
 pub struct Response {
     pub status: i64
     pub location: str = ""
+    /// `Retry-After` as it was sent, or empty.
+    pub retry_after: str = ""
     pub body: Vec<u8> = []
 }
 
@@ -232,6 +234,9 @@ priv fn exchange(cls: Class, r: Request) -> Response needs { Cf, Ns, HttpSys } f
     let code = word(delegate, c"_code").to_i64()
     if code != 0 { fail why(code) }
     let .Some(answer) = HttpSys.response(task) else { fail .Broken }
-    let location = match HttpSys.header(answer, string("Location")) { .Some(l) => text(l), .None => "" }
-    Response { status: HttpSys.status(answer), location, body: bytes(data) }
+    Response { status: HttpSys.status(answer), location: header(answer, "Location"), retry_after: header(answer, "Retry-After"), body: bytes(data) }
+}
+
+priv fn header(answer: Obj, name: str) -> str needs { Ns, HttpSys } {
+    match HttpSys.header(answer, string(name)) { .Some(v) => text(v), .None => "" }
 }

@@ -13,11 +13,11 @@ FREE = re.compile(r"^(cc0|cc-zero|pd|public domain|cc[- ]by(-sa)?[- ]\d)", re.I)
 asked = 0.0
 gate = threading.Event(); gate.set()
 
-def get(url, tries=6):
+def get(url, body=None, tries=6):
     for n in range(tries):
         gate.wait()
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=40) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, body, AGENT), timeout=40) as r:
                 b = r.read()
                 return gzip.decompress(b) if r.headers.get('Content-Encoding') == 'gzip' else b
         except urllib.error.HTTPError as e:
@@ -52,7 +52,7 @@ def pages(which, extra):
              iiextmetadatafilter="LicenseShortName|LicenseUrl|Artist|ImageDescription|Restrictions|Categories", iiextmetadatalanguage="en", **extra)
     global asked
     time.sleep(max(0, asked + 0.35 - time.time())); asked = time.time()
-    raw = get(API + "?" + urllib.parse.urlencode(q))
+    raw = get(API, urllib.parse.urlencode(q).encode())  # fifty long names do not fit in an address
     d = json.loads(raw) if raw else {}
     if d.get("error", {}).get("code") == "maxlag": time.sleep(5); return pages(which, extra)
     return d

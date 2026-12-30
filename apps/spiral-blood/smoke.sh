@@ -1,9 +1,11 @@
 #!/bin/sh
-# One visit in the real window: first run, gallery, set, undo, resume, Settings. Screenshots land in build/trial.
+# One visit in the real app: first run, the band on the real desktop, resume, Settings. trial/visit.py
+# moves the real pointer, so nobody may be at the Mac. SHELF holds words.bin and shelf.bin. Captures land in build/trial.
 set -e
 cd "$(dirname "$0")"
 node brand.mjs
 blood check
 blood build trial.main -o build/trial-app
-rm -rf build/trial && mkdir -p build/trial
-TRIAL="$PWD/build/trial" timeout 90 ./build/trial-app
+rm -rf build/trial && mkdir -p build/trial/data/catalog
+cp "${SHELF:-build/catalog}"/words.bin "${SHELF:-build/catalog}"/shelf.bin build/trial/data/catalog/
+python3 -I trial/visit.py build/trial-app "$PWD/build/trial"

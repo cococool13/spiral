@@ -60,7 +60,7 @@ priv fn State.grant(mut s: State, wish: Wish) needs { std.sys.Fs, std.sys.Random
         }
         .PinOn => {
             let screens = mac.Desktop.capture()
-            s.outbox.push(.PinOn { picture: if screens.is_empty() { "" } else { screens[0].path.clone() }, fit: s.general.fit })
+            s.outbox.push(.PinOn { picture: if screens.is_empty() { "" } else { screens[0].path.clone() }, fit: .Fill })
         }
         .Go { url } => {
             ui.desktop.Host.open_url(s.stats.checkout_url(url)) catch { _ => s.open_error = "Spiral could not open that page." }
@@ -94,18 +94,15 @@ priv fn State.keep_general(mut s: State) needs { std.sys.Fs, std.sys.Random, liv
     }
 }
 
-/// Takes one worker answer, on the main thread.
-pub fn settle(move answer: Done, mut s: State, mut w: ui.Window) needs { ui.WindowHost, std.sys.Fs } {
-    if answer is .Art { mark, plates } {
-        if mark is .Some(p) { s.mark = .Some(w.upload_image(p.rgba, p.width, p.height)) }
-        s.plates = plates.map({ p => w.upload_image(p.rgba, p.width, p.height) })
-        return
-    }
-    finish(mut s, move answer)
+/// Hands the window its own pictures.
+pub fn hang(answer: Done, mut s: State, mut w: ui.Window) needs { ui.WindowHost } {
+    let .Art { mark, plates } = answer else { return }
+    if mark is .Some(p) { s.mark = .Some(w.upload_image(p.rgba, p.width, p.height)) }
+    s.plates = plates.map({ p => w.upload_image(p.rgba, p.width, p.height) })
 }
 
-/// Everything `settle` does without a window.
-priv fn finish(mut s: State, move answer: Done) needs { std.sys.Fs } {
+/// Takes any other worker answer, on the main thread.
+pub fn settle(move answer: Done, mut s: State) needs { std.sys.Fs } {
     if answer is .Renamed {
         // The new copy is open already. A choice that is not saved is worked out from the name.
         let _ = (try s.settings.set_rename(.Done)).ok()
