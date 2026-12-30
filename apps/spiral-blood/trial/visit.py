@@ -1,7 +1,7 @@
 """Uses Spiral's band the way a person does, with the real pointer and keys, and looks at it only from
 outside: its windows, its captures and the wallpaper macOS says is chosen. Run it through smoke.sh.
 
-  visit.py <program> <folder> [visit | motion | states | flashes | launches]
+  visit.py <program> <folder> [visit | motion | states | flashes | keys | launches]
 
 It moves the pointer, so it starts only after two minutes without anyone at the Mac, and lets go the
 moment someone is back. The desktop ends as it began.
@@ -340,6 +340,20 @@ def flashes(h):
     back, ms = h.until(h.band); h.check(f"the edge brought the band back after {ms:.0f} ms", back)
     h.move(mid, band["y"] - 200, 8); h.key(Z, CMD); same, ms = h.until(h.same, 8)
     h.check(f"Command+Z put the old desktop back after {ms:.0f} ms", same)
+
+
+def keys(h):
+    """The same visit without the pointer, and what VoiceOver is given to read."""
+    band, _ = h.until(h.band, 10); h.where = band; time.sleep(1.5)
+    h.move(band["x"] + band["w"] / 2, band["y"] - 300); time.sleep(.2)
+    h.key(RIGHT); time.sleep(.3); h.key(RIGHT)
+    look, ms = h.until(h.desk); h.check(f"arrows show a picture on the desktop after {ms:.0f} ms", look)
+    time.sleep(.6); h.key(UP); time.sleep(.3); h.shoot("keys")
+    said = subprocess.run(["osascript", "-e", f'tell application "System Events" to tell (first process whose unix id is {h.app.pid}) to get {{role, description, title}} of every UI element of every window'], capture_output=True, text=True)
+    print("read aloud:", (said.stdout or said.stderr).strip()[:900])
+    h.key(125); time.sleep(.2); h.key(RETURN)
+    gone, ms = h.until(lambda: not h.band()); h.check(f"Return sent the band away in {ms:.0f} ms", gone)
+    kept, ms = h.until(lambda: f"{h.folder}/data/wallpapers/" in str(chosen()), 14); h.check(f"macOS keeps it after {ms:.0f} ms", kept)
 
 
 def opening(h):
