@@ -420,6 +420,8 @@ priv fn understood(flows: [resume.layout.Flow], seen: bool) -> Intake {
         }
     }
     let placed = flows.any({ f => f.lines.any({ l => l.placed }) })
+    // An address under a name nobody knows: "Find me", and how to.
+    for p in 0..parts.len() { if !has_details(header) && is_address(parts[p]) { parts[p].section = .Contact } }
     for p in mut parts {
         // "Personal Details" may hold a date of birth and nothing to reach anyone by.
         if p.section == .Contact && has_details(header) && !has_details(p.lines) { p.section = .More }
@@ -451,6 +453,8 @@ priv fn understood(flows: [resume.layout.Flow], seen: bool) -> Intake {
             .Summary => {
                 doc.summary = prose_of(body)
                 if hard { notes.say("summary", resume.entries.UNCLEAR) }
+                // Taken for one by what it holds, and the name it had goes nowhere else.
+                for t in titles { if t != "" && resume.headings.heading_of(t) is .None { notes.say("summary", "It was headed “$t”") } }
             }
             .Skills => { doc.skills = resume.entries.skills_of(body, mut notes) }
             .Experience => { doc.experience.append_move(resume.entries.roles_of(body, "exp", "experience", mut notes)) }
@@ -617,8 +621,22 @@ priv fn by_content(parts: [Part], at: u64) -> Option<resume.headings.Section> {
         if dated == 0 && p.section == .Experience { return .Some(.More) }
         if unknown && dated * 2 > blocks.len() && !has(parts, .Experience) && p.section == .More { return .Some(.Experience) }
     }
+    // "Hello" over a paragraph about the person, ahead of everything they did.
+    if p.section == .More && !has(parts, .Summary) && !parts[..at].any({ q => q.section != .More && q.section != .Contact && q.section != .Skills }) && is_prose(p.lines) { return .Some(.Summary) }
     if unknown && p.section == .More && p.lines.all({ l => is_list(l) }) && !has(parts, .Skills) { return .Some(.Skills) }
     .None
+}
+
+priv fn is_address(p: Part) -> bool { p.section == .More && p.lines.len() <= 8 && resume.headings.heading_of(p.title) is .None && has_details(p.lines) && !p.lines.any({ l => l.dated() || l.chars > 90 }) }
+
+/// One paragraph, and no list of anything.
+priv fn is_prose(lines: [resume.layout.Line]) -> bool {
+    let words: u64 = 0
+    for l in lines {
+        if l.bullet || l.cells.len() != 1 || l.dated() || is_list(l) { return false }
+        words += resume.chars.word_count(l.said)
+    }
+    words >= 12 && lines.len() <= 8 && (lines.len() == 1 || lines[1..].all({ l => l.gap < 1.8 })) && resume.wrap.is_sentence(lines[0].said)
 }
 
 /// Whether the lines under a heading nobody knows are prizes: "Flood Fighter of the Year, 2017".
