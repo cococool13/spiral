@@ -15,9 +15,10 @@ pub fn read_stored(bytes: [u8], path: str) -> Stored fails { Unreadable } {
     let root = std.json.Value.parse_bytes(bytes) catch { std.json.Bad { .. } => fail unreadable("$path is not valid JSON") }
     if !root.is_object() { fail unreadable("the file is not a document") }
     Stored {
-        sources: each_in(root, "sources", { s => Source { id: text_in(s, "id"), name: text_in(s, "name"), at: text_in(s, "at"), text: text_in(s, "text") } })
+        sources: each_in(root, "sources", { s => Source { id: text_in(s, "id"), name: text_in(s, "name"), at: text_in(s, "at"), text: text_in(s, "text"), read: if s.get_view("read") is .Some(d) { doc_in(d) } else { Doc {} } } })
         cuts: each_in(root, "cuts", { c => cut_in(c) })
         doc: if root.get_view("doc") is .Some(d) { doc_in(d) } else { Doc {} }
+        folder: text_in(root, "folder")
         saved_at: text_in(root, "savedAt")
         template: text_in(root, "template")
         format: text_in(root, "format")

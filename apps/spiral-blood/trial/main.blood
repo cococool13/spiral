@@ -12,32 +12,16 @@ priv struct Visit {
     stage: u64 = 0
     since: u64 = 0
     before: Vec<mac.Screen> = []
+    missed: u64 = 0
+    last: u64 = 0
+    turns: Vec<u64> = []
+    /// `ONLY=resume` goes straight to the page.
+    resume_only: bool = false
+    career: str = ""
 }
 
 priv const PATIENCE_NS: u64 = 30_000_000_000
 priv const SETTLE_NS: u64 = 700_000_000
-
-priv const SAMPLE: str = "Ada Lovelace
-ada@example.com
-London
-
-Summary
-Engineer who writes programs for machines that do not exist yet.
-
-Experience
-Analytical Engines Ltd
-Programmer
-Jan 1842 - Dec 1843
-- Responsible for writing the first published program, 25 steps long
-- Translated 1 paper and added notes 3 times its length
-
-Education
-Home tuition
-Mathematics
-1828 - 1835
-
-Skills
-Mathematics, Translation"
 
 priv layer guard.License.Paid: guard.License {
     fn view() -> guard.LicenseView { .Licensed { grace: false, key: "TRIAL", device: "Trial" } }
@@ -50,16 +34,29 @@ priv layer guard.License.Paid: guard.License {
     fn require() {}
 }
 
-priv fn Visit.next(mut m: Visit, now: u64, name: str, mut r: ui.app.Runner<ui.app.Main, app.Msg>) needs { ui.WindowHost } {
-    let _ = r.with_window(ui.app.MAIN, { mut w => { let _ = w.screenshot(std.path.join(m.folder, "${m.stage}-$name.png")) } })
+priv fn Visit.next(mut m: Visit, now: u64, name: str, mut r: ui.app.Runner<ui.app.Main, app.Msg>) needs { ui.WindowHost, std.sys.Stdio } {
+    let _ = r.with_window(ui.app.MAIN, { mut w => { if !w.screenshot(std.path.join(m.folder, "${m.stage}-$name.png")) { m.missed += 1 } } })
+    if m.missed > 0 { say("no picture of $name"); m.missed = 0; m.exit = 1 }
     m.stage += 1
     m.since = now
 }
 
+priv fn ms(ns: u64) -> f64 { (ns / 1000).to_f64() / 1000.0 }
+
+priv const TURNS: u64 = 300
+
+priv fn Visit.report(m: Visit, name: str) needs { std.sys.Stdio } {
+    let all = m.turns.clone()
+    all.sort()
+    let n = all.len()
+    let late = [t for t in all if t > 8_400_000].len()
+    say("$name: median ${ms(all[n / 2])} p99 ${ms(all[n * 99 / 100])} worst ${ms(all[n - 1])} ms, $late of $n over 8.4")
+}
+
 priv service Verdict { fn code() -> u8 }
 
-priv layer app.Visitor.Script(move folder: str): app.Visitor, Verdict needs { ui.WindowHost, mac.Desktop, std.sys.Clock, std.sys.Stdio } {
-    let visit: std.sync.Mutex<Visit> = first_look(folder)
+priv layer app.Visitor.Script(move folder: str, only: str, career: str): app.Visitor, Verdict needs { ui.WindowHost, mac.Desktop, std.sys.Clock, std.sys.Stdio } {
+    let visit: std.sync.Mutex<Visit> = first_look(folder, only, career)
     fn here() -> bool { true }
     fn step(mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>) { visit.with({ mut m => m.step(mut s, mut r) }) }
     fn code() -> u8 { visit.with({ mut m => m.exit }) }
@@ -73,6 +70,8 @@ priv fn press(mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>, move
     let _ = r.send(mut s, ui.app.MAIN, move msg, { mut s, move m, mut cmds => app.update(mut s, move m, mut cmds) })
 }
 
+priv fn touch(mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>, move m: page.Msg) needs { ui.WindowHost } { press(mut s, mut r, .Desk { m: .Page { m } }) }
+
 priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>) needs { ui.WindowHost, mac.Desktop, std.sys.Clock, std.sys.Stdio } {
     let now = std.sys.Clock.now()
     if m.since == 0 {
@@ -85,6 +84,7 @@ priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.M
         0 => {
             m.next(now, "picker", mut r)
             press(mut s, mut r, .Prefs { m: .Continue })
+            if m.resume_only { m.stage = 3; m.before = mac.Desktop.capture() }
             return
         }
         1 => if s.wall.pictures.len() >= 12 && !s.wall.loading {
@@ -116,14 +116,68 @@ priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.M
         }
         4 => {
             m.next(now, "resume", mut r)
-            press(mut s, mut r, .Desk { m: .PasteText })
-            press(mut s, mut r, .Desk { m: .Write { box: .Paste, stroke: .Type { text: SAMPLE } } })
-            press(mut s, mut r, .Desk { m: .ReadPaste })
+            s.desk.outbox.push(.Parse { text: m.career.clone() })
             return
         }
-        5 => if s.desk.stage is .Editor && !s.desk.pages.is_empty() {
-            say("resume of ${s.desk.now.draft.doc.contact.name}: ${s.desk.pages.len()} page")
-            m.next(now, "editor", mut r)
+        5 => if s.desk.now is .Some(o) && !o.waits() {
+            say("resume of ${o.doc.contact.name}, ${o.unprinted().len()} lines left off")
+            m.next(now, "page", mut r)
+            touch(mut s, mut r, .Press { x: 200.0, y: 148.0, clicks: 1, extend: false })
+            touch(mut s, mut r, .Release)
+            press(mut s, mut r, .Desk { m: .Open { panel: .Add } })
+            return
+        }
+        6 => {
+            m.next(now, "line", mut r)
+            touch(mut s, mut r, .Leave)
+            press(mut s, mut r, .Desk { m: .Open { panel: .Rest } })
+            touch(mut s, mut r, .Nudge { longer: false })
+            return
+        }
+        7 => {
+            m.next(now, "half", mut r)
+            press(mut s, mut r, .Desk { m: .Open { panel: .Rest } })
+            for _i in 0..2 { touch(mut s, mut r, .Nudge { longer: true }) }
+            s.desk.folder = m.folder.clone()
+            press(mut s, mut r, .Desk { m: .Save })
+            return
+        }
+        8 => if s.desk.exported > 0 {
+            m.next(now, "two", mut r)
+            // Two full pages are the most work a key can cause.
+            touch(mut s, mut r, .Press { x: 200.0, y: 200.0, clicks: 1, extend: false })
+            touch(mut s, mut r, .Release)
+            return
+        }
+        9 => {
+            // One key or one pull a turn, and how long each turn took to come round.
+            if m.last > 0 { m.turns.push(now - m.last) }
+            m.last = now
+            let n = m.turns.len()
+            if n < TURNS {
+                let words = " within two years of taking over"
+                touch(mut s, mut r, .Type { text: words[n % words.len()..n % words.len() + 1].clone() })
+                return
+            }
+            if n == TURNS { m.report("typing, turn to turn"); touch(mut s, mut r, .Grab) }
+            if n < TURNS * 2 {
+                touch(mut s, mut r, .Pull { by: (n - TURNS).to_f64() * -4.0 })
+                return
+            }
+            m.turns = [t for t in m.turns[TURNS..]]
+            m.report("pulling, turn to turn")
+            touch(mut s, mut r, .Drop)
+            m.stage += 1
+            m.since = now
+            return
+        }
+        10 => {
+            m.next(now, "pulled", mut r)
+            press(mut s, mut r, .Desk { m: .Scratch })
+            return
+        }
+        11 => {
+            m.next(now, "scratch", mut r)
             press(mut s, mut r, .Prefs { m: .Settings })
             return
         }
@@ -134,7 +188,7 @@ priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.M
         }
     }
     if waited > PATIENCE_NS {
-        say("gave up at step ${m.stage}: ${s.wall.error ?? s.wall.toast} ${s.desk.read_error} ${s.desk.page_error}")
+        say("gave up at step ${m.stage}: ${s.wall.error ?? s.wall.toast} ${s.desk.read_error}")
         m.exit = 1
         if s.wall.applied > 0 && m.stage < 4 {
             press(mut s, mut r, .Wall { m: .Restore })
@@ -150,18 +204,19 @@ pub fn main() -> u8 {
     provide {
         std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, std.Unsafe
         mac.Cf, mac.Ns, mac.HttpSys, mac.PictureSys, mac.DesktopSys, mac.DropSys, mac.BellSys
-        paper.Sys, paper.ReadSys, guard.BundleSys, live.HelperSys
+        paper.Sys, paper.ReadSys, press.Sys, guard.BundleSys, live.HelperSys
     } {
         let folder = std.sys.Env.var("TRIAL") ?? "build/trial"
+        let career = std.bytes.to_str((try std.sys.Fs.read("trial/career.txt")).ok() ?? []) ?? ""
         let root = std.path.join(folder, "data")
         let h = app.Home {
             here: prefs.Here { places: guard.places(.Some(root.clone()), "/tmp"), home: "/tmp", art: "prefs/art", shop: guard.Shop { device: "trial" }, test_run: true }
-            fonts: "paper/fonts"
+            fonts: "press/fonts"
         }
         let .Some(bell) = mac.Bell.open() else { return 2 }
         let code: u8 = 1
-        provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Memory(.Off, false), guard.Vault.Memory, ui.desktop.Host.Memory, desk.Signal.Live(bell), guard.License.Paid } {
-            provide { engine.Net.Live(root.clone()), app.Visitor.Script(folder.clone()) } {
+        provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Memory(.Off, false), guard.Vault.Memory, ui.desktop.Host.Memory, guard.License.Paid } {
+            provide { engine.Net.Live(root.clone()), app.Visitor.Script(folder.clone(), std.sys.Env.var("ONLY") ?? "", career) } {
                 app.run(h, bell)
                 code = Verdict.code()
             }
@@ -171,4 +226,4 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn first_look(folder: str) -> std.sync.Mutex<Visit> { std.sync.Mutex.new(Visit { folder: folder.clone() }) }
+priv fn first_look(folder: str, only: str, career: str) -> std.sync.Mutex<Visit> { std.sync.Mutex.new(Visit { folder: folder.clone(), resume_only: only == "resume", career: career.clone() }) }

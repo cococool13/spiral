@@ -1,0 +1,102 @@
+namespace resume.ask_tests
+
+priv fn told(text: str) -> (resume.Doc, Vec<resume.Source>) {
+    let doc = resume.Doc {}
+    let sources: Vec<resume.Source> = []
+    resume.merge(mut doc, mut sources, resume.Source { id: "file-1", name: "resume.pdf", text: text.clone() })
+    (doc, sources)
+}
+
+priv fn all_ids(doc: resume.Doc) -> Vec<str> {
+    let out: Vec<str> = []
+    doc.each_role({ r => for b in r.bullets { out.push(b.id.clone()) } })
+    out
+}
+
+const CAREER: str = "Ann Lee\nann@example.com\n\nEXPERIENCE\nCharge Nurse, Halden Hospital\n2015 - Present\n- Cut handover from 40 minutes to 15\n- Trained the new graduates\n- Order supplies\n\nStaff Nurse, Mercy Clinic\n2005 - 2015\n- Helped with the move to electronic charts\n- Reduced falls by 30%\n\nCashier, Greenway Market\n2001 - 2005\n- Worked the till\n"
+
+/// Every question until there are none, each passed to `reply`.
+priv fn interview(mut doc: resume.Doc, mut sources: Vec<resume.Source>, reply: resume.Question -> str) -> Vec<resume.Question> {
+    let out: Vec<resume.Question> = []
+    while out.len() < 500 {
+        let .Some(q) = resume.next_question(doc, sources, all_ids(doc)) else { break }
+        out.push(q.clone())
+        let _ = resume.answer(mut doc, mut sources, q, reply(q), "2026-01-01")
+    }
+    out
+}
+
+test "an interview is short, never repeats and ends" {
+    for reply in ["", "Forty of us did it over a winter"] {
+        let (doc, sources) = told(CAREER)
+        let asked = interview(mut doc, mut sources, { _ => reply.clone() })
+        for q in asked { let _ = dbg("${q.about}: ${q.text}") }
+        assert asked.len() >= 6 && asked.len() <= 13
+        for i in 0..asked.len() { for j in i + 1..asked.len() { assert asked[i].id != asked[j].id && (asked[i].text != asked[j].text || asked[i].about != asked[j].about) } }
+        assert resume.next_question(doc, sources, all_ids(doc)) is .None
+    }
+}
+
+test "a skip is remembered over a save, and prints nothing" {
+    let (doc, sources) = told(CAREER)
+    let before = doc.clone()
+    let q = resume.next_question(doc, sources, all_ids(doc)) ?? resume.Question { id: "", about: "", text: "" }
+    resume.skip(mut sources, q, "2026-01-01")
+    provide { std.sys.MemFs } {
+        resume.save("/r", resume.Stored { doc: doc.clone(), sources: sources.clone() })?
+        let back = resume.load("/r")? ?? resume.Stored {}
+        let next = resume.next_question(back.doc, back.sources, all_ids(back.doc))
+        assert next is .Some(n) && n.id != q.id
+    }
+    assert doc == before && resume.Ledger.of(sources).prove(doc).doc == before
+}
+
+test "an answer goes under what was asked about, in the person's words, and is proven" {
+    let (doc, sources) = told(CAREER)
+    let q = resume.Question { id: "size/exp-0-b-1", about: "exp-0-b-1", text: "How many people did you teach?" }
+    let id = resume.answer(mut doc, mut sources, q, "  I was responsible for leading 31 graduates. ", "2026-01-01") ?? ""
+    let line = doc.experience[0].bullets[2].clone()
+    assert line.id == id && line.text == "Led 31 graduates" && line.said == "I was responsible for leading 31 graduates."
+    assert sources[1].text == line.said && sources[1].name == q.text && sources[1].id == line.from
+    let proven = resume.Ledger.of(sources).prove(doc)
+    assert proven.refused.is_empty() && proven.doc == doc
+    // Asked about a job, it goes last.
+    let _ = resume.answer(mut doc, mut sources, resume.Question { id: "worst/exp-1", about: "exp-1", text: "Tell me about the worst week." }, "Three of us ran two wards", "2026-01-01")
+    assert doc.experience[1].bullets[2].text == "Three of us ran two wards"
+    assert resume.Ledger.of(sources).prove(doc).refused.is_empty()
+}
+
+test "what is already answered is not asked" {
+    let (doc, sources) = told(CAREER)
+    let asked = interview(mut doc, mut sources, { _ => "" })
+    let texts = [q.text.clone() for q in asked if q.about.starts_with("exp-1")]
+    // "Helped with the move" answers it, and 30% is a size.
+    assert !texts.contains("What did you help with, but not run yourself?")
+    for q in asked { assert q.id != "size/exp-1-b-1" && q.id != "before/exp-0-b-0" }
+}
+
+test "only what shows is asked about" {
+    let (doc, sources) = told(CAREER)
+    let q = resume.next_question(doc, sources, ["exp-1-b-1"])
+    assert q is .Some(found) && found.about.starts_with("exp-1")
+    assert resume.next_question(doc, sources, []) is .None
+    assert resume.next_question(resume.Doc {}, [], []) is .None
+}
+
+test "questions fit the work" {
+    for (title, want) in [("Head Nurse", "patients"), ("Teacher", "students"), ("Master Electrician", "biggest job"), ("Store Manager", "answered to you"), ("Staff Sergeant", "responsible for"), ("Photographer", "shown"), ("Professor of Biology", "find out"), ("Line Cook", "full day"), ("Software Engineer", "use what you built"), ("Payroll Clerk", "in a week")] {
+        let (doc, sources) = told("Ann Lee\nann@example.com\n\nEXPERIENCE\n$title, Halden\n2015 - 2019\n- Worked part-time\n")
+        let q = resume.next_question(doc, sources, all_ids(doc))
+        std.test.assert_msg(q is .Some(found) && found.text.contains(want), "$title: ${std.text.show(q)}")
+    }
+}
+
+test "every question is short, plain and never about a gap" {
+    let keys: Set<str> = Set.new()
+    for a in resume.JOB_ASKS {
+        assert keys.insert(a.key.clone()) && !a.key.contains("/") && !a.key.contains(":")
+        let end = a.text.byte(a.text.len() - 1)
+        std.test.assert_msg(a.text.len() <= 80 && (end == '?' || end == '.'), a.text)
+        for w in ["gap", "unemployed", "why did you leave", "fired", "leverage", "impact", "stakeholder", "achievement"] { assert !std.text.lower(a.text).contains(w) }
+    }
+}

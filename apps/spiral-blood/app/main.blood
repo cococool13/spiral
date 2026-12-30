@@ -24,7 +24,7 @@ pub fn main() -> u8 {
     provide {
         std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, std.Unsafe, install.Door
         mac.Cf, mac.Ns, mac.HttpSys, mac.PictureSys, mac.DesktopSys, mac.DropSys, mac.BellSys
-        paper.Sys, paper.ReadSys
+        paper.Sys, paper.ReadSys, press.Sys
         guard.BundleSys, guard.MachineSys, guard.KeychainSys, live.HelperSys, live.LoginSys
     } {
         if install.run() is .Some(status) { return status }
@@ -39,7 +39,7 @@ pub fn main() -> u8 {
         }
         let .Some(bell) = mac.Bell.open() else { return 2 }
         let .Some(lock) = claim(h.here.places.root) else { bell.close(); return 0 }
-        provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Live, guard.Vault.Keychain(.None), ui.desktop.Host.Live, desk.Signal.Live(bell) } {
+        provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Live, guard.Vault.Keychain(.None), ui.desktop.Host.Live } {
             provide { guard.License.Live(h.here.shop.clone()), engine.Net.Live(h.here.places.root.clone()) } {
                 provide { Visitor.Nobody } { run(h, bell) }
             }

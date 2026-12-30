@@ -32,6 +32,8 @@ pub fn draw(p: Page, s: Sheets, zoom: f32, mut v: ui.View<Msg>) {
                     }
                 }
             }
+            let doubt = v.style(ui.Style { bg: .Some(kit.brand.glass_400()), radius: 1.0 })
+            for i in 0..p.doubts.len() { let d = p.doubts[i]; bar(mut v, "doubt", i, press.Bar { sheet: d.sheet, x: d.x, y: d.y + d.height, width: d.width, height: 1.4 }, zoom, 4.0, doubt) }
             let tint = v.style(ui.Style { bg: .Some(kit.brand.glass_500().with_alpha(0.16)), radius: 2.0 })
             for i in 0..p.marks.len() { bar(mut v, "mark", i, p.marks[i], zoom, 0.0, tint) }
             if p.focused && p.caret is .Some(c) && p.marks.is_empty() {

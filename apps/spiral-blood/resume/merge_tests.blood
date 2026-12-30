@@ -1,0 +1,76 @@
+/// Two resumes, one record.
+namespace resume.merge_tests
+
+const OLD: str = "Ada Lovelace\nada@example.com\n\nEXPERIENCE\nAnalyst, Admiralty\nJan 2021 - Present\n- Was responsible for managing 6 clerks\n- Cut report turnaround from 9 days to 2\n\nIntern, Difference Works\nJun 2020 - Dec 2020\n- Checked 400 tables of logarithms\n\nEDUCATION\nUniversity of London\nBSc Mathematics\n2016 - 2019\n\nSKILLS\nTechnical: C, C++, Analysis\n"
+const NEW: str = "Ada Lovelace\n(555) 123-4567\n\nEXPERIENCE\nHead of Tables, Royal Society\nMar 2023 - Present\n- Ran 3 offices\n\nSenior Analyst, Admiralty\nJan 2021 - Feb 2023\n- cut report turnaround from 9 days to 2.\n- Trained 14 clerks\n\nEDUCATION\nUniversity of London\nBSc Mathematics\n2016 - 2019\n- First class\n\nSKILLS\nTechnical: C#, analysis, Notation\n"
+
+fn both(files: [str]) -> (resume.Doc, Vec<resume.Source>) {
+    let doc = resume.Doc {}
+    let sources: Vec<resume.Source> = []
+    for i in 0..files.len() { resume.merge(mut doc, mut sources, resume.Source { id: "file-$i", name: "file $i", at: "2026-01-01", text: files[i].clone() }) }
+    (doc, sources)
+}
+
+test "a second resume adds what is new and repeats nothing" {
+    let (doc, sources) = both([OLD, NEW])
+    assert [r.organization.clone() for r in doc.experience] == ["Royal Society", "Admiralty", "Difference Works"]
+    let job = doc.experience[1].clone()
+    assert job.title == "Analyst"
+    assert job.end.raw == "Feb 2023" && !job.end.present
+    assert [b.text.clone() for b in job.bullets] == ["Managed 6 clerks", "Cut report turnaround from 9 days to 2", "Trained 14 clerks"]
+    assert doc.contact.email == "ada@example.com" && doc.contact.phone == "(555) 123-4567"
+    assert doc.education.len() == 1 && doc.education[0].notes.len() == 1
+    assert doc.skills.len() == 1
+    assert doc.skills[0].items == ["C", "C++", "Analysis", "C#", "Notation"]
+    assert sources.len() == 2 && sources[0].text == OLD && sources[1].text == NEW
+}
+
+test "everything in a merged record is proven, whichever file came first" {
+    for files in [[OLD, NEW], [NEW, OLD]] {
+        let (doc, sources) = both(files)
+        let proven = resume.Ledger.of(sources).prove(doc)
+        for r in proven.refused { let _ = dbg("${r.spot}: ${r.text}") }
+        assert proven.refused.is_empty()
+        assert proven.doc == doc
+        assert doc.experience.len() == 3
+        assert doc.experience.any({ r => r.organization == "Admiralty" && r.end.raw == "Feb 2023" })
+    }
+}
+
+test "the same file twice changes nothing, and a copy of it adds nothing" {
+    let (once, _) = both([OLD])
+    let (copied, _) = both([OLD, OLD])
+    assert copied == once
+    let doc = once.clone()
+    let sources: Vec<resume.Source> = [resume.Source { id: "file-0", text: OLD }]
+    resume.merge(mut doc, mut sources, resume.Source { id: "file-0", text: NEW })
+    assert doc == once && sources.len() == 1
+}
+
+test "jobs that only look alike stay apart" {
+    let two = "Ada Lovelace\n\nEXPERIENCE\nNurse, Mercy Hospital\nJan 2021 - Dec 2022\n- Ran the ward\n\nTutor, Mercy Hospital\nJan 2021 - Dec 2022\n- Taught 9 nurses\n"
+    let (doc, sources) = both([two, "Ada Lovelace\n\nEXPERIENCE\nNurse, Mercy Hospital\nJan 2015 - Dec 2016\n- Ran the clinic\n\nNurse, Grace Hospital\nJan 2021 - Dec 2022\n- Ran the desk\n"])
+    assert doc.experience.len() == 4
+    assert resume.Ledger.of(sources).prove(doc).refused.is_empty()
+}
+
+test "a line typed by hand and a question passed over outlive a merge" {
+    let (doc, sources) = both([OLD])
+    resume.retype(mut doc, mut sources, "exp-0-b-1", "Cut report turnaround from 9 days to 1", "2026-02-01")
+    let .Some(q) = resume.next_question(doc, sources, ["exp-0-b-0", "exp-0-b-1"]) else { assert false; return }
+    resume.skip(mut sources, q, "2026-02-01")
+    resume.merge(mut doc, mut sources, resume.Source { id: "file-new", text: NEW })
+    assert doc.experience[1].bullets[1].text == "Cut report turnaround from 9 days to 1"
+    let proven = resume.Ledger.of(sources).prove(doc)
+    assert proven.refused.is_empty() && proven.doc == doc
+    if resume.next_question(doc, sources, ["exp-0-b-0", "exp-0-b-1"]) is .Some(next) { assert next.id != q.id }
+}
+
+test "a fact typed over is proven, and the same change without the typing is not" {
+    let (doc, sources) = both([OLD])
+    doc.experience[0].title = "Chief Analyst"
+    assert resume.Ledger.of(sources).prove(doc).doc.experience[0].title == "Analyst"
+    resume.keep_typed(mut sources, "exp-0.title", "Chief Analyst", "2026-02-01")
+    let proven = resume.Ledger.of(sources).prove(doc)
+    assert proven.refused.is_empty() && proven.doc.experience[0].title == "Chief Analyst"
+}

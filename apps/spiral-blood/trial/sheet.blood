@@ -31,7 +31,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, mac.Cf, press.Sys } {
         let pr = press.Press.open("press/fonts") catch { press.NoFaces {} => return 2 }
         let text = std.sys.Fs.read(std.sys.Env.var("RESUME") ?? "trial/career.txt") catch { std.sys.IoError { .. } => return 3 }
-        let s = S { page: page.open(resume.parse(std.text.from_utf8_lossy(text)), resume.Cut {}) }
+        let s = S { page: page.open(resume.parse(std.text.from_utf8_lossy(text)), [], resume.Cut {}, "") }
         let folder = std.sys.Env.var("SHEET") ?? ""
         let r = ui.app.Runner.open<ui.app.Main, page.Msg>()
         defer r.close()
@@ -95,6 +95,7 @@ pub fn main() -> u8 {
                     work.push(std.sys.Clock.now() - a)
                 })
                 r.invalidate_all()
+                r.wake_now()
             }
         }
         pr.close()

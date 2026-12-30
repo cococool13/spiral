@@ -1,0 +1,526 @@
+/// The only edits Spiral may make to someone's words. Each one is on a list in this file, and each is
+/// a cut or a swap at a known place, so the result can always be rebuilt from the words. A cut that
+/// could change what a sentence claims is not made: the line stays as it was written.
+namespace resume
+
+/// Whether a job is over. A duty in a job of unknown length keeps its wording.
+@derive(Copy, Eq, Show)
+pub enum Tense { Past, Now, Unsure }
+
+/// `words[from..to]` became `put`. Offsets are bytes.
+@derive(Eq, Show)
+pub struct Edit {
+    pub from: u64
+    pub to: u64
+    pub put: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Tidied {
+    pub text: str = ""
+    pub edits: Vec<Edit> = []
+}
+
+pub fn DateMark.tense(end: DateMark) -> Tense {
+    if end.present { .Now } else if end.year.is_some() { .Past } else { .Unsure }
+}
+
+/// Being responsible for one of these is doing it. "Building", "cutting" and "raising" are not here:
+/// having the task of cutting costs does not say they were cut.
+priv struct Duty { doing: str, base: str, past: str }
+priv const DUTIES: [Duty; 7] = [
+    Duty { doing: "leading", base: "Lead", past: "Led" }
+    Duty { doing: "managing", base: "Manage", past: "Managed" }
+    Duty { doing: "running", base: "Run", past: "Ran" }
+    Duty { doing: "supervising", base: "Supervise", past: "Supervised" }
+    Duty { doing: "overseeing", base: "Oversee", past: "Oversaw" }
+    Duty { doing: "coordinating", base: "Coordinate", past: "Coordinated" }
+    Duty { doing: "heading", base: "Head", past: "Headed" }
+]
+
+/// What such a duty can be over. "Leading the market" and "running the marathon" are not duties.
+priv const HEADS: [str; 62] = [
+    "team", "teams", "crew", "crews", "group", "staff", "people", "department", "division", "unit", "office",
+    "branch", "store", "stores", "shop", "shops", "floor", "line", "shift", "shifts", "kitchen", "ward", "clinic",
+    "warehouse", "plant", "site", "sites", "project", "projects", "program", "programme", "budget", "schedule",
+    "rota", "inventory", "squad", "platoon", "region", "territory", "payroll", "facility", "fleet", "lab",
+    "laboratory", "classroom", "library", "nurses", "engineers", "volunteers", "technicians", "drivers", "operators",
+    "analysts", "designers", "developers", "teachers", "cooks", "servers", "officers", "soldiers", "apprentices",
+    "contractors"
+]
+
+/// Any of these after a duty may say it was not done, or turn it into a result.
+priv const DOUBTS: [str; 61] = [
+    "to", "into", "until", "till", "but", "although", "though", "however", "not", "never", "no", "nor", "neither",
+    "cannot", "without", "except", "if", "would", "should", "could", "might", "supposed", "meant", "intended",
+    "theory", "paper", "name", "planned", "proposed", "pending", "while", "whilst", "through", "out", "back", "by",
+    "before", "instead", "because", "hoped", "only", "nominally", "cancelled", "canceled", "role", "position",
+    "post", "had", "unless", "yet", "almost", "nearly", "barely", "hardly", "briefly", "acting", "interim",
+    "temporarily", "so", "toward", "towards"
+]
+
+/// With one of these anywhere, "really" and its kind may be carrying the sentence.
+priv const DENIALS: [str; 16] = [
+    "not", "never", "no", "nor", "neither", "none", "nobody", "nothing", "without", "cannot", "hardly", "barely",
+    "scarcely", "rarely", "seldom", "less"
+]
+
+/// A grade or a survey answer is a fact, "very" and all.
+priv const RATINGS: [str; 16] = [
+    "rated", "rating", "ratings", "graded", "grade", "scored", "score", "ranked", "survey", "surveyed", "said",
+    "voted", "described", "called", "judged", "reviews"
+]
+
+/// "Very low birth weight" and "very high voltage" are terms. These are not in any.
+priv const AFTER_VERY: [str; 6] = ["first", "busy", "proud", "popular", "quickly", "demanding"]
+
+/// What "in order to" can lead to. After any other word, "in order" may be about order.
+priv const AIMS: [str; 56] = [
+    "achieve", "allow", "attract", "avoid", "become", "bring", "build", "comply", "create", "cut", "decrease",
+    "deliver", "develop", "eliminate", "enable", "ensure", "expand", "find", "finish", "fund", "gain", "get", "give",
+    "grow", "help", "hit", "identify", "improve", "increase", "keep", "learn", "lower", "maintain", "make",
+    "maximise", "maximize", "meet", "minimise", "minimize", "prepare", "prevent", "produce", "protect", "provide",
+    "raise", "reach", "reduce", "save", "secure", "serve", "speed", "stop", "support", "train", "understand", "win"
+]
+
+/// Things are also put, kept and sent "in order".
+priv const ORDERLY: [str; 33] = [
+    "put", "puts", "putting", "keep", "kept", "keeping", "set", "setting", "get", "got", "getting", "place",
+    "placed", "placing", "arranged", "arranging", "left", "sorted", "filed", "filing", "sent", "shipped", "delivered",
+    "called", "read", "stacked", "loaded", "played", "ran", "run", "books", "records", "files"
+]
+
+/// Past tenses that do not end in -ed, and cannot be read as anything else once "I" is gone.
+priv const PASTS: [str; 58] = [
+    "led", "ran", "built", "wrote", "won", "made", "took", "gave", "taught", "kept", "brought", "bought", "sold",
+    "met", "held", "began", "grew", "drove", "oversaw", "spoke", "spent", "stood", "sent", "chose", "drew", "flew",
+    "fought", "found", "got", "had", "heard", "hired", "knew", "learnt", "lent", "lost", "paid", "rode", "sang",
+    "sat", "sewed", "sought", "swam", "swept", "thought", "threw", "told", "tore", "undertook", "went", "woke", "wore",
+    "wove", "did", "came", "became", "rebuilt", "rewrote"
+]
+
+/// These end in -ed and are not the past of a verb, or become part of a title: "I registered nurses"
+/// is not "Registered nurses".
+priv const NOT_PASTS: [str; 25] = [
+    "need", "feed", "seed", "speed", "breed", "weed", "bleed", "exceed", "proceed", "succeed", "embed", "shed",
+    "registered", "certified", "licensed", "licenced", "qualified", "chartered", "accredited", "experienced",
+    "skilled", "retired", "advanced", "associated", "tasked"
+]
+
+/// Verbs that stay verbs without "I".
+priv const BASES: [str; 27] = [
+    "manage", "teach", "write", "build", "oversee", "supervise", "maintain", "operate", "prepare", "develop",
+    "coordinate", "create", "serve", "assist", "weld", "sell", "keep", "make", "inspect", "clean", "greet", "deliver",
+    "organise", "organize", "translate", "drive", "help"
+]
+
+/// Verbs that do so only in front of an object: "I train drivers" is not "Train drivers".
+priv const UNSURE_BASES: [str; 14] = [
+    "lead", "run", "train", "design", "head", "coach", "plan", "staff", "nurse", "test", "repair", "answer", "check", "support"
+]
+
+priv const ADVERBS: [str; 11] = ["also", "never", "personally", "regularly", "usually", "often", "always", "once", "rarely", "nearly", "almost"]
+
+/// "Basically" and "just" can mean almost, or only just. In front of these they mean nothing.
+priv const PLAIN: [str; 8] = ["answered", "cooked", "greeted", "packed", "stocked", "typed", "washed", "helped"]
+
+priv const DETERMINERS: [str; 11] = ["a", "an", "the", "our", "my", "their", "its", "this", "all", "both", "each"]
+priv const COUNTS: [str; 11] = ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+priv const HEDGES: [str; 7] = ["over", "about", "nearly", "almost", "around", "approximately", "roughly"]
+priv const AFTER_HEAD: [str; 13] = ["at", "in", "on", "of", "for", "with", "across", "during", "under", "within", "over", "and", "that"]
+
+/// After a number these are measures, not people or things to be in charge of.
+priv const MEASURES: [str; 26] = [
+    "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days", "week", "weeks", "month", "months",
+    "year", "years", "mile", "miles", "percent", "per", "million", "billion", "thousand", "hundred", "of", "am", "pm", "times"
+]
+
+/// Work that is a thing and not a second duty: "managing engineering and marketing".
+priv const FIELDS: [str; 6] = ["engineering", "marketing", "manufacturing", "nursing", "housing", "purchasing"]
+
+/// "I was promoted" loses nothing with "I was"; "I was taught Spanish" would claim the teaching.
+priv const HONOURS: [str; 9] = ["promoted", "elected", "appointed", "chosen", "selected", "nominated", "named", "picked", "recruited"]
+priv const AFTER_HONOUR: [str; 4] = ["to", "as", "by", "twice"]
+priv const SINGULAR: [str; 4] = ["first", "only", "youngest", "oldest"]
+
+/// Shortened words whose full stop is part of them.
+priv const SHORT: [str; 18] = ["approx", "assoc", "assn", "blvd", "corp", "dept", "depts", "mdse", "techs", "govt", "incl", "intl", "mgmt", "mins", "misc", "natl", "univ", "bros"]
+
+/// The line under the pencil: its words, which are cut, and what replaced any of them.
+priv struct Draft {
+    spans: Vec<(u64, u64)> = []
+    cut: Vec<bool> = []
+    swap: Vec<(u64, str)> = []
+}
+
+/// Whether the line says `small` there. A capital first letter is allowed and capitals after it are
+/// not, so "UM" is not "um".
+priv fn says(line: str, w: (u64, u64), small: str) -> bool {
+    if w.1 - w.0 != small.len() || !resume.chars.same_at(line, w.0, small) { return false }
+    for i in w.0 + 1..w.1 { if std.text.is_ascii_upper(line.byte(i)) { return false } }
+    true
+}
+
+priv fn said_in(line: str, w: (u64, u64), list: [str]) -> bool {
+    for known in list { if known.len() == w.1 - w.0 && says(line, w, known) { return true } }
+    false
+}
+
+/// The word without the marks around it.
+priv fn bare(line: str, w: (u64, u64)) -> (u64, u64) {
+    let from = w.0
+    let to = w.1
+    while from < to && line.byte(from) < 128 && !std.text.is_ascii_alnum(line.byte(from)) { from += 1 }
+    while to > from && line.byte(to - 1) < 128 && !std.text.is_ascii_alnum(line.byte(to - 1)) { to -= 1 }
+    (from, to)
+}
+
+priv fn is_small(line: str, w: (u64, u64)) -> bool {
+    for i in w.0..w.1 { if !std.text.is_ascii_lower(line.byte(i)) { return false } }
+    w.1 > w.0
+}
+
+priv fn any_word(line: str, spans: [(u64, u64)], list: [str]) -> bool {
+    for w in spans {
+        let b = bare(line, w)
+        if said_in(line, b, list) || line[b.0..b.1].ends_with("n't") || line[b.0..b.1].ends_with("n’t") { return true }
+    }
+    false
+}
+
+/// Whether every character is one a person can see and tell apart. Text with invisible characters,
+/// loose accents or letters of another alphabet can hide a "not" from the lists above.
+priv fn is_plain(line: str) -> bool {
+    let at: u64 = 0
+    while at < line.len() {
+        if line.byte(at) < 128 {
+            if (line.byte(at) < ' ' && !std.text.is_ascii_space(line.byte(at))) || line.byte(at) == 127 { return false }
+            at += 1
+            continue
+        }
+        let d = std.text.decode_char(line, at)
+        let c = d.c
+        let known = (c >= 0xA0 && c < 0x250 && c != 0xAD) || (c >= 0x2010 && c <= 0x2027) || (c >= 0x20A0 && c <= 0x20CF) || c == 0x2122 || resume.chars.is_space(c)
+        if !known { return false }
+        at += d.len
+    }
+    true
+}
+
+priv fn has_quote(line: str) -> bool {
+    let spaced = true
+    for c in line.chars() {
+        if c == '"' || c == '`' || c == 0xAB || c == 0xBB || c == 0x2018 || (c >= 0x201A && c <= 0x201F) || (c == 0x27 && spaced) { return true }
+        spaced = !resume.chars.is_word(c)
+    }
+    false
+}
+
+/// "I led", "I also led" and "I lead a team", but not "I beam", "I Corps" or "I train drivers".
+priv fn is_verb(line: str, spans: [(u64, u64)], at: u64) -> bool {
+    if at >= spans.len() || !is_small(line, spans[at]) { return false }
+    let w = spans[at]
+    if said_in(line, w, PASTS) || said_in(line, w, BASES) { return true }
+    if w.1 - w.0 > 3 && line[w.0..w.1].ends_with("ed") { return !said_in(line, w, NOT_PASTS) }
+    if at + 1 >= spans.len() { return false }
+    if said_in(line, w, UNSURE_BASES) { return said_in(line, spans[at + 1], DETERMINERS) || is_count(line, spans[at + 1]) }
+    said_in(line, w, ADVERBS) && !said_in(line, spans[at + 1], ADVERBS) && is_verb(line, spans, at + 1)
+}
+
+priv fn is_base(line: str, spans: [(u64, u64)], at: u64) -> bool {
+    at < spans.len() && is_verb(line, spans, at) && (said_in(line, spans[at], BASES) || said_in(line, spans[at], UNSURE_BASES))
+}
+
+/// "12", "1,200", "40+", "3-4" and "six". A year, a share and an amount of money are not counts.
+priv fn is_count(line: str, w: (u64, u64)) -> bool {
+    if said_in(line, w, COUNTS) { return true }
+    if w.0 == w.1 || !resume.chars.is_digit(line.byte(w.0)) { return false }
+    for i in w.0..w.1 {
+        let b = line.byte(i)
+        if !(resume.chars.is_digit(b) || b == ',' || b == '-' || (b == '+' && i + 1 == w.1)) || (b == ',' && i + 1 == w.1) { return false }
+    }
+    !(w.1 - w.0 == 4 && (line[w.0..w.1].starts_with("19") || line[w.0..w.1].starts_with("20")))
+}
+
+/// Whether a team, a site or a budget is named within a few words, and the phrase ends on it.
+priv fn names_charge(line: str, spans: [(u64, u64)], at: u64) -> bool {
+    for j in at..std.num.min(at + 4, spans.len()) {
+        let b = bare(line, spans[j])
+        let ends = b.1 < spans[j].1 || j + 1 == spans.len() || said_in(line, spans[j + 1], AFTER_HEAD)
+        if said_in(line, b, HEADS) && ends { return true }
+        if b != spans[j] { return false }
+    }
+    false
+}
+
+/// Whether what follows a duty is people, places or things to be in charge of, with nothing after it
+/// that makes the duty a result, a plan or a second duty.
+priv fn is_charge(line: str, spans: [(u64, u64)], from: u64, narrow: bool) -> bool {
+    let at = from
+    if at >= spans.len() { return false }
+    if said_in(line, spans[at], HEDGES) { at += 1 } else if at + 2 < spans.len() && says(line, spans[at], "more") && says(line, spans[at + 1], "than") { at += 2 }
+    if at < spans.len() && is_count(line, spans[at]) {
+        at += 1
+        if at + 1 < spans.len() && (says(line, spans[at], "to") || says(line, spans[at], "or")) && is_count(line, spans[at + 1]) { at += 2 }
+        if at >= spans.len() { return false }
+        let b = bare(line, spans[at])
+        if !is_small(line, b) || said_in(line, b, MEASURES) || said_in(line, b, DOUBTS) || said_in(line, b, AFTER_HEAD) { return false }
+        if narrow && !names_charge(line, spans, at) { return false }
+    } else {
+        if at != from || !said_in(line, spans[at], DETERMINERS) || !names_charge(line, spans, at + 1) { return false }
+        at += 1
+    }
+    if any_word(line, spans[at..], DOUBTS) { return false }
+    for j in at..spans.len() {
+        let b = bare(line, spans[j])
+        if line[b.0..b.1].ends_with("ing") && !said_in(line, b, FIELDS) { return false }
+        // What a comma or "and" adds must be another thing, or "and cut costs" would become a claim.
+        let joins = spans[j].1 > b.1 || says(line, b, "and") || says(line, b, "or") || says(line, b, "then") || says(line, b, "plus")
+        if !joins || j + 1 == spans.len() { continue }
+        let next = bare(line, spans[j + 1])
+        if !(is_count(line, next) || said_in(line, next, DETERMINERS) || said_in(line, next, HEADS) || (b.1 < spans[j].1 && (said_in(line, next, AFTER_HEAD)))) { return false }
+    }
+    true
+}
+
+/// The filler inside a sentence. A run of it goes or stays together.
+priv fn cut_fillers(line: str, mut d: Draft) {
+    let checked = false
+    let i: u64 = 1
+    while i + 1 < d.spans.len() {
+        let end = i
+        while end < d.spans.len() && is_filler(line, d.spans[end]) { end += 1 }
+        if end == i { i += 1; continue }
+        let from = i
+        i = end + 1
+        if end == d.spans.len() || !is_small(line, bare(line, d.spans[end])) || !is_small(line, (d.spans[end].0, d.spans[end].0 + 1)) { continue }
+        if !checked {
+            if has_quote(line) || any_word(line, d.spans, DENIALS) || any_word(line, d.spans, RATINGS) || line.contains("%") { return }
+            checked = true
+        }
+        let before = d.spans[from - 1]
+        if bare(line, before).1 < before.1 || bare(line, before).0 == bare(line, before).1 || said_in(line, before, ["so", "how", "as", "too", "more", "most"]) { continue }
+        let first = std.text.ascii_lower(line.byte(d.spans[end].0))
+        let vowel = first == 'a' || first == 'e' || first == 'i' || first == 'o'
+        if says(line, before, "a") && (vowel || first == 'u' || first == 'h') { continue }
+        if says(line, before, "an") && !vowel { continue }
+        let idle = true
+        for j in from..end { if says(line, d.spans[j], "very") && !said_in(line, bare(line, d.spans[end]), AFTER_VERY) { idle = false } }
+        if idle { for j in from..end { d.cut[j] = true } }
+    }
+}
+
+priv fn is_filler(line: str, w: (u64, u64)) -> bool {
+    is_small(line, w) && (says(line, w, "really") || says(line, w, "very") || says(line, w, "actually"))
+}
+
+/// "In order to" and "due to the fact that", said shorter.
+priv fn swap_phrases(line: str, mut d: Draft) {
+    for i in 0..d.spans.len() {
+        if i + 3 < d.spans.len() && says(line, d.spans[i], "in") && says(line, d.spans[i + 1], "order") && says(line, d.spans[i + 2], "to") {
+            if !said_in(line, d.spans[i + 3], AIMS) || has_quote(line) || any_word(line, d.spans, DENIALS) || any_word(line, d.spans[..i], ORDERLY) { continue }
+            d.cut[i] = true
+            d.cut[i + 1] = true
+            if i == 0 { d.swap.push((2, "To")) }
+        }
+        if i + 5 < d.spans.len() && says(line, d.spans[i], "due") && says(line, d.spans[i + 1], "to") && says(line, d.spans[i + 2], "the") && says(line, d.spans[i + 3], "fact") && says(line, d.spans[i + 4], "that") && !has_quote(line) {
+            for j in i + 1..i + 5 { d.cut[j] = true }
+            d.swap.push((i, if i == 0 { "Because" } else { "because" }))
+        }
+    }
+}
+
+/// How many of the words left are spoken run-up, and what the word after them becomes.
+priv fn run_up(line: str, spans: [(u64, u64)], tense: Tense) -> (u64, Option<str>) {
+    let at: u64 = 0
+    while at + 1 < spans.len() {
+        let w = spans[at]
+        let next = spans[at + 1]
+        let spoken = says(line, w, "so") || says(line, w, "so,") || says(line, w, "um") || says(line, w, "um,") || says(line, w, "uh") || says(line, w, "uh,") || says(line, w, "well,") || says(line, w, "basically,")
+        if spoken && opens(line, spans, at + 1) { at += 1; continue }
+        if (says(line, w, "basically") || says(line, w, "just")) && said_in(line, next, PLAIN) { at += 1; continue }
+        if says(line, w, "basically") && at + 2 < spans.len() && says(line, next, "i") && said_in(line, spans[at + 2], PLAIN) { at += 1; continue }
+        if says(line, w, "i") {
+            if is_verb(line, spans, at + 1) { return (at + 1, .None) }
+            if (says(line, next, "was") || says(line, next, "am")) && at + 3 < spans.len() {
+                if duty(line, spans, at + 1, tense) is .Some(found) { return (found.0, .Some(found.1.clone())) }
+                let still = says(line, next, "am")
+                let third = spans[at + 2]
+                let fourth = spans[at + 3]
+                if (still && tense is .Now || !still && tense is .Past) && opens_duty(line, spans, at + 2) { return (at + 2, .None) }
+                if !still && said_in(line, third, HONOURS) && said_in(line, bare(line, fourth), AFTER_HONOUR) { return (at + 2, .None) }
+                if !still && tense is .Past && says(line, third, "the") && said_in(line, fourth, SINGULAR) { return (at + 2, .None) }
+            }
+            return (at, .None)
+        }
+        if says(line, w, "my") && at + 4 < spans.len() && says(line, next, "job") && says(line, spans[at + 3], "to") && is_base(line, spans, at + 4) {
+            if (says(line, spans[at + 2], "was") && tense is .Past) || (says(line, spans[at + 2], "is") && tense is .Now) { return (at + 4, .None) }
+        }
+        if duty(line, spans, at, tense) is .Some(found) { return (found.0, .Some(found.1.clone())) }
+        break
+    }
+    (at, .None)
+}
+
+/// Whether a sentence starts here, and not a thing called "well" or "so".
+priv fn opens(line: str, spans: [(u64, u64)], at: u64) -> bool {
+    let w = spans[at]
+    said_in(line, w, ["i", "we", "my", "so", "so,", "um", "um,", "uh", "uh,", "well,", "basically", "basically,", "just"]) || is_verb(line, spans, at)
+}
+
+priv fn opens_duty(line: str, spans: [(u64, u64)], at: u64) -> bool {
+    if at + 2 >= spans.len() { return false }
+    let a = spans[at]
+    let b = spans[at + 1]
+    if says(line, a, "in") { return says(line, b, "charge") && says(line, spans[at + 2], "of") }
+    (says(line, a, "responsible") && says(line, b, "for")) || (says(line, a, "tasked") && says(line, b, "with"))
+}
+
+/// "Was responsible for leading 420 people" as "Led 420 people": the word that is swapped and what for.
+priv fn duty(line: str, spans: [(u64, u64)], from: u64, tense: Tense) -> Option<(u64, str)> {
+    let was = says(line, spans[from], "was")
+    let am = says(line, spans[from], "am")
+    let at = if was || am { from + 1 } else { from }
+    if !opens_duty(line, spans, at) { return .None }
+    at += if says(line, spans[at], "in") { 3 } else { 2 }
+    if at >= spans.len() { return .None }
+    let past = was || tense is .Past
+    if (tense is .Unsure && !was) || (am && !(tense is .Now)) { return .None }
+    for d in DUTIES {
+        if !says(line, spans[at], d.doing) { continue }
+        if !is_charge(line, spans, at + 1, d.doing == "running") { return .None }
+        return .Some((at, if past { d.past.clone() } else { d.base.clone() }))
+    }
+    .None
+}
+
+/// The place of a full stop that ends the only sentence, and is not part of "Inc." or "etc.".
+priv fn idle_stop(line: str, spans: [(u64, u64)]) -> Option<u64> {
+    if spans.is_empty() { return .None }
+    let last = spans[spans.len() - 1]
+    if last.1 - last.0 < 2 || line.byte(last.1 - 1) != '.' || has_quote(line) { return .None }
+    for i in 0..spans.len() - 1 {
+        let end = line.byte(spans[i].1 - 1)
+        if end == '.' || end == '!' || end == '?' { return .None }
+    }
+    let word = (last.0, last.1 - 1)
+    let digits = true
+    for i in word.0..word.1 { digits = digits && (resume.chars.is_digit(line.byte(i)) || line.byte(i) == ',') }
+    if digits { return if line.byte(word.1 - 1) == ',' { .None } else { .Some(word.1) } }
+    for i in word.0..word.1 { if !std.text.is_ascii_alpha(line.byte(i)) { return .None } }
+    let long = word.1 - word.0 >= 5 || (word.1 - word.0 == 4 && is_small(line, word))
+    for known in SHORT { if resume.chars.same(line[word.0..word.1], known) { return .None } }
+    if long { .Some(word.1) } else { .None }
+}
+
+/// The words, tidied, and every cut and swap that did it. Tidying twice changes nothing more.
+pub fn tidy(words: str, tense: Tense) -> Tidied {
+    let d = Draft {}
+    let (from, to) = resume.chars.next_word(words, 0)
+    while from < to {
+        d.spans.push((from, to))
+        d.cut.push(false)
+        let (a, b) = resume.chars.next_word(words, to)
+        from = a
+        to = b
+    }
+    if d.spans.is_empty() || !is_plain(words) { return Tidied { text: words.clone() } }
+    cut_fillers(words, mut d)
+    swap_phrases(words, mut d)
+    let left = [d.spans[i] for i in 0..d.spans.len() if !d.cut[i]]
+    let (skip, put) = run_up(words, left, tense)
+    let first = left[skip].0
+    for i in 0..d.spans.len() { if d.spans[i].0 < first { d.cut[i] = true } }
+    let opening: Option<str> = move put
+    if opening is .None && is_small(words, bare(words, left[skip])) && words.byte(first) >= 'a' {
+        let named = is_verb(words, left, skip) || said_in(words, left[skip], ["responsible", "was", "in", "my", "we"])
+        if skip > 0 || named { opening = .Some(resume.chars.capitalised(words[first..left[skip].1])) }
+    }
+    let stop = idle_stop(words, left)
+    write_out(words, d, first, opening, stop)
+}
+
+/// Puts the draft together, so the text is made of nothing but the words and the edits.
+priv fn write_out(words: str, d: Draft, first: u64, opening: Option<str>, stop: Option<u64>) -> Tidied {
+    let edits: Vec<Edit> = []
+    let quoted = has_quote(words)
+    let last: u64 = 0
+    let started = false
+    let i: u64 = 0
+    while i < d.spans.len() {
+        let (from, to) = d.spans[i]
+        if started || !d.cut[i] {
+            let gap: view str = words[last..from]
+            let one = resume.chars.word_count(gap) == 0 && gap.char_count() == 1 && gap != "\n" && gap != "\t" && gap != "\r"
+            if !started && from > 0 { change(mut edits, words, 0, from, "") }
+            if started && !one && !quoted { change(mut edits, words, last, from, " ") }
+        }
+        if d.cut[i] {
+            let end = i
+            while end < d.spans.len() && d.cut[end] { end += 1 }
+            if started { change(mut edits, words, from, d.spans[end].0, "") }
+            if started { last = d.spans[end].0 }
+            if started {
+                // The gap before the next word went with the cut.
+                i = end
+                put_word(words, d, i, first, opening, mut edits)
+                last = d.spans[i].1
+                i += 1
+            } else { i = end }
+            continue
+        }
+        put_word(words, d, i, first, opening, mut edits)
+        started = true
+        last = to
+        i += 1
+    }
+    if stop is .Some(at) { change(mut edits, words, at, at + 1, "") }
+    if last < words.len() { change(mut edits, words, last, words.len(), "") }
+    Tidied { text: rebuilt(words, edits), edits }
+}
+
+priv fn put_word(words: str, d: Draft, i: u64, first: u64, opening: Option<str>, mut edits: Vec<Edit>) {
+    let (from, to) = d.spans[i]
+    for s in d.swap { if s.0 == i { change(mut edits, words, from, to, s.1) } }
+    if from == first { if opening is .Some(put) { change(mut edits, words, from, to, put) } }
+}
+
+priv fn change(mut edits: Vec<Edit>, words: str, from: u64, to: u64, put: str) {
+    if words[from..to] == put { return }
+    edits.push(Edit { from, to, put: put.clone() })
+}
+
+/// The words with `edits` made to them.
+pub fn rebuilt(words: str, edits: [Edit]) -> str {
+    let out = std.text.with_capacity(words.len())
+    let at: u64 = 0
+    for e in edits {
+        out.push(words[at..e.from])
+        out.push(e.put)
+        at = e.to
+    }
+    out.push(words[at..])
+    out
+}
+
+/// Every line under a job tidied, each with the person's own words beside it. A school's notes are
+/// facts, a grade or a thesis, and stay as they are.
+pub fn tidied(doc: Doc) -> Doc {
+    let out = doc.clone()
+    tidy_roles(mut out.experience)
+    tidy_roles(mut out.projects)
+    tidy_roles(mut out.leadership)
+    for x in mut out.extras { tidy_roles(mut x.entries) }
+    out
+}
+
+priv fn tidy_roles(mut roles: Vec<Role>) {
+    for r in mut roles {
+        let tense = r.end.tense()
+        for b in mut r.bullets {
+            if b.said != "" { continue }
+            let text = tidy(b.text, tense).text
+            if text != b.text { b.said = std.mem.replace(mut b.text, move text) }
+        }
+    }
+}

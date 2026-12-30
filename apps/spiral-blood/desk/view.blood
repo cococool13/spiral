@@ -1,260 +1,272 @@
-/// The room: the empty state, or the editor.
+/// The room: the page in the middle, its styles on the left, the line in hand on the right.
 namespace desk
 
-priv const STRIP: f32 = 129.0
-priv const BAR: f32 = 44.0
-/// What the fields column loses to its padding and its rule.
-priv const FIELD_PAD: f32 = 43.0
-priv const FLAG: f32 = 32.0
-
-priv fn fields_width(room: f32) -> f32 { if room > 1100.0 { 376.0 } else { 320.0 } }
-
-fn State.flags_height(s: State) -> f32 {
-    let n = std.num.max(s.flag_rows.len(), 1).to_f32()
-    if s.findings.is_empty() { BAR } else { n * FLAG + (n - 1.0) * 6.0 + 16.0 }
-}
-
-/// A whole page fits the pane, as a proof would. More pages scroll.
-pub fn State.page_size(s: State) -> ui.Size {
-    let notices: f32 = 0.0
-    for h in s.notice_h { notices += h }
-    let h = (s.room.h - kit.TOP - notices - s.flags_height() - 1.0 - STRIP - BAR - 1.0 - 56.0).max(200.0)
-    let most = (s.room.w - fields_width(s.room.w) - 48.0).max(100.0)
-    let w = h * 612.0 / 792.0
-    if w > most { ui.Size { w: most, h: most * 792.0 / 612.0 } } else { ui.Size { w, h } }
-}
-
-priv struct Notice { key: str, text: str, wrong: bool, action: str = "", msg: Msg = .Dismiss }
-
-fn State.notices(s: State) -> Vec<Notice> {
-    let out: Vec<Notice> = []
-    if !s.save_error.is_empty() { out.push(Notice { key: "save", text: s.save_error.clone(), wrong: true }) }
-    if !s.load_error.is_empty() {
-        out.push(if s.stage is .Editor { Notice { key: "load", text: "${s.load_error} What you do here is not being saved.", wrong: true, action: "Replace the saved resume", msg: .ReplaceUnread } }
-            else { Notice { key: "load", text: s.load_error.clone(), wrong: true } })
-    }
-    if s.stage is .Editor {
-        if !s.read_error.is_empty() { out.push(Notice { key: "read", text: s.read_error.clone(), wrong: true }) }
-        if s.before is .Some(_) { out.push(Notice { key: "swap", text: "This is open in place of your last resume.", wrong: false, action: "Undo", msg: .UndoSwap }) }
-    }
-    out
-}
+/// How wide a style card is when all of them fit.
+const THUMB: f32 = 76.0
+priv const NOTE: f32 = 196.0
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("desk", ui.Box { h: .Fill }) { mut v =>
         v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .OpenFile)
-        if s.phase is .Confirm { .. } | .Done { .. } | .Failed { .. } { v.key(.Escape, ui.Mods {}, .Dismiss) }
-        // Return keeps the old files, so it never replaces one by accident.
-        if s.phase is .Confirm { .. } { v.key(.Enter, ui.Mods {}, .Dismiss) }
-        if s.stage is .Editor {
-            v.key(.Char { ch: 'e' }, ui.Mods { cmd: true }, .Export)
-            for i in 0..9 { v.key(.Char { ch: '1' + i.to_u32() }, ui.Mods { cmd: true }, .Style { at: i }) }
-        }
-        v.col("page", ui.Box { h: .Fill }) { mut v =>
-            v.spacer("under-pill", .Fill, .Fixed(kit.TOP))
-            let notices = s.notices()
-            for i in 0..notices.len() { notice(notices[i], if i < s.notice_h.len() { .Fixed(s.notice_h[i]) } else { .Hug }, mut v) }
-            match s.stage {
-                .Empty => empty(s, mut v)
-                .Paste => paste(s, mut v)
-                .Editor => editor(s, mut v)
+        if s.now is .Some(o) {
+            v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Save)
+            v.key(.Char { ch: 'e' }, ui.Mods { cmd: true }, .Save)
+            v.scroll("room", ui.Box { h: .Fill }) { mut v =>
+                v.row("content", ui.Box { pad: ui.Insets { top: kit.TOP } }) { mut v =>
+                    v.spacer("left", .Fill, .Fixed(1.0))
+                    v.col("place", ui.Box { w: .Hug, align: .Center }) { mut v =>
+                        v.scope("page", { move m => .Page { m } }) { mut v => page.draw(o, s.sheets, s.zoom.to_f32(), mut v) }
+                        length(s, o, mut v)
+                    }
+                    v.col("right", ui.Box { pad: ui.Insets { left: 24.0, right: kit.EDGE } }) { mut v =>
+                        if s.panel is .Rest { left_off(o, mut v) } else { note(s, o, mut v) }
+                    }
+                }
             }
+            rail(s, o, mut v)
+            tools(s, o, mut v)
+        } else {
+            v.key(.Char { ch: 'v' }, ui.Mods { cmd: true }, .Paste)
+            blank(s, mut v)
         }
+        if s.over && s.now is .Some(_) { held(mut v) }
+        said(s, mut v)
     }
 }
 
-/// Resume adds nothing to the pill. Its tools live in the editor.
-pub fn tools(_s: State, mut _v: ui.View<Msg>) {}
-
-pub fn dome(s: State, mut v: ui.View<Msg>) { kit.dome(mut v, "Open a resume", "plus", !s.reading, .OpenFile) }
-
-priv fn notice(n: Notice, h: ui.Sizing, mut v: ui.View<Msg>) {
-    v.row(n.key, ui.Box { h, gap: 8.0, align: .Center, pad: ui.Insets.xy(kit.EDGE, 0.0) }) { mut v =>
-        let st = v.style(kit.ink(13.0, ui.FACE_REGULAR, if n.wrong { kit.brand.room_red_text() } else { kit.brand.room_mute() }))
-        if n.action.is_empty() { v.text_box("text", n.text, .Fill, .Hug, st) } else { v.text("text", n.text, st) }
-        v.describe_live_polite()
-        if !n.action.is_empty() { kit.link(mut v, "act", n.action, n.msg.clone()) }
-    }
+/// The main action beside the pill: a resume to open, or the page to save.
+pub fn dome(s: State, mut v: ui.View<Msg>) {
+    if s.now is .Some(_) { kit.dome(mut v, "Save PDF and Word", "arrow.down.to.line", !s.writing, .Save) }
+    else { kit.dome(mut v, "Open a resume", "plus", s.ready(), .OpenFile) }
 }
 
-priv fn empty(s: State, mut v: ui.View<Msg>) {
-    v.col("empty", ui.Box { h: .Fill, pad: ui.Insets { left: kit.EDGE, right: kit.EDGE, bottom: kit.EDGE } }) { mut v =>
-        let edge = v.style(ui.Style {
-            radius: 18.0, border_w: 1.5, border: .Some(if s.over { kit.brand.room_paper() } else { kit.brand.room_line() })
-            bg: .Some(if s.over { kit.brand.room_panel() } else { kit.brand.room() })
-        })
-        v.col("zone", ui.Box { style: edge, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { bottom: 32.0 } }) { mut v => ways_in(s, mut v) }
-    }
-}
-
-priv fn ways_in(s: State, mut v: ui.View<Msg>) {
-    let title = v.style(kit.centered(40.0, ui.FACE_SEMIBOLD, kit.brand.room_paper()))
-    v.text("title", if s.over { "Drop it here" } else { "Drop a resume" }, title)
-    v.describe_heading()
-    v.spacer("a", .Fill, .Fixed(14.0))
-    let note = v.style(kit.centered(13.0, ui.FACE_REGULAR, kit.brand.room_mute()))
-    v.text("note", "PDF, Word or text. It is read on this Mac and nothing is uploaded.", note)
-    v.spacer("b", .Fill, .Fixed(22.0))
-    v.row("ways", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
-        kit.primary(mut v, "open", "Open a file", !s.reading, .OpenFile)
-        kit.quiet(mut v, "paste", "Paste text", .PasteText)
-    }
-    v.spacer("c", .Fill, .Fixed(24.0))
-    v.row("quiet", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
-        let words = v.style(mute(12.5))
-        v.text("none", "No resume yet?", words)
-        kit.link(mut v, "scratch", "Start from scratch", .Scratch)
-        if !s.saved.is_empty() {
-            v.text("saved", "Saved from ${s.saved}.", words)
-            kit.link(mut v, "last", "Open it", .OpenSaved)
-        }
-    }
-    // The line keeps its place, so nothing moves when there is something to say.
-    v.col("state", ui.Box { w: .Fixed(520.0), h: .Fixed(54.0), pad: ui.Insets { top: 16.0 } }) { mut v =>
-        if s.reading { v.text_box("busy", "Reading the file on this Mac.", .Fill, .Hug, note); v.describe_live_polite() }
-        else if !s.read_error.is_empty() {
-            let wrong = v.style(kit.centered(13.0, ui.FACE_REGULAR, kit.brand.room_red_text()))
-            v.text_box("error", s.read_error, .Fill, .Hug, wrong)
-            v.describe_live_polite()
-        }
-    }
-}
-
-priv fn paste(s: State, mut v: ui.View<Msg>) {
-    v.col("paste", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center, pad: ui.Insets { bottom: 56.0 } }) { mut v =>
-        let w = s.paste.width
-        let ready = resume.chars.has_nonspace(s.paste.text) && !s.reading
-        v.row("head", ui.Box { w: .Fixed(w) }) { mut v =>
-            let name = v.style(kit.ink(13.0, ui.FACE_MEDIUM, kit.brand.room_mute()))
-            v.text("name", "Paste your resume", name)
+/// The page before there is anything on it, in the place it will have.
+priv fn blank(s: State, mut v: ui.View<Msg>) {
+    v.col("blank", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: kit.TOP } }) { mut v =>
+        let zoom = s.zoom_of(press.PAGE_HEIGHT).to_f32()
+        let paper = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), radius: 2.0, shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.35 })
+        v.col("sheet", ui.Box { style: paper, w: .Fixed(press.PAGE_WIDTH.to_f32() * zoom), h: .Fixed(press.PAGE_HEIGHT.to_f32() * zoom), pad: ui.Insets.all(56.0 * zoom), gap: 10.0 }) { mut v =>
+            let ink = ui.Color.from_rgb(0x1a1210, 1.0)
+            let title = v.style(kit.ink(34.0 * zoom, ui.FACE_SEMIBOLD, if s.over { kit.brand.glass_500() } else { ink }))
+            let words = if !s.reading.is_empty() { "Reading ${s.reading}" } else if s.over { "Let go" } else { "Drop your old resume here" }
+            v.text_box("title", words, .Fill, .Hug, title)
             v.describe_heading()
-        }
-        area_box(s.paste, mut v, "text", "Paste your resume", .Paste)
-        v.row("state", ui.Box { w: .Fixed(w), h: .Fixed(34.0) }) { mut v =>
-            if s.reading { kit.para(mut v, "busy", "Reading the pasted text on this Mac.", 13.0, kit.brand.room_mute()) }
-            else if !s.read_error.is_empty() { kit.problem(mut v, "error", s.read_error) }
-            else if !ready { kit.para(mut v, "ask", "Paste the resume text to continue.", 13.0, kit.brand.room_mute()) }
-        }
-        v.row("acts", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
-            kit.primary(mut v, "read", "Read the pasted text", ready, .ReadPaste)
-            kit.quiet(mut v, "back", "Back", .PasteBack)
-        }
-    }
-}
-
-priv fn editor(s: State, mut v: ui.View<Msg>) {
-    v.col("editor", ui.Box { h: .Fill }) { mut v =>
-        flags(s, mut v)
-        kit.rule(mut v, "flags-rule")
-        v.row("panes", ui.Box { h: .Fill }) { mut v =>
-            let w = fields_width(v.width())
-            v.scroll("fields", ui.Box { w: .Fixed(w - 1.0), h: .Fill, gap: 12.0, pad: ui.Insets { left: 24.0, top: 14.0, right: 18.0, bottom: 24.0 } }) { mut v => details(s, v.width() > 1100.0, mut v) }
-            let line = v.style(ui.Style { bg: .Some(kit.brand.room_line()) })
-            v.rect("split", ui.Box { style: line, w: .Fixed(1.0), h: .Fill })
-            v.stack("proof", ui.Box { h: .Fill }) { mut v =>
-                v.col("pane", ui.Box { h: .Fill }) { mut v => pane(s, mut v) }
-                if !(s.phase is .Idle) { export_sheet(s, mut v) }
+            if !s.reading.is_empty() { v.describe_live_polite(); return }
+            for (key, label, msg) in [("open", "Open a file", Msg.OpenFile), ("paste", "Paste the text", Msg.Paste), ("scratch", "Start with nothing", Msg.Scratch)] {
+                let st = v.style(ui.Style {
+                    font: ui.Font.sized(17.0 * zoom, ui.FACE_REGULAR), color: .Some(kit.brand.glass_500()), hover_color: .Some(kit.brand.glass_700())
+                    bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(0.0, 6.0)
+                })
+                v.button_box(key, label, .Hug, .Hug, st, msg.clone())
             }
-        }
-        kit.rule(mut v, "strip-rule")
-        strip(s, mut v)
-    }
-}
-
-priv fn flags(s: State, mut v: ui.View<Msg>) {
-    let h = s.flags_height()
-    if s.findings.is_empty() {
-        v.row("flags", ui.Box { h: .Fixed(h), align: .Center, pad: ui.Insets.xy(kit.EDGE, 0.0) }) { mut v =>
-            let st = v.style(mute(12.5))
-            v.text("none", "No parse flags. Ready to export.", st)
-        }
-        return
-    }
-    v.col("flags", ui.Box { h: .Fixed(h), gap: 6.0, pad: ui.Insets.xy(kit.EDGE, 8.0) }) { mut v =>
-        for r in 0..s.flag_rows.len() {
-            let to = std.num.min(if r + 1 < s.flag_rows.len() { s.flag_rows[r + 1] } else { s.findings.len() }, s.findings.len())
-            v.row_at("row", r, ui.Box { h: .Fixed(FLAG), gap: 10.0, align: .Center }) { mut v =>
-                for i in s.flag_rows[r]..to { flag(s.findings[i], i, mut v) }
+            if !s.read_error.is_empty() {
+                let wrong = v.style(kit.ink(14.0, ui.FACE_REGULAR, kit.brand.glass_700()))
+                v.text_box("error", s.read_error, .Fill, .Hug, wrong)
+                v.describe_live_polite()
             }
         }
     }
 }
 
-/// Every other flag reads as `resume` words it.
-priv fn flag_text(f: resume.Finding) -> str { if f is .MissingContact(.Phone) { "No phone number was found." } else { f.text() } }
+/// A file held over a page that is already there.
+priv fn held(mut v: ui.View<Msg>) {
+    let shade = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(kit.brand.room().with_alpha(0.72)), fade_enter: true, fade_exit: true })
+    v.col("held", ui.Box { style: shade, h: .Fill, align: .Center, justify: .Center }) { mut v => kit.heading(mut v, "words", "Let go to open this resume", 28.0) }
+}
 
-priv fn flag(f: resume.Finding, at: u64, mut v: ui.View<Msg>) {
-    let rim = v.style(ui.Style { border_w: 1.0, border: .Some(kit.brand.glass_400().with_alpha(0.6)), radius: 16.0, pad: ui.Insets { left: 11.0, right: if f.fix() is .Some(_) { 4.0 } else { 11.0 } } })
-    v.row_at("flag", at, ui.Box { style: rim, w: .Hug, h: .Fixed(FLAG), gap: 8.0, align: .Center }) { mut v =>
-        let st = v.style(kit.ink(12.5, ui.FACE_REGULAR, kit.brand.room_red_text()))
-        v.text("text", flag_text(f), st)
-        if f.fix() is .Some(name) {
-            let go = v.style(ui.Style {
-                font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), color: .Some(kit.brand.on_glass()), bg: .Some(kit.brand.glass_500())
-                hover_bg: .Some(kit.brand.glass_400()), radius: 12.0, pad: ui.Insets.xy(10.0, 4.5)
-            })
-            v.button_box("fix", name, .Hug, .Fixed(24.0), go, .Fix { at })
-        }
+priv fn length_name(h: f64) -> str {
+    if h < 200.0 { "A few lines" } else if h < 330.0 { "A third of a page" } else if h < 460.0 { "Half a page" }
+    else if h < 791.0 { "Under a page" } else if h < 793.0 { "One page" } else if h < 1583.0 { "Over a page" } else { "Two pages" }
+}
+
+/// What the page came to, under its edge.
+priv fn length(s: State, p: page.Page, mut v: ui.View<Msg>) {
+    v.row("length", ui.Box { w: .Hug, h: .Fixed(34.0), gap: 6.0, align: .Center }) { mut v =>
+        let st = v.style(kit.ink(12.5, ui.FACE_REGULAR, kit.brand.room_mute()))
+        v.text("name", length_name(p.cut.height), st)
+        let n = p.unprinted().len()
+        if n > 0 { kit.link(mut v, "rest", if s.panel is .Rest { "Done" } else if n == 1 { "1 line left off" } else { "$n lines left off" }, .Open { panel: .Rest }) }
     }
 }
 
-priv fn strip(s: State, mut v: ui.View<Msg>) {
-    v.row("strip", ui.Box { h: .Fixed(STRIP - 1.0), gap: 14.0, align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
-        let across = v.width() - 40.0 - 14.0 - SWATCHES
-        let each = (across / 12.0 - 10.0).min(76.0).floor()
-        v.row("styles", ui.Box { gap: 2.0, align: .Center }) { mut v =>
-            for i in 0..paper.TEMPLATE_IDS.len() { card(s, i, each, mut v) }
-        }
-        v.col("accents", ui.Box { w: .Fixed(SWATCHES), gap: 8.0 }) { mut v =>
-            for r in 0..2 {
-                v.row_at("row", r, ui.Box { gap: 6.0 }) { mut v => for i in r * 5..r * 5 + 5 { swatch(s, i, mut v) } }
+/// Every line that did not make the page. Clicking one puts it there.
+priv fn left_off(p: page.Page, mut v: ui.View<Msg>) {
+    v.col("rest", ui.Box { w: .Fixed(NOTE + 40.0) }) { mut v =>
+        let all = p.unprinted()
+        for i in 0..all.len() {
+            v.stack_at("line", i, ui.Box {}) { mut v =>
+                let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(kit.brand.room_panel_2()), radius: 6.0, font: ui.Font.sized(0.0, 0) })
+                v.button_box("put", all[i].text, .Fill, .Fill, hit, .Page { m: .Keep { id: all[i].id.clone() } })
+                let words = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(kit.brand.room_paper()), pad: ui.Insets.xy(8.0, 6.0), blocks_input: false })
+                v.text_box("words", all[i].text, .Fill, .Hug, words)
+                v.decorative()
             }
         }
     }
 }
 
-/// Five colours a row.
-priv const SWATCHES: f32 = 154.0
-
-priv fn capital(word: str) -> str { "${std.text.upper(word[..1])}${word[1..]}" }
-
-priv fn card(s: State, at: u64, w: f32, mut v: ui.View<Msg>) {
-    let id = paper.TEMPLATE_IDS[at]
-    let on = s.look() == id
-    let h = (w * 98.0 / 76.0).round()
-    let ring = v.style(ui.Style { border_w: 2.0, border: .Some(if on { kit.brand.glass_400() } else { ui.Color.clear() }), radius: 7.0, pad: ui.Insets.all(4.0) })
-    v.stack_at("style", at, ui.Box { style: ring, w: .Fixed(w + 8.0), h: .Fixed(h + 8.0) }) { mut v =>
-        v.col("paper", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-            v.decorative()
-            let sheet = v.style(ui.Style { bg: .Some(kit.brand.room_panel_2()), radius: 3.0, clip_children: true })
-            v.stack("page", ui.Box { style: sheet, h: .Fixed(h - 18.0) }) { mut v =>
-                if at < s.thumbs.len() && !s.thumbs[at].is_none() { v.image("image", ui.Size { w, h: w * 792.0 / 612.0 }, s.thumbs[at]) }
+/// What can be done about the line in hand, level with it.
+priv fn note(s: State, p: page.Page, mut v: ui.View<Msg>) {
+    if p.pulled { return }
+    let spot = p.at.spot.clone()
+    let y = if spot.is_empty() { if p.ask is .Some(a) { p.level(a.about) } else { Option.None<f64> } } else { p.level(spot) }
+    let .Some(top) = y else { return }
+    v.col("note", ui.Box { w: .Fixed(NOTE), gap: 8.0, pad: ui.Insets { top: (top * s.zoom).to_f32() } }) { mut v =>
+        let quiet = v.style(kit.ink(12.0, ui.FACE_REGULAR, kit.brand.room_mute()))
+        let words = v.style(kit.ink(13.0, ui.FACE_REGULAR, kit.brand.room_paper()))
+        if spot.is_empty() {
+            // On the page when there is room beside the line. Here when there is not.
+            if p.ask is .Some(a) && p.aside is .None {
+                let red = v.style(kit.ink(13.0, ui.FACE_REGULAR, kit.brand.room_red_text()))
+                v.text_box("ask", a.text, .Fill, .Hug, red)
+                plain(mut v, "answer", "Answer", .Page { m: .Answer })
             }
-            v.row("foot", ui.Box { h: .Fixed(18.0), justify: .Center, align: .Center, gap: 3.0 }) { mut v =>
-                let name = v.style(kit.ink(9.5, ui.FACE_REGULAR, kit.brand.on_glass()))
-                v.text("name", capital(id), name)
-                if at < 9 && w >= 74.0 {
-                    let key = v.style(kit.ink(9.5, ui.FACE_REGULAR, kit.brand.on_glass().with_alpha(0.7)))
-                    v.text("key", "⌘${at + 1}", key)
+            plain(mut v, "skip", "Ask me something else", .Page { m: .Skip })
+            return
+        }
+        for f in p.flags { if f.spot == spot {
+            v.text_box("doubt", f.why, .Fill, .Hug, words)
+            plain(mut v, "right", "It's right", .Page { m: .Right { spot: spot.clone() } })
+            return
+        } }
+        let .Some(b) = page.line(p.doc, spot) else { return }
+        if b.text.is_empty() { return }
+        if !b.said.is_empty() && b.said != b.text {
+            for src in p.sources { if src.id == b.from { v.text_box("from", src.name, .Fill, .Hug, quiet) } }
+            v.text_box("said", b.said, .Fill, .Hug, words)
+            plain(mut v, "exact", "Use these words", .Page { m: .Exact { id: spot.clone() } })
+        }
+        if !p.cut.pinned.contains(spot) { plain(mut v, "keep", "Always keep this line", .Page { m: .Keep { id: spot.clone() } }) }
+        plain(mut v, "off", "Leave it off", .Page { m: .LeaveOff { id: spot.clone() } })
+    }
+}
+
+/// How large the cards are so that all of them fit.
+priv fn State.card(s: State) -> f32 {
+    let n = styles().len().to_f32()
+    let room = (s.room.h - kit.TOP - 96.0 - (n - 1.0) * 10.0) / n
+    (room * 612.0 / 792.0).min(THUMB).max(30.0)
+}
+
+/// The person's own page in every style, and the colours.
+priv fn rail(s: State, p: page.Page, mut v: ui.View<Msg>) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.row("rail", ui.Box { style: over, w: .Hug, gap: 14.0, pad: ui.Insets { left: kit.EDGE, top: kit.TOP } }) { mut v =>
+        let w = s.card()
+        let h = w * 792.0 / 612.0
+        let all = styles()
+        let on = press.style(p.cut.style).id
+        v.col("styles", ui.Box { w: .Fixed(w), gap: 10.0 }) { mut v =>
+            for i in 0..all.len() {
+                let rim = v.style(ui.Style {
+                    bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), radius: 3.0, clip_children: true, border_w: 2.0
+                    border: .Some(if all[i].id == on { kit.brand.glass_400() } else { ui.Color.clear() }), opacity: if all[i].id == on { 1.0 } else { 0.72 }
+                })
+                v.stack_at("style", i, ui.Box { style: rim, w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+                    if i < s.thumbs.len() { v.image("ink", ui.Size { w, h }, s.thumbs[i]) }
+                    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, 0), overlay: true })
+                    v.button_box("hit", all[i].name, .Fixed(w), .Fixed(h), clear, .Page { m: .Style { id: all[i].id.clone() } })
+                    v.describe_radio(all[i].id == on)
                 }
             }
         }
-        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), radius: 4.0, overlay: true })
-        v.button_box("hit", "${capital(id)} template", .Fixed(w), .Fixed(h), hit, .Style { at })
-        v.describe_radio(on)
+        v.col("colours", ui.Box { w: .Fixed(24.0) }) { mut v =>
+            let now = press.accent(p.cut.accent)
+            for i in 0..press.ACCENTS.len {
+                let id = press.ACCENTS[i].0
+                v.stack_at("colour", i, ui.Box.fixed(24.0, 24.0)) { mut v =>
+                    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, 0) })
+                    v.button_box("hit", id, .Fill, .Fill, clear, .Page { m: .Accent { id: id.clone() } })
+                    v.describe_radio(press.accent(id) == now)
+                    let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets.all(5.0) })
+                    v.col("dot", ui.Box { style: place, w: .Fixed(24.0), h: .Fixed(24.0) }) { mut v =>
+                        v.decorative()
+                        let dot = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(press.accent(id), 1.0)), radius: 7.0, border_w: 1.5, border: .Some(kit.brand.room_paper().with_alpha(if press.accent(id) == now { 1.0 } else { 0.28 })) })
+                        v.rect("ink", ui.Box { style: dot, w: .Fixed(14.0), h: .Fixed(14.0) })
+                    }
+                }
+            }
+        }
     }
 }
 
-priv fn swatch(s: State, at: u64, mut v: ui.View<Msg>) {
-    let (id, hex) = paper.ACCENTS[at]
-    let on = s.now.draft.accent == id
-    let ring = v.style(ui.Style { border_w: 2.0, border: .Some(if on { kit.brand.on_glass() } else { ui.Color.clear() }), radius: 13.0, pad: ui.Insets.all(3.0) })
-    v.row_at("accent", at, ui.Box { style: ring, w: .Fixed(26.0), h: .Fixed(26.0) }) { mut v =>
-        let ink = v.style(ui.Style {
-            font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.from_rgb((try std.num.parse_u64_radix(hex, 16)).ok().unwrap_or(0).to_u32(), 1.0)), radius: 10.0
-            border_w: 1.0, border: .Some(kit.brand.room_paper().with_alpha(0.3))
-        })
-        v.button_box("hit", "${capital(id)} accent", .Fixed(20.0), .Fixed(20.0), ink, .Accent { at })
-        v.describe_radio(on)
+priv const NEW: [(page.New, str); 5] = [(.Job, "A job"), (.School, "A school"), (.Skills, "Skills"), (.Award, "An award"), (.Section, "Another section")]
+
+/// Fit to a job, and Add.
+priv fn tools(s: State, p: page.Page, mut v: ui.View<Msg>) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("tools", ui.Box { style: over, w: .Fixed(210.0 + kit.EDGE), h: .Fill, gap: 8.0, justify: .End, pad: ui.Insets { left: kit.EDGE, bottom: 20.0 } }) { mut v =>
+        if s.panel is .Add {
+            let plate = v.style(ui.Style { bg: .Some(kit.brand.room_panel_2()), radius: 12.0, pad: ui.Insets.all(6.0), shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.5, fade_enter: true })
+            v.col("add", ui.Box { style: plate, w: .Fixed(170.0) }) { mut v =>
+                for i in 0..NEW.len {
+                    let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(kit.brand.room_paper()), bg: .Some(ui.Color.clear()), hover_bg: .Some(kit.brand.glass_500()), radius: 7.0, pad: ui.Insets.xy(10.0, 7.0) })
+                    v.stack_at("new", i, ui.Box {}) { mut v => v.button_box("put", NEW[i].1, .Fill, .Hug, st, .Page { m: .Add { what: NEW[i].0 } }) }
+                }
+            }
+        }
+        if s.wants_ad { kit.para(mut v, "how", "Copy the job ad first, then click Fit to a job.", 12.5, kit.brand.room_paper()); v.describe_live_polite() }
+        if !p.cut.job.is_empty() {
+            v.row("job", ui.Box { gap: 2.0, align: .Center }) { mut v =>
+                let st = v.style(kit.ink(12.5, ui.FACE_REGULAR, kit.brand.room_paper()))
+                v.text_box("ad", heading_of(p.cut.job), .Fill, .Hug, st)
+                plain(mut v, "clear", "Clear", .Unfit)
+            }
+        }
+        v.row("acts", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+            kit.quiet(mut v, "fit", "Fit to a job", .Fit)
+            kit.quiet(mut v, "add", "Add", .Open { panel: .Add })
+        }
     }
+}
+
+/// The first line of a job ad that says something, short enough for one line.
+priv fn heading_of(ad: str) -> str {
+    for l in ad.lines() {
+        let t = resume.chars.trim(l).to_owned()
+        if t.len() > 2 {
+            let out = ""
+            for w in t.split(" ") { if out.len() + w.len() < 23 { out = if out.is_empty() { w.clone() } else { "$out $w" } } else { break } }
+            return out
+        }
+    }
+    ""
+}
+
+/// What went wrong, or what just happened somewhere the page does not show.
+priv fn said(s: State, mut v: ui.View<Msg>) {
+    let has = s.now is .Some(_)
+    let (text, wrong) = if !s.save_error.is_empty() { (s.save_error.clone(), true) }
+        else if !s.load_error.is_empty() { (if has { "${s.load_error} This page is not being saved." } else { s.load_error.clone() }, true) }
+        else if has && !s.read_error.is_empty() { (s.read_error.clone(), true) }
+        else if s.toast is .Some(t) { (t.text.clone(), false) } else { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("said", ui.Box { style: over, h: .Fill, align: .End, justify: .End, pad: ui.Insets { right: kit.EDGE, bottom: 20.0 } }) { mut v =>
+        let plate = v.style(ui.Style { bg: .Some(kit.brand.room_panel_2()), radius: 12.0, pad: ui.Insets { left: 14.0, top: 12.0, right: 14.0, bottom: 10.0 }, shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.6, fade_enter: true, fade_exit: true })
+        v.col("plate", ui.Box { style: plate, w: .Fixed(236.0), gap: 4.0 }) { mut v =>
+            let st = v.style(kit.ink(13.0, ui.FACE_REGULAR, if wrong { kit.brand.room_red_text() } else { kit.brand.room_paper() }))
+            v.text_box("words", text, .Fill, .Hug, st)
+            v.describe_live_polite()
+            v.col("acts", ui.Box {}) { mut v =>
+                if wrong { if s.save_error.is_empty() && !s.load_error.is_empty() && has { plain(mut v, "replace", "Replace the saved resume", .ReplaceUnread) } }
+                else if s.toast is .Some(t) {
+                    if t.undo { plain(mut v, "undo", "Undo", .UndoSwap) }
+                    if !t.file.is_empty() {
+                        plain(mut v, "show", "Show in Finder", .Show)
+                        plain(mut v, "copy", "Copy as text", .Copy)
+                        plain(mut v, "else", "Save somewhere else", .SaveElsewhere)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A button that reads as text and starts where the words above it start.
+priv fn plain(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(12.5, ui.FACE_MEDIUM), color: .Some(kit.brand.room_paper()), hover_color: .Some(kit.brand.room_red_text())
+        bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(0.0, 5.0)
+    })
+    v.button_styled(key, label, st, move msg)
 }
