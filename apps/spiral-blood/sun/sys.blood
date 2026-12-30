@@ -5,6 +5,11 @@ namespace sun
 @repr(C)
 priv struct Region { x: u64, y: u64, z: u64, w: u64, h: u64, d: u64 }
 
+/// `MTLSize`.
+@derive(Copy)
+@repr(C)
+priv struct Span { w: u64, h: u64, d: u64 }
+
 pub extern service SunSys {
     @c_symbol("spiral_sun_look") priv fn look_imp() -> std.ffi.CFn<fn(mac.Obj, mac.Selector, Option<mac.Obj>) -> ()>
     @c_symbol("spiral_sun_hang") priv fn hang_imp() -> std.ffi.CFn<fn(mac.Obj, mac.Selector, Option<mac.Obj>) -> ()>
@@ -25,10 +30,8 @@ pub extern service SunSys {
     @objc_class("NSTimer") priv fn timer_class() -> mac.Class
     @objc_class("NSNotificationCenter") priv fn center_class() -> mac.Class
     @objc_class("NSWorkspace") priv fn workspace_class() -> mac.Class
-    @objc_class("CAMetalLayer") priv fn metal_class() -> mac.Class
+    @objc_class("CALayer") priv fn layer_class() -> mac.Class
     @objc_class("CATransaction") priv fn transaction_class() -> mac.Class
-    @objc_class("MTLRenderPipelineDescriptor") priv fn pipe_class() -> mac.Class
-    @objc_class("MTLRenderPassDescriptor") priv fn pass_class() -> mac.Class
     @objc_class("MTLTextureDescriptor") priv fn texture_class() -> mac.Class
 
     @objc("alloc") priv fn alloc(c: mac.Class) -> mac.Obj
@@ -69,39 +72,40 @@ pub extern service SunSys {
     priv fn device() -> Option<mac.Obj> = "MTLCreateSystemDefaultDevice"
     @objc("newLibraryWithSource:options:error:") priv fn library(d: mac.Obj, s: mac.Obj, o: Option<mac.Obj>, mut e: Option<mac.Obj>) -> Option<mac.Obj>
     @objc("newFunctionWithName:") priv fn function(l: mac.Obj, n: mac.Obj) -> mac.Obj
-    @objc("setVertexFunction:") priv fn vertex(p: mac.Obj, f: mac.Obj)
-    @objc("setFragmentFunction:") priv fn fragment(p: mac.Obj, f: mac.Obj)
-    @objc("colorAttachments") priv fn colors(p: mac.Obj) -> mac.Obj
-    @objc("objectAtIndexedSubscript:") priv fn sub(a: mac.Obj, i: u64) -> mac.Obj
-    @objc("newRenderPipelineStateWithDescriptor:error:") priv fn pipeline(d: mac.Obj, p: mac.Obj, mut e: Option<mac.Obj>) -> Option<mac.Obj>
     @objc("newCommandQueue") priv fn queue(d: mac.Obj) -> mac.Obj
     @objc("texture2DDescriptorWithPixelFormat:width:height:mipmapped:") priv fn texture_plan(c: mac.Class, f: u64, w: u64, h: u64, mips: bool) -> mac.Obj
     @objc("newTextureWithDescriptor:") priv fn new_texture(d: mac.Obj, p: mac.Obj) -> Option<mac.Obj>
     @objc("replaceRegion:mipmapLevel:withBytes:bytesPerRow:") priv fn upload(t: mac.Obj, move r: Region, mip: u64, @ptr bytes: [u8], row: u64)
 
     @objc("flush") priv fn flush(c: mac.Class)
-    @objc("setDevice:") priv fn set_device(l: mac.Obj, d: mac.Obj)
-    @objc("setPixelFormat:") priv fn format(l: mac.Obj, f: u64)
-    @objc("setColorspace:") priv fn set_space(l: mac.Obj, s: mac.Obj)
+    @objc("generateMipmapsForTexture:") priv fn shrink(e: mac.Obj, t: mac.Obj)
+    @objc("blitCommandEncoder") priv fn blitter(b: mac.Obj) -> mac.Obj
+    @objc("computeCommandEncoder") priv fn worker(b: mac.Obj) -> mac.Obj
+    @objc("newComputePipelineStateWithFunction:error:") priv fn work(d: mac.Obj, f: mac.Obj, mut e: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("setComputePipelineState:") priv fn use_work(e: mac.Obj, w: mac.Obj)
+    @objc("setTexture:atIndex:") priv fn give_texture(e: mac.Obj, t: mac.Obj, i: u64)
+    @objc("setBuffer:offset:atIndex:") priv fn give_buffer(e: mac.Obj, b: mac.Obj, at: u64, i: u64)
+    @objc("setBytes:length:atIndex:") priv fn give_level(e: mac.Obj, l: Level, n: u64, i: u64)
+    @objc("dispatchThreadgroups:threadsPerThreadgroup:") priv fn spread(e: mac.Obj, move groups: Span, move each: Span)
+    @objc("newBufferWithLength:options:") priv fn new_buffer(d: mac.Obj, n: u64, how: u64) -> Option<mac.Obj>
+    @objc("contents") priv fn contents(b: mac.Obj) -> std.ffi.Ptr<u8>
+    priv fn copy(@ptr mut into: [u8], from: std.ffi.Ptr<u8>, n: u64) -> mac.Obj = "memcpy"
+
+    priv fn surface(plan: mac.Obj) -> Option<mac.Obj> = "IOSurfaceCreate"
+    priv fn describe(s: mac.Obj, key: mac.Obj, value: mac.Obj) = "IOSurfaceSetValue"
+    priv fn space_plan(space: mac.Obj) -> mac.Obj = "CGColorSpaceCopyPropertyList"
+    @objc("setUsage:") priv fn usage(p: mac.Obj, n: u64)
+    @objc("newTextureWithDescriptor:iosurface:plane:") priv fn surface_texture(d: mac.Obj, p: mac.Obj, s: mac.Obj, plane: u64) -> Option<mac.Obj>
+    @objc("setContents:") priv fn show(l: mac.Obj, s: mac.Obj)
+    @objc("begin") priv fn begin(c: mac.Class)
+    @objc("setDisableActions:") priv fn still(c: mac.Class, on: bool)
+    @objc("commit") priv fn commit_turn(c: mac.Class)
     priv fn color_space(name: mac.Obj) -> mac.Obj = "CGColorSpaceCreateWithName"
     @objc("setOpaque:") priv fn opaque(l: mac.Obj, on: bool)
-    @objc("setMaximumDrawableCount:") priv fn drawables(l: mac.Obj, n: u64)
-    @objc("setDrawableSize:") priv fn drawable_size(l: mac.Obj, move e: mac.Extent)
-    @objc("nextDrawable") priv fn drawable(l: mac.Obj) -> Option<mac.Obj>
-    @objc("texture") priv fn texture(d: mac.Obj) -> mac.Obj
-    @objc("renderPassDescriptor") priv fn pass(c: mac.Class) -> mac.Obj
-    @objc("setTexture:") priv fn set_texture(a: mac.Obj, t: mac.Obj)
-    @objc("setLoadAction:") priv fn load(a: mac.Obj, n: u64)
-    @objc("setStoreAction:") priv fn store(a: mac.Obj, n: u64)
     @objc("commandBuffer") priv fn buffer(q: mac.Obj) -> mac.Obj
-    @objc("renderCommandEncoderWithDescriptor:") priv fn encoder(b: mac.Obj, p: mac.Obj) -> mac.Obj
-    @objc("setRenderPipelineState:") priv fn use_pipe(e: mac.Obj, p: mac.Obj)
-    @objc("setFragmentTexture:atIndex:") priv fn use_texture(e: mac.Obj, t: mac.Obj, i: u64)
-    @objc("setFragmentBytes:length:atIndex:") priv fn use_crop(e: mac.Obj, c: Crop, n: u64, i: u64)
-    @objc("setFragmentBytes:length:atIndex:") priv fn use_light(e: mac.Obj, l: Light, n: u64, i: u64)
-    @objc("drawPrimitives:vertexStart:vertexCount:") priv fn draw(e: mac.Obj, kind: u64, from: u64, n: u64)
+    @objc("setBytes:length:atIndex:") priv fn use_crop(e: mac.Obj, c: Crop, n: u64, i: u64)
+    @objc("setBytes:length:atIndex:") priv fn use_light(e: mac.Obj, l: Light, n: u64, i: u64)
     @objc("endEncoding") priv fn end(e: mac.Obj)
-    @objc("presentDrawable:") priv fn present(b: mac.Obj, d: mac.Obj)
     @objc("commit") priv fn commit(b: mac.Obj)
     @objc("waitUntilCompleted") priv fn wait(b: mac.Obj)
 }

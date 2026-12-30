@@ -10,7 +10,7 @@ Where a term names code, the file is given. Keep the two in step. Limits and hos
 | **Closing the window quits** | Always. Only **Spiral Live** can stay, and it always shows in the menu bar. |
 | **Spiral Live** | The helper in `live/`, shipped at `Contents/Library/LoginItems/Spiral Live.app` as `app.spiral.wallpaper.live`. No network. It polls nothing; its one timer is the living painting's, set for when the light will look different. It reads `live/job.json`, writes `live/status.json`, and exits when it has nothing to do. |
 | **Living painting** | A museum's scan of real paint, lit by the person's own sun (`sun/`). Spiral Live hangs it over the desktop, so the wallpaper setting never changes and the old wallpaper shows once it is down. `guard.Pin.hang`, `take_down` and `hanging` are the app's side. It comes back after log-in only if it was hanging. |
-| **A painting's folder** | `card.json`, `paint.avif` and `relief.avif`, made by `catalog/relief.py`. The Wheat Field ships in `Resources/paintings`; a fetched one goes in `<root>/paintings`. |
+| **A painting's folder** | `card.json`, `paint.avif` and `relief.avif`, made by `catalog/relief.py`. The Wheat Field ships in `Resources/paintings`; a fetched one goes in `<root>/paintings`. The first time one is hung, a short-lived run of the helper unpacks it into `<root>/paint-cache` (20 MB) as textures the graphics chip reads; they go when it comes down. |
 | **Pin wallpaper to all Spaces** | Off by default. macOS sets only the Space in front, so Spiral Live sets the picture again each time a Space comes forward. |
 | **License** | One purchase unlocks both tools. See [`docs/licensing.md`](../../docs/licensing.md). |
 

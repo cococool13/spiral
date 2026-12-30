@@ -1,5 +1,6 @@
-/// Hangs one painting for a look, the way a host would: `sun FOLDER`. A second word, a time in
-/// seconds since 1970, freezes the light of that moment. End it with a signal.
+/// Hangs one painting for a look, the way a host would: `sun FOLDER TEXTURES`, after unpacking it
+/// there if need be. A third word, a time in seconds since 1970, freezes the light of that moment. End
+/// it with a signal.
 namespace sun
 
 pub extern service TrySys {
@@ -12,14 +13,19 @@ pub extern service TrySys {
 priv const ACCESSORY: i64 = 1
 
 pub fn main() -> u8 {
-    provide { std.Unsafe, Everything, TrySys } {
+    provide { std.Unsafe, Everything, mac.PictureSys, TrySys } {
         let words = std.os.args()
-        if words.is_empty() { return 2 }
+        if words.len() < 2 { return 2 }
         let app = TrySys.shared_app(TrySys.app_class())
         let _ = TrySys.policy(app, ACCESSORY)
-        let .Some(s) = Sun.open(words[0]) else { return 1 }
-        if words.len() > 1 {
-            let _ = hang(s.keeper, (try std.num.parse_f64(words[1])).ok() ?? now())
+        if !(std.sys.Fs.exists(words[1]) ?? false) {
+            let from = std.sys.Clock.now()
+            if !unpack(words[0], words[1]) { return 1 }
+            std.sys.Stdio.eprintln("unpacked in ${(std.sys.Clock.now() - from) / 1000000} ms")
+        }
+        let .Some(s) = Sun.open(words[0], words[1]) else { return 1 }
+        if words.len() > 2 {
+            let _ = hang(s.keeper, (try std.num.parse_f64(words[2])).ok() ?? now())
         } else { s.draw() }
         TrySys.run(app)
         0
