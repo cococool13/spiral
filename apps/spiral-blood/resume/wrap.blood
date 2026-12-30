@@ -50,7 +50,7 @@ priv fn starts_lower(line: str) -> bool {
 
 priv fn is_dangling(line: str, next: str) -> bool {
     let word = resume.chars.last_word(line)
-    if resume.chars.listed(DANGLING, word) || word == "&" || word == "+" || word == "—" || word == "–" || word == "|" || word == "·" { return true }
+    if resume.chars.listed(DANGLING, word) || word == "&" || word == "+" || word == "—" || word == "–" || word == "|" || word == "·" || word == "»" || word == "/" || word == "•" { return true }
     if (word.ends_with("/") || word.ends_with("-") || word.ends_with("\u{ad}")) && word.char_count() > 3 { return true }
     next.contains(")") && line.count("(") > line.count(")")
 }
@@ -62,10 +62,11 @@ pub fn dangles(line: str) -> bool { is_dangling(line, "") || line.ends_with(",")
 
 /// "Reopened after an 11-month renovation": a capital on what someone did, and small letters after it.
 pub fn opens_with_an_act(line: str) -> bool {
-    let first = resume.chars.first_word(line)
+    let (from, to) = resume.chars.next_word(line, 0)
+    let first: view str = line[from..to]
     if !resume.chars.starts(first, { c => resume.chars.is_upper(c) }) || resume.chars.word_count(line) < 2 { return false }
     if resume.chars.word_count(line) > 2 && resume.entries.opens_with_a_verb(line) { return true }
-    first.len() > 4 && first.ends_with("ed") && starts_lower(resume.chars.trim_start(line[first.len()..]))
+    first.len() > 4 && first.ends_with("ed") && starts_lower(resume.chars.trim_start(line[to..]))
 }
 
 /// An email address or a link that ran out of room: "ada@example.co" over "m".

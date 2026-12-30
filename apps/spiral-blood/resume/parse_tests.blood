@@ -807,3 +807,49 @@ test "a place run together with the title after it is a place" {
     let r: view resume.Role = doc.experience[0]
     std.test.assert_msg(r.title == "Director of Information Technology" && r.location == "Rochester, NY" && r.organization == "County of Genesee Falls", "${r.title} / ${r.organization} / ${r.location}")
 }
+
+test "a person's own marks divide the names in their entries" {
+    let r = resume.parse("Ada Vale\nada@example.com\n\nWork\n\nClerk / Tynedale Eyecare / Leeds, UK\nMay ’13 / January ’18\n- Filed 40 letters a day.\n\nPorter / Marlow House / York, UK\nJune ’10 / April ’13\n- Carried 90 trunks.\n")
+    assert titles(r.experience) == ["Clerk", "Porter"]
+    assert r.experience[0].organization == "Tynedale Eyecare"
+    assert r.experience[1].location == "York, UK"
+    assert r.experience[0].start.raw == "May ’13" && r.experience[0].end.raw == "January ’18"
+}
+
+test "places in brackets are told from every entry together" {
+    let r = resume.parse("Ada Vale\nada@example.com\n\nEducation\n\nUniversity of Durham (Durham) 1991 - 1992\nMA in International Relations\n\nWayne Shores University (Detroit, MI) 1989\nBA in History\n")
+    assert r.education.len() == 2
+    assert r.education[0].institution == "University of Durham" && r.education[0].location == "Durham"
+    assert r.education[1].institution == "Wayne Shores University" && r.education[1].location == "Detroit, MI"
+    assert r.education[1].end.raw == "1989"
+}
+
+test "a list under a name nobody knows is skills first and interests after" {
+    let r = resume.parse("Ada Vale\nada@example.com\n\nEXPERIENCE\nClerk, Acme Corp, 2019 - 2021\n- Filed 40 letters a day.\n\nIN THE KIT\nPython / Rust / Go / SQL\n\nLIKES\nRowing • Railroad history • Tomatoes\n")
+    std.test.assert_msg(r.skills.len() == 1 && r.skills[0].items == ["Python", "Rust", "Go", "SQL"], "${[g.items.clone() for g in r.skills]} ${[e.title.clone() for e in r.extras]}")
+    std.test.assert_msg(r.interests == ["Rowing", "Railroad history", "Tomatoes"], "${r.interests}")
+}
+
+test "a label right under the skills names their first group" {
+    let r = resume.parse("Ada Vale\nada@example.com\n\nEXPERIENCE\nClerk, Acme Corp, 2019 - 2021\n- Filed 40 letters a day.\n\nTECHNICAL SKILLS\n\nLANGUAGES\nPython, Java, SQL, Go\nTOOLS\nGit, Docker, Bash, Vim\n")
+    assert [g.label.clone() for g in r.skills] == ["LANGUAGES", "TOOLS"]
+    assert r.skills[0].items == ["Python", "Java", "SQL", "Go"]
+}
+
+test "a research assistant holds a job and no degree" {
+    let r = resume.parse("Ada Vale\nada@example.com\n\nExperience\n\nGraduate Research Assistant\nUniversity of Durham\n2015 - 2018\n- Ran 30 trials.\n\nEducation\n\nBA in History\nUniversity of York\n2012 - 2015\n")
+    assert titles(r.experience) == ["Graduate Research Assistant"]
+    assert r.education.len() == 1 && r.education[0].institution == "University of York"
+}
+
+test "headings with marks in front of them open sections" {
+    let r = resume.parse("Ada Vale\nada@example.com\n\n# Things I did\nClerk, Acme Corp, 2019 - 2021\n- Filed 40 letters a day.\n\n# Schooling\nBA in History, University of York, 2015 - 2018\n\n# Skills\nPython, Go\n")
+    assert titles(r.experience) == ["Clerk"]
+    assert r.education.len() == 1 && r.skills.len() == 1
+}
+
+test "a running foot with a count of pages is nobody's fact" {
+    let r = resume.parse("Ada Vale\nada@example.com\n\nExperience\nClerk, Acme Corp, 2019 - 2021\n- Filed 40 letters a day.\n\n1 of 2 – Ada Vale\n\nPorter, Marlow House, 2016 - 2019\n- Carried 90 trunks.\n")
+    assert titles(r.experience) == ["Clerk", "Porter"]
+    assert texts(r.experience[0].bullets) == ["Filed 40 letters a day."]
+}

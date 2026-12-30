@@ -39,7 +39,7 @@ const OPEN: [str; 38] = [
     "aktuell", "jetzt", "laufend", "derzeit", "vigente", "attualmente", "corrente", "actuelle", "teraz", "huidig", "momentan", "nadal"
 ]
 /// Several words that say the same.
-const OPEN_PHRASES: [str; 19] = ["in corso", "en cours", "en curso", "bis heute", "em curso", "à ce jour", "ce jour", "pågående", "nåværende", "nuværende", "i dag", "idag", "to date", "this day", "dias atuais", "dzisiaj", "teraz", "halen", "nykyinen"]
+const OPEN_PHRASES: [str; 24] = ["d.d.", "till date", "till now", "until now", "up to now", "in corso", "en cours", "en curso", "bis heute", "em curso", "à ce jour", "ce jour", "pågående", "nåværende", "nuværende", "i dag", "idag", "to date", "this day", "dias atuais", "dzisiaj", "teraz", "halen", "nykyinen"]
 const OPEN_CJK: [str; 6] = ["現在", "现在", "至今", "今", "현재", "目前"]
 
 /// Words that divide two dates.
@@ -147,10 +147,11 @@ priv fn numeric(s: str, at: u64) -> Option<Found> {
                 if closes_at(s, next) { return .Some(Found { from: at, to: next, year, month: .Some(month) }) }
             }
         }
-        // "2020 Jan – Today".
-        let next = skip_space(s, to)
+        // "2020 Jan – Today", "2016, October – now", "2016/Oct".
+        let comma = to < s.len() && (s.byte(to) == ',' || s.byte(to) == '/' || s.byte(to) == '.')
+        let next = skip_space(s, if comma { to + 1 } else { to })
         let end = word_end(s, next)
-        if next > to && end > next && month_number(s[next..end]) is .Some(m) && !resume.chars.starts(s[next..], { c => resume.chars.is_lower(c) }) {
+        if next > to && end > next && month_number(s[next..end]) is .Some(m) && (comma || !resume.chars.starts(s[next..], { c => resume.chars.is_lower(c) })) {
             let stop = if end < s.len() && s.byte(end) == '.' { end + 1 } else { end }
             let past = skip_space(s, stop)
             if closes_at(s, stop) && !digit_at(s, past) && (past == s.len() || divided(s, stop) is .Some(_) || !resume.chars.is_letter(std.text.decode_char(s, past).c)) { return .Some(Found { from: at, to: stop, year, month: .Some(m) }) }
@@ -268,18 +269,25 @@ priv fn divided(s: str, at: u64) -> Option<u64> {
             if more.c != d.c && more.c != '>' { break }
             next += more.len
         }
+    } else if d.c == '/' && i > at && skip_space(s, i + 1) > i + 1 {
+        // "May ’13 / January ’18".
+        next = i + 1
     } else if i > at || d.c == 0xE0 {
         let to = word_end(s, i)
         // "(01/2019 nu)": the dash was lost.
         if i > at && resume.chars.listed(OPEN, std.text.lower(s[i..to])) && (to == s.len() || s.byte(to) == ')') { return .Some(i) }
+        // "Aug 2012 Till Date".
+        if i > at && (says_till_now(s, i) || resume.chars.same_at(s, i, "to date") && closes_at(s, i + 7)) { return .Some(i) }
         if !resume.chars.listed(BETWEEN, std.text.lower(s[i..to])) || skip_space(s, to) == to { return .None }
         next = to
     } else { return .None }
     next += resume.chars.start_without(s[next..], { c => resume.chars.is_space(c) || c == '(' || c == '[' })
     // "to the present", "until now".
-    for word in ["the ", "until ", "till "] { if resume.chars.same_at(s, next, word) { next = skip_space(s, next + word.len()) } }
+    for word in ["the ", "until ", "till "] { if resume.chars.same_at(s, next, word) && !says_till_now(s, next) { next = skip_space(s, next + word.len()) } }
     .Some(next)
 }
+
+priv fn says_till_now(s: str, at: u64) -> bool { resume.chars.same_at(s, at, "till date") }
 
 /// Two years with a word such as "to" between them can be quantities: "Cut latency from 2000 to
 /// 1950 ms", "Served 1900 to 2000 customers".
@@ -321,7 +329,7 @@ priv fn range_from(s: str, f: Found) -> Option<Range> {
     for word in ["la ", "el ", "le ", "o ", "l'", "l’"] { if resume.chars.same_at(s, next, word) { next = skip_space(s, next + word.len()) } }
     for _ in 0..2 {
         let to = word_end(s, next)
-        if to == next || !resume.chars.listed(LEADS, std.text.lower(s[next..to])) { break }
+        if to == next || date_at(s, next) is .Some(_) || !resume.chars.listed(LEADS, std.text.lower(s[next..to])) { break }
         next = skip_space(s, to + (if to < s.len() && (s.byte(to) == ':' || s.byte(to) == '.') { 1 } else { 0 }))
     }
     let g = date_at(s, next) ?? short_end(s, f, next) ?? return .None
@@ -402,7 +410,9 @@ priv fn stands_apart(s: str, f: Found) -> bool {
     if ends && starts { return true }
     let sign = if before.len() > 0 { resume.chars.before(before, before.len()).c } else { std.text.Char(32) }
     let wide = before.len() + 1 < f.from
-    if ends { return !f.bare || wide || is_joint(sign) || sign == '(' || sign == '[' || sign == '-' }
+    // "Oakland Lakes College (Rochester, MI) 2009", "Raleigh, NC 2011".
+    let placed = sign == ')' || f.from > 5 && resume.kinds.is_code(resume.chars.last_word(before)) && resume.chars.trim_end(before[..before.len() - 2]).ends_with(",")
+    if ends { return !f.bare || wide || placed || is_joint(sign) || sign == '(' || sign == '[' || sign == '-' }
     if starts {
         let next = std.text.decode_char(after, 0).c
         return !f.bare || is_joint(next) || is_dash(next) || next == ')' || s.matches_at(f.to, "  ")

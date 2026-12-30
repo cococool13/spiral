@@ -346,10 +346,10 @@ priv fn divided(s: str) -> str {
     while from < to {
         let word: view str = s[from..to]
         let bare = std.text.lower(resume.chars.trim_end_by(word, { c => c == ':' }))
-        if word == "/" || (word.ends_with(":") && (resume.chars.listed(LABELS, bare) || resume.chars.listed(MORE_LABELS, bare))) {
+        if word == "/" || word == "+" || (word.ends_with(":") && (resume.chars.listed(LABELS, bare) || resume.chars.listed(MORE_LABELS, bare))) {
             out.push(s[at..from])
             out.push("\t")
-            at = if word == "/" { to } else { from }
+            at = if word == "/" || word == "+" { to } else { from }
         }
         let (a, b) = resume.chars.next_word(s, to)
         from = a

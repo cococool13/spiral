@@ -281,9 +281,20 @@ priv fn unmarkdown_edges(line: str) -> str {
 
 /// What the page printed and nobody wrote: a page number, or a rule drawn out of underscores. A bare
 /// "2019" is a date on a degree, and dropping it would delete a fact.
-pub fn is_furniture(line: str) -> bool { (!resume.chars.has_text(line) && resume.contact.phone(line) is .None) || is_page_number(line) || resume.headings.is_notice(line) }
+pub fn is_furniture(line: str) -> bool { (!resume.chars.has_text(line) && resume.contact.phone(line) is .None) || is_page_number(line) || is_running_foot(line) || resume.headings.is_notice(line) }
 
 priv fn is_dash(c: std.text.Char) -> bool { c == '-' || c == 0x2013 || c == 0x2014 }
+
+/// "Priya Nair – Page 1 of 2".
+priv fn is_running_foot(line: str) -> bool {
+    if line.len() > 80 { return false }
+    let low = std.text.lower(line)
+    // "1 of 2 – Priya Nair".
+    let dash = low.find(" – ") ?? low.find(" - ") ?? low.find(" | ") ?? 0
+    if dash > 0 && low[..dash].contains(" of ") && is_page_number(low[..dash].clone()) && resume.chars.word_count(low[dash..]) <= 7 { return true }
+    let at = low.rfind("page ") ?? return false
+    at > 0 && resume.chars.word_count(low[..at]) <= 6 && low[at..].contains(" of ") && is_page_number(low[at..].clone())
+}
 
 priv fn is_page_number(line: str) -> bool {
     let from = resume.chars.start_without(line, { c => is_dash(c) })
@@ -331,7 +342,7 @@ priv fn tidy(line: str) -> str {
         words += 1
         spread = spread && std.text.decode_char(line, from).len == to - from
         let (next, end) = resume.chars.next_word(line, to)
-        let one_space = next < end && std.text.decode_char(line, to).len == next - to
+        let one_space = next < end && line.byte(to) != '\t' && std.text.decode_char(line, to).len == next - to
         if !one_space {
             if spread && words >= 3 {
                 out.truncate(part)
@@ -353,10 +364,12 @@ priv fn tidy(line: str) -> str {
 /// The text with every spread-out word closed up, as `of` reads it.
 pub fn closed_up(text: str) -> str {
     let out = std.text.with_capacity(text.len())
-    for line in text.lines_views() {
+    let rows: Vec<str> = [r.to_owned() for r in text.lines_views()]
+    for h in resume.ornament.headings_in(rows) { if h.spaced { rows[h.at] = h.text.clone() } }
+    for line in rows {
         if out.len() > 0 { out.push("\n") }
         let one = tidy(line)
-        out.push(if resume.chars.word_count(one) + 2 <= resume.chars.word_count(line) { one.replace("\t", "  ") } else { line.to_owned() })
+        out.push(if resume.chars.word_count(one) + 2 <= resume.chars.word_count(line) { one.replace("\t", "  ") } else { line.clone() })
     }
     out
 }
@@ -370,7 +383,29 @@ priv const SIZE: f64 = 10.0
 priv const LETTER: f64 = 5.0
 
 /// The lines of a text, with no blank ones.
-pub fn of(input: str) -> Vec<resume.layout.Line> {
+pub fn of(given: str) -> Vec<resume.layout.Line> {
+    // "== Skills ==" and "3. Skills" without what stands around the name.
+    let rows: Vec<str> = [r.to_owned() for r in given.lines_views()]
+    let names: Vec<str> = []
+    for h in resume.ornament.headings_in(rows) {
+        rows[h.at] = h.text.clone()
+        names.push(h.text.clone())
+    }
+    let out = laid(std.text.join(rows, "\n"))
+    // "(2024, January —" over "2025, May)", where the text was wrapped.
+    for i in 1..out.len() {
+        if out[i].bullet || out[i].gap > 1.5 || out[i].cells.len() != 1 || out[i - 1].cells.is_empty() || out[i].cells[0].text.char_count() > 24 { continue }
+        let end = out[i - 1].cells.len() - 1
+        if !resume.layout.breaks_a_date(out[i - 1].cells[end].text, out[i].cells[0].text) { continue }
+        let rest = std.mem.take(mut out[i].cells)
+        resume.wrap.join(mut out[i - 1].cells[end].text, rest[0].text)
+    }
+    out.retain({ l => !l.cells.is_empty() })
+    for l in mut out { if !l.bullet && l.cells.len() == 1 && names.contains(l.cells[0].text) { l.titled = true } }
+    out
+}
+
+priv fn laid(input: str) -> Vec<resume.layout.Line> {
     let out: Vec<resume.layout.Line> = []
     let waiting: Option<std.text.Char> = .None
     let stand_alone = for raw in input.lines_views() {
@@ -379,7 +414,7 @@ pub fn of(input: str) -> Vec<resume.layout.Line> {
     let gap: f64 = 9.0
     for raw in input.lines_views() {
         if !resume.chars.has_nonspace(raw) {
-            gap = gap.max(2.5)
+            gap = if gap < 2.5 { 2.5 } else { gap + 0.5 }
             continue
         }
         if is_rule(raw) {
@@ -390,11 +425,12 @@ pub fn of(input: str) -> Vec<resume.layout.Line> {
             continue
         }
         let from: u64 = 0
+        let whole = is_parted(raw)
         while from < raw.len() {
             let to = from + std.text.decode_char(raw, from).len
             while to < raw.len() {
                 let d = std.text.decode_char(raw, to)
-                if is_inline_mark(d.c) { break }
+                if !whole && is_inline_mark(d.c) { break }
                 to += d.len
             }
             let at = Stand { gap, indent: resume.chars.start_without(raw, { c => resume.chars.is_space(c) }) }
@@ -403,6 +439,28 @@ pub fn of(input: str) -> Vec<resume.layout.Line> {
         }
     }
     out
+}
+
+/// "Plant Director • Rayburn Plastics • McAllen, TX": a dot with room on both sides, between a few words
+/// and a few words, parts them and lists nothing.
+priv fn is_parted(raw: str) -> bool {
+    let marks: u64 = 0
+    let at: u64 = 0
+    let from: u64 = 0
+    while at <= raw.len() {
+        let d = if at < raw.len() { std.text.decode_char(raw, at) } else { std.text.decode_char("•", 0) }
+        if at == raw.len() || is_inline_mark(d.c) {
+            let part = resume.chars.trim(raw[from..at])
+            if !resume.chars.has_text(part) || resume.chars.word_count(part) > 9 || resume.wrap.ends_a_sentence(part) || resume.wrap.opens_with_an_act(part) { return false }
+            if at < raw.len() {
+                marks += 1
+                if at + d.len >= raw.len() || !resume.chars.is_space(resume.chars.before(raw, at).c) || !resume.chars.is_space(std.text.decode_char(raw, at + d.len).c) { return false }
+            }
+            from = std.num.min(at + d.len, raw.len())
+        }
+        at += d.len
+    }
+    marks > 0
 }
 
 priv fn is_rule(raw: str) -> bool {
@@ -484,6 +542,8 @@ priv fn line_of(text: str, at: Stand) -> resume.layout.Line {
     let left = at.indent.to_f64() * LETTER
     let l = resume.layout.Line { bullet, left, x: if bullet { left + LETTER * 2.0 } else { left }, size: at.size, bold: at.bold, gap: at.gap }
     let x = l.x
+    // "Managing Editor ........ May 2005 to Dec 2011".
+    while resume.layout.leader(words) is .Some((from, to)) { words = "${words[..from]}\t${words[to..]}" }
     for part in std.text.split(words, "\t") {
         let said = resume.chars.trim(part)
         let x1 = x + said.char_count().to_f64() * LETTER

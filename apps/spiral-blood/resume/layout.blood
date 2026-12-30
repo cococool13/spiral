@@ -21,6 +21,10 @@ pub struct Piece {
     pub unsure: bool = false
     /// Where the bullet in front of it is, once that is known.
     mark: Option<f64> = .None
+    /// It names a section, by its words or by being set like the ones that do.
+    heads: bool = false
+    /// It stood in an ornament only the names of sections have.
+    named: bool = false
 }
 
 /// A line ruled across the page.
@@ -50,6 +54,7 @@ pub struct Cell {
     pub italic: bool = false
     /// Its last words are.
     ends_bold: bool = false
+    ends_italic: bool = false
 }
 
 /// One line as a person reads it.
@@ -151,8 +156,12 @@ pub fn flows(sheets: [Sheet]) -> Vec<Flow> {
     let runs_on = false
     // Where the page before was divided: the last page may hold too little to show it.
     let prior: Option<f64> = .None
-    for n in 0..sheets.len() {
-        let s = prepared(sheets[n])
+    let across = false
+    let margin: Option<Margin> = .None
+    let bare = unadorned(sheets)
+    for n in 0..bare.len() {
+        let s = prepared(bare[n])
+        if names_in_margin(mut s, margin) is .Some(m) { margin = .Some(m) }
         let all: Vec<u64> = [i for i in 0..s.pieces.len()]
         all.sort_by({ a, b => by(s.pieces[a].y, s.pieces[b].y) })
         let blocks: Vec<Block> = []
@@ -164,6 +173,11 @@ pub fn flows(sheets: [Sheet]) -> Vec<Flow> {
             own = .None
             prior = .None
         }
+        if own is .Some(g) && g.column && reads_across(s, all, g) {
+            own = .None
+            across = true
+        }
+        if across { prior = .None }
         if own is .Some(g) && g.column { prior = .Some(g.x) } else if prior is .Some(x) && carried_gutter(s, all, x) is .Some(g) { own = .Some(g) }
         cut_at(s, all, own, 0, mut blocks)
         if n == 0 { runs_on = goes_on_beside(s, blocks) }
@@ -173,6 +187,63 @@ pub fn flows(sheets: [Sheet]) -> Vec<Flow> {
     for f in mut out { for l in mut f.lines { l.settle() } }
     out.retain({ f => !f.lines.is_empty() })
     out
+}
+
+/// The pages with the ornaments around the names of their sections off.
+priv fn unadorned(sheets: [Sheet]) -> Vec<Sheet> {
+    let out = sheets.to_vec()
+    if sheets.any({ s => s.seen }) { return out }
+    for s in mut out { close_up(mut s.pieces) }
+    let texts: Vec<str> = []
+    for s in out { for p in s.pieces { texts.push(p.text.clone()) } }
+    let sizes: Vec<f64> = []
+    let bare = resume.ornament.headings_in(texts)
+    let all: Vec<f64> = []
+    for s in out { for p in s.pieces { all.push(p.size) } }
+    for h in bare { if resume.headings.heading_of(h.text) is .Some(_) { sizes.push(all[h.at]) } }
+    for h in bare {
+        // The name of the person can be set with the same spaces, and larger.
+        if !sizes.any({ z => (z - all[h.at]).abs() < z * 0.08 }) { continue }
+        let at = h.at
+        let n: u64 = 0
+        while at >= out[n].pieces.len() {
+            at -= out[n].pieces.len()
+            n += 1
+        }
+        out[n].pieces[at].text = h.text.clone()
+        out[n].pieces[at].named = true
+    }
+    out
+}
+
+/// "W H E R E", "I" and "W O R K E D" across one line, which are the words of one name.
+priv fn close_up(mut pieces: Vec<Piece>) {
+    let out: Vec<Piece> = []
+    for p in std.mem.take(mut pieces) {
+        let last = out.len()
+        if last > 0 && are_letters(out[last - 1].text) && are_letters(p.text) && (out[last - 1].y - p.y).abs() < 0.5 && p.x0 >= out[last - 1].x1 && p.x0 - out[last - 1].x1 < p.size * 3.0 && resume.chars.word_count(out[last - 1].text) + resume.chars.word_count(p.text) >= 4 {
+            out[last - 1].text.push("   ")
+            out[last - 1].text.push(p.text)
+            out[last - 1].x1 = p.x1
+            continue
+        }
+        out.push(p.clone())
+    }
+    pieces = out
+}
+
+priv fn are_letters(s: str) -> bool {
+    let at: u64 = 0
+    let any = false
+    while at < s.len() {
+        let (from, to) = resume.chars.next_word(s, at)
+        if from >= to { break }
+        let word: view str = resume.chars.trim_end_by(s[from..to], { c => c == ':' })
+        if word.char_count() != 1 || !resume.chars.has_text(word) || resume.chars.is_digit(word.byte(0)) { return false }
+        any = true
+        at = to
+    }
+    any
 }
 
 /// The page with each bullet part of the text it stands in front of, and a heading broken over two lines
@@ -220,8 +291,8 @@ priv fn prepared(given: Sheet) -> Sheet {
             if step < a.size * 0.8 || !under || a.bold != b.bold || (a.size - b.size).abs() > a.size * 0.1 || b.text.char_count() > 24 { continue }
             if resume.headings.heading_of(a.text) is .Some(_) && resume.headings.heading_of(b.text) is .Some(_) { continue }
             let whole = "${a.text} ${b.text}"
-            // "Work Experience and" over "Accomplishments".
-            let open = (a.text.ends_with(" and") || a.text.ends_with(" &")) && a.bold && resume.headings.kind_of(whole) != .More && resume.headings.heading_of(b.text) is .Some(_)
+            // "Prizes and" over "Mentions".
+            let open = a.bold && step < a.size * 1.7 && [" and", " &", " y", " et", " und", " e"].any({ w => std.text.lower(a.text).ends_with(w) })
             if resume.headings.heading_of(whole) is .None && !open { continue }
             s.pieces[i].x1 = a.x1.max(b.x1)
             s.pieces[i].text = whole
@@ -229,6 +300,7 @@ priv fn prepared(given: Sheet) -> Sheet {
             break
         }
     }
+    without_pictures(mut s.pieces)
     s.pieces.retain({ p => resume.chars.has_nonspace(p.text) })
     for p in mut s.pieces { if resume.headings.respaced(p.text) is .Some(text) { p.text = text } }
     for i in 0..s.pieces.len() {
@@ -242,7 +314,154 @@ priv fn prepared(given: Sheet) -> Sheet {
         if after != "" { s.pieces.push(Piece { text: after, x0: p.x1 - (p.x1 - p.x0) * (p.text.len() - dots.1).to_f64() / p.text.len().to_f64(), ..p }) }
     }
     s.pieces.retain({ p => resume.chars.has_nonspace(p.text) })
+    find_headings(mut s)
     s
+}
+
+/// Marks the names of sections: those Spiral knows, and the few words set in the same type when nothing
+/// else on the page is.
+priv fn find_headings(mut s: Sheet) {
+    for p in mut s.pieces { p.heads = p.named || resume.headings.heading_of(p.text) is .Some(_) }
+    if s.seen || s.pieces.len() > MOST_PIECES { return }
+    let looks: Vec<Piece> = []
+    for p in s.pieces { if p.heads && !looks.any({ q => set_like(q, p) }) && looks.len() < 8 { looks.push(p.clone()) } }
+    for look in looks {
+        let known: u64 = 0
+        let names: Vec<u64> = []
+        let others: u64 = 0
+        for i in 0..s.pieces.len() {
+            let p: view Piece = s.pieces[i]
+            if !set_like(look, p) { continue }
+            if p.heads { known += 1 } else if p.mark is .None && could_head(p) { names.push(i) } else { others += 1 }
+        }
+        // Jobs and dates set in the same type make it say nothing.
+        if others * 3 > known + names.len() || names.len() > known * 2 + 2 || names.len() > 10 { continue }
+        if [true for i in names if resume.kinds.title(s.pieces[i].text) >= 4 || resume.kinds.employer(s.pieces[i].text) >= 4 || resume.kinds.school(s.pieces[i].text) >= 4].len() * 3 > names.len() { continue }
+        for i in names { s.pieces[i].heads = true }
+    }
+}
+
+/// The names of the sections in a margin of their own: how they are set, and where the text starts.
+priv struct Margin { look: Piece, edge: f64 }
+
+/// Where a page keeps nothing but the names of its sections down the left edge, each beside the start of
+/// its text, every name is moved over that text. What they say matters little: one has to be known.
+priv fn names_in_margin(mut s: Sheet, before: Option<Margin>) -> Option<Margin> {
+    if s.seen || s.pieces.len() > MOST_PIECES || s.pieces.len() < 6 { return .None }
+    let order: Vec<u64> = [i for i in 0..s.pieces.len()]
+    order.sort_by({ a, b => by(s.pieces[a].y, s.pieces[b].y) })
+    let edges: Vec<(f64, u64)> = []
+    for p in s.pieces {
+        let x = p.mark ?? p.x0
+        let found = false
+        for e in mut edges { if !found && (e.0 - x).abs() < 1.5 { e.1 += 1; found = true } }
+        if !found && edges.len() < 64 { edges.push((x, 1)) }
+    }
+    edges.retain({ e => e.1 >= 3 })
+    edges.sort_by({ a, b => by(b.0, a.0) })
+    for e in edges {
+        let edge = e.0
+        // From the foot of the page up, as long as there is nothing else on the left.
+        let own: Vec<u64> = []
+        for k in 0..order.len() {
+            let i = order[order.len() - 1 - k]
+            let p: view Piece = s.pieces[i]
+            if (p.mark ?? p.x0) > edge - 1.5 { continue }
+            if p.x1 > edge - 2.0 || !could_head(p) || !own.is_empty() && !set_like(p, s.pieces[own[0]]) { break }
+            own.push(i)
+        }
+        if own.is_empty() { continue }
+        own.reverse()
+        let look = s.pieces[own[0]].clone()
+        let groups: Vec<Vec<u64>> = []
+        for i in own {
+            let joined = false
+            if !groups.is_empty() {
+                let last = groups.len() - 1
+                let above: view Piece = s.pieces[groups[last][groups[last].len() - 1]]
+                let p: view Piece = s.pieces[i]
+                let both = resume.headings.heading_of(above.text) is .Some(_) && resume.headings.heading_of(p.text) is .Some(_)
+                joined = p.y - above.y < p.size * 1.6 && !both && !(is_dressed(p) && is_dressed(s.pieces[groups[last][0]]))
+            }
+            if joined { groups[groups.len() - 1].push(i) } else { groups.push([i]) }
+        }
+        let names = [std.text.join([s.pieces[i].text.clone() for i in g], " ") for g in groups]
+        let known = names.count({ n => resume.headings.heading_of(n) is .Some(_) })
+        // Three names of nothing else are as good as one that is known.
+        let far = s.pieces[groups[groups.len() - 1][0]].y - s.pieces[own[0]].y > look.size * 4.0 * (groups.len() - 1).to_f64()
+        if (names.len() >= 3 || names.any({ n => resume.headings.kind_of(n) != .More })) && far && (look.bold || in_capitals(look.text)) && names.all({ n => resume.kinds.title(n) < 3 && resume.kinds.employer(n) < 4 && resume.kinds.school(n) < 4 && resume.kinds.place(n) < 3 }) { known += 1 }
+        let same = if before is .Some(b) { set_like(b.look, look) && (b.edge - edge).abs() < 3.0 } else { false }
+        // Smaller than the text it stands beside, it names nothing.
+        if !s.pieces.any({ q => (q.mark ?? q.x0) > edge - 1.5 && q.y > s.pieces[own[0]].y - look.size && q.size <= look.size * 1.05 }) { continue }
+        if !same && (groups.len() < 2 || known == 0) { continue }
+        // Each beside the first line of something, and no names of sections over the text itself.
+        let top = s.pieces[own[0]].y - look.size
+        let rows: Vec<Option<f64>> = []
+        for g in groups {
+            let high = s.pieces[g[0]].y - look.size * 0.75
+            let best: Option<(f64, f64)> = .None
+            for q in s.pieces {
+                if (q.mark ?? q.x0) < edge - 1.5 { continue }
+                let off = (q.y - q.size * 0.75 - high).abs()
+                if off < look.size * 0.8 && (best is .None || (best is .Some(b) && off < b.0)) { best = .Some((off, q.y)) }
+            }
+            rows.push(if best is .Some(b) { .Some(b.1) } else { .None })
+        }
+        if rows.any({ r => r is .None }) || s.pieces.any({ q => resume.headings.heading_of(q.text) is .Some(_) && q.y > top && (q.mark ?? q.x0) > edge - 1.5 && set_like(q, look) }) { continue }
+        for n in 0..groups.len() {
+            let row = rows[n] ?? continue
+            let level = row
+            for q in s.pieces { if (q.mark ?? q.x0) > edge - 1.5 && (q.y - row).abs() < q.size * SAME_ROW { level = level.min(q.y) } }
+            let first = groups[n][0]
+            let said = std.text.join([s.pieces[i].text.clone() for i in groups[n]], " ")
+            let text = resume.chars.trim_by(said, { c => !resume.chars.is_alnum(c) && c != ')' && c != '(' }).to_owned()
+            for i in groups[n] { s.pieces[i].text = "" }
+            s.pieces[first].x1 = edge + s.pieces[first].x1 - s.pieces[first].x0
+            s.pieces[first].x0 = edge
+            s.pieces[first].y = level - look.size * 0.6
+            s.pieces[first].mark = .None
+            s.pieces[first].text = text
+            s.pieces[first].heads = true
+            s.pieces[first].named = true
+        }
+        s.pieces.retain({ p => p.text != "" })
+        return .Some(Margin { look, edge })
+    }
+    .None
+}
+
+/// "» SKILLS".
+priv fn is_dressed(p: Piece) -> bool { p.mark is .Some(_) || resume.chars.starts(p.text, { c => !resume.chars.is_alnum(c) && c != '(' }) }
+
+/// A few words that could name a section.
+priv fn could_head(p: Piece) -> bool { p.text.char_count() <= 34 && resume.chars.word_count(p.text) <= 5 && !resume.chars.any(p.text, { c => c >= '0' && c <= '9' || c == ',' || c == '@' || c == '|' }) && !resume.chars.trim_end_by(p.text, { c => c == ':' }).contains(":") && !p.text.ends_with(".") }
+
+priv fn in_capitals(text: str) -> bool { resume.chars.any(text, { c => resume.chars.is_upper(c) }) && !resume.chars.any(text, { c => resume.chars.is_lower(c) }) }
+priv fn set_like(a: Piece, b: Piece) -> bool { a.bold == b.bold && a.italic == b.italic && (a.size - b.size).abs() < 0.2 && in_capitals(a.text) == in_capitals(b.text) }
+
+priv fn is_picture(c: std.text.Char) -> bool { c >= 0x1F000 && c <= 0x1FAFF || c >= 0xFE00 && c <= 0xFE0F || c == 0x200D || c >= 0x2600 && c <= 0x26FF || c == 0x2709 || c == 0x260E }
+
+/// "📍 New York, NY | ✉ ada@example.com": the small pictures in front of names and addresses. One in front of
+/// line after line is the mark of a list and stays.
+priv fn without_pictures(mut pieces: Vec<Piece>) {
+    let marks: Vec<std.text.Char> = []
+    for p in pieces { if resume.chars.starts(p.text, { c => is_picture(c) }) { marks.push(std.text.decode_char(p.text, 0).c) } }
+    for p in mut pieces {
+        if !resume.chars.any(p.text, { c => is_picture(c) }) { continue }
+        let out = ""
+        let first = true
+        for part in std.text.split(p.text, "| ") {
+            if !first { out.push("| ") }
+            let listed = false
+            if first && resume.chars.starts(part, { c => is_picture(c) }) {
+                let own = std.text.decode_char(part, 0).c
+                listed = [true for c in marks if c == own].len() >= 4
+            }
+            first = false
+            if listed { out.push(part) } else { out.push(resume.chars.trim_start_by(part, { c => is_picture(c) })) }
+        }
+        p.text = resume.chars.trim(out).to_owned()
+    }
 }
 
 /// The dates in the margin of a picture, which its reader took together with the text beside them:
@@ -290,7 +509,7 @@ priv fn dates_before(text: str) -> u64 {
 }
 
 /// Where a row of dots starts and ends.
-priv fn leader(text: str) -> Option<(u64, u64)> {
+pub fn leader(text: str) -> Option<(u64, u64)> {
     let from: u64 = 0
     let dots: u64 = 0
     for i in 0..text.len() + 1 {
@@ -326,7 +545,7 @@ priv fn with_rail(s: Sheet, some: Vec<u64>, g: Gutter) -> Option<Sheet> {
     for i in some {
         let p: view Piece = s.pieces[i]
         if p.y < g.top || p.y > g.foot { continue }
-        if p.x0 < g.x { left.push(i) } else if resume.headings.heading_of(p.text) is .Some(_) { return .None } else { right.push(i) }
+        if p.x0 < g.x { left.push(i) } else if p.heads { return .None } else { right.push(i) }
     }
     let edge = std.f64.INFINITY
     for i in right { edge = edge.min(s.pieces[i].x0) }
@@ -336,12 +555,12 @@ priv fn with_rail(s: Sheet, some: Vec<u64>, g: Gutter) -> Option<Sheet> {
     let k: u64 = 0
     while k < left.len() {
         let first: view Piece = s.pieces[left[k]]
-        if resume.headings.heading_of(first.text) is .Some(_) {
+        if first.heads {
             k += 1
             continue
         }
         let to = k + 1
-        while to < left.len() && s.pieces[left[to]].y - s.pieces[left[to - 1]].y < first.size * 1.8 && resume.headings.heading_of(s.pieces[left[to]].text) is .None { to += 1 }
+        while to < left.len() && s.pieces[left[to]].y - s.pieces[left[to - 1]].y < first.size * 1.8 && !s.pieces[left[to]].heads { to += 1 }
         // The line of the group that the text beside it starts on.
         let level = k
         while level < to && !right.any({ i => (s.pieces[i].y - s.pieces[left[level]].y).abs() < 0.6 && s.pieces[i].mark is .None && s.pieces[i].x0 - edge < s.pieces[i].size * 0.5 }) { level += 1 }
@@ -360,6 +579,24 @@ priv fn with_rail(s: Sheet, some: Vec<u64>, g: Gutter) -> Option<Sheet> {
         k = to
     }
     if groups >= 2 && dated * 2 >= groups { .Some(out) } else { .None }
+}
+
+/// Labels and dates down the left edge, each level with the text it belongs to, and the headings over that
+/// text: a table with two columns, read row by row. In columns that are read down, few lines are level.
+priv fn reads_across(s: Sheet, some: Vec<u64>, g: Gutter) -> bool {
+    let left = [i for i in some if s.pieces[i].y >= g.top && s.pieces[i].y <= g.foot && s.pieces[i].x0 < g.x]
+    let right = [i for i in some if s.pieces[i].y >= g.top && s.pieces[i].y <= g.foot && s.pieces[i].x0 >= g.x]
+    if left.len() < 5 || left.len() * 2 > right.len() { return false }
+    let groups: u64 = 0
+    let level: u64 = 0
+    for k in 0..left.len() {
+        let p: view Piece = s.pieces[left[k]]
+        if k > 0 && p.y - s.pieces[left[k - 1]].y < p.size * 1.5 { continue }
+        groups += 1
+        if right.any({ i => (s.pieces[i].y - p.y).abs() < p.size * SAME_ROW }) { level += 1 }
+    }
+    let named = [true for i in right if s.pieces[i].heads].len()
+    groups >= 5 && level * 10 >= groups * 9 && named >= 2
 }
 
 /// The gutter of the page before, when this page keeps clear of it from the top.
@@ -401,6 +638,15 @@ priv struct Gutter { x: f64, top: f64, foot: f64, column: bool, weight: u64 }
 /// The white strip that divides the most text into two columns.
 priv fn best_gutter(s: Sheet, some: Vec<u64>) -> Option<Gutter> {
     if some.len() < 4 || some.len() > MOST_PIECES { return .None }
+    // A side column holds no columns of its own: what stands in two there is a list, or a word that wrapped.
+    let left = s.width
+    let right: f64 = 0.0
+    for i in some {
+        left = std.num.min(left, s.pieces[i].x0)
+        right = std.num.max(right, s.pieces[i].x1)
+    }
+    let level = [k for k in 1..some.len()].any({ k => s.pieces[some[k - 1]].heads && s.pieces[some[k]].heads && (s.pieces[some[k - 1]].y - s.pieces[some[k]].y).abs() < 1.0 })
+    if !level && s.width > 0.0 && right - left < s.width * 0.36 { return .None }
     // A column starts where several lines start.
     let starts: Vec<f64> = [s.pieces[i].x0 for i in some]
     starts.sort_by({ a, b => by(a, b) })
@@ -411,6 +657,11 @@ priv fn best_gutter(s: Sheet, some: Vec<u64>) -> Option<Gutter> {
         while j < starts.len() && starts[j] - starts[i] <= 4.0 { j += 1 }
         if j - i >= 2 && starts[i] > starts[0] + 12.0 { tries.push((starts[i], j - i)) }
         i = j
+    }
+    // A heading level with another starts a column, though its text is set farther in.
+    for k in 1..some.len() {
+        let (a, b) = (s.pieces[some[k - 1]].clone(), s.pieces[some[k]].clone())
+        if a.heads && b.heads && (a.y - b.y).abs() < 1.0 && !tries.any({ t => (t.0 - a.x0.max(b.x0)).abs() <= 4.0 }) { tries.push((a.x0.max(b.x0), 2)) }
     }
     if tries.len() > MOST_GUTTERS {
         tries.sort_by_key({ t => 1_000_000 - t.1 })
@@ -427,6 +678,12 @@ priv fn best_gutter(s: Sheet, some: Vec<u64>) -> Option<Gutter> {
                 if found is .None {
                     // A list set in columns lies inside one section.
                     let a = from
+                    // "Skills" and "Languages" side by side, under the entries of a page with one column.
+                    for h in from + 1..k {
+                        if found is .Some(_) || k - h < 4 || !s.pieces[some[h]].heads || !some[from..k].any({ i => i != some[h] && s.pieces[i].heads && (s.pieces[i].y - s.pieces[some[h]].y).abs() < 1.0 }) { continue }
+                        let run = [i for i in some[h..k]]
+                        if begin_level(s, [i for i in run if s.pieces[i].x0 < t.0 - 0.5], [i for i in run if s.pieces[i].x0 >= t.0 - 0.5]) { found = judged(s, run, t.0) }
+                    }
                     for h in from..k + 1 {
                         if h < k && !names_a_group(s, some, h) { continue }
                         if h - a >= 4 && listed(s, some[a..h], t.0) is .Some(g) && (found is .None || (found is .Some(b) && g.weight > b.weight)) { found = .Some(g) }
@@ -444,7 +701,7 @@ priv fn best_gutter(s: Sheet, some: Vec<u64>) -> Option<Gutter> {
 /// A heading, or a name in bold type on a line of its own over text that is not.
 priv fn names_a_group(s: Sheet, some: Vec<u64>, h: u64) -> bool {
     let p: view Piece = s.pieces[some[h]]
-    if resume.headings.heading_of(p.text) is .Some(_) { return true }
+    if p.heads { return true }
     if !p.bold || h + 1 >= some.len() || s.pieces[some[h + 1]].bold || s.pieces[some[h + 1]].y - p.y < p.size * 0.6 { return false }
     h == 0 || p.y - s.pieces[some[h - 1]].y > p.size * 0.6
 }
@@ -465,15 +722,21 @@ priv fn judged(s: Sheet, run: [u64], x: f64) -> Option<Gutter> {
         let below = s.pieces[right[last]].y
         for i in left {
             let p: view Piece = s.pieces[i]
-            if p.y <= above || p.y > below || resume.headings.heading_of(p.text) is .None { continue }
+            if p.y <= above || p.y > below || !p.heads { continue }
             return judged(s, [k for k in run if s.pieces[k].y < p.y - 0.1], x)
         }
     }
     let l = side(s, left, right)
     let r = side(s, right, left)
+    if r.headings == 0 && are_ends_of_rows(s, left, right) { return .None }
+    // "Data Scientist" and "Farebox Analytics" over "Remote" and "Mar 2022 to date": one entry in two rows.
+    if left.len() <= 3 && left.len() == right.len() && left.any({ i => !s.pieces[i].heads }) && [k for k in 0..left.len()].all({ k => (s.pieces[left[k]].y - s.pieces[right[k]].y).abs() < s.pieces[left[k]].size * SAME_ROW }) && [i for i in run].count({ i => is_dates(s.pieces[i].text) }) == 1 { return .None }
+    // Headings that end together and start anywhere are set against the right edge, over one column.
+    if r.named >= 2 && (r.headings * 2 < r.named || ends_together(s, right)) { r.headings = 0 }
     if begin_level(s, left, right) { return .Some(Gutter { x: x - 0.5, top: top_of(s, left, right), foot: s.pieces[run[run.len() - 1]].y, column: true, weight: (left.len() + right.len()) * 4 }) }
     // Headings set against the right edge, over dates that are.
     if l.long >= 3 && r.alone == 0 && r.asides * 2 >= right.len() - r.named { return .None }
+    if r.asides + r.named == right.len() && r.asides > 0 && r.reachable == false && l.named == 0 { return .None }
     // Headings and dates against the right edge, each across from the line it belongs to.
     if l.named == 0 && r.alone == 0 && (l.alone == 0 || (r.asides + r.named) * 10 >= right.len() * 8) { return .None }
     // Dates in the margin, each across from what it names.
@@ -492,13 +755,26 @@ priv fn judged(s: Sheet, run: [u64], x: f64) -> Option<Gutter> {
     .Some(Gutter { x: x - 0.5, top: top_of(s, left, right), foot: s.pieces[run[run.len() - 1]].y, column: true, weight: (left.len() + right.len()) * 4 })
 }
 
+/// Titles or employers set against the right edge, each across from the first line of its entry: they
+/// end together, start anywhere and leave the lines between them alone.
+priv fn are_ends_of_rows(s: Sheet, left: Vec<u64>, right: Vec<u64>) -> bool {
+    if right.len() * 2 > left.len() { return false }
+    let first = s.pieces[right[0]].clone()
+    if right.all({ i => (s.pieces[i].x0 - first.x0).abs() < 2.0 }) {
+        // Set level on the left instead, a column of its own would hold more than one line for each entry.
+        if right.len() < 3 || right.any({ i => s.pieces[i].heads }) || [k for k in 1..right.len()].any({ k => s.pieces[right[k]].y - s.pieces[right[k - 1]].y < s.pieces[right[k]].size * 2.8 }) { return false }
+    } else if right.any({ i => (s.pieces[i].x1 - first.x1).abs() > 1.5 }) { return false }
+    right.all({ i => left.any({ k => (s.pieces[k].y - s.pieces[i].y).abs() < s.pieces[i].size * SAME_ROW }) }) && [true for k in 1..right.len() if s.pieces[right[k]].y - s.pieces[right[k - 1]].y > s.pieces[right[k]].size * 1.9].len() * 10 >= (right.len() - 1) * 8
+}
+
 /// Two headings at the top, side by side, each over something of its own.
 priv fn begin_level(s: Sheet, left: Vec<u64>, right: Vec<u64>) -> bool {
+    if left.is_empty() || right.is_empty() { return false }
     let a: view Piece = s.pieces[left[0]]
     let b: view Piece = s.pieces[right[0]]
     if (a.y - b.y).abs() >= 1.0 { return false }
-    let one = resume.headings.heading_of(a.text) is .Some(_)
-    let two = resume.headings.heading_of(b.text) is .Some(_)
+    let one = a.heads
+    let two = b.heads
     // "GET IN TOUCH" beside "BACKGROUND": a name nobody knows, set the same way.
     let capitals = [a, b].all({ p => resume.chars.word_count(p.text) <= 4 && resume.chars.any(p.text, { c => resume.chars.is_upper(c) }) && !resume.chars.any(p.text, { c => resume.chars.is_lower(c) || c >= '0' && c <= '9' }) })
     one && two || (one || two) && a.bold == b.bold && (a.size - b.size).abs() < 0.1 && capitals
@@ -511,7 +787,7 @@ priv fn top_of(s: Sheet, left: Vec<u64>, right: Vec<u64>) -> f64 {
     let top = s.pieces[right[0]].y
     for i in right {
         let p: view Piece = s.pieces[i]
-        if resume.headings.heading_of(p.text) is .Some(_) { return first.min(p.y) }
+        if p.heads { return first.min(p.y) }
         if p.y >= first - p.size * 0.5 { break }
     }
     first.min(top)
@@ -541,6 +817,7 @@ priv fn listed(s: Sheet, run: [u64], x: f64) -> Option<Gutter> {
     if r.alone * 10 < right.len() * 3 && l.alone * 10 < left.len() * 3 { return .None }
     // Short names, each with what it stands for beside it.
     if l.alone == 0 && l.wide < r.wide * 0.6 { return .None }
+    if r.named == 0 && are_ends_of_rows(s, left, right) { return .None }
     let height = s.pieces[right[0]].size
     .Some(Gutter { x: x - 0.5, top: r.top - height * SAME_ROW, foot: r.foot + height * SAME_ROW, column: false, weight: left.len() + right.len() })
 }
@@ -553,7 +830,7 @@ priv fn side(s: Sheet, own: Vec<u64>, across: Vec<u64>) -> Side {
     for i in own {
         let p: view Piece = s.pieces[i]
         out.wide = out.wide.max(p.x1 - p.x0)
-        let named = resume.headings.heading_of(p.text) is .Some(_)
+        let named = p.heads
         if named {
             out.named += 1
             if heads(s, own, i) { out.headings += 1 }
@@ -563,6 +840,21 @@ priv fn side(s: Sheet, own: Vec<u64>, across: Vec<u64>) -> Side {
         if k >= across.len() || s.pieces[across[k]].y > p.y + p.size * SAME_ROW { if !named { out.alone += 1 } }
     }
     out
+}
+
+priv fn ends_together(s: Sheet, own: Vec<u64>) -> bool {
+    let least = std.f64.INFINITY
+    let most: f64 = 0.0
+    let ends: Option<f64> = .None
+    for i in own {
+        let p: view Piece = s.pieces[i]
+        if !p.heads { continue }
+        if ends is .Some(e) && (e - p.x1).abs() > 1.5 { return false }
+        ends = .Some(p.x1)
+        least = least.min(p.x0)
+        most = most.max(p.x0)
+    }
+    most - least > 6.0
 }
 
 /// Whether something stands under a heading in its own column. A heading in the middle of a page of one
@@ -597,8 +889,8 @@ priv fn goes_on_beside(s: Sheet, blocks: Vec<Block>) -> bool {
         if !blocks[k].column || !blocks[k - 1].column || blocks[k].part { continue }
         let first = s.pieces[blocks[k].some[0]].clone()
         let beside = first.y < s.pieces[blocks[k - 1].some[blocks[k - 1].some.len() - 1]].y && first.x0 > s.pieces[blocks[k - 1].some[0]].x0
-        if !beside || resume.headings.heading_of(first.text) is .Some(_) { return false }
-        let named = blocks[k - 1].some.any({ i => resume.headings.heading_of(s.pieces[i].text) is .Some(_) })
+        if !beside || first.heads { return false }
+        let named = blocks[k - 1].some.any({ i => s.pieces[i].heads })
         let own = false
         for i in blocks[k].some {
             let text: view str = s.pieces[i].text
@@ -617,7 +909,7 @@ priv fn place(s: Sheet, n: u64, blocks: Vec<Block>, runs_on: bool, mut out: Vec<
     for b in blocks {
         let lines = rows(s, n, b.some)
         if lines.is_empty() { continue }
-        let m = measure(lines)
+        let m = Measure { seen: s.seen, ..measure(lines) }
         for l in mut lines { l.measure = m }
         let x0 = std.f64.INFINITY
         let x1: f64 = 0.0
@@ -639,6 +931,8 @@ priv fn place(s: Sheet, n: u64, blocks: Vec<Block>, runs_on: bool, mut out: Vec<
             // One column alone on a later page goes on from where it stood.
             for i in 0..before { if (out[i].x0 - x0).abs() <= 14.0 && (out[widest].x0 - x0).abs() > 14.0 { to = .Some(i) } }
         }
+        // The end of a list, set in from the headings of its column.
+        if to is .None && n > 0 && b.column { for i in 0..before { if out[i].column && x0 > out[i].x0 && x1 <= out[i].x1 + 14.0 { to = .Some(i) } } }
         if to is .None && !b.column && out.len() > before && !columns { to = .Some(out.len() - 1) }
         let largest = !out.any({ f => f.lines.any({ q => q.size > lines[0].size * 0.9 }) })
         if to is .None && !b.column && out.len() > before && !largest && resume.headings.heading_of(lines[0].text()) is .None { to = .Some(out.len() - 1) }
@@ -688,7 +982,9 @@ priv fn lines_of(s: Sheet, page: u64, row: Vec<u64>, margin: Option<Piece>, labe
         // "Software Engineer · Example Systems", in two kinds of type.
         let inline = p.mark is .None && !l.cells.is_empty() && p.x0 - l.cells[l.cells.len() - 1].x1 < p.size && resume.chars.starts(p.text, { c => c == 0xB7 || c == 0x2022 })
         // "07/2021" over "– Present", and an address broken before its hyphen.
-        if inline || is_end_of_dates(p.text) { from = 0 }
+        // "• Public hearings • Emergency response": a list goes on where the line above broke it.
+        let again = p.mark is .None && from > 0 && [" • ", " · ", " | "].any({ m => p.text.starts_with(resume.chars.trim(m)) && p.text[from..].contains(m) })
+        if inline || again || is_end_of_dates(p.text) { from = 0 }
         let started = (from > 0 || p.mark is .Some(_)) && !is_marked_heading(p.text[from..], p) && !is_marked_detail(p.text[from..])
         // A heading in the margin, or the first word of a longer one.
         let heading_before = !labels && l.cells.len() == 1 && !l.bullet && !marked && resume.headings.heading_of(l.cells[0].text) is .Some(_) && resume.headings.heading_of("${l.cells[0].text} ${p.text}") is .None
@@ -707,6 +1003,7 @@ priv fn lines_of(s: Sheet, page: u64, row: Vec<u64>, margin: Option<Piece>, labe
         if text.is_empty() { continue }
         let x = p.x0 + (p.x1 - p.x0) * p.text[..from].char_count().to_f64() / p.text.char_count().to_f64()
         if l.cells.is_empty() {
+            l.titled = p.named
             l.leads = p.leads || p.bold
             l.heavy = p.heavy
             if !marked { l.left = p.x0 }
@@ -730,7 +1027,8 @@ priv fn lines_of(s: Sheet, page: u64, row: Vec<u64>, margin: Option<Piece>, labe
             l.cells[last - 1].bold = l.cells[last - 1].bold && p.bold
             l.cells[last - 1].italic = l.cells[last - 1].italic && p.italic
             l.cells[last - 1].ends_bold = p.bold
-        } else { l.cells.push(Cell { text: move text, x0: x, x1: p.x1, bold: p.bold, italic: p.italic, ends_bold: p.bold }) }
+            l.cells[last - 1].ends_italic = p.italic
+        } else { l.cells.push(Cell { text: move text, x0: x, x1: p.x1, bold: p.bold, italic: p.italic, ends_bold: p.bold, ends_italic: p.italic }) }
     }
     push_line(move l, mut out)
 }
@@ -821,16 +1119,19 @@ priv fn push_line(move l: Line, mut out: Vec<Line>) {
 
 /// How wide the text of a flow and of the lists in it runs, and where the lines that are not bullets start.
 @derive(Copy)
-priv struct Measure { right: f64 = 0.0, next: f64 = 0.0, heads: f64 = 0.0, listed: f64 = 0.0 }
+priv struct Measure { right: f64 = 0.0, next: f64 = 0.0, heads: f64 = 0.0, listed: f64 = 0.0, lead: f64 = 0.0, seen: bool = false }
 
 priv fn measure(lines: Vec<Line>) -> Measure {
     let right: f64 = 0.0
+    let alone: f64 = 0.0
     let next: f64 = 0.0
     let listed: f64 = 0.0
     let starts: Vec<f64> = []
     let hang = 0.0 - 1000.0
-    for l in lines {
-        if l.right > right {
+    for i in 0..lines.len() {
+        let l: view Line = lines[i]
+        // An address or a link has no room to break, so it says nothing about where the others do.
+        if l.cells.len() == 1 && !l.cells[0].text.contains(" ") && resume.chars.any(l.cells[0].text, { c => c == '@' || c == '/' || c == '.' }) { alone = alone.max(l.right) } else if l.right > right {
             next = right
             right = l.right
         } else { next = next.max(l.right) }
@@ -839,6 +1140,8 @@ priv fn measure(lines: Vec<Line>) -> Measure {
             hang = l.x
             listed = listed.max(l.right)
         } else if (l.x - hang).abs() > 2.0 {
+            // The rest of what the page before broke off hangs where the list does.
+            if i == 0 && lines.any({ q => q.bullet && (q.x - l.x).abs() < 2.0 }) { continue }
             starts.push(l.x)
             hang = 0.0 - 1000.0
         }
@@ -857,7 +1160,12 @@ priv fn measure(lines: Vec<Line>) -> Measure {
         }
         i = j
     }
-    Measure { right, next, heads, listed }
+    if right == 0.0 { right = alone }
+    // The room most lines of a paragraph have: a quarter of all have no more.
+    let gaps: Vec<f64> = [l.gap for l in lines if l.gap > 0.6 && l.gap < 3.0]
+    gaps.sort_by({ a, b => by(a, b) })
+    let lead = if gaps.len() < 6 { 0.0 } else { gaps[gaps.len() / 4] }
+    Measure { right, next, heads, listed, lead }
 }
 
 /// The lines with every sentence the page broke put back on one.
@@ -882,6 +1190,23 @@ priv fn wrapped(move lines: Vec<Line>) -> Vec<Line> {
             l.x = l.cells[0].x0
             l.left = l.x
         }
+        // Dates across from the names that took two lines: "Rigger   2004 —" over "Local 912   2009".
+        if last > 0 && !l.whole && !l.bullet && l.cells.len() > 1 && l.page == above.page && l.gap < 1.9 && out[last - 1].cells.len() == l.cells.len() {
+            let end = l.cells.len() - 1
+            let c = out[last - 1].cells[end].clone()
+            if (near(c.x0, l.cells[end].x0, l.size) || near(c.x1, l.cells[end].x1, l.size)) && l.cells[end].text.len() < 24 && breaks_a_date(c.text, l.cells[end].text) {
+                resume.wrap.join(mut out[last - 1].cells[end].text, l.cells[end].text)
+                l.cells = l.cells[..end].to_vec()
+                l.right = l.cells[end - 1].x1
+                l.bold = !l.cells.any({ c => !c.bold })
+                l.italic = !l.cells.any({ c => !c.italic })
+                // "Evening Standard »" over "Staff Reporter".
+                if l.cells.len() == 1 && resume.wrap.dangles(out[last - 1].cells[0].text) && near(out[last - 1].cells[0].x0, l.x, l.size) {
+                    resume.wrap.join(mut out[last - 1].cells[0].text, l.cells[0].text)
+                    continue
+                }
+            }
+        }
         // And on a third: "January" over "2014–May" over "2019".
         if last > 0 && l.cells.len() == 1 && !l.whole {
             let placed = false
@@ -900,6 +1225,15 @@ priv fn wrapped(move lines: Vec<Line>) -> Vec<Line> {
             l.cells[0].text = "- ${l.cells[0].text}"
             let end = out[last - 1].cells.len() - 1
             resume.wrap.join(mut out[last - 1].cells[end].text, l.cells[0].text)
+            above = l
+            continue
+        }
+        // "Tailwind CSS · Storybook" over "· Vite": the mark was the first thing on the next line.
+        if last > 0 && l.bullet && !above.bullet && l.cells.len() == 1 && above.cells.len() == 1 && !l.whole && near(l.left, above.x, l.size) && l.gap < 1.6 && resume.chars.word_count(l.cells[0].text) <= 3 && resume.dates.find(above.text()) is .None && above.right + (l.right - l.left) > above.measure.right - l.size && [" · ", " • ", " | "].any({ m => above.text().count(m) >= 2 }) {
+            let mark = " · "
+            for m in [" · ", " • ", " | "] { if above.text().count(m) >= 2 { mark = m.clone() } }
+            out[last - 1].cells[0].text.push(mark)
+            out[last - 1].cells[0].text.push(l.cells[0].text)
             above = l
             continue
         }
@@ -938,7 +1272,9 @@ priv fn opens_with_a_range(s: str) -> bool {
 priv fn near(a: f64, b: f64, size: f64) -> bool { (a - b).abs() <= size * ALIGNED }
 
 /// Whether a date was broken between the two.
-priv fn breaks_a_date(first: str, second: str) -> bool {
+pub fn breaks_a_date(first: str, second: str) -> bool {
+    // "1997, February – 2000," over "August": the month is still to come.
+    if first.ends_with(",") && resume.dates.split(first) is .Some(a) && a.end.month is .None && resume.dates.split("$first $second") is .Some(b) && b.rest == a.rest && b.end.month is .Some(_) { return true }
     if resume.dates.find(first) is .Some(_) && resume.dates.split(second) is .None && resume.dates.split(first) is .Some(_) { return false }
     let last = resume.chars.last_word(first)
     let word = resume.chars.trim_by(last[last.rfind("–") ?? last.rfind("-") ?? 0..], { c => c == '(' || c == '-' || c == 0x2013 || c == ',' })
@@ -1011,21 +1347,25 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     // Closer still, two words or more make sure of it.
     if whole.bullet && !near(l.x, whole.x, l.size) && l.x < whole.x && l.gap > 1.1 && !resume.wrap.dangles(above.text()) && resume.chars.word_count(l.cells[0].text) >= 3 && resume.headings.heading_of(l.cells[0].text) is .Some(_) { return .None }
     // "$41 million in" over "revenue": whatever the room between them, only a sentence goes on so.
-    if whole.bullet && l.page == above.page && l.gap < 2.6 && l.x > whole.left - l.size && l.x < whole.x + l.size * 2.0 && !resume.wrap.ends_a_sentence(above.text()) && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) && resume.chars.word_count(above.text()) > 3 { return .Some(whole.cells.len() - 1) }
+    if whole.bullet && l.page == above.page && l.gap < 2.6 && (m.seen || (l.size - above.size).abs() <= l.size * 0.16) && l.x > whole.left - l.size && l.x < whole.x + l.size * 2.0 && !resume.wrap.ends_a_sentence(above.text()) && resume.chars.starts(l.cells[0].text, { c => resume.chars.is_lower(c) }) && resume.chars.word_count(above.text()) > 3 { return .Some(whole.cells.len() - 1) }
     if above.text().ends_with("-") && !above.text().contains(" ") && l.gap < 1.9 && resume.chars.first_word(l.cells[0].text).contains("@") { return .Some(whole.cells.len() - 1) }
     // "linkedin.com/in/meilin-abernethy-" over "example".
     if above.cells.len() == whole.cells.len() && (l.page == above.page && l.gap < 3.0) && l.text().char_count() < 40 && above.text().ends_with("-") && resume.wrap.breaks_an_address(above.text(), l.text()) { return .Some(whole.cells.len() - 1) }
     // "Greensboro, NC" over "| 1998–2002".
-    if !whole.bullet && above.cells.len() == whole.cells.len() && l.gap < 1.9 && near(l.x, whole.x, l.size) && (l.text().starts_with("| ") || l.text().starts_with("· ")) { return .Some(whole.cells.len() - 1) }
+    if !whole.bullet && above.cells.len() == whole.cells.len() && l.gap < 1.9 && near(l.x, whole.x, l.size) && (l.text().starts_with("| ") || l.text().starts_with("· ") || l.text().starts_with("• ")) { return .Some(whole.cells.len() - 1) }
     if (l.size - above.size).abs() > l.size * 0.16 { return .None }
     if l.page == above.page && (l.gap > MOST_LEADING || l.gap < 0.6) { return .None }
     let text: view str = l.cells[0].text
     let end = whole.cells.len() - 1
+    // "Museum Director and Curator" over "Santa Fe, New Mexico".
+    if !whole.bullet && text.contains(",") && (text.count(",") == 1 || resume.kinds.place(text[..text.find(",") ?? 0]) >= 1) && ![" - ", " – ", " — ", " | ", " • ", " · "].any({ m => text.contains(m) }) && !resume.chars.any(text, { c => c == '(' || c == ')' }) && resume.chars.is_alnum(resume.chars.before(above.cells[0].text, above.cells[0].text.len()).c) && !resume.wrap.dangles(above.cells[0].text) && resume.kinds.place(text) >= 4 && resume.kinds.school(text) < 3 && resume.kinds.place(above.text()) < 2 { return .None }
     if above.cells.len() > 1 || end > 0 {
         // Under one of several parts: the rest of that part, when it was plainly cut short.
         for c in 0..whole.cells.len() {
             if near(whole.cells[c].x0, l.x, l.size) && (breaks_a_date(whole.cells[c].text, text) || resume.wrap.dangles(whole.cells[c].text)) { return .Some(c) }
         }
+        // Dates set against the right edge: "Stone Mountain, Georgia, Aug/2012 to" over "Jun/2015".
+        if above.cells.len() > 1 && end == above.cells.len() - 1 && l.gap < 1.9 && near(whole.cells[end].x1, l.cells[0].x1, l.size) && breaks_a_date(whole.cells[end].text, text) { return .Some(end) }
         // Under the last part, which ran to the edge: "Open source · civic" over "technology".
         if above.cells.len() > 1 && end == above.cells.len() - 1 && l.gap < 1.5 && near(above.cells[end].x0, l.x, l.size) && l.bold == above.cells[end].bold {
             let word = (l.right - l.x) * resume.chars.first_word(text).char_count().to_f64() / std.num.max(text.char_count(), 1).to_f64()
@@ -1038,10 +1378,15 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
         if above.cells.len() > 1 && end == above.cells.len() - 1 && !l.bullet && l.gap < 1.35 && near(above.cells[0].x0, l.x, l.size) && l.bold && above.cells[0].ends_bold && !above.cells[0].bold && resume.dates.find(text) is .None { return .Some(0) }
         // The first part of a line runs as far as the next one lets it: "M.Sc. in Computer" over
         // "Science", with the dates across from them.
-        if above.cells.len() > 1 && end == above.cells.len() - 1 && !l.bullet && l.gap < 1.5 && near(above.cells[0].x0, l.x, l.size) && l.bold == above.cells[0].ends_bold && l.italic == above.cells[0].italic {
+        if above.cells.len() > 1 && end == above.cells.len() - 1 && !l.bullet && l.gap < 1.5 && near(above.cells[0].x0, l.x, l.size) && l.bold == above.cells[0].ends_bold && l.italic == above.cells[0].ends_italic {
             let c: view Cell = above.cells[0]
             let word = (l.right - l.x) * resume.chars.first_word(text).char_count().to_f64() / std.num.max(text.char_count(), 1).to_f64()
-            if c.x1 - c.x0 > l.size * 6.0 && c.x1 + word > above.cells[1].x0 - l.size && !are_two_names(c.text, text) && resume.dates.find(text) is .None { return .Some(0) }
+            if c.x1 - c.x0 > l.size * 5.0 && c.x1 + word > above.cells[1].x0 - l.size * 1.5 && !are_two_names(c.text, text) && resume.dates.find(text) is .None { return .Some(0) }
+        }
+        // And a third line of it.
+        if above.cells.len() == 1 && end > 0 && !l.bullet && !above.bullet && whole.y != above.y && l.gap < 1.5 && near(whole.cells[0].x0, l.x, l.size) && near(above.x, l.x, l.size) && l.bold == above.bold && l.italic == above.italic {
+            let word = (l.right - l.x) * resume.chars.first_word(text).char_count().to_f64() / std.num.max(text.char_count(), 1).to_f64()
+            if above.right + word > whole.cells[1].x0 - l.size * 1.5 && !are_two_names(above.cells[0].text, text) && resume.dates.find(text) is .None { return .Some(0) }
         }
         return .None
     }
@@ -1058,6 +1403,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     if resume.headings.heading_of(text) is .Some(_) && (set_apart || (whole.bullet && !resume.chars.starts(text, { c => resume.chars.is_lower(c) }))) && !(whole.bullet && resume.wrap.dangles(above.text())) { return .None }
     // "Tools: Git, Docker" under another such line.
     if (!whole.bullet || resume.entries.labelled(whole.text()) is .Some(_)) && resume.entries.labelled(text) is .Some(_) && !resume.wrap.dangles(above.text()) { return .None }
+    // And "Digital – Rhino, SketchUp" under "Design – Hand drafting, Model making".
+    if !whole.bullet && near(l.x, whole.x, l.size) && !resume.wrap.dangles(above.text()) && resume.entries.is_dash_list(whole.text()) && resume.entries.is_dash_list(l.cells[0].text) { return .None }
     let hangs = near(l.x, whole.x, l.size)
     // "Second Class Honours (Upper" over "Division) - Mbagathi University".
     if hangs && l.gap < 1.9 && above.text().count("(") > above.text().count(")") && !text.contains("(") && text.contains(")") { return .Some(0) }
@@ -1090,6 +1437,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
         }
         // A name can open the second line of a sentence, and no heading is this long and wordy.
         let same = !resume.wrap.ends_a_sentence(said) && resume.wrap.is_sentence(text) && l.bold == above.bold && resume.dates.find(text) is .None
+        // "Risk Analyst / Hidrosur / Córdoba", back under the mark, is the next entry.
+        if !hangs && [" / ", " | ", " · "].any({ m => text.count(m) >= 2 }) { return .None }
         return if (hangs || near(l.x, whole.left, l.size)) && full && (same || !resume.wrap.opens_afresh(said, text)) { .Some(0) } else { .None }
     }
     // The next entry, which has dates of its own.
@@ -1102,10 +1451,10 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     }
     // Where one line runs out of room, the type may change on the next.
     if hangs && resume.wrap.dangles(said) && (!l.bold || above.leads) { return .Some(0) }
-    let set_alike = l.bold == above.bold || (above.bold && l.leads)
+    let set_alike = l.bold == above.bold || (above.bold && l.leads) || l.bold && above.cells[above.cells.len() - 1].ends_bold
     // "Leadership: Staff development, Vendor" over "negotiation, Budgeting": items with commas between.
     if hangs && listing && l.gap < 1.9 && !whole.bullet && said.count(",") >= 2 && !said.ends_with(",") && goes_on_small(text) && !resume.wrap.ends_a_sentence(said) { return .Some(0) }
-    if hangs && listing && l.gap < 1.9 && said.contains(",") && !said.ends_with(",") && text.contains(",") && goes_on_small(text) { return .Some(0) }
+    if hangs && listing && l.gap < 1.9 && !said.ends_with(",") && [",", " | ", " · ", " • ", ";"].any({ m => said.contains(m) && text.contains(m) }) && goes_on_small(text) { return .Some(0) }
     if hangs && !whole.bullet && !listing && l.gap < 1.6 && !resume.wrap.ends_a_sentence(said) && resume.chars.starts(said, { c => resume.chars.is_upper(c) }) && goes_on_small(text) { return .Some(0) }
     if !hangs || !set_alike || l.italic != above.italic { return .None }
     // Lines are not always filled: "trained Royal Navy Officers" over "and Harbour Clerks".
@@ -1129,5 +1478,7 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     if resume.headings.heading_of(said) is .Some(_) && resume.headings.heading_of("$said $text") is .None { return .None }
     // A line in bold type after the end of a sentence is the next heading.
     if l.leads && !whole.leads && resume.wrap.ends_a_sentence(said) { return .None }
+    // More room than between the lines of a paragraph: "Learning & Credentials" over "B.E. Computer Science".
+    if m.lead > 0.0 && l.page == above.page && l.gap > m.lead * 1.22 && !resume.wrap.is_sentence(said) && !resume.wrap.dangles(said) { return .None }
     if full && !details && (resume.wrap.is_sentence(said) || (narrow && reached && l.gap < 1.6 && !resume.wrap.ends_a_sentence(said) && !are_two_names(said, text))) { .Some(0) } else { .None }
 }
