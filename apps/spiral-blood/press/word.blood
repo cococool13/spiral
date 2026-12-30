@@ -410,7 +410,7 @@ pub fn Press.word(p: Press, f: Fitted, doc: resume.Doc) -> Vec<u8> needs { Sys, 
         ("word/fontTable.xml", table.clone())
         ("word/_rels/fontTable.xml.rels", relationships(carried))
     ] { files.push((at.clone(), std.bytes.of_str(text))) }
-    for i in embedded { files.push(("word/fonts/font$i.odttf", mixed(d.faces[i].file))) }
+    for i in embedded { files.push(("word/fonts/font$i.odttf", mixed(if d.faces[i].bold { bolded(d.faces[i].file.clone()) } else { d.faces[i].file.clone() }))) }
     zip(files)
 }
 

@@ -318,7 +318,11 @@ fn compose_in(doc: resume.Doc, on: Set<str>, look: Layout, shape: Shape) -> Vec<
     }
     if on.contains("skills") && doc.skills.len() > 0 {
         p.heading("skills", words[4])
-        for i in 0..doc.skills.len() { p.listed("skills", "skills-$i", doc.skills[i].label, doc.skills[i].items, i == 0) }
+        for i in 0..doc.skills.len() {
+            // "Skills" under "Skills" says nothing.
+            let label = if std.text.lower(doc.skills[i].label) == std.text.lower(words[4]) { "" } else { doc.skills[i].label.clone() }
+            p.listed("skills", "skills-$i", label, doc.skills[i].items, i == 0)
+        }
     }
     if on.contains("interests") && doc.interests.len() > 0 {
         p.heading("interests", words[6])

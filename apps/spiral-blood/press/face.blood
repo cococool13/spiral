@@ -40,11 +40,41 @@ fn may_embed(font: [u8]) -> bool {
     (rights & 15 == 0 || rights & 15 == 8) && rights & 0x200 == 0
 }
 
-/// Whether the file calls itself bold, and italic. A semibold has a family of its own instead.
+/// Whether the letters are heavy, and slanted. A semibold counts: a program that has to pick another
+/// face should pick a bold one.
 fn slant_of(font: [u8]) -> (bool, bool) {
     let .Some(at) = table_of(font, "OS/2") else { return (false, false) }
+    (big(font, at + 4, 2) >= SEMIBOLD, big(font, at + 62, 2) & 1 != 0)
+}
+priv const SEMIBOLD: u64 = 600
+
+/// The file, calling itself the bold of its family. Word asks for that when text is bold, and would
+/// thicken a semibold that says it is regular.
+fn bolded(move font: Vec<u8>) -> Vec<u8> {
+    let .Some(about) = entry_of(font, "OS/2") else { return font }
+    let .Some(head) = entry_of(font, "head") else { return font }
+    let at = big(font, about + 8, 4)
     let marks = big(font, at + 62, 2)
-    (marks & 32 != 0, marks & 1 != 0)
+    if marks & 32 != 0 { return font }
+    let top = big(font, head + 8, 4)
+    poke(mut font, at + 4, 2, 700)
+    // Bold on, regular off.
+    poke(mut font, at + 62, 2, (marks | 32) & 0xFFBF)
+    poke(mut font, top + 44, 2, big(font, top + 44, 2) | 1)
+    // Every table is summed, then the file, with the last sum kept in `head`.
+    poke(mut font, top + 8, 4, 0)
+    for entry in [about, head] { poke(mut font, entry + 4, 4, summed(font, big(font, entry + 8, 4), big(font, entry + 12, 4))) }
+    poke(mut font, top + 8, 4, (0x1B1B0AFBA - summed(font, 0, font.len())) & 0xFFFFFFFF)
+    font
+}
+
+priv fn poke(mut font: Vec<u8>, at: u64, bytes: u64, n: u64) { for i in 0..bytes { font[at + i] = (n >> ((bytes - 1 - i) * 8) & 255).to_u8() } }
+
+priv fn summed(font: [u8], at: u64, len: u64) -> u64 {
+    let sum: u64 = 0
+    let i: u64 = 0
+    while i < len { sum = sum + big(font, at + i, 4) & 0xFFFFFFFF; i += 4 }
+    sum
 }
 
 /// Ten bytes that say what the letters look like, for a program that has to pick another face.
