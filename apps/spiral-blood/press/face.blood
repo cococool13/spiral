@@ -1,0 +1,153 @@
+/// The little that has to be read out of a font file: its name, whether it may go inside a document,
+/// and which letters its glyphs stand for.
+namespace press
+
+priv fn big(b: [u8], at: u64, bytes: u64) -> u64 {
+    let n: u64 = 0
+    for i in at..at + bytes { n = n << 8 | (if i < b.len() { b[i].to_u64() } else { 0 }) }
+    n
+}
+
+/// Where a table's entry is in the directory at the start of the file.
+priv fn entry_of(font: [u8], name: str) -> Option<u64> {
+    let want: [u8] = name
+    for i in 0..big(font, 4, 2) {
+        let at = 12 + i * 16
+        if big(font, at, 4) == big(want, 0, 4) { return .Some(at) }
+    }
+    .None
+}
+priv fn table_of(font: [u8], name: str) -> Option<u64> { .Some(big(font, entry_of(font, name)? + 8, 4)) }
+
+/// The family a font menu lists it under, such as `Source Serif 4 Semibold`.
+fn family_of(font: [u8]) -> Option<str> {
+    let at = table_of(font, "name")?
+    let words = at + big(font, at + 4, 2)
+    for i in 0..big(font, at + 2, 2) {
+        let r = at + 6 + i * 12
+        if big(font, r, 2) != 3 || big(font, r + 6, 2) != 1 { continue }
+        let out = ""
+        for k in 0..big(font, r + 8, 2) / 2 { out.push_scalar(std.text.Char.check(big(font, words + big(font, r + 10, 2) + k * 2, 2).to_u32()) ?? '?') }
+        return .Some(out)
+    }
+    .None
+}
+
+/// Whether its licence bits let a document that people edit carry it.
+fn may_embed(font: [u8]) -> bool {
+    let .Some(at) = table_of(font, "OS/2") else { return false }
+    let rights = big(font, at + 8, 2)
+    (rights & 15 == 0 || rights & 15 == 8) && rights & 0x200 == 0
+}
+
+/// Whether the file calls itself bold, and italic. A semibold has a family of its own instead.
+fn slant_of(font: [u8]) -> (bool, bool) {
+    let .Some(at) = table_of(font, "OS/2") else { return (false, false) }
+    let marks = big(font, at + 62, 2)
+    (marks & 32 != 0, marks & 1 != 0)
+}
+
+/// Ten bytes that say what the letters look like, for a program that has to pick another face.
+fn panose_of(font: [u8]) -> [u8] {
+    let .Some(at) = table_of(font, "OS/2") else { return [] }
+    if at + 42 <= font.len() { font[at + 32..at + 42] } else { [] }
+}
+
+/// The font without the single characters that stand for joined letters, and with their glyphs named by
+/// the letters in them. A PDF tells what a glyph says from those two, so with them "first" would be read
+/// back as "ﬁrst", and a search for the word would miss it.
+priv const JOINED: u64 = 0xFB00
+priv const JOINED_LAST: u64 = 0xFB06
+priv const JOINED_NAMES: [str; 7] = ["f_f", "f_i", "f_l", "f_f_i", "f_f_l", "longs_t", "s_t"]
+fn unjoined(move font: Vec<u8>) -> Vec<u8> {
+    let .Some(entry) = entry_of(font, "cmap") else { return font }
+    let letters = letters_of(font, big(font, entry + 8, 4))
+    if letters.is_empty() { return font }
+    let body: Vec<u8> = []
+    let count: u32 = 0
+    for l in letters {
+        if l.0 >= JOINED && l.0 <= JOINED_LAST { continue }
+        for n in [l.0, l.0, l.1] { body.push_u32_be(n.to_u32()) }
+        count += 1
+    }
+    // One table for Windows, full Unicode, in the format that lists ranges.
+    let table: Vec<u8> = []
+    for n in [0u16, 1, 3, 10] { table.push_u16_be(n) }
+    table.push_u32_be(12)
+    table.push_u16_be(12)
+    table.push_u16_be(0)
+    for n in [16 + body.len().to_u32(), 0u32, count] { table.push_u32_be(n) }
+    table.append_copy(body)
+    replace(mut font, entry, table)
+    if renamed(font, letters) is .Some((names, all)) { replace(mut font, names, all) }
+    font
+}
+
+/// Puts `table` at the end of the file and points the directory at it.
+priv fn replace(mut font: Vec<u8>, entry: u64, table: [u8]) {
+    while font.len() % 4 != 0 { font.push(0) }
+    let place: Vec<u8> = []
+    place.push_u32_be(font.len().to_u32())
+    place.push_u32_be(table.len().to_u32())
+    for i in 0..8u64 { font[entry + 8 + i] = place[i] }
+    for b in table { font.push(b) }
+}
+
+/// The table of glyph names with the joined letters' own at its end, and where its entry is.
+priv fn renamed(font: [u8], letters: Vec<(u64, u64)>) -> Option<(u64, Vec<u8>)> {
+    let entry = entry_of(font, "post")?
+    let at = big(font, entry + 8, 4)
+    let end = at + big(font, entry + 12, 4)
+    if big(font, at, 4) != 0x20000 || end > font.len() { return .None }
+    let glyphs = big(font, at + 32, 2)
+    let own: u64 = 0
+    let next = at + 34 + glyphs * 2
+    while next < end { next += 1 + font[next].to_u64(); own += 1 }
+    let out: Vec<u8> = []
+    for b in font[at..end] { out.push(b) }
+    for l in letters {
+        if l.0 < JOINED || l.0 > JOINED_LAST || l.1 >= glyphs { continue }
+        // The first 258 names are the ones every font knows.
+        let n = 258 + own
+        own += 1
+        out[34 + l.1 * 2] = (n >> 8).to_u8()
+        out[35 + l.1 * 2] = (n & 255).to_u8()
+        let name = JOINED_NAMES[l.0 - JOINED]
+        out.push(name.len().to_u8())
+        out.push_str(name)
+    }
+    .Some((entry, out))
+}
+
+/// Every character with its glyph, in order.
+priv fn letters_of(font: [u8], cmap: u64) -> Vec<(u64, u64)> {
+    let best: u64 = 0
+    let format: u64 = 0
+    for i in 0..big(font, cmap + 2, 2) {
+        let at = cmap + big(font, cmap + 8 + i * 8, 4)
+        let kind = big(font, at, 2)
+        if (kind == 4 || kind == 12) && kind > format { best = at; format = kind }
+    }
+    let out: Vec<(u64, u64)> = []
+    if format == 12 {
+        for i in 0..big(font, best + 12, 4) {
+            let g = best + 16 + i * 12
+            let first = big(font, g, 4)
+            for c in first..big(font, g + 4, 4) + 1 { out.push((c, big(font, g + 8, 4) + c - first)) }
+        }
+    } else if format == 4 {
+        let wide = big(font, best + 6, 2)
+        for i in 0..wide / 2 {
+            let ends = best + 14 + i * 2
+            let first = big(font, ends + wide + 2, 2)
+            let shift = big(font, ends + wide * 2 + 2, 2)
+            let hop_at = ends + wide * 3 + 2
+            let hop = big(font, hop_at, 2)
+            for c in first..big(font, ends, 2) + 1 {
+                let g = if hop == 0 { c } else { big(font, hop_at + hop + (c - first) * 2, 2) }
+                if c < 0xFFFF && g != 0 { out.push((c, g + shift & 0xFFFF)) }
+            }
+        }
+    }
+    out
+}

@@ -100,7 +100,7 @@ fn counsel() -> Layout {
         id: "counsel", name: "Counsel", family: 2, align: .Center
         called: Voice { scale: 2.35, caps: true, track: 0.07 }, wide: 21.0
         headline: Voice { cast: .Italic, scale: 1.15 }, contact: Voice { scale: 0.96 }
-        title: Voice { scale: 1.12, caps: true, track: 0.12, ink: .Accent }, header_rule: 0.5
+        title: Voice { scale: 1.12, caps: true, track: 0.09, ink: .Accent }, header_rule: 0.5
         title_first: false, second: Voice { cast: .Italic }, stacked: true, when_at: .Edge, when: Voice {}
         mark: "•", hang: 1.15
         air: [

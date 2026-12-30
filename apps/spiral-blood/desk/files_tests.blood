@@ -1,0 +1,111 @@
+/// What the page says, both files say: every block, in every style, at every kind of height.
+namespace desk.files_tests
+
+const HEIGHTS: [f64; 5] = [96.0, 300.0, 792.0, 1100.0, 1584.0]
+
+const CAREER: str = "Zoë Ståhl-O'Brien
+Staff officer & fjord pilot
+zoe@example.com
+(555) 201-7788
+Bergen
+github.com/zoe-example
+
+Summary
+First off the ferry, last off the fjord; she affirms that efficient offices <still> need difficult people.
+
+Experience
+Halden Freight
+Chief Operating Officer
+Mar 2017 - Present
+- Led 420 people across 9 depots in 4 countries, first to file a flood report within two hours of the waters rising
+- Cut late deliveries from 1 in 9 to 1 in 40
+- Won a contract worth €11 million a year
+Halden Freight
+Head of Operations
+2011 - 2017
+- Rebuilt the night network after the fire
+- \"Quiet hours\" for drivers, now copied at 16 sites
+
+Education
+University of Bergen
+BSc Nautical Science
+2003 - 2008
+
+Skills
+Languages: Norwegian, English, Twi
+Licences: Pilot, Crane
+"
+
+fn bullet(id: str, text: str) -> resume.Bullet { resume.Bullet { id: id.clone(), text: text.clone() } }
+
+fn career() -> resume.Doc {
+    let d = resume.parse(CAREER)
+    d.awards = ["Harbour Medal, 2019", "Lifeboat Prize"]
+    d.interests = ["Rowing", "Choir"]
+    d.projects = [resume.Role { id: "proj-0", title: "Tide tables", organization: "Open source", bullets: [bullet("proj-0-b-0", "Predicts tides for 40 ports")] }]
+    d.leadership = [resume.Role { id: "lead-0", title: "Chair", organization: "Pilots' Guild", bullets: [bullet("lead-0-b-0", "Wrote the watch rota")] }]
+    d.extras = [
+        resume.Extra { id: "more-0", title: "Certifications", lines: [bullet("more-0-b-0", "Master Mariner, 2009"), bullet("more-0-b-1", "Ice Navigator, 2012")] }
+        resume.Extra { id: "more-1", title: "Military Service", entries: [resume.Role { id: "more-2", title: "Lieutenant", organization: "Royal Navy", bullets: [bullet("more-2-b-0", "Ran the bridge of a frigate")] }] }
+    ]
+    d
+}
+
+fn ids(d: resume.Doc) -> Vec<str> {
+    let out: Vec<str> = ["contact", "summary", "skills", "awards", "interests"]
+    for list in [d.experience.view_of(), d.projects.view_of(), d.leadership.view_of()] { for r in list { out.push(r.id.clone()); for b in r.bullets { out.push(b.id.clone()) } } }
+    for s in d.education { out.push(s.id.clone()) }
+    for x in d.extras {
+        for b in x.lines { out.push(b.id.clone()) }
+        for r in x.entries { out.push(r.id.clone()); for b in r.bullets { out.push(b.id.clone()) } }
+    }
+    out
+}
+
+/// Without spaces, and in one case, because small capitals are read back as capitals.
+fn squashed(s: str) -> str {
+    let out = ""
+    for c in std.text.lower(s).chars() { let u: u32 = c; if u > 32 && u != 0xA0 { out.push_scalar(c) } }
+    out
+}
+
+test "every block on the page is in both files" {
+    provide { press.Sys, paper.Sys, paper.ReadSys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        let doc = career()
+        let order = ids(doc)
+        let seen: Set<str> = Set.new()
+        for id in press.STYLES {
+            for h in HEIGHTS {
+                let f = p.fit(doc, order, press.style(id), press.accent("navy"), h)
+                let files = [("PDF", squashed(paper.read(p.pdf(f, doc), .None)?)), ("Word", squashed(paper.read(p.word(f, doc), .None)?))]
+                for b in f.blocks {
+                    // Word's bullets belong to its lists, not to the text.
+                    for s in b.says {
+                        for (kind, text) in files { std.test.assert_msg(text.contains(squashed(s.text)) || (kind == "Word" && b.place is .Mark), "$id at $h: ${b.id} \"${s.text}\" is not in the $kind") }
+                    }
+                    let _ = seen.insert(b.id.clone())
+                }
+            }
+        }
+        for want in order { std.test.assert_msg(seen.contains(want) || want == "exp-0", "$want was never printed, so nothing was tried") }
+        p.close()
+    }
+}
+
+test "a file can be made of nothing, and of anything" {
+    provide { press.Sys, paper.Sys, paper.ReadSys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        for text in ["", "🙂 Ada 🙂\n\nSkills\n🙂, 🙃\n", "אדה לאבלייס\n\nExperience\nמנתחת\n2021 - 2023\n- כתבה\n", "李爱达\n\nSummary\n喜欢小团队。\n", "Ada <&> \"O'B\" \\\u{7}\n", "${std.text.repeat("x", 20000)}\n"] {
+            let doc = resume.parse(text)
+            for id in press.STYLES {
+                let f = p.fit(doc, ids(doc), press.style(id), press.accent("ink"), 792.0)
+                let pdf = p.pdf(f, doc)
+                assert pdf.len() > 4 && pdf[0] == '%' && pdf[1] == 'P'
+                let word = p.word(f, doc)
+                assert word.len() > 4 && word[0] == 'P' && word[1] == 'K'
+            }
+        }
+        p.close()
+    }
+}

@@ -51,6 +51,8 @@ priv const QUIET: u32 = 0x5C5C5C
 fn Ink.rgb(i: Ink, accent: u32) -> u32 { match i { .Text => TEXT, .Quiet => QUIET, .Accent => accent } }
 
 pub struct Press {
+    /// Where the font files are, for the PDF and Word to carry along.
+    priv dir: str
     priv faces: Vec<mac.Obj>
     /// Attributes for a face, size, tracking and colour.
     priv looks: Map<u64, mac.Obj>
@@ -73,7 +75,7 @@ pub fn Press.open(dir: str) -> Press needs { Sys, mac.Cf, std.sys.Fs } fails { N
         let .Some(face) = Sys.face(provider) else { fail NoFaces {} }
         faces.push(face)
     }
-    Press { faces: move faces, looks: Map.new(), paras: Map.new(), measured: [] }
+    Press { dir: dir.clone(), faces: move faces, looks: Map.new(), paras: Map.new(), measured: [] }
 }
 
 pub fn Press.close(move p: Press) needs { mac.Cf } {

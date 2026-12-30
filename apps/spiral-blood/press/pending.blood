@@ -1,3 +1,0 @@
-namespace press
-pub fn Press.pdf(mut _p: Press, _f: Fitted, _doc: resume.Doc) -> Vec<u8> { [] }
-pub fn Press.word(mut _p: Press, _f: Fitted, _doc: resume.Doc) -> Vec<u8> { [] }
