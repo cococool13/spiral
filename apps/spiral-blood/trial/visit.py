@@ -350,8 +350,9 @@ def footprint(pid):
 
 
 def weight(h):
-    """Memory every 2 ms from launch on, and how long each of 14 rests takes to change the desktop. A
-    second run on the same folder has the large copies here."""
+    """Memory every 2 ms from launch on, and how long each of 28 rests takes to change the desktop. A
+    second run on the same folder has the large copies here. It goes round twice, because only six of the
+    largest are kept."""
     rows, going = [], [True]
     def watch():
         while going[0]: rows.append((time.time(), footprint(h.app.pid)[0])); time.sleep(.002)
@@ -364,10 +365,10 @@ def weight(h):
     mid, y = band["x"] + band["w"] / 2, band["y"] + band["h"] - 14 - 84
     h.move(mid, band["y"] - 200); time.sleep(.1)
     times, looks = [], []
-    for i in list(range(7)) + list(range(6, -1, -1)):
+    for i in (list(range(7)) + list(range(6, -1, -1))) * 2:
         d = next(w for w in windows(h.app.pid) if w["layer"] < 0)
         spot = (d["x"] + 200, d["y"] + 200, 64, 1, d["id"])
-        x = mid - 1290 + i * 430 + (0 if len(times) < 7 else -430 if i else 430)
+        x = mid - 1290 + i * 430 + (0 if len(times) % 14 < 7 else -430 if i else 430)
         # Not on the gap between two, and not while the last one still fades in.
         while not all(a > 200 for a in pixels(x - 12, y, 24, 1, band["id"])[3::4]): x += 12
         still = pixels(*spot)

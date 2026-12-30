@@ -259,7 +259,7 @@ priv fn Strip.act(mut s: Strip, move e: In) needs { Sys, stage.Sys, stage.Choice
     }
 }
 
-priv fn Strip.act_on_band(mut s: Strip, move e: In) needs { Sys, stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
+priv fn Strip.act_on_band(mut s: Strip, move e: In) needs { Sys, stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
     match e {
         .Move => {
             let x = s.sheet.pointer().x
@@ -398,7 +398,21 @@ priv fn Strip.watch_edge(mut s: Strip) needs { Sys, mac.Cf, mac.Ns, mac.DesktopS
 
 // The desktop.
 
-priv fn best(s: Shot, most: Grade) -> (str, Grade) {
+/// Lets go of copies that have since made room for newer ones, so none of them is counted on.
+pub fn Shot.here(s: Shot) -> Shot needs { std.sys.Fs } {
+    Shot { small: there(s.small), large: there(s.large), huge: there(s.huge), ..s.clone() }
+}
+priv fn there(path: str) -> str needs { std.sys.Fs } { if !path.is_empty() && (std.sys.Fs.exists(path) ?? false) { path.clone() } else { "" } }
+
+/// The picture with the copies it still has.
+priv fn Strip.held(mut s: Strip, at: u64) -> Option<Shot> needs { std.sys.Fs } {
+    let was = s.shot(at)?
+    let x = was.here()
+    if x != was { for g in [(Grade.Small, x.small.clone()), (Grade.Large, x.large.clone()), (Grade.Huge, x.huge.clone())] { s.know(at, g.0, g.1) } }
+    .Some(x)
+}
+
+pub fn best(s: Shot, most: Grade) -> (str, Grade) {
     if most is .Huge && !s.huge.is_empty() { return (s.huge.clone(), .Huge) }
     if !(most is .Small) && !s.large.is_empty() { return (s.large.clone(), .Large) }
     (s.small.clone(), .Small)
@@ -423,10 +437,10 @@ priv fn Strip.look_after(mut s: Strip) needs { Sys, stage.Sys, stage.Choice, mac
         return
     }
     if s.aim is .Some(at) && s.on != .Some(at) && s.band.shown && (s.armed || s.by_keys) && since(s.rested) >= REST {
-        if s.shot(at) is .Some(x) { s.look(x) }
+        if s.held(at) is .Some(x) { s.look(x) }
     }
     if s.on is .Some(at) && !s.sharpening && s.cutting == 0 && s.keep.is_none() {
-        if s.shot(at) is .Some(x) {
+        if s.held(at) is .Some(x) {
             let b = best(x, .Huge)
             if rank(b.1) > rank(s.grade) { s.send(x, .Sharpen, b.0, b.1) }
         }
@@ -462,8 +476,8 @@ priv fn Strip.send(mut s: Strip, x: Shot, what: Cutting, file: str, grade: Grade
 }
 
 /// Clicked: it is on the desktop at once and stays, and the band goes.
-priv fn Strip.choose(mut s: Strip, at: u64) needs { Sys, stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
-    let .Some(x) = s.shot(at) else { return }
+priv fn Strip.choose(mut s: Strip, at: u64) needs { Sys, stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
+    let .Some(x) = s.held(at) else { return }
     if s.stage.is_none() || best(x, .Huge).0.is_empty() { return }
     if s.on != .Some(at) { s.look(x) }
     s.keep = .Some(x)
@@ -589,9 +603,16 @@ pub fn Strip.take(mut s: Strip, move d: Done) needs { Sys, stage.Sys, stage.Choi
                 .Keep => s.ready.push((shot, move done))
                 _ => {
                     if what is .Sharpen { s.sharpening = false }
+                    let on = s.on
                     let ok = s.settle(move done)
                     if ok && what is .Sharpen && s.on == .Some(shot.at) { s.grade = grade }
-                    if !ok { s.forget(shot.at) }
+                    if !ok {
+                        s.know(shot.at, grade, "")
+                        // A broken copy would only be found on the disk again.
+                        if !(grade is .Small) { s.refused.push((shot.at, if grade is .Large { core.commons.LARGE } else { core.commons.HUGE })) }
+                        // The copy before it is still up.
+                        if what is .Sharpen { s.on = on }
+                    }
                 }
             }
         }
@@ -621,11 +642,6 @@ priv fn Strip.know(mut s: Strip, at: u64, grade: Grade, path: str) {
         match grade { .Small => x.small = path.clone(), .Large => x.large = path.clone(), .Huge => x.huge = path.clone() }
         if list == 0 { let _ = try s.all.replace(k, move x) } else { let _ = try s.band.shots.replace(k, move x) }
     }
-}
-
-/// Its files are gone or broken: fetch them again.
-priv fn Strip.forget(mut s: Strip, at: u64) {
-    for g in [Grade.Small, Grade.Large, Grade.Huge] { s.know(at, g, "") }
 }
 
 priv fn Strip.lost(mut s: Strip, code: str) needs { std.sys.Clock } {
