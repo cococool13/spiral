@@ -94,7 +94,7 @@ pub fn Settings.open(at: Places) -> Settings needs { std.sys.Fs } {
     let used_wallpaper = is_file(looks_path(at.root)) || is_dir(std.path.join(at.root, "thumbs")) || is_dir(std.path.join(at.root, "wallpapers"))
     let looks = read_or_set_aside<Looks>(looks_path(at.root)) ?? Looks {}
     if shell is .Some(kept) { return Settings { root: at.root.clone(), shell: kept.clone(), looks } }
-    let used_resume = is_file(std.path.join(at.old_resume, "resume.json")) || is_file(std.path.join(at.old_resume, "engine.json")) || is_dir(std.path.join(at.old_resume, "models"))
+    let used_resume = is_dir(at.old_resume)
     let modules: Vec<Tool> = if used_wallpaper == used_resume { [.Wallpaper, .Resume] } else if used_wallpaper { [.Wallpaper] } else { [.Resume] }
     let derived = Shell {
         schema: 1, last_module: modules[0], modules, picker_done: false, launch_at_login: looks.launch_at_login

@@ -1,4 +1,4 @@
-/// Everything Resume does outside its own state: files, panels, the page, the wording pass.
+/// Everything Resume does outside its own state: files, panels, the page.
 namespace desk
 
 priv const TYPES: [str; 4] = ["pdf", "docx", "txt", "md"]
@@ -8,10 +8,11 @@ priv const THUMB_PIXELS: u64 = 152
 priv const NOTICE_LINE: f32 = 18.0
 
 /// One job, off the main thread. `root` is the resume data folder and `fonts` the `paper/fonts` one.
-pub fn work(root: str, fonts: str, move job: Job) -> Option<Done> needs { Signal, words.Keys, words.Llama, words.PidSys, words.FetchSys, mac.Http, mac.Cf, mac.Ns, paper.Sys, paper.ReadSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process } {
+pub fn work(root: str, fonts: str, move job: Job) -> Option<Done> needs { Signal, mac.Cf, paper.Sys, paper.ReadSys, std.sys.Fs, std.sys.Clock } {
     let answer: Done = match move job {
         .Start => {
-            words.open(root)
+            // Earlier versions kept a build cache here.
+            let _ = (try std.sys.Fs.remove_tree(std.path.join(root, "cache/build"))).ok()
             return .None
         }
         .Read { path } => {
@@ -30,16 +31,8 @@ pub fn work(root: str, fonts: str, move job: Job) -> Option<Done> needs { Signal
                 .Saved
             } catch { std.sys.IoError { kind, .. } => .NotSaved { why: "Could not save the resume: ${kind.message()}." } }
         }
-        .Engine { ask, from, said } => {
-            try { .Engine { engine: answered(root, ask)?, from, said } } catch { words.Error { message } => .NoEngine { why: message, from } }
-        }
-        .Models { what } => {
-            try {
-                .Models { rows: listed(root, what)?, fetched: what is .Download { .. } }
-            } catch { words.Error { message } => .NoModels { why: message } }
-        }
         .Export { draft, dir, replace } => {
-            try { export(root, fonts, draft, dir, replace)? } catch { words.Error { message } => .NotExported { why: message } }
+            try { export(fonts, draft, dir, replace)? } catch { NotExported { why } => .NotExported { why } }
         }
     }
     .Some(move answer)
@@ -65,40 +58,13 @@ priv fn write_down(root: str, d: Draft) needs { std.sys.Fs, std.sys.Clock } fail
     })?
 }
 
-priv fn answered(root: str, ask: Ask) -> words.Engine needs { words.Keys, std.sys.Fs } fails { words.Error } {
-    match ask {
-        .Read => words.engine(root)?
-        .Rules => words.use_rules(root)?
-        .Model { provider, model, base } => words.use_model(root, provider, model, base, "")?
-        .Key { provider, key, model, base } => {
-            let _ = words.use_model(root, provider, model, base, "")?
-            words.Keys.set(provider, key)?
-            words.engine(root)?
-        }
-        .Forget { provider } => {
-            words.Keys.clear(provider)?
-            words.engine(root)?
-        }
-    }
-}
-
-priv fn listed(root: str, what: Models) -> Vec<words.ModelRow> needs { Signal, words.Keys, words.FetchSys, mac.Cf, mac.Ns, std.sys.Fs } fails { words.Error } {
-    match what {
-        .List => words.models(root)
-        .Download { id } => provide { words.Watch.Lane(.Download, 100) } { words.download(root, id)? }
-        .Use { id } => {
-            let _ = words.use_model(root, "local", "", "", id)?
-            words.models(root)
-        }
-        .Remove { id } => words.remove(root, id)?
-    }
-}
+priv struct NotExported { why: str }
 
 /// Both files with the same words, or neither. Files already there are listed, not touched, unless
 /// `replace` is set.
-priv fn export(root: str, fonts: str, d: Draft, dir: str, replace: bool) -> Done needs { Signal, words.Keys, words.Llama, words.PidSys, mac.Http, mac.Cf, paper.Sys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process } fails { words.Error } {
-    let .Some(look) = paper.template(d.template) else { fail words.Error { message: "That style is no longer available." } }
-    if !is_folder(dir) { fail words.Error { message: "That folder is no longer there. Export again and choose another folder." } }
+priv fn export(fonts: str, d: Draft, dir: str, replace: bool) -> Done needs { Signal, mac.Cf, paper.Sys, std.sys.Fs } fails { NotExported } {
+    let .Some(look) = paper.template(d.template) else { fail NotExported { why: "That style is no longer available." } }
+    if !is_folder(dir) { fail NotExported { why: "That folder is no longer there. Export again and choose another folder." } }
     let stem = paper.export_stem(d.doc)
     let names = ["$stem.pdf", "$stem.docx"]
     let targets = [std.path.join(dir, n) for n in names]
@@ -106,31 +72,29 @@ priv fn export(root: str, fonts: str, d: Draft, dir: str, replace: bool) -> Done
     for i in 0..2 { if std.sys.Fs.exists(targets[i]) ?? false { files.push(names[i].clone()) } }
     if !files.is_empty() && !replace { return .Taken { files, dir: dir.clone() } }
 
-    let done = provide { words.Gate.Facts, words.Watch.Lane(.Export, 40) } { words.rewrite(root, d.doc, "", d.tighten)? }
-    let doc = if done.needs_rules { resume.tighten(done.doc) } else { done.doc.clone() }
-    if Signal.stopped() { fail words.Error { message: words.CANCELLED } }
-    Signal.note(.Export, 40)
-    let press = paper.Press.open(fonts) catch { paper.NoFaces {} => fail words.Error { message: NO_FONTS } }
+    let doc = if d.tighten { resume.tighten(d.doc) } else { d.doc.clone() }
+    if Signal.stopped() { fail NotExported { why: "Cancelled." } }
+    Signal.note(40)
+    let press = paper.Press.open(fonts) catch { paper.NoFaces {} => fail NotExported { why: NO_FONTS } }
     defer press.close()
     let built = [press.pdf(doc, look.clone(), d.accent), paper.word(doc, look, d.accent)]
-    Signal.note(.Export, 90)
-    if built[0].is_empty() { fail words.Error { message: "The PDF could not be made." } }
-    let notes = done.notes.clone()
-    for n in press.notes(doc) { if !notes.contains(n) { notes.push(n.clone()) } }
+    Signal.note(90)
+    if built[0].is_empty() { fail NotExported { why: "The PDF could not be made." } }
+    let notes = press.notes(doc)
 
     let parts = ["$t.part" for t in targets]
     for i in 0..2 {
         std.sys.Fs.write_atomic(parts[i], built[i].clone()) catch { std.sys.IoError { kind, .. } => {
             drop_files(parts)
-            fail words.Error { message: "Could not write into $dir: ${kind.message()}. Check the folder lets you save files, then export again." }
+            fail NotExported { why: "Could not write into $dir: ${kind.message()}. Check the folder lets you save files, then export again." }
         } }
     }
     let wrong = place(parts, targets)
     if !wrong.is_empty() {
         drop_files(parts)
-        fail words.Error { message: wrong }
+        fail NotExported { why: wrong }
     }
-    .Exported { saved: targets, engine: done.engine.clone(), notes }
+    .Exported { saved: targets, notes }
 }
 priv const NO_FONTS: str = "Spiral's fonts are missing. Install Spiral again."
 
@@ -221,10 +185,8 @@ priv fn when(at: str) -> str needs { std.sys.Clock } {
 /// window must take another turn.
 pub fn act(mut s: State, mut w: ui.Window) -> bool needs { Signal, ui.WindowHost, ui.desktop.Host, paper.Sys, mac.Cf } {
     let more = false
-    let export = Signal.percent(.Export)
-    let download = Signal.percent(.Download)
+    let export = Signal.percent()
     if s.phase is .Working { .. } && s.percent != export { s.percent = export; more = true }
-    if !s.fetching.is_empty() && s.fetched != download { s.fetched = download; more = true }
 
     let px = w.pixel_size()
     if px.w > 0 {
@@ -262,7 +224,6 @@ fn State.grant(mut s: State, w: ui.Window) -> bool needs { ui.WindowHost, ui.des
             if picked is .Some(dir) { s.export(dir, false) } else { s.phase = .Idle }
         }
         .Reveal { path } => { let _ = try ui.desktop.Host.reveal_file(path) }
-        .Url { url } => ui.desktop.Host.open_url(url) catch { _ => { s.setup_error = "Your browser did not open. The page is $url." } }
         .Copy => s.copied = w.clipboard_write(resume.plain_text(s.now.draft.doc))
     }
     true
@@ -278,7 +239,6 @@ priv fn pick(o: ui.desktop.OpenFileOptions) -> Option<str> needs { ui.desktop.Ho
 fn State.type_in(mut s: State, w: ui.Window) -> bool needs { ui.WindowHost } {
     let more = false
     s.summary.width = fields_width(s.room.w) - FIELD_PAD
-    s.key.width = 592.0
     s.paste.width = (s.room.w - 96.0).min(640.0)
     if s.stage is .Editor && s.summary.due() {
         more = true
@@ -297,10 +257,6 @@ fn State.type_in(mut s: State, w: ui.Window) -> bool needs { ui.WindowHost } {
     if s.stage is .Paste && s.paste.due() {
         more = true
         let _ = s.paste.settle(w)
-    }
-    if s.sheet is .Some(_) && s.key.due() {
-        more = true
-        let _ = s.key.settle(w)
     }
     more
 }
@@ -381,49 +337,10 @@ pub fn settle(move answer: Done, mut s: State) {
             }
             s.pump()
         }
-        .Engine { engine, from, said } => {
-            s.engine = .Some(engine.clone())
-            match from {
-                .Quiet | .Card => {}
-                .Tighten => if engine.needs_setup && s.sheet is .None { s.open_sheet(.Pick) }
-                .First => {
-                    s.busy = false
-                    s.close_sheet()
-                }
-                .Change => {
-                    s.busy = false
-                    s.key.set("")
-                    s.said = move said
-                    if s.sheet is .Some(.Change) {
-                        let local = engine.provider == "local" && !engine.rules_only
-                        s.form = .Some(move engine)
-                        if local { s.list_models() }
-                    }
-                }
-            }
-        }
-        .NoEngine { why, from } => match from {
-            .Quiet | .Tighten => s.card_error = move why
-            .Card => s.card_error = "That did not save: $why. Try again."
-            .First | .Change => {
-                s.busy = false
-                s.setup_error = move why
-            }
-        }
-        .Models { rows, fetched } => {
-            s.fetching = ""
-            let ready = rows.any({ m => m.installed && m.in_use })
-            s.models = .Some(move rows)
-            if fetched && ready && s.sheet is .Some(.Download) { s.ask(.Model { provider: "local", model: "", base: "" }, .First, "") }
-        }
-        .NoModels { why } => {
-            s.fetching = ""
-            s.setup_error = move why
-        }
-        .Exported { saved, engine, notes } => {
+        .Exported { saved, notes } => {
             s.exported += 1
             s.wish = .Reveal { path: saved[0].clone() }
-            s.phase = .Done { saved: move saved, engine: move engine, notes: move notes }
+            s.phase = .Done { saved: move saved, notes: move notes }
         }
         .Taken { files, dir } => s.phase = .Confirm { files: move files, dir: move dir }
         .NotExported { why } => s.phase = .Failed { message: "$why Nothing was saved. Try Export again." }
@@ -431,10 +348,7 @@ pub fn settle(move answer: Done, mut s: State) {
 }
 
 /// Ends what the workers are doing, so the window can close. Call it before joining them.
-pub fn stop() needs { Signal, words.Llama } {
-    Signal.stop()
-    words.Llama.stop()
-}
+pub fn stop() needs { Signal } { Signal.stop() }
 
 /// Saves what was typed since the last save and lets the fonts go. Call it after the workers ended.
 /// Returns false when what is on screen could not be saved.

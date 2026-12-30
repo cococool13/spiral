@@ -11,14 +11,13 @@ priv const KEPT: str = "{\"schema\":1,\"modules\":[\"wallpaper\"],\"picker_done\
 
 test "the first tools offered follow what was used before" {
     let both: Vec<Tool> = [.Wallpaper, .Resume]
-    let cases: [(str, Vec<Tool>); 8] = [
+    let cases: [(str, Vec<Tool>); 7] = [
         ("", both.clone())
         ("spiral/thumbs/x", [.Wallpaper])
         ("spiral/wallpapers/x", [.Wallpaper])
         ("spiral/settings.json", [.Wallpaper])
         ("old/resume.json", [.Resume])
-        ("old/engine.json", [.Resume])
-        ("old/models/x", [.Resume])
+        ("old/x", [.Resume])
         ("spiral/thumbs/x old/resume.json", both.clone())
     ]
     for case in cases {

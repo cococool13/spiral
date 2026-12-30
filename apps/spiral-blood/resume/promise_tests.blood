@@ -2,7 +2,7 @@
 /// everything here that can alter wording.
 namespace resume.promise_tests
 
-/// A sentence around a fact, how a model may put it, and the same with that fact moved.
+/// A sentence around a fact, how a tightened line may put it, and the same with that fact moved.
 struct Kind { name: str, fact: str, moved: Vec<str> }
 
 const KINDS: [Kind; 22] = [

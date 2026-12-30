@@ -1,6 +1,6 @@
 /// The fact gate, which the promise of the app rests on: Spiral never invents anything on a resume.
 ///
-/// A rewrite is not trusted. It is checked, and thrown away if it fails, and the person keeps their
+/// A change of wording is not trusted. It is checked, and thrown away if it fails, and the person keeps their
 /// own words. The gate does not try to understand a sentence. It compares what a resume is judged on,
 /// which is numbers with what they count, periods of time and names, and refuses anything that moved
 /// one. When it cannot tell, it refuses.
@@ -9,7 +9,7 @@ namespace resume.gate
 @derive(Eq, Show)
 pub enum Verdict {
     Accepted(str)
-    /// The model gave the source back. That is following the prompt, not a refused change.
+    /// The same words, which is not a refused change.
     Unchanged
     /// Why, in words that follow "the rewrite".
     Rejected(str)

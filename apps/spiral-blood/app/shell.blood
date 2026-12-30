@@ -69,7 +69,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             .Checking => {}
             _ => v.scope("prefs", { move m => .Prefs { m } }) { mut v => prefs.draw(s.prefs, mut v) }
         }
-        let covered = match s.tool() { .Some(.Wallpaper) => s.wall.covers(), .Some(.Resume) => s.desk.sheet.is_some(), .None => screen is .Picker || screen is .Activate }
+        let covered = match s.tool() { .Some(.Wallpaper) => s.wall.covers(), .Some(.Resume) => false, .None => screen is .Picker || screen is .Activate }
         if !covered {
             pill(s, mut v)
             for i in 0..s.prefs.tools.len() {

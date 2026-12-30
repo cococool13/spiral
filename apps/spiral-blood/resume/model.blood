@@ -1,5 +1,5 @@
-/// The document every screen edits and every file renders. Ids are stable, so a rewritten bullet
-/// finds its source. Facts (organization, title, dates, institution) are never re-emitted by a model.
+/// The document every screen edits and every file renders. Ids are stable, so a tightened
+/// bullet finds its source.
 namespace resume
 
 @derive(Eq, Show, std.Json)

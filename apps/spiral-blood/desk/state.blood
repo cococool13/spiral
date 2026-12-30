@@ -3,7 +3,7 @@
 namespace desk
 
 @derive(Copy, Eq)
-pub enum Which { Summary, Paste, Key }
+pub enum Which { Summary, Paste }
 
 @derive(Copy, Eq)
 pub enum Section { Experience, Projects, Leadership }
@@ -52,15 +52,11 @@ pub enum Tab { Page, Facts, Plain }
 @derive(Copy, Eq)
 pub enum Stage { Empty, Paste, Editor }
 
-/// The setup sheet: the first question, one of its two answers, or the settings after it.
-@derive(Copy, Eq)
-pub enum Sheet { Pick, Download, Key, Change }
-
 pub enum Phase {
     Idle
     Working { line: str }
     Confirm { files: Vec<str>, dir: str }
-    Done { saved: Vec<str>, engine: str, notes: Vec<str> }
+    Done { saved: Vec<str>, notes: Vec<str> }
     Failed { message: str }
 }
 
@@ -82,20 +78,6 @@ pub struct Opened {
     pub scratch: bool = false
 }
 
-/// Who asked about the wording engine, so the answer goes back to the same place.
-@derive(Copy, Eq)
-pub enum From { Quiet, Tighten, Card, First, Change }
-
-pub enum Ask {
-    Read
-    Rules
-    Model { provider: str, model: str, base: str }
-    Key { provider: str, key: std.Redacted<str>, model: str, base: str }
-    Forget { provider: str }
-}
-
-pub enum Models { List, Download { id: str }, Use { id: str }, Remove { id: str } }
-
 /// Work for a worker thread.
 pub enum Job {
     /// Clears what a crash left in the resume folder. Once, at launch.
@@ -103,8 +85,6 @@ pub enum Job {
     Read { path: str }
     Parse { text: str }
     Save { draft: Draft }
-    Engine { ask: Ask, from: From, said: str }
-    Models { what: Models }
     Export { draft: Draft, dir: str, replace: bool }
 }
 
@@ -114,11 +94,7 @@ pub enum Done {
     Unread { why: str }
     Saved
     NotSaved { why: str }
-    Engine { engine: words.Engine, from: From, said: str }
-    NoEngine { why: str, from: From }
-    Models { rows: Vec<words.ModelRow>, fetched: bool }
-    NoModels { why: str }
-    Exported { saved: Vec<str>, engine: str, notes: Vec<str> }
+    Exported { saved: Vec<str>, notes: Vec<str> }
     Taken { files: Vec<str>, dir: str }
     NotExported { why: str }
 }
@@ -148,23 +124,10 @@ pub enum Msg {
     Export
     Replace
     Dismiss
-    Setup { sheet: Sheet }
-    CloseSetup
-    NotNow
-    RulesOnly
-    ChatGpt { on: bool }
-    SaveKey
-    ForgetKey
-    KeyPage
-    Service { id: str }
-    Model { text: str }
-    Base { text: str }
-    SaveService
-    Models { what: Models }
 }
 
 /// What only the main thread may do, one at a time.
-pub enum Wish { Nothing, Open, Folder, Reveal { path: str }, Url { url: str }, Copy }
+pub enum Wish { Nothing, Open, Folder, Reveal { path: str }, Copy }
 
 pub struct State {
     /// Where the shell draws the room, so a field can take focus.
@@ -195,22 +158,8 @@ pub struct State {
     pub plain: Vec<str> = []
     pub copied: bool = false
 
-    pub engine: Option<words.Engine> = .None
-    pub sheet: Option<Sheet> = .None
-    /// What the settings show while the person changes them.
-    pub form: Option<words.Engine> = .None
-    pub chatgpt: bool = false
-    pub models: Option<Vec<words.ModelRow>> = .None
-    pub fetching: str = ""
-    pub fetched: u64 = 0
-    pub busy: bool = false
-    pub said: str = ""
-    pub setup_error: str = ""
-    pub card_error: str = ""
-
     pub summary: Area = Area { height: 116.0 }
     pub paste: Area = Area { width: 640.0, height: 316.0 }
-    pub key: Area = Area { secret: true, height: 36.0 }
 
     /// The typeset pages, their size on screen, and the styles along the bottom.
     pub pages: Vec<ui.ImageId> = []
@@ -397,7 +346,6 @@ fn State.enter(mut s: State) {
     s.compare()
     s.review()
     s.check()
-    if s.engine is .None { s.outbox.push(.Engine { ask: .Read, from: .Quiet, said: "" }) }
 }
 
 /// Shows `next` and keeps what was on screen, so the change can be undone.
@@ -463,38 +411,8 @@ fn State.spot_of(s: State, f: resume.Finding) -> Option<Spot> {
     .None
 }
 
-fn State.ask(mut s: State, move ask: Ask, from: From, said: str) {
-    s.busy = true
-    s.said = ""
-    s.setup_error = ""
-    s.outbox.push(.Engine { ask: move ask, from, said: said.clone() })
-}
-
-fn State.open_sheet(mut s: State, sheet: Sheet) {
-    if s.busy { return }
-    s.sheet = .Some(sheet)
-    s.said = ""
-    s.setup_error = ""
-    s.key.set("")
-    if sheet is .Change {
-        s.form = s.engine.clone()
-        if s.form is .None { s.ask(.Read, .Change, "") }
-        if s.form is .Some(f) && f.provider == "local" { s.list_models() }
-    }
-    if sheet is .Download { s.list_models() }
-}
-
-fn State.list_models(mut s: State) { if s.fetching.is_empty() { s.outbox.push(.Models { what: .List }) } }
-
-fn State.close_sheet(mut s: State) {
-    s.sheet = .None
-    s.form = .None
-    s.key.set("")
-    s.outbox.push(.Engine { ask: .Read, from: .Quiet, said: "" })
-}
-
 /// Whether a file may be opened now.
-pub fn State.ready(s: State) -> bool { !s.reading && s.sheet is .None && s.phase is .Idle }
+pub fn State.ready(s: State) -> bool { !s.reading && s.phase is .Idle }
 
 /// Takes what is held over the window or dropped on it. Returns whether the screen changed.
 pub fn State.dragged(mut s: State, what: mac.Drag) -> bool {
@@ -515,7 +433,7 @@ fn State.read(mut s: State, path: str) {
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
-        .OpenFile => if !s.reading && s.sheet is .None { s.wish = .Open }
+        .OpenFile => if !s.reading { s.wish = .Open }
         .PasteText => {
             s.stage = .Paste
             s.read_error = ""
@@ -539,7 +457,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .UndoSwap => if std.mem.replace(mut s.before, .None) is .Some(old) { s.swap(old.clone()) }
         .Write { box, stroke } => {
-            let changed = match box { .Summary => s.summary.take(move stroke), .Paste => s.paste.take(move stroke), .Key => s.key.take(move stroke) }
+            let changed = match box { .Summary => s.summary.take(move stroke), .Paste => s.paste.take(move stroke) }
             if changed && box is .Summary { s.wrote(mut cmds) }
         }
         .Edit { spot, text } => {
@@ -565,10 +483,6 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.now.draft.tighten = !s.now.draft.tighten
             s.touched(mut cmds)
             s.review()
-            // Tightening needs a choice of engine first. Ask only if none was made.
-            if s.now.draft.tighten {
-                if s.engine is .Some(e) { if e.needs_setup { s.open_sheet(.Pick) } } else { s.outbox.push(.Engine { ask: .Read, from: .Tighten, said: "" }) }
-            }
         }
         .Pause { edit, step } => if edit == s.edits && s.stage is .Editor {
             match step {
@@ -599,7 +513,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.touched(mut cmds)
             s.thumbs_left = paper.TEMPLATE_IDS.len()
         }
-        .Export => if !(s.phase is .Working { .. }) && s.stage is .Editor && s.sheet is .None {
+        .Export => if !(s.phase is .Working { .. }) && s.stage is .Editor {
             s.phase = .Working { line: CHOOSE }
             s.percent = 0
             s.wish = .Folder
@@ -607,37 +521,6 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Replace => if s.phase is .Confirm { dir, .. } { s.export(dir.clone(), true) }
         .Dismiss => if !(s.phase is .Working { .. }) { s.phase = .Idle }
-        .Setup { sheet } => s.open_sheet(sheet)
-        .CloseSetup => s.close_sheet()
-        .NotNow => {
-            s.card_error = ""
-            s.outbox.push(.Engine { ask: .Rules, from: .Card, said: "" })
-        }
-        .RulesOnly => if !s.busy { s.ask(.Rules, .First, "") }
-        .ChatGpt { on } => s.chatgpt = on
-        .SaveKey => s.save_key()
-        .ForgetKey => if !s.busy && s.form is .Some(f) { s.ask(.Forget { provider: f.provider.clone() }, .Change, "Key removed from your keychain.") }
-        .KeyPage => {
-            let url = if s.sheet is .Some(.Change) { if s.form is .Some(f) { f.key_url.clone() } else { "" } }
-                else if s.chatgpt { "https://platform.openai.com/api-keys" } else { "https://console.anthropic.com/settings/keys" }
-            if !url.is_empty() { s.wish = .Url { url } }
-        }
-        .Service { id } => s.choose(id)
-        .Model { text } => if s.form is .Some(f) { s.form = .Some(words.Engine { model: move text, ..f.clone() }) }
-        .Base { text } => if s.form is .Some(f) { s.form = .Some(words.Engine { base_url: move text, host: "", ..f.clone() }) }
-        .SaveService => if !s.busy && s.form is .Some(f) { s.ask(.Model { provider: f.provider.clone(), model: f.model.clone(), base: f.base_url.clone() }, .Change, "Saved.") }
-        .Models { what } => if s.fetching.is_empty() {
-            s.setup_error = ""
-            s.said = ""
-            match what {
-                .Download { id } => {
-                    s.fetching = id.clone()
-                    s.fetched = 0
-                }
-                _ => {}
-            }
-            s.outbox.push(.Models { what: what.clone() })
-        }
     }
 }
 
@@ -653,29 +536,4 @@ fn State.export(mut s: State, move dir: str, replace: bool) {
 fn State.wrote(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.now.draft.doc.summary = s.summary.text.clone()
     s.touched(mut cmds)
-}
-
-fn State.save_key(mut s: State) {
-    let key = s.key.text.trim()
-    if key.is_empty() || s.busy { return }
-    if s.sheet is .Some(.Change) {
-        if s.form is .Some(f) { s.ask(.Key { provider: f.provider.clone(), key: std.Redacted.new(key), model: f.model.clone(), base: f.base_url.clone() }, .Change, "Key saved to your keychain.") }
-    } else {
-        s.ask(.Key { provider: if s.chatgpt { "openai" } else { "anthropic" }, key: std.Redacted.new(key), model: "", base: "" }, .First, "")
-    }
-}
-
-fn State.choose(mut s: State, id: str) {
-    let .Some(f) = s.form.clone() else { return }
-    if s.busy { return }
-    if id == "rules" {
-        s.ask(.Rules, .Change, "Saved.")
-    } else if id == "compatible" && f.base_url.is_empty() {
-        // Another service cannot be saved before its address is typed.
-        s.said = ""
-        s.setup_error = ""
-        s.form = .Some(words.Engine { provider: id.clone(), model: "", host: "", key_url: "", has_key: false, rules_only: false, ..f })
-    } else {
-        s.ask(.Model { provider: id.clone(), model: "", base: f.base_url.clone() }, .Change, "Saved.")
-    }
 }

@@ -13,11 +13,6 @@ pub fn open(here: Here) -> State needs { std.sys.Fs } {
     let s = State {
         place, chosen, active, remembered: active, tools: settings.tools(), general: settings.general()
         stats: guard.Stats.open(here.places.root, STATS_KEY, here.test_run)
-        pastes: [
-            Paste { provider: .Anthropic, label: "Anthropic" }
-            Paste { provider: .OpenAi, label: "OpenAI" }
-            Paste { provider: .Compatible, label: "Compatible" }
-        ]
         settings
     }
     if place is .Picker { s.note(.PickerOpened) }
@@ -140,15 +135,6 @@ pub fn work(here: Here, move job: Job) -> Option<Done> needs { guard.License, gu
             let failed = (try guard.License.clear()).is_err()
             .Forgot { failed, view: guard.License.view() }
         }
-        .Provider { at } => try { .Provider { at, view: guard.License.provider(provider_at(at))? } } catch { _ => .ProviderFailed { at, line: "Spiral could not read that provider." } }
-        .SaveProvider { at, key } => try {
-            guard.License.set_provider(provider_at(at), key)?
-            .Provider { at, view: guard.License.provider(provider_at(at))? }
-        } catch { why => .ProviderFailed { at, line: hush(why.text(), key) } }
-        .DropProvider { at } => try {
-            guard.License.clear_provider(provider_at(at))?
-            .Provider { at, view: guard.License.provider(provider_at(at))? }
-        } catch { why => .ProviderFailed { at, line: why.text() } }
         .Cache => .Cache { bytes: engine.Net.thumbs_size() }
         .ClearCache => try { engine.Net.clear_thumbs()?; .Cache { bytes: engine.Net.thumbs_size() } } catch { _ => .CacheStuck }
         .PinState => .Pin { state: pin.state() }
@@ -183,8 +169,6 @@ priv fn install(here: Here, update: guard.Update) -> Done needs { guard.BundleSy
     let reopened = try { std.sys.Process.run_status(cmd)?.status is .Code(0) } catch { std.sys.IoError { .. } => false }
     .Installed { reopened }
 }
-
-priv fn provider_at(at: u64) -> guard.Provider { match at { 0 => .Anthropic, 1 => .OpenAi, _ => .Compatible } }
 
 /// The same refusals, in words that fit the form they came from.
 priv fn activation_line(why: guard.Refusal) -> str {
