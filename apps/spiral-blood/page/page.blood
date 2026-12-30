@@ -88,6 +88,8 @@ pub struct Page {
     /// Questions passed over.
     pub skipped: Vec<str> = []
     clock: u64 = 0
+    /// Lines go straight to their places: the person asked for less movement.
+    pub still: bool = false
 }
 
 const KEPT: u64 = 200

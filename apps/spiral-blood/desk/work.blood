@@ -114,7 +114,7 @@ priv const SETTLE: f64 = 22.0
 
 /// Runs once a turn on the main thread, after `update` and before the window draws, so the page
 /// follows the key that changed it in the same frame. Returns whether to draw and turn again.
-pub fn act(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, ui.desktop.Host, press.Sys, mac.Cf, std.sys.Clock } {
+pub fn act(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, ui.desktop.Host, press.Sys, mac.Cf, mac.DesktopSys, std.sys.Clock } {
     let more = s.grant(w)
     if s.toast is .Some(_) {
         let now = std.sys.Clock.now()
@@ -139,12 +139,13 @@ pub fn act(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, ui.des
         return more
     }
     let now = std.sys.Clock.now()
+    o.page.still = mac.still()
     let look = style_of(o.page.cut.style)
     let ink = accent(o.page.cut.accent)
     let changed = o.page.waits() && o.page.turn(mut pr, w, look, ink, now)
 
     let want = s.zoom_for(o.page)
-    if s.zoom == 0.0 { s.zoom = want }
+    if s.zoom == 0.0 || o.page.still { s.zoom = want }
     if s.zoom != want {
         let dt = if s.clock == 0 { 0.008 } else { ((now - s.clock).to_f64() / 1_000_000_000.0).min(0.033) }
         s.zoom += (want - s.zoom) * (1.0 - std.f64.exp(0.0 - SETTLE * dt))

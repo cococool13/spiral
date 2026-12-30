@@ -160,6 +160,11 @@ fn Page.aim(mut p: Page, f: press.Fitted) {
 }
 
 fn Page.glide(mut p: Page, dt: f64) {
+    if p.still {
+        p.inks.retain { m => !m.leaving }
+        for i in 0..p.inks.len() { let to = p.inks[i].to; p.inks[i].y = to.y; p.inks[i].x = to.x; p.inks[i].size = to.size; p.inks[i].fade = 1.0; p.inks[i].vy = 0.0 }
+        return
+    }
     let ease = 1.0 - std.f64.exp(0.0 - PULL * dt)
     for i in 0..p.inks.len() {
         let m = p.inks[i].to

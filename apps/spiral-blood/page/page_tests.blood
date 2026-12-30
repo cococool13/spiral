@@ -1,0 +1,98 @@
+namespace page
+
+const CAREER: str = "Margaret Osei\nmargaret@example.com | (555) 201-7788 | Rotterdam\n\nEXPERIENCE\nChief Operating Officer, Halden Freight\nMar 2017 - Present\n- Led 420 people across 9 depots in 4 countries\n- Cut late deliveries from 1 in 9 to 1 in 40 within two years\n- Closed two depots without a single forced redundancy\n\nDepot Manager, Brightline Logistics\n2006 - 2011\n- Halved staff turnover, from 44% to 21%\n\nEDUCATION\nErasmus University Rotterdam\nBSc Business Economics\n2003 - 2008\n"
+
+/// A page with hands on it and no window.
+struct Hand { page: Page, press: press.Press, window: ui.Window, at: u64 = 0 }
+
+priv fn Hand.does(mut h: Hand, all: Vec<Msg>) needs { press.Sys, mac.Cf, ui.WindowHost } {
+    for m in all { h.page.take(m.clone()) }
+    // Until everything is where it belongs, which is well under a second.
+    for _i in 0..120 {
+        h.at += 8_000_000
+        if h.page.waits() { let _ = h.page.turn(mut h.press, h.window, press.folio(), 0, h.at) }
+    }
+    assert !h.page.waits()
+}
+
+priv fn Hand.goes(mut h: Hand, spot: str, byte: u64) { h.page.at = press.At { spot: spot.clone(), byte }; h.page.anchor = byte; h.page.focused = true }
+priv fn Hand.line(h: Hand, k: u64) -> str { h.page.doc.experience[0].bullets[k].text.clone() }
+
+priv fn trying(f: (mut Hand) -> ()) needs { press.Sys, mac.Cf, ui.WindowHost, std.sys.Fs } fails { press.NoFaces } {
+    let h = Hand { page: open(resume.parse(CAREER), resume.Cut {}), press: press.Press.open("press/fonts")?, window: ui.Window.headless(.Dark) }
+    h.does([])
+    f(mut h)
+    h.press.close()
+}
+
+test "typing changes the line under the caret, and Undo takes it back whole" {
+    provide { std.sys.Host, press.Sys, mac.Cf, ui.WindowHost } {
+        trying({ mut h =>
+            let before = h.page.doc.clone()
+            h.goes("exp-0-b-0", 3)
+            h.does([.Type { text: "," }, .Type { text: "x" }])
+            assert h.line(0).starts_with("Led,x 420") && h.page.at.byte == 5
+            h.does([.Key { key: .Undo }])
+            assert h.page.doc == before && h.page.at.byte == 3
+            h.does([.Key { key: .Redo }])
+            assert h.line(0).starts_with("Led,x 420")
+        })?
+    }
+}
+
+test "Return cuts a line in two and Backspace joins it again" {
+    provide { std.sys.Host, press.Sys, mac.Cf, ui.WindowHost } {
+        trying({ mut h =>
+            let whole = h.line(0)
+            h.goes("exp-0-b-0", 14)
+            h.does([.Return])
+            assert h.line(0) == "Led 420 people" && h.line(1) == "across 9 depots in 4 countries" && h.page.at.byte == 0
+            h.does([.Key { key: .Delete { unit: .Grapheme, right: false } }])
+            assert h.line(0) == whole && h.page.doc.experience[0].bullets.len() == 3
+        })?
+    }
+}
+
+test "a shorter page leaves lines off, a kept line stays, and nothing is lost" {
+    provide { std.sys.Host, press.Sys, mac.Cf, ui.WindowHost } {
+        trying({ mut h =>
+            let doc = h.page.doc.clone()
+            assert h.page.unprinted().is_empty()
+            h.does([.LeaveOff { id: "exp-0-b-0" }])
+            assert h.page.unprinted().len() == 1 && h.page.unprinted()[0].id == "exp-0-b-0"
+            h.does([.Keep { id: "exp-0-b-0" }])
+            assert h.page.unprinted().is_empty()
+            h.does([.Grab, .Pull { by: -580.0 }, .Drop])
+            assert h.page.cut.height < 230.0 && !h.page.unprinted().is_empty()
+            assert !h.page.unprinted().any({ b => b.id == "exp-0-b-0" })
+            h.does([.Key { key: .Undo }])
+            assert h.page.cut.height == 792.0 && h.page.doc == doc
+        })?
+    }
+}
+
+test "a question opens a line for its answer, and silence leaves no line" {
+    provide { std.sys.Host, press.Sys, mac.Cf, ui.WindowHost } {
+        trying({ mut h =>
+            let doc = h.page.doc.clone()
+            h.page.ask = .Some(Ask { id: "q", about: "exp-0-b-2", text: "How many people was that?" })
+            h.does([.Answer])
+            assert h.page.doc.experience[0].bullets.len() == 4 && h.page.aside is .Some(_)
+            h.does([.Return])
+            assert h.page.doc == doc && h.page.told.is_empty() && h.page.ask is .Some(_)
+            h.does([.Answer, .Type { text: "All 63 kept a job" }, .Return])
+            assert h.line(3) == "All 63 kept a job" && h.page.told.len() == 1 && h.page.told[0].words == "All 63 kept a job"
+        })?
+    }
+}
+
+test "with less motion the lines go straight to their places" {
+    provide { std.sys.Host, press.Sys, mac.Cf, ui.WindowHost } {
+        trying({ mut h =>
+            h.page.still = true
+            h.page.take(.LeaveOff { id: "exp-0-b-0" })
+            let _ = h.page.turn(mut h.press, h.window, press.folio(), 0, 9_000_000_000)
+            assert !h.page.waits()
+        })?
+    }
+}

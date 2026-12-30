@@ -74,6 +74,7 @@ Package {
             "URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:"
             "URLWithString:"
             "UTF8String"
+            "accessibilityDisplayShouldReduceMotion"
             "addChild:withPendingUnitCount:"
             "appendData:"
             "backingScaleFactor"

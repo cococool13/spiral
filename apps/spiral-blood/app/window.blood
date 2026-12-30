@@ -28,7 +28,7 @@ pub service Visitor {
 }
 
 /// Opens the window and runs until it closes.
-pub fn run(h: Home, bell: mac.Bell) needs { Visitor, mac.DropSys, ui.WindowHost, ui.desktop.Host, paper.Sys, paper.ReadSys, press.Sys, guard.License, guard.Vault, guard.BundleSys, live.Helper, live.LoginItem, engine.Net, mac.Http, mac.Desktop, mac.Cf, mac.Ns, mac.PictureSys, mac.BellSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+pub fn run(h: Home, bell: mac.Bell) needs { Visitor, mac.DropSys, mac.DesktopSys, ui.WindowHost, ui.desktop.Host, paper.Sys, paper.ReadSys, press.Sys, guard.License, guard.Vault, guard.BundleSys, live.Helper, live.LoginItem, engine.Net, mac.Http, mac.Desktop, mac.Cf, mac.Ns, mac.PictureSys, mac.BellSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let root = h.here.places.root.clone()
     let watched = Visitor.here()
     let settings = prefs.open(h.here)
