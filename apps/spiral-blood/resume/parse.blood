@@ -308,7 +308,7 @@ priv fn parts_of(flows: [resume.layout.Flow], seen: bool, mut header: Vec<resume
                 named = false
             }
             if found is .Some(section) {
-                parts.push(Part { section, title: resume.chars.trim_end_by(l.said[resume.headings.number_before(l.said)..], { c => c == ':' || resume.chars.is_space(c) }).to_owned() })
+                parts.push(Part { section, title: resume.chars.trim_end_by(l.said[resume.headings.number_before(l.said)..], { c => c == ':' || c == '-' || c == 0x2013 || c == 0x2014 || resume.chars.is_space(c) }).to_owned() })
                 open = true
                 named = true
                 labelled = false
@@ -835,6 +835,8 @@ priv fn is_page_after(line: str, name: str) -> bool {
 
 /// A name or an address printed again at the top of a later page or at the foot of one.
 priv fn is_repeated(l: resume.layout.Line, name: str, known: [str]) -> bool {
+    // "Ragnhild Mossberg Diaz 2", in a scan that has the hyphen elsewhere.
+    if !l.bullet && name.contains("-") && l.said.contains(name.replace("-", " ")) && is_page_after(l.said, name.replace("-", " ")) { return true }
     if resume.contact.is_known(l.said, known) { return true }
     !l.bullet && name != "" && l.said.contains(name) && l.chars < name.char_count() + 40 && (l.page > 0 || counts_pages(l.said) || is_page_after(l.said, name))
 }

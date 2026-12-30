@@ -599,13 +599,15 @@ priv fn divided(text: str) -> Vec<(str, str)> {
 /// Where the place ends in "Rochester, NY Director of Information Technology", two parts of a line that
 /// a scan ran together.
 priv fn place_before(part: str) -> Option<u64> {
-    let comma = part.find(", ") ?? return .None
-    let code = resume.chars.first_word(part[comma + 2..])
-    let end = comma + 2 + code.len()
-    if end >= part.len() || !resume.kinds.is_code(code) || resume.kinds.place(part[..end]) < 4 { return .None }
-    let rest = resume.chars.trim(part[end..])
-    if !resume.chars.starts(rest, { c => resume.chars.is_upper(c) }) || std.num.max(resume.kinds.title(rest), resume.kinds.degree(rest)) < 3 { return .None }
-    .Some(end)
+    let at = part.find(", ") ?? return .None
+    while at < part.len() {
+        let code = resume.chars.first_word(part[at + 2..])
+        let end = at + 2 + code.len()
+        let rest = resume.chars.trim(part[end..])
+        if resume.kinds.is_code(code) && resume.chars.starts(rest, { c => resume.chars.is_upper(c) }) && std.num.max(resume.kinds.title(rest), resume.kinds.degree(rest)) >= 3 && resume.kinds.place_at_end(", ${part[..end]}") is .Some(_) { return .Some(end) }
+        at = at + 2 + (part[at + 2..].find(", ") ?? return .None)
+    }
+    .None
 }
 
 /// Where the second name starts in "Staff Nurse (Mercy Hospital, Dublin)". "Certificate (Hons)" has none.
@@ -1085,9 +1087,11 @@ pub fn schools_of(lines: [resume.layout.Line], place: str, mut notes: Notes) -> 
         let n: view Names = e.names
         // A thesis title under a degree's dates looks like the start of the next school.
         let stray = n.second == "" && e.head.start.raw == "" && e.head.place == "" && e.body.is_empty() && lean(.School, n.first).abs() < 3
-        if stray && i > 0 {
+        // "Accounting Club, Treasurer 2015–2017" under a degree: what was done there.
+        let done = n.second != "" && e.head.place == "" && e.body.is_empty() && e.head.atoms.len() <= 1 && [n.first.clone(), n.second.clone()].all({ x => resume.kinds.school(x) < 3 && resume.kinds.degree(x) < 3 }) && std.num.max(resume.kinds.title(n.first), resume.kinds.title(n.second)) >= 3
+        if (stray || done) && i > 0 {
             let id = out[i - 1].id.clone()
-            notes.say("$place.${i - 1}.notes.${out[i - 1].notes.len()}", "This may be a school of its own")
+            if stray { notes.say("$place.${i - 1}.notes.${out[i - 1].notes.len()}", "This may be a school of its own") }
             add(mut out[i - 1].notes, id, e.said.clone())
             continue
         }
