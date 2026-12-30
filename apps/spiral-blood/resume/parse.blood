@@ -264,7 +264,7 @@ priv fn parts_of(flows: [resume.layout.Flow], seen: bool, mut header: Vec<resume
     let dates_first = flows.any({ f => [i for i in 1..f.lines.len()].count({ i => f.lines[i].only_dates() && resume.headings.heading_of(f.lines[i - 1].said) is .Some(_) }) >= 2 })
     let edges: Vec<f64> = []
     if seen { for f in flows { for l in f.lines { if !l.bullet && l.cells.len() == 1 && l.gap > 1.7 && resume.headings.heading_of(l.said) is .Some(_) { edges.push(l.x) } } } }
-    let room = room_above(flows)
+    let room = if seen { room_above(flows) } else { std.f64.INFINITY }
     for n in 0..flows.len() {
         let lines: view Vec<resume.layout.Line> = flows[n].lines
         // Whether entries with dates carry on after a line, before the next heading.

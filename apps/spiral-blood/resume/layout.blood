@@ -1067,6 +1067,8 @@ priv fn carries_on(whole: Line, above: Line, l: Line, m: Measure, within: Option
     // The longest line of all says nothing about where the margin is.
     let reached = above.right < m.right - 1.0 || m.next > m.right - l.size * 2.0
     let details = resume.contact.is_only_details(text) || resume.contact.is_only_details(said)
+    // "EXPERIENCE" is whole, unless the next line makes a longer name of it.
+    if resume.headings.heading_of(said) is .Some(_) && resume.headings.heading_of("$said $text") is .None { return .None }
     // A line in bold type after the end of a sentence is the next heading.
     if l.leads && !whole.leads && resume.wrap.ends_a_sentence(said) { return .None }
     if full && !details && (resume.wrap.is_sentence(said) || (narrow && reached && l.gap < 1.6 && !resume.wrap.ends_a_sentence(said) && !are_two_names(said, text))) { .Some(0) } else { .None }

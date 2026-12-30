@@ -1,0 +1,82 @@
+/// What is measured in the pixels, on pages drawn a dot at a time.
+namespace paper
+
+priv fn blank(w: u64, h: u64, shade: u8) -> Gray { Gray { w, h, row: w, bytes: Vec.filled(w * h, shade) } }
+
+priv fn ink(mut g: Gray, x: u64, y: u64, w: u64, h: u64) { for j in y..y + h { for i in x..x + w { g.bytes[j * g.row + i] = 0 } } }
+
+/// A line whose letters are upright strokes `thick` wide, its feet at 100.
+priv fn strokes(thick: u64) -> Gray {
+    let g = blank(400, 200, 255)
+    for n in 0..30 { ink(mut g, 60 + n * 10, 82, thick, 18) }
+    g
+}
+
+priv fn line() -> Spot { Spot { x0: 58.0, y0: 100.0, x1: 358.0, y1: 100.0, tall: 24.0 } }
+
+test "a page with nothing on it measures as nothing" {
+    // Paper is never one shade, and a photo of it can be pale all over or dark all over.
+    for shade in [0u8, 1, 128, 254, 255] {
+        let g = blank(400, 200, shade)
+        for i in 0..g.bytes.len() { if i % 7 == 0 && shade > 40 { g.bytes[i] = shade - 40 } }
+        assert weight(g, line(), 0.0, 1.0) == 0.0
+        assert ruled_under(g, line()) is .None && mark_before(g, line()) is .None && !stops(g, line())
+    }
+}
+
+test "a line outside the picture, or of no length, measures as nothing" {
+    let g = strokes(3)
+    for s in [Spot { x0: 9000.0, y0: 9000.0, x1: 9300.0, y1: 9000.0, tall: 24.0 }, Spot { x0: -500.0, y0: -50.0, x1: -100.0, y1: -50.0, tall: 24.0 }, Spot { x0: 60.0, y0: 100.0, x1: 60.0, y1: 100.0, tall: 24.0 }, Spot { x0: 60.0, y0: 100.0, x1: 360.0, y1: 100.0, tall: 0.0 }] {
+        assert weight(g, s, 0.0, 1.0) == 0.0
+        assert ruled_under(g, s) is .None && mark_before(g, s) is .None && !stops(g, s)
+    }
+    assert lean(blank(3, 3, 0), 0.0) is .None && lean(blank(400, 400, 255), 0.0) is .None && lean(blank(400, 400, 0), 0.0) is .None
+}
+
+test "thick strokes weigh more than thin ones" {
+    let thin = weight(strokes(2), line(), 0.0, 1.0)
+    let thick = weight(strokes(4), line(), 0.0, 1.0)
+    assert thin > 1.5 && thin < 2.5 && thick > 3.5 && thick < 4.5
+    assert is_heavy(thick, thin) && !is_heavy(thin, thin) && !is_heavy(thick, 0.0)
+}
+
+test "a rule under a line is found, and an underlined word is none" {
+    let g = strokes(3)
+    assert ruled_under(g, line()) is .None
+    let whole = strokes(3)
+    ink(mut whole, 40, 108, 355, 2)
+    assert ruled_under(whole, Spot { x1: 158.0, ..line() }) is .Some(_)
+    let word = strokes(3)
+    ink(mut word, 58, 108, 100, 2)
+    assert ruled_under(word, line()) is .None
+}
+
+test "a dot before a line is a bullet, and dust and letters are not" {
+    let bullet = strokes(3)
+    ink(mut bullet, 36, 88, 6, 6)
+    assert mark_before(bullet, line()) is .Some(_)
+    let dust = strokes(3)
+    ink(mut dust, 36, 91, 1, 1)
+    assert mark_before(dust, line()) is .None
+    let letter = strokes(3)
+    ink(mut letter, 36, 78, 6, 22)
+    assert mark_before(letter, line()) is .None
+}
+
+test "a page that leans is found to lean" {
+    let g = blank(800, 800, 255)
+    for row in 0..12 { for x in 80..720 { if x % 7 < 3 { ink(mut g, x, (100.0 + row.to_f64() * 50.0 + (x.to_f64() - 400.0) * 0.009).to_u64(), 1, 12) } } }
+    let a = lean(g, 0.0) ?? 0.0
+    std.test.assert_msg((a - 0.009).abs() < 0.002, "$a")
+}
+
+test "a slip with one reading is mended, and what may be right is left" {
+    let slips: Vec<(str, str)> = [("Power Bl", "Power BI"), ("Raised $24,00o", "Raised $24,000"), ("2015:27(4)", "2015;27(4)"), ("Mariposa County. CA", "Mariposa County, CA"), ("Type ! Systems", "Type I Systems")]
+    for (seen, meant) in slips { std.test.assert_msg(mended(seen) == meant, mended(seen)) }
+    for right in ["Al Gore", "El Paso, TX", "2015: 27 people", "Hello! World", "Göteborg · Malmö", "", "St. Louis, MO", "10:30", "Rock ’n’ Roll", "🙂 l"] { std.test.assert_msg(mended(right) == right, mended(right)) }
+}
+
+test "a stop may be missing after a sentence, and not after a state or a word" {
+    assert may_stop("Wrote the first algorithm of all") && may_stop("Ada Lovelace, P.E")
+    assert !may_stop("Tampa, FL") && !may_stop("EDUCATION") && !may_stop("Wrote it all down.") && !may_stop("")
+}

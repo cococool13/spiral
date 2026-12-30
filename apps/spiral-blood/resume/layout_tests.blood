@@ -52,3 +52,30 @@ test "what a camera misreads is marked" {
     let places: Vec<str> = [f.place.clone() for f in r.flags if f.why.contains("misread")]
     assert places == ["experience.0.bullets.0", "experience.0.bullets.1"]
 }
+
+test "a rail of titles and dates goes with the jobs beside it, and a column does not" {
+    let r = page([
+        bold(40.0, 40.0, "Ada Lovelace"), bold(40.0, 80.0, "EXPERIENCE")
+        bold(40.0, 100.0, "Analyst"), at(40.0, 114.0, "2019 - 2021"), bold(200.0, 100.0, "Admiralty"), at(200.0, 114.0, "• Wrote the first algorithm of the engine"), at(200.0, 128.0, "• Checked the notes against the tables")
+        bold(40.0, 160.0, "Intern"), at(40.0, 174.0, "2017 - 2019"), bold(200.0, 160.0, "Works"), at(200.0, 174.0, "• Filed the drawings of the second engine"), at(200.0, 188.0, "• Kept the calendar of the whole office")
+    ])
+    let jobs: Vec<str> = ["${j.title} / ${j.organization} / ${j.start.raw} / ${j.bullets.len()}" for j in r.doc.experience]
+    std.test.assert_msg(jobs == ["Analyst / Admiralty / 2019 / 2", "Intern / Works / 2017 / 2"], "${std.text.join(jobs, "; ")}\n${r.text}")
+}
+
+test "a heading never takes the line under it" {
+    let r = page([
+        bold(40.0, 40.0, "Ada Lovelace"), at(40.0, 80.0, "EXPERIENCE"), at(320.0, 80.0, "SKILLS"), at(40.0, 95.0, "Analyst, Admiralty"), at(320.0, 95.0, "Rust")
+    ])
+    std.test.assert_msg(r.text.contains("EXPERIENCE\n"), r.text)
+}
+
+test "a page read by the quick recogniser says so" {
+    for rough in [true, false] {
+        let r = resume.read([resume.layout.Sheet { width: 600.0, height: 800.0, seen: true, rough, pieces: [
+            bold(40.0, 40.0, "Ada Lovelace"), bold(40.0, 80.0, "EXPERIENCE"), at(40.0, 100.0, "Analyst, Admiralty"), at(40.0, 114.0, "Jan 2021 - Present")
+        ] }])
+        assert r.rough == rough
+        assert r.flags.any({ f => f.why == "The picture was hard to read" }) == rough
+    }
+}
