@@ -357,6 +357,27 @@ test "a moving wallpaper can be replaced twice and comes back on the second pres
     }
 }
 
+test "one of Apple's own pictures comes back as Apple's, and a plain one as a plain one" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, Sys } {
+        for file in ["/System/Library/Pink.madesktop", "/own/pink.heic"] {
+            let t = std.test.TempDir.with_prefix("stage")?
+            defer std.test.TempDir.close_quiet(move t)
+            let root = t.path()
+            let own = lay(root, "own/pink.heic")?
+            let plain = file.starts_with("/own")
+            let kept = lay(root, "wallpapers/1x1/a.heic")?
+            let first = listing(picture(if plain { own.clone() } else { file.clone() }), [])
+            // macOS names the file it draws, whichever it is.
+            provide { List(first.clone()), Desk([on("Studio", 0, own)], "none") } {
+                change(root, [on("Studio", 0, kept)])?
+                Choice.write(listing(picture(kept), []))?
+                assert undo(root)? == (if plain { .None } else { .Some([own.clone()]) })
+                assert (Choice.read() == .Some(first.clone())) == !plain
+            }
+        }
+    }
+}
+
 priv fn there(p: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(p) ?? false }
 
 test "copies go once no Space, display or step points at them" {

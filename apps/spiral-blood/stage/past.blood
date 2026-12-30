@@ -42,6 +42,13 @@ priv fn save_list(root: str) -> core.Screen needs { Choice, mac.Cf, mac.Ns, Sys,
     core.Screen { name: "", index: 0, path }
 }
 
+/// True when macOS names a file for a screen that its list does not have: one of Apple's own pictures,
+/// which may change with the light. Set by that file, it would come back as a plain picture.
+priv fn stands_in(root: str, screens: [mac.Screen]) -> bool needs { Choice, mac.Cf, mac.Ns, Sys } {
+    let .Some(files) = files_in(Choice.read() ?? []) else { return false }
+    screens.any({ s => !s.path.starts_with("${engine.wallpapers(root)}/") && !files.contains(s.path) })
+}
+
 priv fn list_of(root: str, screens: [core.Screen]) -> Option<str> {
     for s in screens { if s.path.starts_with("${lists(root)}/") { return .Some(s.path.clone()) } }
     .None
@@ -65,7 +72,7 @@ priv fn change(root: str, next: [mac.Screen]) needs { Choice, mac.Desktop, mac.C
     let before = mac.Desktop.capture()
     if before == next { return }
     let step = before.map({ s => to_core(s) })
-    if before.len() < next.len() || before.any({ s => s.scaling.is_none() }) { step.push(save_list(root)?) }
+    if before.len() < next.len() || before.any({ s => s.scaling.is_none() }) || stands_in(root, before) { step.push(save_list(root)?) }
     let list = list_of(root, step)
     let old = engine.load<core.History>(root, HISTORY) ?? core.History {}
     let new = old.clone()
