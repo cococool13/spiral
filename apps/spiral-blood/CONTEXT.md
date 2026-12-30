@@ -18,22 +18,23 @@ Where a term names code, the file is given. Keep the two in step. Limits and hos
 
 | Term | Meaning |
 | --- | --- |
-| **The strip** | `strip/`: the band of pictures along the bottom of the real desktop, on the screen with the pointer, in place of the big window while Wallpaper is open. |
+| **The strip** | `strip/`: the band of pictures along the bottom of the real desktop, on the screen with the pointer, in place of the big window while Wallpaper is open. With nothing to show for a search, the last pictures stay and the glass says why. |
 | **Look** | Rest on a picture and the desktop is it. Nothing macOS keeps has changed, so moving away, or a crash, brings the old one back. See `stage/`. |
-| **Keep** | Click: it stays and the strip goes. **Put back**, or Command+Z, returns the desktop from before. |
-| **The edge** | Resting the pointer on the bottom of the screen brings the strip back. A Dock that hides there comes out first and keeps the part it covers, unless the pointer stays a second longer. |
-| **The glass** | The red piece over the pictures: search, Put back, Resume, Settings. It fades while someone browses. |
+| **Keep** | Click: it stays and the strip goes. When only a small copy is here it goes up first, and the sharp one takes its place once it comes, as the same step back (`strip/keep.blood`, `unfinished.json`). **Put back**, or Command+Z on the strip, returns the desktop from before. |
+| **The parting** | After a click, Put back and the picture's credit stay for five seconds, longer while pointed at. It never takes the keyboard, so Command+Z then belongs to the app in front. See `strip/parting.blood`. |
+| **The edge** | Resting the pointer on the bottom of the screen brings the strip back. A Dock that hides there comes out first and keeps the part it covers, unless the pointer stays a second longer. When the strip went while the pointer was there, the pointer has to leave first. |
+| **The glass** | The red piece over the pictures: search, Put back, Settings. Resume is a tab beside Settings, or Command+2. It fades while someone browses. |
 | **Shelf** | `shelf.bin` and `words.bin` in `catalog/` under Spiral's data (`engine.catalog`): every picture and what it shows, searched on this Mac. See `find/`. |
 | **Credit** | Title, maker, licence and page, over the picture being looked at. The licences require it. |
-| **Address from a title** | Commons files are never looked up: `core/commons.blood` works their address out from the name. A picture that does not answer is left out. |
-| **Source** | The sites the old gallery in `wall/` asked, in `core/sources.blood`. Not shown any more. |
+| **Address from a title** | Commons files are never looked up: `core/commons.blood` works their address out from the name. A picture that is not there is left out. When Commons itself does not answer, the list stays and it is asked again later and later (`strip/calls.blood`). |
+| **Source** | Where pictures come from: Wikimedia Commons, and nothing to pick. The other sites in `core/sources.blood` belong to the old gallery in `wall/`, which no screen opens. |
 
 ## Network and disk
 
 | Term | Meaning |
 | --- | --- |
 | **One way out** | All source traffic goes through `engine/net.blood`: allowed hosts only, redirects too, with a rate limit per host and a short-lived answer cache. |
-| **Activity** | `activity.jsonl`: every request and change, on this Mac only, shown in the Activity drawer. |
-| **Error code** | The engine returns a code such as `offline`; `core/catalog.blood` turns it into a sentence. |
+| **Activity** | `activity.jsonl`: every request and change, on this Mac only. No screen shows it since the gallery went. |
+| **Error code** | The engine returns a code such as `offline`; `core/catalog.blood` turns it into a sentence, and `strip/calls.blood` into the glass's few words. |
 | **Checked as an image** | Bytes must start like an image before they are saved or shown to macOS. The file type comes from the bytes, never the URL. |
 | **Stated before it happens** | A network call, a cache limit or an update check is on screen before it runs. |
