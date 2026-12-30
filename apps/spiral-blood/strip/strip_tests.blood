@@ -127,6 +127,9 @@ test "credit names the picture, its maker, its licence and its page" {
     assert Shot { title: "146 Lilac-breasted roller Photo by Giles Laurent.jpg", ..s.clone() }.name() == "Lilac-breasted roller"
     assert Shot { title: "2013-08-17 Lago di Fusine.jpg", ..s.clone() }.name() == "Lago di Fusine"
     assert Shot { title: "2012 in Paris.jpg", ..s.clone() }.name() == "2012 in Paris"
+    // Ten bytes long like a day, with letters of two bytes where its dashes would be cut.
+    assert Shot { title: "Bodé éééa Rock.jpg", ..s.clone() }.name() == "Bodé éééa Rock"
+    assert Shot { title: "Abcéééa Rock.jpg", ..s.clone() }.name() == "Abcéééa Rock"
     assert s.maker() == "Ada, CC0"
     assert s.credit().page == .Some("https://commons.wikimedia.org/wiki/File:Heron_taking_off.jpg")
 }
