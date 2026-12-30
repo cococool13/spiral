@@ -545,8 +545,9 @@ priv fn Strip.choose(mut s: Strip, at: u64) needs { Sys, stage.Sys, mac.Cf, mac.
 priv fn Strip.keep_now(mut s: Strip, last: bool) needs { stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Fs } {
     let .Some(k) = s.keep.take() else { return }
     let again = k.on.is_some()
-    let (file, grade) = best(k.shot, .Huge)
-    if file.is_empty() { return }
+    let (file, grade) = best(k.shot.here(), .Huge)
+    // Every copy made room for others: it waits for one to come again.
+    if file.is_empty() { s.keep = .Some(k); return }
     s.send(k.shot, if again { .Finish } else { .Keep }, file, grade)
     s.finishing = again
     s.on = .None
