@@ -1,0 +1,41 @@
+namespace stage
+
+/// A picture to look at. Sizes are in its own pixels, as it is seen the right way up.
+@derive(Eq, Show)
+pub struct Picture {
+    /// A small copy on disk, about a screen wide. Read on the main thread, so never the full file.
+    pub preview: str
+    pub width: u64
+    pub height: u64
+    /// What must stay in view, from 0 to 1, down from the top.
+    pub focus_x: f64 = 0.5
+    pub focus_y: f64 = 0.5
+    /// The part of each side to cut off, from 0 to under a half.
+    pub border: f64 = 0.0
+}
+
+/// Part of a picture, from 0 to 1, down from the top.
+@derive(Copy, Eq, Show)
+pub struct Crop { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
+
+/// The largest part of the picture that is the screen's shape, inside the border, as near to centred
+/// on the focus as the edges allow.
+pub fn Picture.crop(p: Picture, width: u64, height: u64) -> Crop {
+    let room = 1.0 - p.border * 2.0
+    let picture = p.width.to_f64() / p.height.to_f64()
+    let screen = width.to_f64() / height.to_f64()
+    let w = if picture > screen { room * screen / picture } else { room }
+    let h = if picture > screen { room } else { room * picture / screen }
+    Crop { x: slide(p.focus_x, w, p.border), y: slide(p.focus_y, h, p.border), width: w, height: h }
+}
+
+priv fn slide(focus: f64, size: f64, border: f64) -> f64 {
+    std.num.clamp(focus - size / 2.0, border, std.num.max(border, 1.0 - border - size))
+}
+
+/// The longer side to decode so the crop fills the screen pixel for pixel, never above the picture's own.
+pub fn Picture.side(p: Picture, width: u64, height: u64) -> u64 {
+    let c = p.crop(width, height)
+    let k = std.num.min(width.to_f64() / (c.width * p.width.to_f64()), 1.0)
+    std.f64.ceil(std.num.max(p.width, p.height).to_f64() * k).to_u64()
+}

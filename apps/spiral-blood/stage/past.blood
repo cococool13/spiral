@@ -1,0 +1,69 @@
+/// Changing the system wallpaper and changing it back. `history.json` is shared with the gallery.
+namespace stage
+
+/// Why the desktop is as it was.
+@derive(Eq, Show)
+pub enum Failed {
+    /// The file could not be read as a picture.
+    NotAPicture
+    /// The copies, or what was there before, could not be saved.
+    Disk
+    /// A screen has a moving or system wallpaper. No public call can put one back, so it is never replaced.
+    Moving
+    /// macOS would not take a picture for this screen.
+    Refused { screen: str }
+    /// The Space in front shows nothing Spiral set, or no earlier picture still exists.
+    NothingToUndo
+}
+
+priv const HISTORY: str = "history.json"
+
+priv fn to_core(s: mac.Screen) -> core.Screen {
+    core.Screen { name: s.name.clone(), index: s.index, path: s.path.clone(), scaling: s.scaling, clipping: s.clipping }
+}
+priv fn to_mac(s: core.Screen) -> mac.Screen {
+    mac.Screen { name: s.name.clone(), index: s.index, path: s.path.clone(), scaling: s.scaling, clipping: s.clipping }
+}
+
+/// Puts `next` on the screens. What was there is on disk first, and comes back if macOS refuses.
+/// `next` lists every screen: one whose wallpaper macOS will not name counts as moving.
+priv fn change(root: str, next: [mac.Screen]) needs { mac.Desktop, std.sys.Fs } fails { Failed } {
+    let before = mac.Desktop.capture()
+    if before == next { return }
+    if before.len() < next.len() || before.any({ s => s.scaling.is_none() }) { fail .Moving }
+    let old = engine.load<core.History>(root, HISTORY) ?? core.History {}
+    let new = old.clone()
+    new.record(before.map({ s => to_core(s) }), engine.wallpapers(root))
+    engine.save(root, HISTORY, new) catch { std.sys.IoError { .. } => fail .Disk }
+    let _ = mac.Desktop.restore(next) catch {
+        mac.Refused { screen } => {
+            // If even that is refused the step stays, so `back` can try again.
+            if (try mac.Desktop.restore(before)).is_ok() { engine.save(root, HISTORY, old) catch { std.sys.IoError { .. } => {} } }
+            fail .Refused { screen }
+        }
+    }
+}
+
+/// Steps back to the last desktop that differs from this one and still has its files, and to the
+/// person's own once the steps run out.
+priv fn step_back(root: str) needs { mac.Desktop, std.sys.Fs } fails { Failed } {
+    let now = mac.Desktop.capture()
+    // macOS changes only the Space in front. On another one, the last step belongs elsewhere.
+    if !now.any({ s => s.path.starts_with("${engine.wallpapers(root)}/") }) { fail .NothingToUndo }
+    let h = engine.load<core.History>(root, HISTORY) ?? core.History {}
+    loop {
+        let last = h.undo.try_pop()
+        let own = last.is_none()
+        let .Some(screens) = (if own { h.original.clone() } else { move last }) else { fail .NothingToUndo }
+        let there: Vec<mac.Screen> = []
+        for s in screens { if s.scaling.is_some() && (std.sys.Fs.exists(s.path) ?? false) { there.push(to_mac(s)) } }
+        if there.is_empty() || there == now {
+            if own { fail .NothingToUndo }
+            continue
+        }
+        let _ = mac.Desktop.restore(there) catch { mac.Refused { screen } => fail .Refused { screen } }
+        // Unsaved, this step equals the desktop next time and is passed over.
+        engine.save(root, HISTORY, h) catch { std.sys.IoError { .. } => {} }
+        return
+    }
+}

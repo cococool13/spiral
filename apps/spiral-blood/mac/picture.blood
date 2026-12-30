@@ -13,18 +13,18 @@ pub struct NotAPicture {}
 
 pub shareable extern service PictureSys {
     priv fn source(d: Obj, options: Option<Obj>) -> Option<Obj> = "CGImageSourceCreateWithData"
-    priv fn thumbnail(s: Obj, i: u64, options: Obj) -> Option<Obj> = "CGImageSourceCreateThumbnailAtIndex"
-    priv fn image_width(i: Obj) -> u64 = "CGImageGetWidth"
-    priv fn image_height(i: Obj) -> u64 = "CGImageGetHeight"
-    priv fn color_space(name: Obj) -> Obj = "CGColorSpaceCreateWithName"
+    pub fn thumbnail(s: Obj, i: u64, options: Obj) -> Option<Obj> = "CGImageSourceCreateThumbnailAtIndex"
+    pub fn image_width(i: Obj) -> u64 = "CGImageGetWidth"
+    pub fn image_height(i: Obj) -> u64 = "CGImageGetHeight"
+    pub fn color_space(name: Obj) -> Obj = "CGColorSpaceCreateWithName"
     priv fn bitmap(@ptr mut pixels: [u8], w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Option<Obj> = "CGBitmapContextCreate"
-    priv fn quality(c: Obj, q: i32) = "CGContextSetInterpolationQuality"
-    priv fn draw(c: Obj, move r: Rect, i: Obj) = "CGContextDrawImage"
+    pub fn quality(c: Obj, q: i32) = "CGContextSetInterpolationQuality"
+    pub fn draw(c: Obj, move r: Rect, i: Obj) = "CGContextDrawImage"
 }
 
 /// `kCGImageAlphaNoneSkipLast`: every pixel opaque, the fourth byte unused.
 priv const OPAQUE_RGBX: u32 = 5
-priv const HIGH: i32 = 3
+pub const HIGH: i32 = 3
 
 /// Each Core Graphics key is a string holding its own name, so workers can use the names directly.
 /// Decodes `file` to exactly `width` by `height`, scaled to cover and centred, over black.
