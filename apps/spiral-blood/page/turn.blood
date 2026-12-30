@@ -1,0 +1,295 @@
+/// One turn: does what was typed, sets the page if it changed, and moves the lines along.
+namespace page
+
+/// A line on its way. `to` is where the page says it belongs; the rest is where it is drawn.
+pub struct Moving {
+    pub key: str
+    pub to: press.Placed
+    y: f64
+    x: f64
+    size: f64
+    fade: f64
+    vy: f64
+    leaving: bool
+}
+
+/// How fast lines settle: about 200 ms, never past where they belong.
+const PULL: f64 = 28.0
+
+fn Page.settled(p: Page) -> bool {
+    for m in p.inks { if m.leaving || m.fade < 1.0 || m.y != m.to.y || m.size != m.to.size { return false } }
+    true
+}
+
+/// Most important first. The line being typed in never leaves the page.
+fn Page.order(p: Page) -> Vec<str> {
+    let out: Vec<str> = []
+    let d = p.doc
+    let entry = entry_of(p.at.spot)
+    if !entry.is_empty() { out.push(entry.clone()) }
+    if !p.at.spot.is_empty() { out.push(p.at.spot.clone()) }
+    for id in p.cut.pinned { out.push(id.clone()) }
+    out.push("contact")
+    let entries: Vec<resume.Role> = d.experience.clone()
+    for k in 0..40 {
+        for r in entries {
+            if k == 0 { out.push(r.id.clone()) }
+            if k < r.bullets.len() { out.push(r.bullets[k].id.clone()) }
+        }
+        if k == 0 { for s in d.education { out.push(s.id.clone()) } }
+        if k == 1 { out.push("skills"); out.push("summary") }
+        if k == 2 { for r in d.projects { out.push(r.id.clone()); for b in r.bullets { out.push(b.id.clone()) } } }
+        if k == 3 { for r in d.leadership { out.push(r.id.clone()); for b in r.bullets { out.push(b.id.clone()) } } }
+    }
+    [id.clone() for id in out if !p.cut.off.contains(id)]
+}
+
+/// Does the waiting messages and brings the page up to date. Returns whether the picture changed.
+pub fn Page.turn(mut p: Page, mut pr: press.Press, w: ui.Window, look: press.Layout, accent: u32, now: u64) -> bool needs { press.Sys, mac.Cf, ui.WindowHost } {
+    let was = (p.at.spot.clone(), p.at.byte, p.anchor)
+    for m in std.mem.take(mut p.todo) {
+        // What follows a change is measured on the page as changed.
+        if p.stale { p.set(mut pr, look, accent) }
+        let .Some(f) = std.mem.replace(mut p.fitted, .None) else { continue }
+        p.act(pr, w, f, m)
+        p.fitted = .Some(move f)
+    }
+    let set = p.stale
+    if set { p.set(mut pr, look, accent) }
+    if set || was.0 != p.at.spot || was.1 != p.at.byte || was.2 != p.anchor {
+        if p.fitted is .Some(f) {
+            let (lo, hi) = p.range()
+            p.marks = if lo == hi { [] } else { pr.bars(f, p.at.spot, lo, hi) }
+            p.caret = if p.at.spot.is_empty() { .None } else { pr.caret(f, press.At { spot: p.at.spot.clone(), byte: p.at.byte + p.composing.len() }) }
+        }
+    }
+    let moving = !p.settled()
+    let dt = if p.clock == 0 || !moving { 1.0 / 120.0 } else { ((now - p.clock).to_f64() / 1_000_000_000.0).min(1.0 / 30.0) }
+    p.clock = now
+    if moving { p.glide(dt) }
+    set || moving
+}
+
+fn Page.set(mut p: Page, mut pr: press.Press, look: press.Layout, accent: u32) needs { press.Sys, mac.Cf } {
+    p.stale = false
+    let shown = p.doc.clone()
+    if !p.composing.is_empty() {
+        let words = p.words()
+        let _ = write_at(mut shown, p.at.spot, "${words[..p.at.byte]}${p.composing}${words[p.at.byte..]}")
+    }
+    let f = pr.fit(shown, p.order(), look, accent, p.cut.height)
+    p.aim(f)
+    p.fitted = .Some(move f)
+}
+
+/// Gives every line its new place. Lines keep moving from where they are; the one being typed in goes
+/// straight there, so the caret never waits.
+fn Page.aim(mut p: Page, f: press.Fitted) {
+    let first = p.inks.is_empty()
+    let held: Map<str, u64> = Map.new()
+    for i in 0..p.inks.len() { if !p.inks[i].leaving { held.insert(p.inks[i].key.clone(), i) } }
+    let next: Vec<Moving> = []
+    let kept = Vec.filled<bool>(p.inks.len(), false)
+    for l in f.lines {
+        let b: view press.Block = f.blocks[l.block]
+        let key = "${b.id}/${b.name}/${l.row}"
+        let here = !p.at.spot.is_empty() && b.prints(p.at.spot)
+        if held.lookup(key) is .Some(i) && !kept[i] {
+            kept[i] = true
+            let m: view Moving = p.inks[i]
+            let jump = here || m.to.sheet != l.sheet
+            next.push(Moving { key, to: l, y: if jump { l.y } else { m.y }, x: if jump { l.x } else { m.x }, size: if jump { l.size } else { m.size }, fade: m.fade, vy: if jump { 0.0 } else { m.vy }, leaving: false })
+        } else {
+            next.push(Moving { key, to: l, y: l.y, x: l.x, size: l.size, fade: if first || here { 1.0 } else { 0.0 }, vy: 0.0, leaving: false })
+        }
+    }
+    for i in 0..p.inks.len() {
+        if kept[i] || p.inks[i].fade <= 0.02 { continue }
+        let m: view Moving = p.inks[i]
+        next.push(Moving { key: m.key.clone(), to: m.to, y: m.y, x: m.x, size: m.size, fade: m.fade, vy: 0.0, leaving: true })
+    }
+    p.inks = move next
+}
+
+fn Page.glide(mut p: Page, dt: f64) {
+    let ease = 1.0 - std.f64.exp(0.0 - PULL * dt)
+    for i in 0..p.inks.len() {
+        let m = p.inks[i].to
+        if p.inks[i].leaving {
+            p.inks[i].fade = p.inks[i].fade - dt / 0.09
+            continue
+        }
+        p.inks[i].fade = (p.inks[i].fade + dt / 0.14).min(1.0)
+        // Critically damped: no overshoot, and a new target midway keeps the speed.
+        let far = p.inks[i].y - m.y
+        let push = (p.inks[i].vy + PULL * far) * dt
+        let decay = std.f64.exp(0.0 - PULL * dt)
+        p.inks[i].vy = (p.inks[i].vy - PULL * push) * decay
+        p.inks[i].y = m.y + (far + push) * decay
+        p.inks[i].x += (m.x - p.inks[i].x) * ease
+        p.inks[i].size += (m.size - p.inks[i].size) * ease
+        if (p.inks[i].y - m.y).abs() < 0.05 && p.inks[i].vy.abs() < 2.0 && (p.inks[i].size - m.size).abs() < 0.003 {
+            p.inks[i].y = m.y
+            p.inks[i].x = m.x
+            p.inks[i].size = m.size
+            p.inks[i].vy = 0.0
+        }
+    }
+    p.inks.retain { m => !(m.leaving && m.fade <= 0.0) }
+}
+
+/// The lines of sheet `at` as they are this moment.
+pub fn Page.drawn(p: Page, at: u64) -> Vec<press.Ghost> { [press.Ghost { line: m.to, x: m.x, y: m.y, size: m.size, fade: m.fade } for m in p.inks if m.to.sheet == at] }
+
+fn Page.act(mut p: Page, pr: press.Press, w: ui.Window, f: press.Fitted, m: Msg) needs { press.Sys, ui.WindowHost } {
+    match m {
+        .Press { x, y, clicks, extend } => {
+            let (sheet, py) = on_sheet(y.to_f64())
+            let .Some(at) = pr.hit(f, sheet, x.to_f64(), py) else { return }
+            p.held = true
+            p.goal = .None
+            p.go(at, extend)
+            if clicks == 2 {
+                let words = p.words()
+                let (from, to) = ui.edit_run(words, 0, words.len(), p.at.byte)
+                p.anchor = from
+                p.at.byte = to
+            } else if clicks > 2 {
+                p.anchor = 0
+                p.at.byte = p.words().len()
+            }
+        }
+        .Drag { x, y } => if p.held {
+            let (sheet, py) = on_sheet(y.to_f64())
+            if pr.hit(f, sheet, x.to_f64(), py) is .Some(at) { p.go(at, true) }
+        }
+        .Release => p.held = false
+        .Type { text } => {
+            let (lo, hi) = p.range()
+            if !p.typing || lo != hi || text == " " { p.remember() }
+            p.put(text)
+            p.typing = true
+        }
+        .Return => {
+            p.remember()
+            if !p.split() {
+                let _ = p.undo.try_pop()
+                p.tab(f, false)
+            }
+        }
+        .Tab { back } => p.tab(f, back)
+        .Climb { down, extend } => {
+            let .Some(c) = p.caret else { return }
+            let x = p.goal ?? c.x
+            if p.beyond(pr, f, c, x, down) is .Some(at) { p.go(at, extend) }
+            p.goal = .Some(x)
+        }
+        .Key { key } => p.key(pr, w, f, key)
+        _ => {}
+    }
+}
+
+/// The nearest letter on the next line up or down.
+fn Page.beyond(p: Page, pr: press.Press, f: press.Fitted, c: press.Bar, x: f64, down: bool) -> Option<press.At> needs { press.Sys } {
+    let mid = c.y + c.height / 2.0
+    let best: Option<press.Placed> = .None
+    for l in f.lines {
+        if !f.blocks[l.block].typed() { continue }
+        let y = l.y - l.type_size * 0.33 + l.sheet.to_f64() * 10000.0
+        let from = mid + c.sheet.to_f64() * 10000.0
+        let gap = if down { y - from } else { from - y }
+        if gap < 3.0 { continue }
+        let closer = if best is .Some(b) {
+            let by = b.y - b.type_size * 0.33 + b.sheet.to_f64() * 10000.0
+            let bg = if down { by - from } else { from - by }
+            gap < bg - 2.0 || (gap < bg + 2.0 && (l.x - x).abs() < (b.x - x).abs())
+        } else { true }
+        if closer { best = .Some(l) }
+    }
+    let l = best?
+    pr.hit(f, l.sheet, x, l.y - l.type_size * 0.33)
+}
+
+/// The next or last spot on the page, with its words selected.
+fn Page.tab(mut p: Page, f: press.Fitted, back: bool) {
+    let all: Vec<str> = []
+    for b in f.blocks { for s in b.says { if !s.spot.is_empty() { all.push(s.spot.clone()) } } }
+    if all.is_empty() { return }
+    let now: Option<u64> = .None
+    for i in 0..all.len() { if all[i] == p.at.spot { now = .Some(i) } }
+    let i = now ?? 0
+    let next = if back { if i == 0 { all.len() - 1 } else { i - 1 } } else if i + 1 < all.len() { i + 1 } else { 0 }
+    p.at = press.At { spot: all[next].clone(), byte: 0 }
+    p.anchor = 0
+    p.at.byte = p.words().len()
+    p.typing = false
+}
+
+fn Page.key(mut p: Page, pr: press.Press, w: ui.Window, f: press.Fitted, key: ui.EditKey) needs { press.Sys, ui.WindowHost } {
+    let words = p.words()
+    let (lo, hi) = p.range()
+    match key {
+        .Move { unit, right, extend } => {
+            p.goal = .None
+            if unit is .Line {
+                let at = p.line_end(pr, f, right) ?? (if right { words.len() } else { 0 })
+                p.place(at, extend)
+            } else if lo != hi && !extend && unit is .Grapheme { p.place(if right { hi } else { lo }, false) }
+            else if !extend && ((right && p.at.byte == words.len()) || (!right && p.at.byte == 0)) {
+                p.tab(f, !right)
+                if right { p.at.byte = 0 }
+                p.anchor = p.at.byte
+            }
+            else { p.place(ui.edit_step(words, 0, words.len(), p.at.byte, right, unit), extend) }
+        }
+        .Delete { unit, right } => {
+            if lo == hi {
+                if !right && lo == 0 {
+                    p.remember()
+                    if !p.join() { let _ = p.undo.try_pop() }
+                    return
+                }
+                p.at.byte = if unit is .Line { p.line_end(pr, f, right) ?? 0 } else { ui.edit_step(words, 0, words.len(), p.at.byte, right, unit) }
+            }
+            let to = p.at.byte
+            if to == p.anchor { return }
+            // Undo goes back to the caret as it was, not to what the key was about to take.
+            if !p.typing || lo != hi { p.at.byte = p.anchor; p.remember(); p.at.byte = to }
+            p.put("")
+            p.typing = true
+        }
+        .SelectAll => { p.anchor = 0; p.at.byte = words.len() }
+        .Copy => if lo != hi { let _ = w.clipboard_write(words[lo..hi]) }
+        .Cut => if lo != hi {
+            let _ = w.clipboard_write(words[lo..hi])
+            p.remember()
+            p.put("")
+            p.typing = false
+        }
+        .Paste => if w.clipboard_read() is .Some(text) && !text.is_empty() {
+            p.remember()
+            p.put(text)
+            p.typing = false
+        }
+        .Undo => p.swap(true)
+        .Redo => p.swap(false)
+        .Pass => {}
+    }
+}
+
+/// The end of the line the caret is on.
+fn Page.line_end(p: Page, pr: press.Press, f: press.Fitted, right: bool) -> Option<u64> needs { press.Sys } {
+    let c = p.caret?
+    let hit = pr.hit(f, c.sheet, if right { 100000.0 } else { -100000.0 }, c.y + c.height / 2.0)?
+    if hit.spot == p.at.spot { .Some(hit.byte) } else { .None }
+}
+
+/// Points between two sheets on screen.
+pub const APART: f64 = 14.0
+
+/// Which sheet a point is on, and how far down it.
+fn on_sheet(y: f64) -> (u64, f64) {
+    let each = press.PAGE_HEIGHT + APART
+    let n = (y / each).floor().max(0.0)
+    (n.to_u64(), y - n * each)
+}

@@ -54,7 +54,14 @@ fn Fitted.rows_of(f: Fitted, block: u64) -> u64 {
     n
 }
 
-fn Block.typed(b: Block) -> bool {
+/// Whether spot `spot` is printed here.
+pub fn Block.prints(b: Block, spot: str) -> bool {
+    for s in b.says { if s.spot == spot { return true } }
+    false
+}
+
+/// Whether anything here can be typed in.
+pub fn Block.typed(b: Block) -> bool {
     for s in b.says { if !s.spot.is_empty() { return true } }
     false
 }

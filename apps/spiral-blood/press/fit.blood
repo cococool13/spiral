@@ -152,10 +152,16 @@ priv fn on_page(order: Vec<str>, n: u64) -> Set<str> {
 /// `5` is `kCGImageAlphaNoneSkipLast`: every pixel opaque, the fourth byte unused.
 priv const OPAQUE: u32 = 5
 
-/// Draws sheet `at` into a picture `width` pixels wide.
-pub fn Press.sheet(mut p: Press, f: Fitted, at: u64, width: u64) -> mac.Picture needs { Sys, mac.Cf } {
+/// A line drawn somewhere other than its place: on its way there, or fading.
+@derive(Copy)
+pub struct Ghost { pub line: Placed, pub x: f64, pub y: f64, pub size: f64, pub fade: f64 }
+
+/// How tall sheet `at` is. The last one ends where the page was dragged to.
+pub fn sheet_height(height: f64, at: u64) -> f64 { (height - at.to_f64() * PAGE_HEIGHT).min(PAGE_HEIGHT).max(0.0) }
+
+/// Draws `lines` on a sheet `tall` points high, as a picture `width` pixels wide.
+pub fn Press.paint(mut p: Press, lines: Vec<Ghost>, tall: f64, width: u64) -> mac.Picture needs { Sys, mac.Cf } {
     let k = width.to_f64() / PAGE_WIDTH
-    let tall = f.height.min(PAGE_HEIGHT)
     let height = (tall * k).round().max(1.0).to_u64()
     let rgba = Vec.filled<u8>(width * height * 4, 255)
     let name = cf_text("kCGColorSpaceSRGB")
@@ -164,19 +170,26 @@ pub fn Press.sheet(mut p: Press, f: Fitted, at: u64, width: u64) -> mac.Picture 
     defer mac.Cf.release(space)
     if Sys.bitmap(mut rgba, width, height, 8, width * 4, space, OPAQUE) is .Some(c) {
         Sys.scale(c, k, k)
-        for l in f.lines { if l.sheet == at { p.draw_line(c, l, tall) } }
+        for g in lines { p.draw_line(c, g, tall) }
         mac.Cf.release(c)
     }
     mac.Picture { width, height, rgba: move rgba }
 }
 
-fn Press.draw_line(mut p: Press, c: mac.Obj, l: Placed, tall: f64) needs { Sys } {
-    let line = p.line(l.para, Reach { from: l.from, to: l.to, x: l.start, width: 0.0 })
-    let k = l.size / REF
+fn Press.draw_line(mut p: Press, c: mac.Obj, g: Ghost, tall: f64) needs { Sys } {
+    let line = p.line(g.line.para, Reach { from: g.line.from, to: g.line.to, x: g.line.start, width: 0.0 })
+    let k = g.size / REF
     Sys.save(c)
-    Sys.shift(c, l.x, tall - l.y)
+    if g.fade < 1.0 { Sys.alpha(c, g.fade.max(0.0)) }
+    Sys.shift(c, g.x, tall - g.y)
     Sys.scale(c, k, k)
     Sys.text_at(c, 0.0, 0.0)
     Sys.line_draw(line, c)
     Sys.restore(c)
 }
+
+/// The lines of sheet `at`, each in its place.
+pub fn Fitted.still(f: Fitted, at: u64) -> Vec<Ghost> { [Ghost { line: l, x: l.x, y: l.y, size: l.size, fade: 1.0 } for l in f.lines if l.sheet == at] }
+
+/// A finished sheet.
+pub fn Press.sheet(mut p: Press, f: Fitted, at: u64, width: u64) -> mac.Picture needs { Sys, mac.Cf } { p.paint(f.still(at), sheet_height(f.height, at), width) }

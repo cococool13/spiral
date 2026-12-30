@@ -9,6 +9,8 @@ pub enum Place { Body, Rail, Edge }
 pub struct Block {
     /// The line or entry it belongs to, as `rank` names it.
     pub id: str
+    /// Tells apart the blocks of one entry.
+    pub name: str = ""
     pub says: Vec<Say>
     pub place: Place = .Body
     /// Space above, as a share of the page's gap and of the body size.
@@ -45,26 +47,27 @@ priv fn strung(parts: Vec<Say>, sep: str) -> Vec<Say> {
     out
 }
 
-/// "2015–2019", exactly as the person wrote each end.
-priv fn span(start: resume.DateMark, end: resume.DateMark) -> str {
-    let last = if end.present && end.raw.is_empty() { "now" } else { end.raw.clone() }
-    if start.raw.is_empty() { return last }
-    if last.is_empty() { return start.raw.clone() }
-    if start.raw.contains(" ") || last.contains(" ") { "${start.raw} –\n$last" } else { "${start.raw}–$last" }
+/// "2015–2019", each end exactly as the person wrote it. Longer dates take a line each.
+priv fn span(id: str, start: resume.DateMark, end: resume.DateMark) -> Vec<Say> {
+    let last = if end.present && end.raw.is_empty() { "Present" } else { end.raw.clone() }
+    let long = start.raw.contains(" ") || last.contains(" ")
+    let out = strung([put("$id.start", start.raw, .Roman, .Quiet), put("$id.end", last, .Roman, .Quiet)], if long { " –\n" } else { "–" })
+    for i in 0..out.len() { out[i].scale = 0.86 }
+    out
 }
 
 priv fn heading(mut out: Vec<Block>, id: str, title: str) {
-    out.push(Block { id: id.clone(), says: [Say { text: title.clone(), scale: 0.86, cast: .Strong, ink: .Accent, track: 0.02 }], gap: 1.0, ems: 0.35, keep: true })
+    out.push(Block { id: title.clone(), name: "title", says: [Say { text: title.clone(), scale: 0.86, cast: .Strong, ink: .Accent, track: 0.02 }], gap: 1.0, ems: 0.35, keep: true })
 }
 
 priv fn role(mut out: Vec<Block>, r: resume.Role, on: Set<str>, first: bool) {
-    let when = span(r.start, r.end)
+    let when = span(r.id, r.start, r.end)
     let gap = if first { 0.0 } else { 0.62 }
     let ems = if first { 0.12 } else { 0.1 }
     let lines: Vec<resume.Bullet> = [b.clone() for b in r.bullets if chosen(on, b.id) && !b.text.is_empty()]
-    if !when.is_empty() { out.push(Block { id: r.id.clone(), says: [Say { spot: "${r.id}.when", text: when.clone(), scale: 0.86, ink: .Quiet }], place: .Rail, gap, ems }) }
+    if !when.is_empty() { out.push(Block { id: r.id.clone(), name: "when", says: when.clone(), place: .Rail, gap, ems }) }
     let head = strung([put("${r.id}.who", r.organization, .Strong, .Text), put("${r.id}.what", r.title, .Italic, .Text), put("${r.id}.place", r.location, .Roman, .Quiet)], ", ")
-    if head.len() > 0 { out.push(Block { id: r.id.clone(), says: head, gap: if when.is_empty() { gap } else { 0.0 }, ems: if when.is_empty() { ems } else { 0.0 }, keep: lines.len() > 0 }) }
+    if head.len() > 0 { out.push(Block { id: r.id.clone(), name: "head", says: head, gap: if when.is_empty() { gap } else { 0.0 }, ems: if when.is_empty() { ems } else { 0.0 }, keep: lines.len() > 0 }) }
     for i in 0..lines.len() { out.push(Block { id: lines[i].id.clone(), says: [put(lines[i].id, lines[i].text, .Roman, .Text)], gap: 0.0, ems: if i == 0 { 0.12 } else { 0.22 }, keep: i == 0 && lines.len() > 1 }) }
 }
 
@@ -110,7 +113,7 @@ pub fn compose(doc: resume.Doc, on: Set<str>) -> Vec<Block> {
                 if k > 0 { says.push(Say { text: ", " }) }
                 says.push(put("skills-$i-$k", g.items[k], .Roman, .Text))
             }
-            out.push(Block { id: "skills", says: move says, ems: 0.12 })
+            out.push(Block { id: "skills", name: "$i", says: move says, ems: 0.12 })
         }
     }
     out

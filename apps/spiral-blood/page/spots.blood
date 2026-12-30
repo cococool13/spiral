@@ -1,0 +1,90 @@
+/// The words behind each spot on the page, by the name the page gives them.
+namespace page
+
+/// The entry `exp-0-b-2` or `exp-0.who` belongs to. Nothing for a spot that stands alone.
+priv fn entry_of(spot: str) -> str {
+    for mark in [".", "-b-"] {
+        let at = spot.find(mark) ?? spot.len()
+        if at < spot.len() { return spot[..at].clone() }
+    }
+    ""
+}
+
+/// Does `f` to the text at `spot` in `d`. Returns whether there is such a spot.
+priv fn touch(mut d: resume.Doc, spot: str, f: (mut str) -> ()) -> bool {
+    match spot {
+        "name" => { f(mut d.contact.name); return true }
+        "email" => { f(mut d.contact.email); return true }
+        "phone" => { f(mut d.contact.phone); return true }
+        "location" => { f(mut d.contact.location); return true }
+        "headline" => { f(mut d.headline); return true }
+        "summary" => { f(mut d.summary); return true }
+        _ => {}
+    }
+    for i in 0..d.contact.links.len() { if spot == "link-$i" { f(mut d.contact.links[i]); return true } }
+    for i in 0..d.skills.len() {
+        if spot == "skills-$i.label" { f(mut d.skills[i].label); return true }
+        for k in 0..d.skills[i].items.len() { if spot == "skills-$i-$k" { f(mut d.skills[i].items[k]); return true } }
+    }
+    if in_roles(mut d.experience, spot, f) || in_roles(mut d.projects, spot, f) || in_roles(mut d.leadership, spot, f) { return true }
+    for i in 0..d.education.len() {
+        let id = d.education[i].id.clone()
+        if !spot.starts_with(id) { continue }
+        if spot == "$id.who" { f(mut d.education[i].institution); return true }
+        if spot == "$id.what" { f(mut d.education[i].credential); return true }
+        if spot == "$id.place" { f(mut d.education[i].location); return true }
+        if spot == "$id.start" { d.education[i].start = redated(d.education[i].start, false, f); return true }
+        if spot == "$id.end" { d.education[i].end = redated(d.education[i].end, true, f); return true }
+        for k in 0..d.education[i].notes.len() { if d.education[i].notes[k].id == spot { f(mut d.education[i].notes[k].text); return true } }
+    }
+    for i in 0..d.extras.len() {
+        for k in 0..d.extras[i].lines.len() { if d.extras[i].lines[k].id == spot { f(mut d.extras[i].lines[k].text); return true } }
+        if in_roles(mut d.extras[i].entries, spot, f) { return true }
+    }
+    false
+}
+
+priv fn in_roles(mut roles: Vec<resume.Role>, spot: str, f: (mut str) -> ()) -> bool {
+    for i in 0..roles.len() {
+        let id = roles[i].id.clone()
+        if !spot.starts_with(id) { continue }
+        if spot == "$id.who" { f(mut roles[i].organization); return true }
+        if spot == "$id.what" { f(mut roles[i].title); return true }
+        if spot == "$id.place" { f(mut roles[i].location); return true }
+        if spot == "$id.start" { roles[i].start = redated(roles[i].start, false, f); return true }
+        if spot == "$id.end" { roles[i].end = redated(roles[i].end, true, f); return true }
+        for k in 0..roles[i].bullets.len() { if roles[i].bullets[k].id == spot { f(mut roles[i].bullets[k].text); return true } }
+    }
+    false
+}
+
+priv fn redated(was: resume.DateMark, open: bool, f: (mut str) -> ()) -> resume.DateMark {
+    let raw = if was.present && was.raw.is_empty() { "Present" } else { was.raw.clone() }
+    let before = raw.clone()
+    f(mut raw)
+    if raw == before { was.clone() } else { resume.dates.read(raw, open) }
+}
+
+pub fn text_at(d: resume.Doc, spot: str) -> Option<str> {
+    let copy = d.clone()
+    let out: Option<str> = .None
+    let _ = touch(mut copy, spot, { mut t => out = .Some(t.clone()) })
+    out
+}
+
+fn write_at(mut d: resume.Doc, spot: str, text: str) -> bool { touch(mut d, spot, { mut t => t = text.clone() }) }
+
+/// The list a line lives in, and its place there.
+priv fn with_line<R>(mut d: resume.Doc, id: str, f: (mut Vec<resume.Bullet>, u64, str) -> R) -> Option<R> {
+    for i in 0..d.experience.len() { if line_in(d.experience[i].bullets, id) is .Some(k) { return .Some(f(mut d.experience[i].bullets, k, d.experience[i].id)) } }
+    for i in 0..d.projects.len() { if line_in(d.projects[i].bullets, id) is .Some(k) { return .Some(f(mut d.projects[i].bullets, k, d.projects[i].id)) } }
+    for i in 0..d.leadership.len() { if line_in(d.leadership[i].bullets, id) is .Some(k) { return .Some(f(mut d.leadership[i].bullets, k, d.leadership[i].id)) } }
+    for i in 0..d.education.len() { if line_in(d.education[i].notes, id) is .Some(k) { return .Some(f(mut d.education[i].notes, k, d.education[i].id)) } }
+    for i in 0..d.extras.len() { if line_in(d.extras[i].lines, id) is .Some(k) { return .Some(f(mut d.extras[i].lines, k, d.extras[i].id)) } }
+    .None
+}
+
+priv fn line_in(lines: Vec<resume.Bullet>, id: str) -> Option<u64> {
+    for k in 0..lines.len() { if lines[k].id == id { return .Some(k) } }
+    .None
+}
