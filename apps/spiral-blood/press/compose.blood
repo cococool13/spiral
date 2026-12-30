@@ -223,7 +223,7 @@ priv fn Page.entries(mut p: Page, roles: Vec<resume.Role>, on: Set<str>, title: 
 /// A label and what it covers. Styles with a column on the left hang the label there.
 priv fn Page.listed(mut p: Page, id: str, name: str, label: str, items: Vec<str>, first: bool) {
     let says: Vec<Say> = []
-    let hung = p.look.when_at is .Rail && !label.is_empty()
+    let hung = p.look.when_at is .Rail && !p.shape.slip && !label.is_empty()
     if hung { p.out.push(Block { id: id.clone(), name: "$name-label", says: [put("$name.label", label, p.look.when)], place: .Rail, ems: if first { 0.25 } else { 0.2 } }) }
     else if !label.is_empty() {
         says.push(put("$name.label", label, Voice { cast: .Strong }))
@@ -305,7 +305,10 @@ fn compose_in(doc: resume.Doc, on: Set<str>, look: Layout, shape: Shape) -> Vec<
     if young { p.schools(doc, on) }
     p.entries(doc.experience, on, words[0], false)
     p.extras(doc, on, true)
+    // A project is known by its own name, whoever it was for.
+    p.look.title_first = true
     p.entries(doc.projects, on, words[1], false)
+    p.look.title_first = look.title_first
     if !young { p.schools(doc, on) }
     p.entries(doc.leadership, on, words[2], false)
     p.extras(doc, on, false)
