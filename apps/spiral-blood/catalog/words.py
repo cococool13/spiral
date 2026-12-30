@@ -1,9 +1,10 @@
 """Trains the small model that reads a search on the Mac.
 
     words.py teach OUT.npz N          reads N captions with the big model (SigLIP 2, Apache 2.0)
-    words.py train TAUGHT.npz LOOK_FOLDER OUT.bin
+    words.py train TAUGHT.npz LOOK_FOLDER FIT.npz OUT.bin
 
-The small model learns to answer as the big one does, in the pictures' own strongest directions.
+The small model learns to put the good pictures (FIT.npz has their ids) in the order the big one does, in
+their own strongest directions.
 Captions: Conceptual Captions, "may be freely used for any purpose" (Google LLC).
 
 It has no word list. A word is the sum of what its letters hash to, so it reads misspellings and
@@ -82,36 +83,44 @@ def teach(out, n):
         if i % 25600 == 0: print(i, f"{i/(time.time()-start):.0f} a second", flush=True)
     np.savez(out, t=np.array(c), v=np.concatenate(v))
 
-def directions(folder, k):
-    v = np.concatenate([np.load(f)["v"] for f in sorted(glob.glob(folder + "/[0-9]*.npz"))]).astype(np.float32)
+def directions(folder, fit, k):
+    f = [np.load(p) for p in sorted(glob.glob(folder + "/[0-9]*.npz"))]; good = np.load(fit)["ids"]
+    v = np.concatenate([p["v"][np.isin(p["ids"], good)] for p in f]).astype(np.float32)
     mean = v.mean(0); _, _, d = np.linalg.svd((v - mean)[np.random.default_rng(1).permutation(len(v))[:20000]], full_matrices=False)
     return v, mean, d[:k]
 
-def train(taught, folder, out, dims=192, steps=24000, size=512):
+def train(taught, folder, fit, out, dims=384, steps=60000, size=512):
     d = np.load(taught); texts, t = d["t"], d["v"].astype(np.float32)
-    pictures, mean, way = directions(folder, dims)
+    pictures, mean, way = directions(folder, fit, dims); small = (pictures - mean) @ way.T
     want = t @ way.T; want /= np.linalg.norm(want, axis=1, keepdims=True)
-    x = torch.tensor(read(texts)); want = torch.tensor(want); held = 4000
+    x = torch.tensor(read(texts)); goal = torch.tensor(want); held = 4000
+    # Whole vectors to learn from, cut ones to answer with. How far apart scores lie differs between the two, so each is measured in its own spread.
+    whole, cut = torch.tensor(pictures - mean).to("mps"), torch.tensor(small).to("mps"); told = torch.tensor(t)
     m = Small(dims).to("mps"); o = torch.optim.AdamW(m.parameters(), lr=1.5e-3, weight_decay=0.01, betas=(0.9, 0.98))
     s = torch.optim.lr_scheduler.OneCycleLR(o, 1.5e-3, total_steps=steps, pct_start=0.05)
     gen = torch.Generator().manual_seed(3); start = time.time()
+    apart = lambda z: (z - z.mean(1, keepdim=True)) / z.std(1, keepdim=True)
     for n in range(steps):
-        i = torch.randint(held, len(x), (size,), generator=gen); a, b = x[i].to("mps"), want[i].to("mps")
+        i = torch.randint(held, len(x), (size,), generator=gen); a, b = x[i].to("mps"), goal[i].to("mps")
         # Drop a letter run now and then, so no single one carries a word.
         a = a * (torch.rand(a.shape, device="mps") > 0.1)
         y = m(a); near = 1 - (y * b).sum(-1).mean()
-        # The same sentences must stand in the same order to each other.
-        order = F.kl_div(F.log_softmax(y @ b.T * 20, -1), F.softmax(b @ b.T * 20, -1), reduction="batchmean")
+        some = torch.randint(len(cut), (4096,), device="mps")
+        order = F.kl_div(F.log_softmax(apart(y @ cut[some].T) * 2.5, -1), F.softmax(apart(told[i].to("mps") @ whole[some].T) * 2.5, -1), reduction="batchmean")
         (near + order).backward(); nn.utils.clip_grad_norm_(m.parameters(), 1.0); o.step(); s.step(); o.zero_grad()
         if n % 4000 == 0: print(n, round(near.item(), 4), round(order.item(), 4), f"{time.time()-start:.0f} s", flush=True)
     m.eval()
     with torch.no_grad(): y = torch.cat([m(x[i:i + 500].to("mps")) for i in range(0, held, 500)]).cpu().numpy()
-    small = (pictures - mean) @ way.T
-    full, cut, mine = (np.argsort(-q @ p.T, 1)[:, :50] for q, p in ((t[:held], pictures), (want[:held].numpy(), small), (y, small)))
-    share = lambda a, b, k, w: np.mean([len(set(a[i, :k]) & set(b[i, :w])) / k for i in range(held)])
-    print("same direction", (y * want[:held].numpy()).sum(1).mean(), "| the big model's best 5 found in our best 5, 20, 50:",
-          "cut", [round(share(full, cut, 5, w), 3) for w in (5, 20, 50)], "small", [round(share(full, mine, 5, w), 3) for w in (5, 20, 50)])
+    print(judge(t[:held], pictures, small, {"cut": want[:held], "small": y}))
     write(m.cpu(), out); np.savez(out + ".way.npz", mean=mean, way=way); torch.save(m.state_dict(), out + ".pt")
+
+def judge(t, pictures, small, answers):
+    """How well the first five answers fit a search, by the big model's own marks: 1 is as well as its own five, 0 as five taken blindly."""
+    marks = t @ pictures.T; most = np.sort(marks, 1)[:, -5:].mean(1); any_ = marks.mean(1); out = {}
+    for name, q in answers.items():
+        five = np.argpartition(-(q @ small.T), 5, axis=1)[:, :5]; got = (np.take_along_axis(marks, five, 1).mean(1) - any_) / (most - any_)
+        out[name] = {"fit": round(float(got.mean()), 3), "worst tenth": round(float(np.quantile(got, 0.1)), 3)}
+    return out
 
 def write(m, out):
     """SPWORDS1, six u32 sizes, the table's scale, the table as i8, padding to 4, then f32 weights in the order they are used."""
@@ -127,4 +136,4 @@ def write(m, out):
 
 if __name__ == "__main__":
     if sys.argv[1] == "teach": teach(sys.argv[2], int(sys.argv[3]))
-    else: train(*sys.argv[2:5])
+    else: train(*sys.argv[2:6])
