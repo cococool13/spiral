@@ -1,0 +1,155 @@
+/// How the letters on the page are dressed, read off the lines themselves, so a style never has to be
+/// described a second time for Word.
+namespace press
+
+/// A font file the page uses.
+priv struct Face {
+    /// Its PostScript name, which is also the name of its file.
+    name: str
+    family: str
+    bold: bool
+    italic: bool
+    file: Vec<u8>
+    /// How wide its letters run, as a share of its size.
+    wide: f64
+}
+
+/// What Word is told about a run of letters. Sizes are in half points, `space` in twentieths of one.
+@derive(Copy, Eq)
+priv struct Look { face: u64 = 0, half: u64 = 0, rgb: u32 = 0, space: i64 = 0, caps: bool = false, old: bool = false }
+
+/// `page` and `word` are how long it is on the page and will be in Word, in points. `aside` is a
+/// date sharing the line of its job.
+priv struct Run { text: str, look: Look, link: str = "", page: f64 = 0.0, word: f64 = 0.0, aside: bool = false }
+
+/// Small capitals stand about this tall beside full ones.
+priv const CAPS: f64 = 0.78
+
+/// The names Core Text goes by, held while a file is made.
+@derive(Copy)
+struct Keys { font: mac.Obj, color: mac.Obj, kern: mac.Obj, kind: mac.Obj, choice: mac.Obj }
+priv fn keys() -> Keys needs { Sys } { Keys { font: cf_text("NSFont"), color: cf_text("CTForegroundColor"), kern: cf_text("NSKern"), kind: cf_text("CTFeatureTypeIdentifier"), choice: cf_text("CTFeatureSelectorIdentifier") } }
+fn Keys.free(k: Keys) needs { mac.Cf } { for o in [k.font, k.color, k.kern, k.kind, k.choice] { mac.Cf.release(o) } }
+
+priv fn number_at(d: mac.Obj, key: mac.Obj) -> f64 needs { Sys } {
+    let .Some(n) = Sys.value(d, key) else { return 0.0 }
+    let out = 0.0
+    let _ = Sys.number_in(n, DOUBLE, mut out)
+    out
+}
+
+/// Which face `font` is, read from `dir` the first time. The first face for a font the page borrowed
+/// from the Mac: Word does its own borrowing.
+priv fn face_at(mut faces: Vec<Face>, font: mac.Obj, dir: str, look: mac.Obj, kern: f64) -> u64 needs { Sys, mac.Cf, std.sys.Fs } {
+    let held = Sys.font_name(font)
+    defer mac.Cf.release(held)
+    let name = text_of(held)
+    for i in 0..faces.len() { if faces[i].name == name { return i } }
+    let file = std.sys.Fs.read(std.path.join(dir, "$name.ttf")) catch { std.sys.IoError { .. } => return 0 }
+    let (bold, italic) = slant_of(file)
+    let wide = wide_of(look) / Sys.font_size(font) - kern
+    faces.push(Face { family: family_of(file) ?? name.clone(), name: move name, bold, italic, file: move file, wide })
+    faces.len() - 1
+}
+
+/// How far a letter takes a line in `look`, on average, in points.
+priv const COMMON: str = "led the team that opened a second site in 2019 and cut the cost of each order"
+priv fn wide_of(look: mac.Obj) -> f64 needs { Sys, mac.Cf } {
+    let rich = Sys.rich(.None, 0)
+    defer mac.Cf.release(rich)
+    let text = cf_text(COMMON)
+    defer mac.Cf.release(text)
+    let n = COMMON.len().to_i64()
+    Sys.rich_replace(rich, move mac.Range { at: 0, len: 0 }, text)
+    Sys.rich_style(rich, move mac.Range { at: 0, len: n }, look, true)
+    let line = Sys.whole(rich)
+    defer mac.Cf.release(line)
+    Sys.offset(line, n, .None) / n.to_f64()
+}
+
+/// The runs of a block whose body is `size` points, in reading order.
+fn Press.dressed(p: Press, b: Block, para: u64, size: f64, dir: str, k: Keys, mut faces: Vec<Face>) -> Vec<Run> needs { Sys, mac.Cf, std.sys.Fs } {
+    let whole = p.measured[para].whole
+    let all = ""
+    for s in b.says { all.push(s.text) }
+    let found: Vec<(i64, i64, Look, f64, f64)> = []
+    let runs = Sys.runs(whole)
+    for i in 0..Sys.count(runs) {
+        let at = Sys.run_range(Sys.item(runs, i))
+        let look = Sys.run_look(Sys.item(runs, i))
+        let .Some(font) = Sys.value(look, k.font) else { continue }
+        let set = Sys.font_size(font)
+        let kern = number_at(look, k.kern)
+        let face = face_at(mut faces, font, dir, look, kern / set)
+        let caps = false
+        let old = false
+        if Sys.features(font) is .Some(list) {
+            for n in 0..Sys.count(list) {
+                let kind = number_at(Sys.item(list, n), k.kind)
+                let choice = number_at(Sys.item(list, n), k.choice)
+                caps = caps || (kind == 37.0 && choice == 1.0)
+                old = old || (kind == 21.0 && choice == 0.0)
+            }
+            mac.Cf.release(list)
+        }
+        let points = set * size / REF * if caps { CAPS } else { 1.0 }
+        let half = (points * 2.0).round()
+        // Word only knows half sizes. What that adds to a line comes off between its letters.
+        let wide = if faces.len() > 0 { faces[face].wide } else { 0.5 }
+        let space = ((points - half / 2.0) * wide + kern * size / REF) * 20.0
+        let rgb: u32 = 0
+        if Sys.value(look, k.color) is .Some(color) { rgb = rgb_of(color) }
+        found.push((at.at, at.at + at.len, Look { face, half: half.to_u64(), rgb, space: space.round().to_i64(), caps, old }, half / 2.0 / points, kern * size / REF))
+    }
+    found.sort_by({ (a, b) -> Ordering => a.0.cmp(b.0) })
+    let out: Vec<Run> = []
+    let from: i64 = 0
+    for s in b.says {
+        let to = from + utf16_len(s.text)
+        let link = s.leads() ?? ""
+        for r in found {
+            let lo = std.num.max(from, r.0)
+            let hi = std.num.min(to, r.1)
+            if lo >= hi { continue }
+            let text = s.text[byte_at(s.text, lo - from)..byte_at(s.text, hi - from)]
+            let page = (Sys.offset(whole, hi, .None) - Sys.offset(whole, lo, .None)).abs() * size / REF
+            let units = (hi - lo).to_f64()
+            let word = (page - r.4 * units) * r.3 + r.2.space.to_f64() / 20.0 * units
+            let n = out.len()
+            if n > 0 && out[n - 1].look == r.2 && out[n - 1].link == link {
+                out[n - 1].text.push(text)
+                out[n - 1].page += page
+                out[n - 1].word += word
+            } else { out.push(Run { text: text.clone(), look: r.2, link: link.clone(), page, word }) }
+        }
+        from = to
+    }
+    out
+}
+
+priv fn rgb_of(color: mac.Obj) -> u32 needs { Sys, mac.Cf } {
+    let .Some(parts) = Sys.color_parts(color) else { return 0 }
+    let out: u32 = 0
+    let held = Sys.growing(.None, 0)
+    defer mac.Cf.release(held)
+    Sys.copy_in(held, parts, 24)
+    let raw = mac.bytes(held)
+    for i in 0..3u64 {
+        let bits: u64 = 0
+        for k in 0..8u64 { bits = bits | raw[i * 8 + k].to_u64() << (k * 8) }
+        out = out << 8 | (std.f64.from_bits(bits) * 255.0).round().to_u32()
+    }
+    out
+}
+
+/// The look most of the letters have.
+priv fn main_look(runs: Vec<Run>) -> Look {
+    let best = Look {}
+    let most: u64 = 0
+    for r in runs {
+        let n: u64 = 0
+        for q in runs { if q.look == r.look { n += q.text.len() } }
+        if n > most { most = n; best = r.look }
+    }
+    best
+}

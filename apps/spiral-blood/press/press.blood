@@ -32,7 +32,7 @@ pub fn Press.open(dir: str) -> Press needs { Sys, mac.Cf, std.sys.Fs } fails { N
     let faces: Vec<mac.Obj> = []
     for name in FACES {
         let file = std.sys.Fs.read(std.path.join(dir, "$name.ttf")) catch { std.sys.IoError { .. } => fail NoFaces {} }
-        let data = mac.Cf.data(.None, file)
+        let data = mac.Cf.data(.None, unjoined(move file))
         defer mac.Cf.release(data)
         let .Some(provider) = Sys.provider(data) else { fail NoFaces {} }
         defer mac.Cf.release(provider)

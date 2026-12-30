@@ -1,0 +1,111 @@
+/// The page as a PDF: the same lines in the same places as the screen, with letters that can be
+/// selected, links that open and tags that say what each part is.
+namespace press
+
+/// Core Graphics' numbers for the parts of a tagged PDF.
+priv const PARAGRAPH: i32 = 200
+priv const HEADING_1: i32 = 202
+priv const HEADING_2: i32 = 203
+priv const HEADING_3: i32 = 204
+priv const LIST: i32 = 300
+priv const LIST_ITEM: i32 = 301
+priv const LIST_BODY: i32 = 303
+priv const DOCUMENT: i32 = 100
+
+fn Part.element(p: Part) -> i32 {
+    match p { .Name => HEADING_1, .Section => HEADING_2, .Entry => HEADING_3, .Point => LIST_BODY, _ => PARAGRAPH }
+}
+
+/// A dictionary of `values`, which it takes over.
+priv fn cf_dictionary(keys: [str], values: Vec<mac.Obj>) -> mac.Obj needs { Sys, mac.Cf } {
+    let names = [cf_text(k) for k in keys]
+    let out = Sys.dictionary(.None, names, values, names.len().to_i64(), Sys.key_calls(), Sys.value_calls())
+    for n in names { mac.Cf.release(n) }
+    for v in values { mac.Cf.release(v) }
+    out
+}
+
+/// The file, or nothing if Core Graphics can't make one.
+pub fn Press.pdf(mut p: Press, f: Fitted, doc: resume.Doc) -> Vec<u8> needs { Sys, mac.Cf } {
+    let data = Sys.growing(.None, 0)
+    defer mac.Cf.release(data)
+    let to = Sys.consumer(data)
+    defer mac.Cf.release(to)
+    let about = cf_dictionary(["kCGPDFContextTitle", "kCGPDFContextAuthor", "kCGPDFContextCreator"], [cf_text(title_of(doc)), cf_text(doc.contact.name), cf_text("Spiral")])
+    defer mac.Cf.release(about)
+    let first = mac.rect(0.0, 0.0, PAGE_WIDTH, sheet_height(f.height, 0))
+    let .Some(c) = Sys.pdf(to, mut first, .Some(about)) else { return [] }
+    defer mac.Cf.release(c)
+    let spoken = cf_dictionary(["CGPDFTagPropertyLanguageText"], [cf_text(language(f))])
+    defer mac.Cf.release(spoken)
+    let all = pieces(f)
+    for sheet in 0..f.sheets {
+        let tall = sheet_height(f.height, sheet)
+        let box: Vec<u8> = []
+        for side in [0.0f64, 0.0, PAGE_WIDTH, tall] { box.push_u64_le(side.to_bits()) }
+        let size = cf_dictionary(["MediaBox"], [mac.Cf.data(.None, box)])
+        Sys.pdf_begin(c, .Some(size))
+        mac.Cf.release(size)
+        Sys.tag(c, DOCUMENT, .Some(spoken))
+        let listing = false
+        for piece in all {
+            if piece.sheet != sheet { continue }
+            let block: view Block = f.blocks[piece.block]
+            let part = part_of(block)
+            if listing != (part == .Point) {
+                if listing { Sys.untag(c) } else { Sys.tag(c, LIST, .None) }
+                listing = !listing
+            }
+            if listing { Sys.tag(c, LIST_ITEM, .None) }
+            Sys.tag(c, part.element(), .None)
+            for i in piece.from..piece.to {
+                p.engrave(c, f.lines[i], tall)
+            }
+            Sys.untag(c)
+            if listing { Sys.untag(c) }
+            for s in block.says { if s.leads() is .Some(to) { p.link(c, f, s, to, sheet, tall) } }
+        }
+        if listing { Sys.untag(c) }
+        Sys.untag(c)
+        Sys.pdf_end(c)
+    }
+    Sys.pdf_close(c)
+    mac.bytes(data)
+}
+
+priv fn title_of(doc: resume.Doc) -> str { if doc.contact.name.is_empty() { "Resume" } else { "${doc.contact.name} – Resume" } }
+
+fn Press.link(p: Press, c: mac.Obj, f: Fitted, s: Say, to: str, sheet: u64, tall: f64) needs { Sys, mac.Cf } {
+    let .Some(url) = Sys.url(.None, to, UTF8, .None) else { return }
+    defer mac.Cf.release(url)
+    for b in p.bars(f, s.spot, 0, s.text.len()) {
+        if b.sheet == sheet { Sys.link(c, url, move mac.rect(b.x, tall - b.y - b.height, b.width, b.height)) }
+    }
+}
+
+/// Draws a line as glyphs. Core Text would draw the same marks, but it cuts each joined pair such as
+/// "fi" out of its word, and programs that read the file back lose it.
+fn Press.engrave(mut p: Press, c: mac.Obj, l: Placed, tall: f64) needs { Sys, mac.Cf } {
+    let line = p.line(l.para, Reach { from: l.from, to: l.to, x: l.start, width: 0.0 })
+    let runs = Sys.runs(line)
+    let font_key = cf_text("NSFont")
+    defer mac.Cf.release(font_key)
+    let color_key = cf_text("CTForegroundColor")
+    defer mac.Cf.release(color_key)
+    Sys.save(c)
+    Sys.shift(c, l.x, tall - l.y)
+    Sys.scale(c, l.size / REF, l.size / REF)
+    Sys.text_at(c, 0.0, 0.0)
+    for i in 0..Sys.count(runs) {
+        let run = Sys.item(runs, i)
+        let look = Sys.run_look(run)
+        let n = Sys.glyph_count(run).to_u64()
+        let glyphs = Vec.filled<u16>(n, 0)
+        let places = Vec.filled<f64>(n * 2, 0.0)
+        Sys.glyphs(run, move mac.Range { at: 0, len: 0 }, mut glyphs)
+        Sys.places(run, move mac.Range { at: 0, len: 0 }, mut places)
+        if Sys.value(look, color_key) is .Some(ink) { Sys.fill_color(c, ink) }
+        if Sys.value(look, font_key) is .Some(font) { Sys.draw_glyphs(font, glyphs, places, n, c) }
+    }
+    Sys.restore(c)
+}

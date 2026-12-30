@@ -1,0 +1,16 @@
+namespace press.file_tests
+
+test "try" {
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        let doc = resume.parse(std.sys.Fs.read_text("trial/career.txt")?)
+        let ids: Vec<str> = ["contact", "summary", "skills"]
+        for r in doc.experience { ids.push(r.id.clone()); for b in r.bullets { ids.push(b.id.clone()) } }
+        for r in doc.education { ids.push(r.id.clone()) }
+        for h in [396.0f64, 792.0, 1200.0] {
+            let f = p.fit(doc, ids, press.folio(), 0x8A1C1C, h)
+            std.sys.Fs.write("build/try-${h.to_u64()}.pdf", p.pdf(f, doc))?; std.sys.Fs.write("build/try-${h.to_u64()}.docx", p.word(f, doc, "press/fonts"))?
+        }
+        p.close()
+    }
+}
