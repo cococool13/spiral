@@ -41,9 +41,13 @@ pub extern service DesktopSys {
     @objc("desktopImageURLForScreen:") priv fn picture(w: Obj, s: Obj) -> Option<Obj>
     @objc("desktopImageOptionsForScreen:") priv fn options(w: Obj, s: Obj) -> Option<Obj>
     @objc("setDesktopImageURL:forScreen:options:error:") priv fn set_picture(w: Obj, u: Obj, s: Obj, o: Obj, mut e: Option<Obj>) -> bool
+    @objc("accessibilityDisplayShouldReduceMotion") priv fn less_motion(w: Obj) -> bool
     @c_symbol("NSWorkspaceDesktopImageScalingKey") priv fn scaling_key() -> std.ffi.Ptr<Obj>
     @c_symbol("NSWorkspaceDesktopImageAllowClippingKey") priv fn clipping_key() -> std.ffi.Ptr<Obj>
 }
+
+/// Whether the person asked macOS for less movement.
+pub fn still() -> bool needs { DesktopSys } { DesktopSys.less_motion(DesktopSys.shared(DesktopSys.workspace_class())) }
 
 pub const SCALE_NONE: i64 = 2
 pub const SCALE_PROPORTIONAL: i64 = 3

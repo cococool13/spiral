@@ -62,13 +62,11 @@ pub enum Msg {
     Pin
     Keep
     ClearCache
+    TrashModels
     Rename
     KeepName
     Trash
     Tool { tool: guard.Tool }
-    PasteEdit { at: u64, change: ui.FieldChange }
-    SavePaste { at: u64 }
-    DropPaste { at: u64 }
     Remove
     KeepLicense
     ReallyRemove
@@ -88,11 +86,10 @@ pub enum Job {
     SendCode { email: str }
     Redeem { email: str, code: str }
     Forget
-    Provider { at: u64 }
-    SaveProvider { at: u64, key: str }
-    DropProvider { at: u64 }
     Cache
     ClearCache
+    Models
+    TrashModels
     PinState
     PinOn { picture: str, fit: live.Fit }
     PinOff
@@ -116,10 +113,9 @@ pub enum Done {
     OldRefused { line: str, view: guard.LicenseView }
     CodeSent { email: str }
     Forgot { failed: bool, view: guard.LicenseView }
-    Provider { at: u64, view: guard.ProviderView }
-    ProviderFailed { at: u64, line: str }
     Cache { bytes: u64 }
     CacheStuck
+    Models { bytes: u64 }
     Pin { state: guard.PinState }
     PinFailed { line: str, state: guard.PinState }
     Copies { rename: bool, other: str }
@@ -161,16 +157,6 @@ pub struct Form {
     pub declined_old: bool = false
 }
 
-/// One writing service in Settings > Tools.
-pub struct Paste {
-    pub provider: guard.Provider
-    pub label: str
-    pub view: Option<guard.ProviderView> = .None
-    pub key: Secret = Secret {}
-    pub busy: bool = false
-    pub error: str = ""
-}
-
 pub struct State {
     /// Where the shell calls `draw`, so fields can take focus.
     pub room: ui.Id = ui.Id.none()
@@ -198,12 +184,13 @@ pub struct State {
     pub general_error: str = ""
     pub busy: bool = false
     pub cache: Option<u64> = .None
+    /// What AI models from an older Spiral still take up.
+    pub models: u64 = 0
     pub pin: Option<guard.PinState> = .None
     pub pinning: Pinning = .Idle
     pub pin_error: str = ""
     pub rename: bool = false
     pub other_copy: str = ""
-    pub pastes: Vec<Paste>
     pub removing: bool = false
     pub remove_error: str = ""
     pub update: Option<guard.Update> = .None
@@ -320,21 +307,11 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.outbox.push(.PinKeep { on: !p.keep_after_restart })
         }
         .ClearCache => { s.general_error = ""; s.outbox.push(.ClearCache) }
+        .TrashModels => if s.models > 0 { s.models = 0; s.general_error = ""; s.outbox.push(.TrashModels) }
         .Rename => if !s.busy { s.start(.Rename { choice: s.settings.rename_choice() }) }
         .KeepName => if !s.busy { s.general_error = ""; s.wishes.push(.KeepName) }
         .Trash => if !s.busy && !s.other_copy.is_empty() { s.start(.Trash { choice: s.settings.rename_choice(), path: s.other_copy.clone() }) }
         .Tool { tool } => if next_tools(s.tools, tool) is .Some(next) { s.save_error = ""; s.wishes.push(.Tools { next: next.clone() }) }
-        .PasteEdit { at, change } => if !s.pastes[at].busy { s.pastes[at].key.edit(change) }
-        .SavePaste { at } => if !s.pastes[at].busy && !s.pastes[at].key.is_empty() {
-            s.pastes[at].busy = true
-            s.pastes[at].error = ""
-            s.outbox.push(.SaveProvider { at, key: s.pastes[at].key.text.clone() })
-        }
-        .DropPaste { at } => if !s.pastes[at].busy {
-            s.pastes[at].busy = true
-            s.pastes[at].error = ""
-            s.outbox.push(.DropProvider { at })
-        }
         .Remove => {
             s.removing = true
             s.remove_error = ""
@@ -402,13 +379,11 @@ priv fn State.enter(mut s: State, tab: Tab) {
     match tab {
         .General => {
             s.outbox.push(.Cache)
+            s.outbox.push(.Models)
             s.outbox.push(.PinState)
             look_for_copies(mut s)
         }
-        .Tools => {
-            s.wishes.push(.Note { event: .PickerOpened })
-            for at in 0..s.pastes.len() { if !s.pastes[at].busy { s.outbox.push(.Provider { at }) } }
-        }
+        .Tools => s.wishes.push(.Note { event: .PickerOpened })
         .License | .Updates => {}
     }
 }
@@ -456,17 +431,8 @@ pub fn State.take(mut s: State, move answer: Done) {
                 s.removing = false
             }
         }
-        .Provider { at, view } => {
-            s.pastes[at].busy = false
-            s.pastes[at].error = ""
-            if view is .Present { s.pastes[at].key.clear() }
-            s.pastes[at].view = .Some(view)
-        }
-        .ProviderFailed { at, line } => {
-            s.pastes[at].busy = false
-            s.pastes[at].error = move line
-        }
         .Cache { bytes } => s.cache = .Some(bytes)
+        .Models { bytes } => s.models = bytes
         .CacheStuck => s.general_error = "Spiral could not clear the cache. Try again."
         .Pin { state } => {
             s.pinning = .Idle

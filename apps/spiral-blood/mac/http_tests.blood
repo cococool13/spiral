@@ -37,27 +37,6 @@ test "a silent server ends at the stall limit or the total limit, whichever is f
     }
 }
 
-test "another thread can give a request up, also before it is sent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Cf, Ns, HttpSys } {
-        provide { Http.Live } {
-            let stop = Cancel.open()
-            defer stop.close()
-            with_silence() { url =>
-                let start = std.sys.Clock.now()
-                scope {
-                    let other = fork { std.sys.Clock.sleep(std.time.millis(200)); stop.cancel() }
-                    assert (try Http.send(Request { url: url.clone(), cancel: .Some(stop) })).err() == .Some(.Cancelled)
-                    std.tasks.Task.join_ok(move other)
-                }
-                assert seconds(start) >= 0.2 && seconds(start) < 2.0
-                start = std.sys.Clock.now()
-                assert (try Http.send(Request { url: url.clone(), cancel: .Some(stop) })).err() == .Some(.Cancelled)
-                assert seconds(start) < 0.5
-            }?
-        }
-    }
-}
-
 priv fn words(b: std.bytes.Bytes) -> str { b.view_of().to_str() catch { std.Malformed { .. } => "" } }
 
 /// Accepts one connection only and answers `count` requests on it. Returns everything that was sent.

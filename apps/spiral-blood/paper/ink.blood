@@ -1,0 +1,253 @@
+/// What the recogniser does not say about a line in a picture: how heavy its type is, and whether a line
+/// is ruled under it. Both are measured in the pixels.
+namespace paper
+
+/// A picture in gray, a byte to a pixel, the top row first.
+priv struct Gray { w: u64, h: u64, row: u64, bytes: Vec<u8> }
+
+priv fn gray_of(image: mac.Obj) -> Option<Gray> needs { ScanSys, Sys, mac.Cf } {
+    let w = ScanSys.wide(image)
+    let h = ScanSys.high(image)
+    let space = ScanSys.gray()
+    defer mac.Cf.release(space)
+    let c = ScanSys.canvas(.None, w, h, 8, 0, space, 0) ?? return .None
+    defer mac.Cf.release(c)
+    ScanSys.paint_gray(c, 1.0, 1.0)
+    Sys.fill(c, move mac.rect(0.0, 0.0, w.to_f64(), h.to_f64()))
+    ScanSys.draw(c, move mac.rect(0.0, 0.0, w.to_f64(), h.to_f64()), image)
+    let flat = ScanSys.picture(c) ?? return .None
+    defer mac.Cf.release(flat)
+    let row = ScanSys.row_of(flat)
+    let data = ScanSys.copied(ScanSys.provider_of(flat) ?? return .None) ?? return .None
+    defer mac.Cf.release(data)
+    let bytes: Vec<u8> = Vec.filled(row * h, 255)
+    if row < w || mac.Cf.data_length(data) < (row * h).to_i64() { return .None }
+    mac.Cf.data_copy(data, move mac.Range { at: 0, len: (row * h).to_i64() }, mut bytes)
+    .Some(Gray { w, h, row, bytes })
+}
+
+/// How dark the page is at a point, and white outside it.
+priv fn at(g: Gray, x: f64, y: f64) -> u8 {
+    if x < 0.0 || y < 0.0 { return 255 }
+    let i = x.to_u64()
+    let j = y.to_u64()
+    if i >= g.w || j >= g.h { 255 } else { g.bytes[j * g.row + i] }
+}
+
+/// The mean width of the upright strokes between two parts of a line, in pixels.
+/// Nothing when there is too little ink to tell.
+priv fn weight(g: Gray, s: Spot, from: f64, to: f64) -> f64 {
+    let long = (s.x1 - s.x0).hypot(s.y1 - s.y0)
+    if long < 4.0 || s.tall < 6.0 { return 0.0 }
+    let ax = (s.x1 - s.x0) / long
+    let ay = (s.y1 - s.y0) / long
+    let first = (long * from).to_u64()
+    let last = (long * to).to_u64()
+    // The dark and the light of this line.
+    let dark: u8 = 255
+    let light: u8 = 0
+    let rows = std.num.min(s.tall.to_u64(), 200)
+    for up in 0..rows {
+        if up % 3 != 0 { continue }
+        for d in first..last {
+            if d % 2 != 0 { continue }
+            let v = at(g, s.x0 + ax * d.to_f64() + ay * up.to_f64(), s.y0 + ay * d.to_f64() - ax * up.to_f64())
+            dark = std.num.min(dark, v)
+            light = std.num.max(light, v)
+        }
+    }
+    if light.to_u64() < dark.to_u64() + 60 { return 0.0 }
+    let span = (light - dark).to_f64()
+    let ink: f64 = 0.0
+    let strokes: u64 = 0
+    for up in rows * 28 / 100..rows * 62 / 100 {
+        let run: f64 = 0.0
+        let peak: f64 = 0.0
+        for d in first..last + 1 {
+            let v = if d == last { light } else { at(g, s.x0 + ax * d.to_f64() + ay * up.to_f64(), s.y0 + ay * d.to_f64() - ax * up.to_f64()) }
+            let depth = (light - std.num.min(v, light)).to_f64() / span
+            if depth > 0.15 {
+                run += depth
+                peak = peak.max(depth)
+                continue
+            }
+            // Bars of an "e" and a "t" lie along the line.
+            if run > 0.0 && peak > 0.5 && run < s.tall * 0.3 {
+                ink += run
+                strokes += 1
+            }
+            run = 0.0
+            peak = 0.0
+        }
+    }
+    if strokes < 12 { 0.0 } else { ink / strokes.to_f64() }
+}
+
+/// How far under a line one is ruled, and how long that is, in pixels.
+priv fn ruled_under(g: Gray, s: Spot) -> Option<(f64, f64)> {
+    let long = (s.x1 - s.x0).hypot(s.y1 - s.y0)
+    if long < 4.0 || s.tall < 6.0 { return .None }
+    let ax = (s.x1 - s.x0) / long
+    let ay = (s.y1 - s.y0) / long
+    for down in 0..(s.tall * 0.8).to_u64() {
+        let drift: i64 = 0
+        let missed: u64 = 0
+        let d: u64 = 0
+        while missed <= 3 && d < g.w {
+            let found = false
+            for step in [0i64, -1, 1] {
+                let off = down.to_f64() + (drift + step).to_f64()
+                let x = s.x0 + ax * d.to_f64()
+                let y = s.y0 + ay * d.to_f64()
+                // Darker than what is under it, so the shade of a photo is no rule.
+                if at(g, x - ay * off, y + ax * off).to_u64() + 40 < at(g, x - ay * (off + 7.0), y + ax * (off + 7.0)).to_u64() {
+                    drift += step
+                    found = true
+                    break
+                }
+            }
+            missed = if found { 0 } else { missed + 1 }
+            d += 1
+        }
+        if d.to_f64() > (long * 1.25).max(s.tall * 6.0) { return .Some((down.to_f64(), d.to_f64())) }
+    }
+    .None
+}
+
+/// Where the longest stroke across a line is, `d` pixels along it. A speck of dust is none.
+priv fn tallest_run(g: Gray, s: Spot, ax: f64, ay: f64, d: f64, rows: u64, dark: f64) -> Option<(u64, u64)> {
+    let best: Option<(u64, u64)> = .None
+    let from: u64 = 0
+    let long: u64 = std.num.max(2, rows / 14)
+    for up in 0..rows + 1 {
+        if up < rows && at(g, s.x0 + ax * d + ay * up.to_f64(), s.y0 + ay * d - ax * up.to_f64()).to_f64() <= dark { continue }
+        if up - from >= long {
+            long = up - from
+            best = .Some((from, up - 1))
+        }
+        from = up + 1
+    }
+    best
+}
+
+/// How far before a line a bullet stands, in pixels: a small filled mark at the height of the small
+/// letters, with nothing else to its left. The recogniser leaves some out.
+priv fn mark_before(g: Gray, s: Spot) -> Option<f64> {
+    let long = (s.x1 - s.x0).hypot(s.y1 - s.y0)
+    if long < s.tall * 2.0 || s.tall < 10.0 || s.tall > 200.0 { return .None }
+    let ax = (s.x1 - s.x0) / long
+    let ay = (s.y1 - s.y0) / long
+    let rows = s.tall.to_u64()
+    let reach = (s.tall * 3.4).to_u64()
+    let light: u8 = 0
+    for d in 1..reach { if d % 3 == 0 { for up in 0..rows { if up % 3 == 0 { light = std.num.max(light, at(g, s.x0 - ax * d.to_f64() + ay * up.to_f64(), s.y0 - ay * d.to_f64() - ax * up.to_f64())) } } } }
+    if light < 120 { return .None }
+    let first: Option<u64> = .None
+    let last: u64 = 0
+    let low = rows
+    let high: u64 = 0
+    let ink: u64 = 0
+    for d in 1..reach {
+        let run = tallest_run(g, s, ax, ay, 0.0 - d.to_f64(), rows, light.to_f64() - 70.0) ?? continue
+        low = std.num.min(low, run.0)
+        high = std.num.max(high, run.1)
+        if first is .None { first = .Some(d) }
+        last = d
+        ink += run.1 - run.0 + 1
+    }
+    let from = first ?? return .None
+    let wide = (last - from + 1).to_f64()
+    let tall = (high - low + 1).to_f64()
+    let middle = (low + high).to_f64() / 2.0 / s.tall
+    let clear = from.to_f64() > s.tall * 0.12 && (reach - last).to_f64() > s.tall * 0.7
+    let small = wide > s.tall * 0.09 && wide < s.tall * 0.5 && tall < s.tall * 0.5 && tall < wide * 2.0 && middle > 0.2 && middle < 0.72
+    if clear && small && ink.to_f64() > wide * tall * 0.55 { .Some(last.to_f64()) } else { .None }
+}
+
+/// The most points of ink looked at to find how far a page leans.
+priv const MOST_POINTS: u64 = 60_000
+
+/// How far the lines of a page lean from level, in radians, near what the boxes around them say. The rows
+/// of a level page are either full of ink or empty.
+priv fn lean(g: Gray, about: f64) -> Option<f64> {
+    if g.w < 200 || g.h < 200 { return .None }
+    let points: Vec<(f64, f64)> = []
+    // Skips along until the points are few enough.
+    let every: u64 = 3
+    let total: u64 = 0
+    for y in 0..g.h { if y % 8 == 0 { for x in 0..g.w { if x % 8 == 0 && g.bytes[y * g.row + x] < 110 { total += 1 } } } }
+    while total * 64 / every > MOST_POINTS { every += 2 }
+    let n: u64 = 0
+    for y in 0..g.h {
+        n = (y * 7) % every
+        while n < g.w {
+            if g.bytes[y * g.row + n] < 110 && points.len() < MOST_POINTS * 2 { points.push((n.to_f64() - g.w.to_f64() / 2.0, y.to_f64())) }
+            n += every
+        }
+    }
+    // A dark photo, or an empty page.
+    if points.len() < 500 || points.len() >= MOST_POINTS * 2 { return .None }
+    let best = about
+    let most = sharpness(points, about, g)
+    let start = most
+    // A box around a line that leans less than half a degree is drawn level.
+    let reach: i64 = if about == 0.0 { 8 } else { 4 }
+    for (step, reach) in [(0.0015f64, reach), (0.0003f64, 4i64)] {
+        let middle = best
+        for i in 0..reach * 2 + 1 {
+            let a = middle + (i - reach).to_f64() * step
+            let s = sharpness(points, a, g)
+            if s > most {
+                most = s
+                best = a
+            }
+        }
+    }
+    if most > start * 1.05 { .Some(best) } else { .None }
+}
+
+priv fn sharpness(points: Vec<(f64, f64)>, a: f64, g: Gray) -> f64 {
+    let margin = g.w / 20 + 4
+    let rows: Vec<u64> = Vec.filled(g.h + margin * 2, 0)
+    for p in points {
+        let r = p.1 - p.0 * a + margin.to_f64()
+        if r >= 0.0 && r.to_u64() < rows.len() { rows[r.to_u64()] += 1 }
+    }
+    let sum: f64 = 0.0
+    for i in 1..rows.len() {
+        let d = rows[i].to_f64() - rows[i - 1].to_f64()
+        sum += d * d
+    }
+    sum
+}
+
+/// Whether a full stop ends a line: a dot on the baseline with nothing above it. The recogniser leaves
+/// some out.
+priv fn stops(g: Gray, s: Spot) -> bool {
+    let long = (s.x1 - s.x0).hypot(s.y1 - s.y0)
+    if long < s.tall * 3.0 || s.tall < 14.0 || s.tall > 200.0 { return false }
+    let ax = (s.x1 - s.x0) / long
+    let ay = (s.y1 - s.y0) / long
+    let rows = (s.tall * 1.1).to_u64()
+    // From a little past the box back to the first ink, and on to the next gap.
+    let wide: u64 = 0
+    let low = rows
+    let high: u64 = 0
+    let clear: u64 = 0
+    let from = long + s.tall * 0.5
+    let most = (s.tall * 0.9).to_u64()
+    for back in 0..most {
+        let d = from - back.to_f64()
+        let dark = false
+        if tallest_run(g, s, ax, ay, d, rows, 110.0) is .Some(run) {
+            dark = true
+            low = std.num.min(low, run.0)
+            high = std.num.max(high, run.1)
+        }
+        if dark { wide += 1 } else if wide > 0 { break } else { clear += 1 }
+    }
+    if wide == 0 { return false }
+    let tall = (high - low + 1).to_f64()
+    let foot = low.to_f64() / s.tall
+    wide.to_f64() < s.tall * 0.2 && tall < s.tall * 0.2 && wide.to_f64() > s.tall * 0.05 && tall > s.tall * 0.05 && foot > 0.1 && foot < 0.34
+}

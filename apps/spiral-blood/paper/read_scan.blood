@@ -1,0 +1,320 @@
+/// Pictures of pages in: a scan in a PDF, or a photo of a resume. The Mac reads them itself with the
+/// text recognition in Vision, and nothing leaves it.
+namespace paper
+
+pub shareable extern service ScanSys {
+    @objc_class("VNRecognizeTextRequest") priv fn request_class() -> mac.Class
+    @objc_class("VNImageRequestHandler") priv fn handler_class() -> mac.Class
+    @objc_class("NSArray") priv fn list_class() -> mac.Class
+    @objc_class("NSDictionary") priv fn map_class() -> mac.Class
+    @objc("alloc") priv fn alloc(c: mac.Class) -> mac.Obj
+    @objc("new") priv fn new(c: mac.Class) -> mac.Obj
+    @objc("dictionary") priv fn empty_map(c: mac.Class) -> mac.Obj
+    @objc("arrayWithObject:") priv fn list(c: mac.Class, o: mac.Obj) -> mac.Obj
+    @objc("setRecognitionLevel:") priv fn set_level(r: mac.Obj, level: i64)
+    @objc("setUsesLanguageCorrection:") priv fn set_correction(r: mac.Obj, on: bool)
+    @objc("setAutomaticallyDetectsLanguage:") priv fn set_any_language(r: mac.Obj, on: bool)
+    @objc("initWithCGImage:options:") priv fn handler(h: mac.Obj, image: mac.Obj, options: mac.Obj) -> Option<mac.Obj>
+    @objc("performRequests:error:") priv fn perform(h: mac.Obj, requests: mac.Obj, error: Option<std.ffi.Ptr<u8>>) -> bool
+    @objc("results") priv fn results(r: mac.Obj) -> Option<mac.Obj>
+    @objc("count") priv fn many(a: mac.Obj) -> u64
+    @objc("objectAtIndex:") priv fn each(a: mac.Obj, i: u64) -> mac.Obj
+    @objc("topCandidates:") priv fn best(o: mac.Obj, n: u64) -> mac.Obj
+    @objc("string") priv fn words(t: mac.Obj) -> mac.Obj
+    @objc("confidence") priv fn sureness(t: mac.Obj) -> f32
+    @objc("bottomLeft") priv fn bottom_left(o: mac.Obj) -> mac.Point
+    @objc("bottomRight") priv fn bottom_right(o: mac.Obj) -> mac.Point
+    @objc("topLeft") priv fn top_left(o: mac.Obj) -> mac.Point
+
+    priv fn gray() -> mac.Obj = "CGColorSpaceCreateDeviceGray"
+    priv fn canvas(data: Option<std.ffi.Ptr<u8>>, w: u64, h: u64, bits: u64, row: u64, space: mac.Obj, info: u32) -> Option<mac.Obj> = "CGBitmapContextCreate"
+    priv fn paint_gray(c: mac.Obj, white: f64, alpha: f64) = "CGContextSetGrayFillColor"
+    priv fn turn(c: mac.Obj, move m: Affine) = "CGContextConcatCTM"
+    priv fn page_turn_to(p: mac.Obj, which: i32, move r: mac.Rect, rotate: i32, keep: bool) -> Affine = "CGPDFPageGetDrawingTransform"
+    priv fn draw_page(c: mac.Obj, p: mac.Obj) = "CGContextDrawPDFPage"
+    priv fn picture(c: mac.Obj) -> Option<mac.Obj> = "CGBitmapContextCreateImage"
+    priv fn wide(i: mac.Obj) -> u64 = "CGImageGetWidth"
+    priv fn high(i: mac.Obj) -> u64 = "CGImageGetHeight"
+    priv fn draw(c: mac.Obj, move r: mac.Rect, i: mac.Obj) = "CGContextDrawImage"
+    priv fn provider_of(i: mac.Obj) -> Option<mac.Obj> = "CGImageGetDataProvider"
+    priv fn copied(p: mac.Obj) -> Option<mac.Obj> = "CGDataProviderCopyData"
+    priv fn row_of(i: mac.Obj) -> u64 = "CGImageGetBytesPerRow"
+}
+
+/// `CGAffineTransform`.
+@derive(Copy)
+@repr(C)
+priv struct Affine { a: f64, b: f64, c: f64, d: f64, x: f64, y: f64 }
+
+/// Each takes a good tenth of a second. A resume of more pages than this is a book.
+priv const MOST_SCANS: u64 = 8
+/// Pixels to a point: 180 to the inch, where small type is still sharp.
+priv const SHARP: f64 = 2.5
+priv const LONGEST_SIDE: f64 = 2_800.0
+priv const MOST_SEEN: u64 = 2_000
+/// Below this the recogniser says itself that it guessed.
+priv const SURE: f32 = 0.6
+
+priv fn scan_page(page: mac.Obj, width: f64, height: f64) -> Option<resume.layout.Sheet> needs { ScanSys, Sys, mac.Cf, mac.Ns } {
+    let k = SHARP.min(LONGEST_SIDE / width.max(height).max(1.0))
+    let w = (width * k).max(8.0).to_u64()
+    let h = (height * k).max(8.0).to_u64()
+    let space = ScanSys.gray()
+    defer mac.Cf.release(space)
+    let c = ScanSys.canvas(.None, w, h, 8, 0, space, 0) ?? return .None
+    defer mac.Cf.release(c)
+    ScanSys.paint_gray(c, 1.0, 1.0)
+    Sys.fill(c, move mac.rect(0.0, 0.0, w.to_f64(), h.to_f64()))
+    Sys.scale(c, k, k)
+    ScanSys.turn(c, move ScanSys.page_turn_to(page, 0, move mac.rect(0.0, 0.0, width, height), 0, true))
+    ScanSys.draw_page(c, page)
+    let image = ScanSys.picture(c) ?? return .None
+    defer mac.Cf.release(image)
+    .Some(seen(image))
+}
+
+/// Makes the careful reader ready. The first page the app looks at on a Mac waits some twenty four
+/// seconds while its model is compiled for the Neural Engine; every page after that takes a tenth of one.
+/// The Mac keeps the result under the app's bundle identifier, so an update of the app does not wait
+/// again, but an update of macOS does. Asking for the CPU or the GPU compiles it all the same, and
+/// revision 2 only halves it. Call this off the main thread, before anybody drops a scan.
+pub fn wake() needs { ScanSys, Sys, mac.Cf, mac.Ns } {
+    let space = ScanSys.gray()
+    defer mac.Cf.release(space)
+    let c = ScanSys.canvas(.None, 64, 64, 8, 0, space, 0) ?? return
+    defer mac.Cf.release(c)
+    let image = ScanSys.picture(c) ?? return
+    defer mac.Cf.release(image)
+    let _ = recognised(image, 0, true, 64.0, 64.0)
+}
+
+/// A picture file.
+priv fn read_picture(bytes: [u8]) -> Vec<resume.layout.Sheet> needs { ScanSys, Sys, mac.Cf, mac.Ns, mac.PictureSys } fails { Unreadable } {
+    let image = mac.decoded(bytes, LONGEST_SIDE.to_u64()) catch { mac.NotAPicture {} => fail Unreadable { why: "That picture could not be opened. Take it again, or paste the text instead." } }
+    defer mac.Cf.release(image)
+    let sheet = seen(image)
+    if sheet.pieces.is_empty() { fail Unreadable { why: "No text could be made out in that picture. Try a sharper one, or paste the text instead." } }
+    [sheet]
+}
+
+/// One line the recogniser found, with its corners in pixels from the top left.
+@derive(Copy)
+priv struct Spot {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+    tall: f64
+    /// How heavy its strokes are, and those of its first word. Nothing when it could not be told.
+    heavy: f64 = 0.0
+    heavy_first: f64 = 0.0
+    /// How far under it a line is ruled, and how long that is.
+    rule: f64 = 0.0
+    rule_long: f64 = 0.0
+    /// How far before it a bullet stands that is not in its text.
+    mark: f64 = 0.0
+}
+
+/// The text in a picture. Sizes come out as if the page were letter paper.
+priv fn seen(image: mac.Obj) -> resume.layout.Sheet needs { ScanSys, Sys, mac.Cf, mac.Ns } {
+    let w = ScanSys.wide(image).to_f64()
+    let h = ScanSys.high(image).to_f64()
+    let found = recognised(image, 0, true, w, h)
+    // The careful reader needs the Neural Engine, which can refuse while it is busy; the quick one does
+    // not, but it misreads a word in ten.
+    if found.is_empty() { found = recognised(image, 0, true, w, h) }
+    let rough = found.is_empty()
+    if rough { found = recognised(image, 1, true, w, h) }
+    if found.is_empty() { return resume.layout.Sheet { width: 612.0, height: 792.0, seen: true } }
+    // It is as sure of its mistakes as of the rest, so it reads the page again without a dictionary: where
+    // the two readings differ, one of them is wrong.
+    if !rough { compare_readings(mut found, recognised(image, 0, false, w, h)) }
+    // And where both make the same mistake, the word is a letter away from one that makes sense.
+    let page: Map<str, u64> = Map.new()
+    for f in found { for w in plain_words(f.1) { page.insert(w.clone(), (page.get(w) ?? 0) + 1) } }
+    for f in mut found { f.2 = f.2 || plain_words(f.1).any({ w => is_slip(w, page) }) }
+    let turn = way_of(found)
+    if gray_of(image) is .Some(g) {
+        if turn.abs() < 0.05 { turn = lean(g, turn) ?? turn }
+        for f in mut found {
+            let s = f.0
+            let word = resume.chars.next_word(f.1, 0)
+            f.0.heavy = weight(g, s, 0.0, 1.0)
+            f.0.heavy_first = weight(g, s, 0.0, word.1.to_f64() / (f.1.len() + 1).to_f64())
+            if !resume.lines.is_bullet(f.1) && mark_before(g, s) is .Some(d) { f.0.mark = d }
+            if may_stop(f.1) && stops(g, s) { f.1.push(".") }
+            if ruled_under(g, s) is .Some(r) {
+                f.0.rule = r.0
+                f.0.rule_long = r.1
+            }
+        }
+    }
+    resume.layout.Sheet { rough, ..upright(found, w, h, turn, rough) }
+}
+
+/// Marks each line with a word in it that the second reading does not have at that height.
+priv fn compare_readings(mut found: Vec<(Spot, str, bool)>, again: Vec<(Spot, str, bool)>) {
+    for f in mut found {
+        let near: Vec<str> = []
+        for a in again { if a.0.y0.min(a.0.y1) < f.0.y0.max(f.0.y1) + f.0.tall && a.0.y0.max(a.0.y1) > f.0.y0.min(f.0.y1) - f.0.tall { near.append_move(plain_words(a.1)) } }
+        f.2 = f.2 || plain_words(f.1).any({ w => !near.contains(w) })
+    }
+}
+
+priv fn plain_words(text: str) -> Vec<str> { [std.text.lower(text[from..to]) for (from, to) in resume.chars.split_by(text, { c => !resume.chars.is_alnum(c) }) if from < to] }
+
+priv fn recognised(image: mac.Obj, level: i64, spelled: bool, w: f64, h: f64) -> Vec<(Spot, str, bool)> needs { ScanSys, mac.Cf, mac.Ns } {
+    mac.with_pool() {
+        let out: Vec<(Spot, str, bool)> = []
+        let request = ScanSys.new(ScanSys.request_class())
+        defer mac.Cf.release(request)
+        ScanSys.set_level(request, level)
+        ScanSys.set_correction(request, spelled)
+        ScanSys.set_any_language(request, true)
+        let handler = ScanSys.handler(ScanSys.alloc(ScanSys.handler_class()), image, ScanSys.empty_map(ScanSys.map_class())) ?? return out
+        defer mac.Cf.release(handler)
+        if !ScanSys.perform(handler, ScanSys.list(ScanSys.list_class(), request), .None) { return out }
+        let all = ScanSys.results(request) ?? return out
+        for i in 0..std.num.min(ScanSys.many(all), MOST_SEEN) {
+            let o = ScanSys.each(all, i)
+            let best = ScanSys.best(o, 1)
+            if ScanSys.many(best) == 0 { continue }
+            let t = ScanSys.each(best, 0)
+            let a = ScanSys.bottom_left(o)
+            let b = ScanSys.bottom_right(o)
+            let c = ScanSys.top_left(o)
+            let spot = Spot { x0: a.x * w, y0: (1.0 - a.y) * h, x1: b.x * w, y1: (1.0 - b.y) * h, tall: ((c.x - a.x) * w).hypot((c.y - a.y) * h) }
+            let text = without_noise(mac.text(ScanSys.words(t)))
+            out.push((spot, text.0, text.1 || ScanSys.sureness(t) < SURE))
+        }
+        out
+    }
+}
+
+/// The words with the slips of the recogniser taken out that no resume means. Specks beside a number read
+/// as letters no word starts with, "2013šŚ": they go, and the line is one to look at.
+priv fn without_noise(text: str) -> (str, bool) {
+    let out = ""
+    let after_digit = false
+    let dropped = false
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        let c = d.c
+        at += d.len
+        if after_digit && c >= 0xC0 && c < 0x250 {
+            dropped = true
+            continue
+        }
+        after_digit = c >= '0' && c <= '9'
+        let next = std.text.decode_char(if at < text.len() { text } else { " " }, if at < text.len() { at } else { 0 }).c
+        // "capucine.lheureux @example.fr", "linkedin.com /in/ada" and "Taipei,Taiwan".
+        let broken = c == ' ' && (next == '@' && text[at..].contains(".") || next == '/' && !text[at..].starts_with("/ ")) && resume.chars.starts(resume.chars.last_word(out), { a => resume.chars.is_lower(a) }) && resume.chars.last_word(out).contains(".")
+        if !broken { out.push(text[at - d.len..at]) }
+        if c == ',' && resume.chars.is_upper(next) { out.push(" ") }
+    }
+    (mended(with_bars(out)), dropped)
+}
+
+/// "Casper, WY 1 (307) 555-0156 I ada@example.com" and "2014 - 20191 Casper, WY": a bar between two parts
+/// of an address or after dates, taken for a one, an I or a slash.
+priv fn with_bars(text: str) -> str {
+    let words = std.text.split_whitespace(text)
+    let address = text.contains("@")
+    let changed = false
+    for i in 1..words.len() {
+        if i + 1 >= words.len() { break }
+        let before = std.text.join([words[k].clone() for k in 0..i], " ")
+        if words[i].len() == 5 && words[i].ends_with("1") && words[i - 1] == "-" && resume.dates.split("$before ${words[i][..4]}") is .Some(r) && r.rest == "" {
+            words[i] = "${words[i][..4]} |"
+            changed = true
+        } else if ["1", "I", "l", "\\", "/", "!"].any({ w => w == words[i] }) && (address || (resume.dates.split(before) is .Some(d) && d.rest == "") || resume.kinds.place(before) >= 4) {
+            words[i] = "|"
+            changed = true
+        }
+    }
+    if changed { std.text.join(words, " ") } else { text.clone() }
+}
+
+/// The weight of the running text, which the long lines are set in.
+priv fn usual_weight(found: Vec<(Spot, str, bool)>) -> f64 {
+    let all: Vec<f64> = [f.0.heavy for f in found if f.0.heavy > 0.0 && resume.chars.word_count(f.1) >= 6]
+    if all.len() < 4 { all = [f.0.heavy for f in found if f.0.heavy > 0.0] }
+    if all.is_empty() { return 0.0 }
+    all.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    all[all.len() / 2]
+}
+
+/// Bold type has strokes a third wider than plain type, and a scan blurs that by half at most.
+priv fn is_heavy(weight: f64, usual: f64) -> bool { usual > 0.0 && weight > usual * 1.19 }
+
+/// The way most long lines run.
+priv fn way_of(found: Vec<(Spot, str, bool)>) -> f64 {
+    let ways: Vec<f64> = []
+    for f in found { if f.1.len() >= 8 { ways.push((f.0.y1 - f.0.y0).atan2(f.0.x1 - f.0.x0)) } }
+    ways.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    if ways.is_empty() { 0.0 } else { ways[ways.len() / 2] }
+}
+
+/// How much steeper than the page the long lines around this one run. A page that does not lie flat bends
+/// its rows, and the dates across from a name end up on the line above it.
+priv fn bend_at(found: Vec<(Spot, str, bool)>, s: Spot, cos: f64, sin: f64) -> f64 {
+    let at = s.y0 * cos - s.x0 * sin
+    let rise = 0.0
+    let run = 0.0
+    for f in found {
+        let q: view Spot = f.0
+        let from = q.y0 * cos - q.x0 * sin
+        let long = (q.x1 - q.x0) * cos + (q.y1 - q.y0) * sin
+        if (from - at).abs() > s.tall * 12.0 || long < q.tall * 12.0 { continue }
+        rise += (q.y1 * cos - q.x1 * sin - from) * long
+        run += long * long
+    }
+    if run > 0.0 { rise / run } else { 0.0 }
+}
+
+/// The lines turned level, whichever way up the page lay.
+priv fn upright(found: Vec<(Spot, str, bool)>, w: f64, h: f64, turn: f64, rough: bool) -> resume.layout.Sheet {
+    let cos = turn.cos()
+    let sin = turn.sin()
+    let sideways = cos.abs() < 0.7
+    let across = if sideways { h } else { w }
+    let k = 612.0 / across.max(1.0)
+    let sheet = resume.layout.Sheet { width: 612.0, height: (if sideways { w } else { h }) * k, seen: true }
+    let left: f64 = 1.0e9
+    let top: f64 = 1.0e9
+    for f in found {
+        let x = f.0.x0 * cos + f.0.y0 * sin
+        let y = f.0.y0 * cos - f.0.x0 * sin
+        left = left.min(x)
+        top = top.min(y)
+    }
+    // A page lying on its side is measured from its own corner again.
+    let dx = if left < 0.0 || sideways || cos < 0.0 { left - 20.0 } else { 0.0 }
+    let dy = if top < 0.0 || sideways || cos < 0.0 { top - 40.0 } else { 0.0 }
+    let usual = usual_weight(found)
+    for (s, text, unsure) in found {
+        if std.text.trim(text).is_empty() { continue }
+        let x = (s.x0 * cos + s.y0 * sin - dx) * k
+        let y = (s.y0 * cos - s.x0 * sin - dy) * k - bend_at(found, s, cos, sin) * (x - 306.0)
+        let long = (s.x1 - s.x0).hypot(s.y1 - s.y0) * k
+        // A box is a line high; its letters are three quarters of that.
+        let whole = resume.layout.Piece { text: text.clone(), x0: x, x1: x + long, y: y - s.tall * k * 0.2, size: (s.tall * k * 0.9).max(4.0), unsure: unsure || rough, heavy: is_heavy(s.heavy, usual) }
+        // "Project Man- 2014 - 2017" over "ager": the dates stand across from a word cut in two.
+        if resume.dates.split(text) is .Some(d) && d.rest.len() > 2 && text.starts_with(d.rest) && d.rest.ends_with("-") && !d.rest.ends_with(" -") {
+            let at = x + long * d.rest.len().to_f64() / text.len().to_f64()
+            sheet.pieces.push(resume.layout.Piece { text: d.rest.clone(), x1: at, ..whole.clone() })
+            sheet.pieces.push(resume.layout.Piece { text: resume.chars.trim(text[d.rest.len()..]).to_owned(), x0: at + whole.size * 2.0, ..whole.clone() })
+        } else { sheet.pieces.push(whole) }
+        if s.mark > 0.0 { sheet.pieces.push(resume.layout.Piece { text: "•", x0: x - s.mark * k, x1: x - s.mark * k + 3.0, y: y - s.tall * k * 0.2, size: (s.tall * k * 0.9).max(4.0) }) }
+        if s.rule_long > 0.0 { sheet.rules.push(resume.layout.Rule { x0: x, x1: x + s.rule_long * k, y: y + s.rule * k }) }
+    }
+    // The boxes around one size of type differ by a letter that hangs or stands tall.
+    let sizes: Vec<f64> = [p.size for p in sheet.pieces]
+    sizes.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    if !sizes.is_empty() {
+        let usual = sizes[sizes.len() / 2]
+        for p in mut sheet.pieces { if p.size < usual * 1.32 && p.size > usual * 0.7 { p.size = usual } }
+    }
+    sheet
+}

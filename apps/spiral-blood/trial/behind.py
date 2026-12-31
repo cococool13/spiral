@@ -13,11 +13,6 @@ class App:
         self.folder = os.path.join(FOLDER, name)
         if fresh: shutil.rmtree(self.folder, ignore_errors=True)
         os.makedirs(os.path.join(self.folder, "data"), exist_ok=True)
-        if name != "picker":
-            # Past the picker, as at every start but the first.
-            done = os.path.join(FOLDER, "picker/data/spiral.json")
-            if not os.path.exists(done): p = App("picker"); time.sleep(2); p.do("continue", 2); p.end()
-            shutil.copy(done, os.path.join(self.folder, "data"))
         if before: before(os.path.join(self.folder, "data"))
         self.log = os.path.join(self.folder, "app.log")
         out = open(self.log, "w")

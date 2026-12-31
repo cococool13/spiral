@@ -1,0 +1,89 @@
+/// What the PDF and the Word file both have to know about a page: what each block is, the order to
+/// read them in, and where a link leads.
+namespace press
+
+@derive(Copy, Eq)
+enum Part { Name, Headline, Contact, Section, Entry, When, Mark, Point, Prose, Line }
+
+priv fn part_of(b: Block) -> Part {
+    match b.id { "name" => return .Name, "headline" => return .Headline, "contact" => return .Contact, _ => {} }
+    if b.name == "title" { return .Section }
+    match b.place { .Mark => return .Mark, .Rail | .Edge => return .When, .Body => {} }
+    if b.name == "head" || b.name.starts_with("head-") { return .Entry }
+    if b.id.contains("-b-") || b.indent > 0.0 { .Point } else { .Prose }
+}
+
+/// A block and the lines of it that are on one sheet, as places in `Fitted.lines`.
+@derive(Copy)
+struct Piece { block: u64, sheet: u64, from: u64, to: u64 }
+
+/// Every piece in the order a person reads them, along each line and then down: what hangs in the margin
+/// comes just before the text it stands beside, and what is at the far edge just after. Going back along
+/// a line would run words together.
+priv fn pieces(f: Fitted) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let edge: Vec<Piece> = []
+    let from: u64 = 0
+    while from < f.lines.len() {
+        let l = f.lines[from]
+        let to = from + 1
+        while to < f.lines.len() && f.lines[to].block == l.block && f.lines[to].sheet == l.sheet { to += 1 }
+        let piece = Piece { block: l.block, sheet: l.sheet, from, to }
+        from = to
+        let place = f.blocks[l.block].place
+        if place is .Edge { edge.push(piece); continue }
+        out.push(piece)
+        if place is .Body {
+            out.append_copy(edge)
+            edge.clear()
+        }
+    }
+    out.append_copy(edge)
+    out
+}
+
+fn Say.leads(s: Say) -> Option<str> {
+    let words = s.text.trim()
+    if words.is_empty() || words.contains(" ") { return .None }
+    if s.spot == "email" && words.contains("@") { return .Some("mailto:${escaped(words)}") }
+    if !s.spot.starts_with("link-") || !words.contains(".") { return .None }
+    .Some(if words.contains("://") { escaped(words) } else { "https://${escaped(words)}" })
+}
+
+/// `address` with everything a URL can't hold written as `%C3%A9`.
+priv fn escaped(address: str) -> str {
+    let out: Vec<u8> = []
+    let b: [u8] = address
+    for c in b {
+        if c > 32 && c < 127 && c != '"' && c != '<' && c != '>' && c != '\\' && c != '^' && c != '`' && c != '{' && c != '|' && c != '}' { out.push(c); continue }
+        out.push('%')
+        for half in [c >> 4, c & 15] { out.push(if half < 10 { '0' + half } else { 'A' + half - 10 }) }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// The language of the sentences on the page, as `en` or `pt-BR`.
+priv fn language(f: Fitted) -> str needs { Sys, mac.Cf } {
+    let all = ""
+    for b in f.blocks { if part_of(b) is .Point | .Prose { for s in b.says { all.push(s.text) }; all.push(" ") } }
+    // Too few words to tell Danish from a list of names.
+    if all.len() < 80 { return "en" }
+    let text = cf_text(all)
+    defer mac.Cf.release(text)
+    let .Some(found) = Sys.language(text, move mac.Range { at: 0, len: utf16_len(all) }) else { return "en" }
+    defer mac.Cf.release(found)
+    text_of(found)
+}
+
+priv fn text_of(s: mac.Obj) -> str needs { Sys, mac.Cf } {
+    let .Some(data) = Sys.utf8(.None, s, UTF8, '?') else { return "" }
+    defer mac.Cf.release(data)
+    std.text.from_utf8_lossy(mac.bytes(data))
+}
+
+/// The words on one line.
+pub fn Press.words(p: Press, f: Fitted, l: Placed) -> str {
+    let all = ""
+    for s in f.blocks[l.block].says { all.push(s.text) }
+    all[byte_at(all, l.from)..byte_at(all, l.to)].trim().clone()
+}

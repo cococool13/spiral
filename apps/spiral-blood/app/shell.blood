@@ -59,8 +59,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         let asked = screen is .Activate
         // The license screen has a way back to the pictures, for whoever has them.
-        let covered = if asked { !s.prefs.tools.any({ t => t == .Wallpaper }) } else { s.tool().is_some() && s.desk.sheet.is_some() }
-        if !covered {
+        if !asked || s.prefs.tools.any({ t => t == .Wallpaper }) {
             pill(s, mut v)
             for i in 0..s.prefs.tools.len() {
                 v.key(.Char { ch: '1' + i.to_u32() }, ui.Mods { cmd: true }, .Prefs { m: .Open { tool: s.prefs.tools[i] } })

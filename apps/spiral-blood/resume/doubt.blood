@@ -1,0 +1,292 @@
+/// What the shape of a document says about how it was read: an entry without what all the others have,
+/// jobs in a list, a list under a job. A page nobody foresaw goes wrong in these ways, whatever its words.
+namespace resume.doubt
+
+/// Marks everything the finished document gives a reason to look at again.
+pub fn about(doc: resume.Doc, mut notes: resume.entries.Notes) {
+    if notes.seen { misreadings(doc, mut notes) }
+    odd_gaps(doc, notes.seen, mut notes)
+    odd_shapes(doc, mut notes)
+    strays(doc, mut notes)
+}
+
+/// Marks what does not fit the rest of its section, once for each place.
+priv fn strays(doc: resume.Doc, mut notes: resume.entries.Notes) {
+    alone("experience", doc.experience, doc.education.is_empty(), mut notes)
+    alone("projects", doc.projects, doc.education.is_empty(), mut notes)
+    alone("leadership", doc.leadership, doc.education.is_empty(), mut notes)
+    for i in 0..doc.extras.len() { alone("extras.$i.entries", doc.extras[i].entries, doc.education.is_empty(), mut notes) }
+    missing("education", "institution", [s.institution != "" for s in doc.education], mut notes)
+    missing("education", "credential", [s.credential != "" for s in doc.education], mut notes)
+    missing("education", "location", [s.location != "" for s in doc.education], mut notes)
+    // "Valencia, España" in large type over the name.
+    let name = doc.contact.name
+    if resume.kinds.place(name) >= 3 { mark("contact.name", "This may not be a name", mut notes) }
+    starts_over(doc.experience, mut notes)
+    lists(doc, mut notes)
+    // What was taken in by one section is gone from another.
+    if doc.projects.is_empty() && notes.flags.any({ f => f.why == OVER }) { mark("projects", "Projects may be among the jobs", mut notes) }
+    if notes.flags.any({ f => f.why == JOBS }) { mark("experience", "Some jobs may be in another section", mut notes) }
+    if doc.skills.is_empty() && notes.flags.any({ f => f.why == LIST }) { mark("skills", "The skills may be under an entry", mut notes) }
+}
+
+priv const OVER: str = "The dates start over here: this may belong in another section"
+priv const JOBS: str = "Some of these may be jobs"
+priv const LIST: str = "These lines may be a list of their own"
+
+priv fn mark(place: str, why: str, mut notes: resume.entries.Notes) { if !notes.flags.any({ f => f.place == place || place.starts_with("${f.place}.") }) { notes.say(place, why) } }
+
+/// Marks the few that are without something the others have.
+priv fn missing(place: str, field: str, has: [bool], mut notes: resume.entries.Notes) {
+    let some = [true for h in has if h].len()
+    if some == has.len() || !(has.len() == 2 && some == 1 || has.len() >= 3 && some * 3 >= has.len() * 2) { return }
+    for i in 0..has.len() { if !has[i] { mark("$place.$i.$field", "The others have one", mut notes) } }
+}
+
+priv fn alone(place: str, roles: [resume.Role], no_schools: bool, mut notes: resume.entries.Notes) {
+    missing(place, "title", [r.title != "" for r in roles], mut notes)
+    missing(place, "organization", [r.organization != "" for r in roles], mut notes)
+    missing(place, "location", [r.location != "" for r in roles], mut notes)
+    for i in 0..roles.len() {
+        let r: view resume.Role = roles[i]
+        if is_blank(r.start) && is_blank(r.end) && place == "experience" { mark("$place.$i", "This job has no dates", mut notes) }
+        if place == "experience" && no_schools && resume.kinds.degree(r.title) >= 4 && resume.kinds.school(r.organization) >= 4 { mark("$place.$i", "This may be a school", mut notes) }
+        // "Conversation Partner (Since)".
+        let low = std.text.lower(r.title)
+        if ["(since)", "(desde)", "(depuis)", "(seit)", "(sinds)", "(dal)", "(od)", "(until)", "(to)"].any({ w => low.ends_with(w) }) { mark("$place.$i.title", "Part of the dates may be in the name", mut notes) }
+        // "RECENT PROJECTS forecastkit".
+        if opens_with_a_heading(r.title) || opens_with_a_heading(r.organization) { mark("$place.$i", "A heading may have been read into this", mut notes) }
+        // Skills, one to a line, under the last thing before them.
+        let short = r.bullets.count({ b => resume.chars.word_count(b.text) <= 4 })
+        if r.bullets.len() >= 6 && short * 5 >= r.bullets.len() * 4 { mark("$place.$i", LIST, mut notes) }
+        // "Voile", "Lecture, Danse bretonne".
+        if place == "leadership" && is_blank(r.start) && is_blank(r.end) && r.bullets.is_empty() && r.location == "" { mark("$place.$i", "This may be no role", mut notes) }
+    }
+}
+
+priv fn opens_with_a_heading(name: str) -> bool {
+    let words = std.text.split_whitespace(name)
+    for n in [3u64, 2, 1] {
+        if n >= words.len() { continue }
+        let first = std.text.join([words[k].clone() for k in 0..n], " ")
+        if first.len() > 5 && !resume.chars.any(first, { c => resume.chars.is_lower(c) }) && resume.chars.any(name, { c => resume.chars.is_lower(c) }) && resume.headings.heading_of(first) is .Some(_) { return true }
+    }
+    false
+}
+
+/// Jobs run from the last to the first. Where one is much later than the job before it, the page has
+/// begun something else: projects, or roles held for nothing.
+priv fn starts_over(jobs: [resume.Role], mut notes: resume.entries.Notes) {
+    let at = jobs.len()
+    for i in 1..jobs.len() {
+        let a = jobs[i - 1].start.year ?? return
+        let b = jobs[i].start.year ?? return
+        if b > a + 1 {
+            if at < jobs.len() { return }
+            at = i
+        }
+    }
+    // One jump, and jobs in their order either side of it.
+    if at < 2 { return }
+    for i in at..std.num.min(jobs.len(), at + 4) { if resume.kinds.title(jobs[i].title) < 3 { mark("experience.$i", OVER, mut notes) } }
+}
+
+priv fn lists(doc: resume.Doc, mut notes: resume.entries.Notes) {
+    for i in 0..doc.extras.len() {
+        let e: view resume.Extra = doc.extras[i]
+        if !e.lines.is_empty() && spans([b.text.clone() for b in e.lines], false) { mark("extras.$i", "These lines may be entries of their own", mut notes) }
+        if !doc.education.is_empty() || e.entries.is_empty() { continue }
+        let schools = e.entries.count({ r => std.num.max(resume.kinds.school(r.organization), resume.kinds.degree(r.title)) >= 4 })
+        if schools * 2 > e.entries.len() { mark("extras.$i", "These may be schools", mut notes) }
+    }
+    if spans(doc.awards, true) { mark("awards", JOBS, mut notes) }
+    for i in 0..doc.skills.len() { if spans(doc.skills[i].items, true) { mark("skills.$i", JOBS, mut notes) } }
+    for i in 0..doc.education.len() { if spans([b.text.clone() for b in doc.education[i].notes], true) { mark("education.$i.notes", "Some of these may be entries of their own", mut notes) } }
+}
+
+/// Whether two lines of a list, and a fifth of it, give when something began and when it ended, and
+/// nothing else or as an entry would. A certificate runs from one year to another too, so only where
+/// `jobs` could not be meant does the name of one count.
+priv fn spans(lines: [str], jobs: bool) -> bool {
+    let some: u64 = 0
+    for l in lines { if l.len() < 160 && resume.dates.split(l) is .Some(r) && !is_blank(r.start) && (r.rest == "" || l.contains(" | ") || jobs && resume.chars.word_count(r.rest) <= 8 && resume.kinds.title(r.rest) >= 3) { some += 1 } }
+    // "The Wentworth Harbor Hotel, Feb 2017–Current": no award lasts, and three together do not.
+    let long = if jobs { [true for l in lines if l.len() < 160 && resume.dates.split(l) is .Some(r) && !is_blank(r.start)].len() } else { 0 }
+    (some >= 2 || long >= 3) && std.num.max(some, long) * 5 >= lines.len()
+}
+
+priv fn is_blank(d: resume.DateMark) -> bool { d.raw == "" && !d.present }
+
+/// Marks the words a camera often gets wrong and no spelling can put right.
+priv fn misreadings(doc: resume.Doc, mut notes: resume.entries.Notes) {
+    let why = "The picture may have been misread here"
+    odd_roles("experience", doc.experience, why, mut notes)
+    odd_roles("projects", doc.projects, why, mut notes)
+    odd_roles("leadership", doc.leadership, why, mut notes)
+    for i in 0..doc.extras.len() {
+        odd_roles("extras.$i.entries", doc.extras[i].entries, why, mut notes)
+        for n in 0..doc.extras[i].lines.len() { if is_misread(doc.extras[i].lines[n].text) { notes.say("extras.$i.lines.$n", why) } }
+    }
+    for i in 0..doc.awards.len() { if is_misread(doc.awards[i]) { notes.say("awards.$i", why) } }
+    if is_misread(doc.contact.name) { notes.say("contact.name", why) }
+    // "617-555.0133": nobody writes a number two ways at once.
+    if doc.contact.phone.contains("-") && doc.contact.phone.contains(".") { notes.say("contact.phone", why) }
+    if is_misread(doc.summary) { notes.say("summary", why) }
+}
+
+priv fn odd_roles(place: str, roles: [resume.Role], why: str, mut notes: resume.entries.Notes) {
+    for i in 0..roles.len() {
+        for n in 0..roles[i].bullets.len() { if is_misread(roles[i].bullets[n].text) { notes.say("$place.$i.bullets.$n", why) } }
+    }
+}
+
+/// "3l" for "31", "S7M" for "$7M", "Il" for "II", or a quotation that never ends.
+priv fn is_misread(text: str) -> bool {
+    if text.count("\"") % 2 == 1 { return true }
+    let (from, to) = resume.chars.next_word(text, 0)
+    while from < to {
+        let word = resume.chars.trim_by(text[from..to], { c => !resume.chars.is_alnum(c) })
+        if word == "Il" || word == "lI" || word == "Ill" { return true }
+        let digits: u64 = 0
+        let slips: u64 = 0
+        let others: u64 = 0
+        for c in word.chars() { if c >= '0' && c <= '9' { digits += 1 } else if c == 'l' || c == 'I' || c == 'O' || c == 'o' { slips += 1 } else { others += 1 } }
+        if digits > 0 && slips > 0 && others == 0 { return true }
+        if digits > 0 && word.starts_with("S") && (word.ends_with("M") || word.ends_with("K") || word.ends_with("k") || word.ends_with("B")) { return true }
+        let (a, b) = resume.chars.next_word(text, to)
+        from = a
+        to = b
+    }
+    false
+}
+
+/// Marks what the rest of the page says is not whole: one date where the other jobs have two, and a
+/// skill as long as a list.
+priv fn odd_gaps(doc: resume.Doc, seen: bool, mut notes: resume.entries.Notes) {
+    let whole: u64 = 0
+    let missed: u64 = 0
+    for r in doc.experience { if !is_blank(r.start) && !is_blank(r.end) { whole += 1 } }
+    for i in 0..doc.experience.len() {
+        let r: view resume.Role = doc.experience[i]
+        if r.title == "" && r.organization != "" { notes.say("experience.$i.title", "No job title was found") }
+        if r.organization == "" && r.title != "" { notes.say("experience.$i.organization", "No employer was found") }
+        if whole * 3 < doc.experience.len() || whole < 2 || !is_blank(r.start) { continue }
+        if is_blank(r.end) {
+            notes.say("experience.$i", "The other jobs have dates")
+            missed += 1
+        } else { notes.say("experience.$i.end", "The other jobs have two dates") }
+    }
+    // What is lost in one job turns up in the next.
+    if seen && missed >= 2 { notes.say("experience", "Parts of the picture could not be read") }
+    for i in 0..doc.education.len() { if doc.education[i].institution == "" { notes.say("education.$i.institution", "No school was found") } }
+    for i in 0..doc.skills.len() {
+        for n in 0..doc.skills[i].items.len() {
+            let item: view str = doc.skills[i].items[n]
+            if seen && resume.chars.word_count(item) >= 6 && capitals(item) >= 4 { notes.say("skills.$i.items.$n", "This may be several skills") }
+        }
+    }
+}
+
+priv const CUT: str = "This may not be whole"
+priv const TWO: str = "This may hold more than one thing"
+
+priv const MARKS: str = "A mark here may have been misread"
+
+/// Marks what is shaped like nothing a person writes: a bracket nobody closed, a name that ends in
+/// "and", dates inside a name, or a line that starts in the middle of a sentence.
+priv fn odd_shapes(doc: resume.Doc, mut notes: resume.entries.Notes) {
+    odd_shapes_in("experience", doc.experience, mut notes)
+    odd_shapes_in("projects", doc.projects, mut notes)
+    odd_shapes_in("leadership", doc.leadership, mut notes)
+    for i in 0..doc.extras.len() {
+        odd_shapes_in("extras.$i.entries", doc.extras[i].entries, mut notes)
+        let lower = [true for b in doc.extras[i].lines if opens_small(b.text)].len()
+        for n in 0..doc.extras[i].lines.len() {
+            let text: view str = doc.extras[i].lines[n].text
+            if is_cut(text) || (lower == 1 && doc.extras[i].lines.len() > 1 && opens_small(text)) { notes.say("extras.$i.lines.$n", CUT) } else if holds_an_entry(text) { notes.say("extras.$i.lines.$n", TWO) }
+        }
+    }
+    if notes.seen { odd_marks(doc, mut notes) }
+    for i in 0..doc.education.len() {
+        let s: view resume.School = doc.education[i]
+        for (field, text) in [("institution", s.institution.clone()), ("credential", s.credential.clone()), ("location", s.location.clone())] { if let_doubt(text) is .Some(why) { notes.say("education.$i.$field", why) } }
+        for n in 0..s.notes.len() { if holds_an_entry(s.notes[n].text) { notes.say("education.$i.notes.$n", TWO) } }
+    }
+    for i in 0..doc.skills.len() {
+        for n in 0..doc.skills[i].items.len() {
+            let item: view str = doc.skills[i].items[n]
+            if notes.seen && resume.chars.word_count(item) >= 9 || resume.wrap.ends_a_sentence(item) && resume.chars.word_count(item) >= 4 { notes.say("skills.$i.items.$n", "This may be no skill") }
+        }
+    }
+    for i in 0..doc.awards.len() { if is_cut(doc.awards[i]) { notes.say("awards.$i", CUT) } }
+}
+
+priv fn odd_shapes_in(place: str, roles: [resume.Role], mut notes: resume.entries.Notes) {
+    let dated = [true for r in roles if !is_blank(r.start) || !is_blank(r.end)].len()
+    for i in 0..roles.len() {
+        let r: view resume.Role = roles[i]
+        for (field, text) in [("title", r.title.clone()), ("organization", r.organization.clone()), ("location", r.location.clone())] { if let_doubt(text) is .Some(why) { notes.say("$place.$i.$field", why) } }
+        if place != "experience" && dated >= 2 && dated * 3 >= roles.len() * 2 && is_blank(r.start) && is_blank(r.end) { notes.say("$place.$i", "The others have dates") }
+        let lower = [true for b in r.bullets if opens_small(b.text)].len()
+        for n in 0..r.bullets.len() {
+            let text: view str = r.bullets[n].text
+            if holds_an_entry(text) { notes.say("$place.$i.bullets.$n", TWO) } else if is_cut(text) || (lower == 1 && r.bullets.len() > 1 && opens_small(text)) { notes.say("$place.$i.bullets.$n", CUT) }
+        }
+    }
+}
+
+/// What a picture leaves behind where a mark was misread: a quote that opens and never closes, one title
+/// of a list without its quotes, "CA: Chapter President" and "SEEP/W. LPILE".
+priv fn odd_marks(doc: resume.Doc, mut notes: resume.entries.Notes) {
+    for i in 0..doc.extras.len() {
+        let lines: view Vec<resume.Bullet> = doc.extras[i].lines
+        let quoted = [true for b in lines if b.text.count("\"") >= 2].len()
+        for n in 0..lines.len() {
+            let marks = lines[n].text.count("\"")
+            if marks % 2 == 1 || (marks == 0 && quoted * 2 >= lines.len() && lines.len() > 1) { notes.say("extras.$i.lines.$n", MARKS) }
+        }
+        odd_marks_in("extras.$i.entries", doc.extras[i].entries, mut notes)
+    }
+    odd_marks_in("experience", doc.experience, mut notes)
+    odd_marks_in("projects", doc.projects, mut notes)
+    for i in 0..doc.skills.len() { for n in 0..doc.skills[i].items.len() { if doc.skills[i].items[n].contains(". ") && resume.chars.word_count(doc.skills[i].items[n]) <= 6 { notes.say("skills.$i.items.$n", TWO) } } }
+}
+
+priv fn odd_marks_in(place: str, roles: [resume.Role], mut notes: resume.entries.Notes) {
+    for i in 0..roles.len() {
+        for (field, text) in [("title", roles[i].title.clone()), ("organization", roles[i].organization.clone())] {
+            let first = resume.chars.first_word(text)
+            let odd = resume.chars.ends(text, { c => c == ':' || c == ';' }) || text.ends_with(".") && !resume.chars.last_word(text)[..resume.chars.last_word(text).len() - 1].contains(".") && resume.chars.last_word(text).len() > 6
+            if odd || first.len() == 3 && first.ends_with(":") && resume.kinds.is_code(first[..2]) || resume.kinds.is_code(text) || resume.kinds.place(text) >= 4 { notes.say("$place.$i.$field", MARKS) }
+        }
+    }
+}
+
+priv fn opens_small(s: str) -> bool { resume.chars.starts(s, { c => resume.chars.is_lower(c) }) }
+
+priv fn is_cut(s: str) -> bool { s.count("(") != s.count(")") && !resume.chars.starts(s, { c => c >= '0' && c <= '9' }) || resume.wrap.dangles(s) }
+
+/// "Budget of 3.8 M€ 2015 - 2019 | Harbour Foods": the next entry, taken in with a line.
+priv fn holds_an_entry(s: str) -> bool {
+    if resume.chars.word_count(s) < 6 || !(s.contains(" | ") || s.contains(" · ") || s.contains(" • ")) { return false }
+    resume.dates.split(s) is .Some(r) && r.start.year is .Some(_) && (r.end.present || r.end.year is .Some(_))
+}
+
+priv fn let_doubt(name: str) -> Option<str> {
+    if name == "" { return .None }
+    if is_cut(name) || opens_small(name) && name.contains(" ") && !name.starts_with("dir. ") { return .Some(CUT) }
+    if resume.chars.word_count(name) > 14 || name.contains(" | ") { return .Some(TWO) }
+    .None
+}
+
+priv fn capitals(text: str) -> u64 {
+    let count: u64 = 0
+    let (from, to) = resume.chars.next_word(text, 0)
+    while from < to {
+        if resume.chars.starts(text[from..to], { c => resume.chars.is_upper(c) }) { count += 1 }
+        let (a, b) = resume.chars.next_word(text, to)
+        from = a
+        to = b
+    }
+    count
+}

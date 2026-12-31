@@ -1,0 +1,81 @@
+/// What the reader was unsure of, shown where it stands on the page. The doubts stay with the file they
+/// are about, so they are there again tomorrow, and one is over when the words change or the person says
+/// they are right.
+namespace page
+
+/// Finds every doubt that still holds: the page says what the file was read as.
+fn Page.doubt(mut p: Page) {
+    p.flags = []
+    let files: u64 = 0
+    for i in 0..p.sources.len() {
+        if p.sources[i].is_yours() { continue }
+        if !p.sources[i].flags.is_empty() {
+            let told = resume.told(p.sources[i], files)
+            for f in p.sources[i].flags {
+                let spot = spot_of(told, f.place)
+                let said = said_at(told, spot)
+                if said.is_empty() || said_at(p.doc, spot) != said { continue }
+                p.flags.push(Flag { spot, why: f.why.clone(), source: i, place: f.place.clone() })
+            }
+        }
+        files += 1
+    }
+}
+
+/// The person looked, and it is right.
+fn Page.settle(mut p: Page, spot: str) {
+    for f in p.flags { if f.spot == spot { p.sources[f.source].flags.retain { g => g.place != f.place } } }
+    p.flags.retain { f => f.spot != spot }
+}
+
+priv fn said_at(d: resume.Doc, spot: str) -> str { if line(d, spot) is .Some(b) { b.words().to_owned() } else { text_at(d, spot) ?? "" } }
+
+/// The spot of a place the reader names, such as `experience.0.title`. A doubt about a whole entry or
+/// section stands at its first words.
+priv fn spot_of(d: resume.Doc, place: str) -> str {
+    let parts = place.split(".")
+    let n: Vec<u64> = [(try std.num.parse_u64(s)).ok() ?? 0 for s in parts]
+    let at = if n.len() > 1 { n[1] } else { 0 }
+    let part = if parts.len() > 2 { parts[2].clone() } else { "" }
+    let k = if n.len() > 3 { n[3] } else { 0 }
+    match parts[0] {
+        "contact" => match if parts.len() > 1 { parts[1].clone() } else { "" } {
+            "email" => "email"
+            "phone" => "phone"
+            "location" => "location"
+            "links" => "link-${if n.len() > 2 { n[2] } else { 0 }}"
+            _ => "name"
+        }
+        "headline" => "headline"
+        "summary" => "summary"
+        "skills" => "skills-$at-0"
+        "awards" => "awards-$at"
+        "interests" => "interests-$at"
+        "experience" => in_entry(d.experience, at, part, k)
+        "projects" => in_entry(d.projects, at, part, k)
+        "leadership" => in_entry(d.leadership, at, part, k)
+        "education" => {
+            if at >= d.education.len() { return "" }
+            let s: view resume.School = d.education[at]
+            let own = match part { "institution" => "who", "credential" => "what", "location" => "place", "start" => "start", "end" => "end", _ => "" }
+            if part == "notes" { return if k < s.notes.len() { s.notes[k].id.clone() } else { "" } }
+            if own.is_empty() { own = if s.credential.is_empty() { "who" } else { "what" } }
+            "${s.id}.$own"
+        }
+        "extras" => {
+            if at >= d.extras.len() { return "" }
+            let x: view resume.Extra = d.extras[at]
+            if part == "lines" || (part.is_empty() && x.entries.is_empty()) { return if k < x.lines.len() { x.lines[k].id.clone() } else { "" } }
+            in_entry(x.entries, k, if parts.len() > 4 { parts[4].clone() } else { "" }, if n.len() > 5 { n[5] } else { 0 })
+        }
+        _ => ""
+    }
+}
+
+priv fn in_entry(all: Vec<resume.Role>, at: u64, part: str, k: u64) -> str {
+    if at >= all.len() { return "" }
+    let r: view resume.Role = all[at]
+    if part == "bullets" { return if k < r.bullets.len() { r.bullets[k].id.clone() } else { "" } }
+    let own = match part { "organization" => "who", "title" => "what", "location" => "place", "start" => "start", "end" => "end", _ => if r.title.is_empty() { "who" } else { "what" } }
+    "${r.id}.$own"
+}

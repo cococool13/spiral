@@ -1,0 +1,684 @@
+@ a01 | nurse
+N Marisol Quintanilla | Registered Nurse, Cardiac Step-Down | marisol.quintanilla@example.com | (505) 555-0148 | Albuquerque, NM | 
+S Cardiac nurse with nine years at the bedside, the last four training new graduates on telemetry. Calm in a code and careful with a chart.
+X Charge Nurse, Cardiac Step-Down | Sandia Crest Medical Center | Albuquerque, NM | 2020-06 | now
+- Lead a 32-bed unit on nights with a team of seven nurses and three technicians.
+- Cut missed telemetry alarms by 41% after rewriting the hand-off sheet with two colleagues.
+- Precept four new graduate nurses a year; all but one are still on the unit.
+- Sit on the falls committee, which brought falls from 3.1 to 1.8 per 1,000 patient days.
+X Staff Nurse, Medical-Surgical | Rio Puerco General Hospital | Belen, NM | 2017-02 | 2020-05
+- Cared for five to six patients a shift, most recovering from abdominal surgery.
+- Started the unit's first sepsis screening log, later used by three other floors.
+X Certified Nursing Assistant | La Vida Care Home | Los Lunas, NM | 2014-08 | 2017-01
+- Bathed, fed and turned up to eleven residents a day.
+E University of New Mexico | Bachelor of Science in Nursing | Albuquerque, NM | 2015 | 2016-12
+E Central New Mexico Community College | Associate Degree in Nursing | Albuquerque, NM | 2012 | 2014
+K Clinical: Telemetry; Cardiac drips; Central line care; Wound vacs
+K Systems: Epic; Pyxis; Vocera
++ Licenses & Certifications
+. Registered Nurse, State of New Mexico, License R-55512
+. ACLS and BLS, American Heart Association, expires 2027
+. Progressive Care Certified Nurse (PCCN), 2021
++ Languages
+. Spanish (native)
+. English (fluent)
+
+@ a02 | trade
+N Dale Hutchins | | dale.hutchins@example.net | 304-555-0177 | Beckley, West Virginia |
+X Journeyman Electrician | Blue Ridge Industrial Electric | Beckley, WV | 2011-04 | now
+- Wire and commission 480V motor control centers for coal prep plants and sawmills.
+- Pulled 14 miles of cable on the Raleigh County hospital addition without a failed inspection.
+- Run a crew of 3 to 6 and do the layout, material lists and daily safety talk.
+X Apprentice Electrician | IBEW Local 466 | Charleston, WV | 2007-03 | 2011-03
+- Finished 8,000 hours across residential, commercial and industrial work.
+- Bent conduit, set boxes and pulled wire on two schools and a water plant.
+X Roof Bolter Operator | Cabin Creek Coal | Kanawha County, WV | 2003-06 | 2007-02
+- Worked underground on the hoot owl shift with no lost-time accidents.
+E Raleigh County Vocational Center | Certificate in Electrical Technology | Beckley, WV | 2002 | 2003
+K Conduit bending; Motor controls; PLC troubleshooting; Blueprint reading; Megger testing; Bucket truck
++ Certifications
+. West Virginia Master Electrician, 2016
+. OSHA 30-Hour Construction
+. MSHA Surface and Underground
+I Bluegill fishing; Coaching Little League; Old Ford trucks
+
+@ a03 | academic
+N Ingrid Solheim-Okafor | Associate Professor of Medieval History | i.solheim-okafor@example.edu | +1 607 555 0119 | Ithaca, New York | orcid.example.org/0000-0002-5550-1190
+X Associate Professor of History | Cayuga Lake University | Ithaca, NY | 2018-07 | now
+- Teach the medieval survey, a graduate seminar on parish records, and Latin palaeography.
+- Supervise five doctoral students, two of whom hold tenure-track posts.
+X Assistant Professor of History | Cayuga Lake University | Ithaca, NY | 2012-08 | 2018-06
+- Built the undergraduate manuscript lab with the library's special collections staff.
+X Postdoctoral Fellow | Institute for Northern Studies | Bergen, Norway | 2010-09 | 2012-07
+- Edited 212 letters from the Bryggen excavations for open publication.
+E University of Edinburgh | PhD in Medieval History | Edinburgh, Scotland | 2006 | 2010
+- Thesis: Grain, Debt and Kinship in the Norwegian Fjords, 1280–1350
+E University of Oslo | MA in History | Oslo, Norway | 2004 | 2006
++ Publications
+. "Counting Sheep in Sogn: Tithe Rolls as Household Records," Journal of Northern History 41 (2022): 88–117.
+. Debt Among Neighbours: Credit in Fjord Communities (Tidewater Academic Press, 2017).
+. "Who Signed for the Widow?" Scandinavian Legal Past 12 (2014): 5–29.
+. "A Runic Receipt from Bryggen," Notes on Script 9 (2011): 201–206.
++ Grants
+. Fellowship for University Teachers, National Humanities Fund, $60,000, 2021
+. Small Research Grant, Nordic Council of Letters, NOK 240,000, 2016
++ Languages
+. Norwegian, Latin, Old Norse, reading German
+A Hartwell Prize for Best First Book, 2018
+A Provost's Teaching Medal, 2015
+O EXA++K+
+
+@ a04 | student
+N Tobias Achterberg-Lund | | tobias.al@example.edu | (612) 555-0163 | Minneapolis, MN | github.com/tobias-al-example; linkedin.com/in/tobias-al-example
+E University of Minnesota Twin Cities | B.S. in Computer Science, Minor in Linguistics | Minneapolis, MN | 2023-09 | Expected May 2027
+- GPA: 3.71/4.00
+- Relevant coursework: Operating Systems, Compilers, Phonology, Probability
+X Software Engineering Intern | Northfield Grain Systems | Northfield, MN | 2026-06 | 2026-08
+- Wrote a Go service that reads moisture sensors in 60 grain bins and texts the operator when one drifts.
+- Replaced a nightly spreadsheet export with a live page used by nine elevators.
+X Teaching Assistant, Intro to Programming | University of Minnesota | Minneapolis, MN | 2025-01 | now
+- Hold two labs a week for 48 students and grade in Python and Java.
+P Loon | Personal project | | 2025-03 | 2025-10
+- A pronunciation trainer for Hmong tones, built with Swift and a small audio model.
+- 1,300 downloads and a 4.8 rating from learners.
+P Bus Whisperer | HackMN 2024 | | 2024-11 | 2024-11
+- Predicts late buses from five years of transit data; won second place of 61 teams.
+L Vice President | Linguistics Student Union | Minneapolis, MN | 2024-09 | now
+- Doubled attendance at the weekly problem night.
+K Languages: Python; Go; Java; Swift; SQL
+K Tools: Git; Docker; Postgres; Figma
+A Dean's List, Fall 2023 to Spring 2026
+O EXPLKA
+
+@ a05 | executive
+N Constance Abernathy-Reyes | Chief Operating Officer | constance@example.com | 212.555.0104 | New York, NY | linkedin.com/in/constance-abernathy-reyes
+S Operating executive who has run manufacturing, logistics and service businesses from $40M to $2.3B in revenue. Known for closing the gap between the plan and the plant floor, and for leaving behind managers who can do the job without me.
+X Chief Operating Officer | Halvorsen Home Brands | New York, NY | 2019-01 | now
+- Run eleven plants in four countries with 6,200 employees and a $1.4B cost base.
+- Raised on-time delivery from 81% to 96.5% in six quarters by moving planning out of headquarters and into the plants.
+- Closed two sites with every hourly worker offered a transfer or a year's pay.
+- Built the succession bench that filled nine of the last ten plant manager openings.
+X Senior Vice President, Supply Chain | Halvorsen Home Brands | New York, NY | 2015-03 | 2018-12
+- Renegotiated ocean freight across 14,000 containers a year, saving $38M.
+- Brought inventory down from 94 to 61 days while sales grew 12%.
+X Vice President of Operations | Merriweather Appliance Service | Columbus, OH | 2009-06 | 2015-02
+- Merged four regional dispatch centers into one, cutting repeat visits by a third.
+X Plant Manager | Tuscarawas Castings | New Philadelphia, OH | 2003-05 | 2009-05
+- Took a 340-person foundry from the worst safety record in the group to the best.
+X Production Supervisor | Tuscarawas Castings | New Philadelphia, OH | 1998-07 | 2003-04
+- Supervised the second-shift melt deck.
+E Kellogg-Lakeside School of Management | MBA | Chicago, IL | 2007 | 2009
+E Ohio Northern Technical University | B.S. Industrial Engineering | Ada, OH | 1994 | 1998
++ Board Service
+* Independent Director | Penobscot Paper Company | Bangor, ME | 2021 | now
+- Chair the operations and safety committee.
+* Trustee | Tuscarawas County Food Bank | New Philadelphia, OH | 2005 | 2012
+K Network design; Union negotiation; Lean; S&OP; Plant turnarounds; Mergers
+
+@ a06 | military
+N Terrence "TJ" Boudreaux | | tj.boudreaux@example.com | (910) 555-0191 | Fayetteville, NC |
+S Retired Army logistics NCO moving into civilian warehouse management. Twenty years of getting the right pallet to the wrong place on time anyway.
+X Sergeant First Class, Support Operations | U.S. Army, 82nd Sustainment Brigade | Fort Liberty, NC | 2017-10 | 2025-09
+- Managed $47M of vehicles, weapons and radios with zero loss across three change-of-command inventories.
+- Planned the movement of 1,100 soldiers and 214 vehicles to Poland in 19 days.
+- Rated top 5% of 38 senior NCOs by the brigade commander.
+X Staff Sergeant, Warehouse Supervisor | U.S. Army, 3rd Infantry Division | Fort Stewart, GA | 2011-05 | 2017-09
+- Ran a supply support activity that processed 900 requests a day.
+- Trained 26 soldiers as forklift and hazmat handlers.
+X Automated Logistical Specialist | U.S. Army | Camp Humphreys, South Korea | 2005-08 | 2011-04
+- Issued repair parts to five maintenance companies.
+E American Coastal College | B.A. in Transportation and Logistics Management | Online | 2016 | 2020
++ Security Clearance
+. Secret, active through 2028
++ Military Education
+. Senior Leader Course, Fort Gregg-Adams, 2018
+. Hazardous Materials Handler Course, 2012
+A Meritorious Service Medal
+A Army Commendation Medal (4 awards)
+K GCSS-Army; WMS; Forklift; Load planning; Inventory control; DoD 4160.21
+
+@ a08 | international | de
+N Friederike Baumgärtner | Bauingenieurin | f.baumgaertner@example.de | +49 711 555 0127 | Stuttgart |
+S Bauingenieurin mit zwölf Jahren Erfahrung im Brückenbau, Schwerpunkt Instandsetzung von Spannbetonbrücken.
+X Projektleiterin Brückenbau | Ingenieurbüro Neckartal GmbH | Stuttgart | 2018-04 | now
+- Leitung der Instandsetzung von 17 Autobahnbrücken mit einem Volumen von 42 Mio. Euro.
+- Verkürzung der Sperrzeiten um 23 % durch nächtliche Fertigteilmontage.
+- Führung eines Teams von acht Ingenieurinnen und Ingenieuren.
+X Statikerin | Hoffmann & Söhne Tragwerksplanung | Karlsruhe | 2013-10 | 2018-03
+- Berechnung und Prüfung von Tragwerken für Schulen, Hallen und Fußgängerbrücken.
+X Werkstudentin | Landesamt für Straßenwesen | Karlsruhe | 2011-05 | 2013-09
+- Auswertung von Bauwerksprüfungen nach DIN 1076.
+E Technische Hochschule Karlsruhe | Master of Science, Bauingenieurwesen | Karlsruhe | 2011 | 2013
+E Hochschule Biberach | Bachelor of Engineering, Bauingenieurwesen | Biberach | 2008 | 2011
+K Software: SOFiSTiK; Allplan; AutoCAD; MS Project
+K Normen: Eurocode 2; Eurocode 3; DIN 1076
++ Sprachen
+. Deutsch (Muttersprache)
+. Englisch (verhandlungssicher)
+. Französisch (Grundkenntnisse)
+I Bergwandern; Orgelspiel
+
+@ a09 | software
+N Priyanka Venkataraghavan | Staff Backend Engineer | priyanka.v@example.dev | +1 (415) 555-0136 | Oakland, CA | github.com/pvenkat-example; priyanka.example.dev
+S Backend engineer who likes payment systems, boring databases and small on-call rotations.
+X Staff Software Engineer | Ledgerline | San Francisco, CA | 2021-02 | now
+- Designed the double-entry ledger that now settles $9B a year across 31 currencies.
+- Took p99 write latency from 840 ms to 95 ms by moving reconciliation off the hot path.
+- Wrote the incident review process the whole company uses; repeat incidents fell by half.
+- Mentor two senior engineers toward staff.
+X Senior Software Engineer | Ledgerline | San Francisco, CA | 2018-05 | 2021-01
+- Built the refund API from first commit to 4,000 requests per second.
+- Moved 62 services from REST polling to an event stream without a maintenance window.
+X Software Engineer | Tern Mobility | Berkeley, CA | 2015-07 | 2018-04
+- Owned trip pricing for bike and scooter rentals in 14 cities.
+- Found and fixed a rounding bug that had undercharged riders by $212,000.
+E University of California, San Diego | B.S. Computer Engineering | La Jolla, CA | 2011 | 2015
+K Languages: Kotlin; Go; Python; SQL
+K Data: Postgres; Kafka; Redis; Snowflake
+K Infrastructure: Kubernetes; Terraform; AWS
++ Patents
+. US 11,555,019 B2: Conflict-free settlement of multi-currency transfers (2023)
++ Talks
+. "Your Ledger Is a Log," Strange Database Days, 2023
+. "Idempotency for People in a Hurry," PayConf, 2020
+
+@ a10 | food
+N Beaumont "Beau" Fontenot | Executive Chef | beau.fontenot@example.com | 504-555-0182 | New Orleans, LA |
+X Executive Chef | Pelican & Rye | New Orleans, LA | 2018-03 | now
+- Run a 90-seat dining room and a staff of 28 in the kitchen.
+- Hold food cost at 27.4% with a menu that changes every Thursday.
+- Buy whole animals from two farms in St. Tammany Parish.
+X Sous Chef | Commander's Table | New Orleans, LA | 2014-09 | 2018-02
+- Expedited 250 covers on a Friday and wrote the brunch menu.
+X Line Cook | Commander's Table | New Orleans, LA | 2012-01 | 2014-08
+X Prep Cook | Café Atchafalaya | Lafayette, LA | 2009-05 | 2011-12
+- Peeled more shrimp than I care to count.
+E Delgado Culinary Institute | Associate of Applied Science, Culinary Arts | New Orleans, LA | 2010 | 2012
+K Whole-animal butchery; Charcuterie; Menu costing; Scheduling; ServSafe; Kitchen Spanish
+A Best New Chef: Gulf Coast, Southern Plate Magazine, 2020
+A Semifinalist, Regional Chef Awards, 2023
+
+@ a11 | teacher
+N Oluwaseun Adebayo-Finch | High School Chemistry Teacher | o.adebayofinch@example.org | (404) 555-0125 | Decatur, Georgia |
+S Chemistry teacher who believes every student should set something on fire, safely, by October.
+X Chemistry Teacher and Department Chair | Decatur Heights High School | Decatur, GA | 2016-08 | now
+- Teach AP, honors and on-level chemistry to about 140 students a year.
+- AP pass rate rose from 52% to 78% in five years while enrollment doubled.
+- Won $24,000 in grants for fume hoods and digital sensors.
+X Science Teacher | Clarkston Middle School | Clarkston, GA | 2012-08 | 2016-06
+- Taught physical science to classes where students spoke eleven home languages.
+- Started a Saturday lab club that still runs.
+E Georgia Piedmont University | M.Ed. in Science Education | Atlanta, GA | 2014 | 2016
+E Spelhouse College | B.S. in Chemistry | Atlanta, GA | 2008 | 2012
++ Certifications
+. Georgia Professional Teaching Certificate, Science 6–12, T-5
+. AP Chemistry Reader, 2022–2025
++ Volunteering
+* Judge | Metro Atlanta Science Fair | Atlanta, GA | 2015 | now
+* Tutor | Clarkston Refugee Learning Center | Clarkston, GA | 2013 | 2018
+- Weekly homework help in math and science.
+K Lab safety; Canvas; Vernier sensors; Curriculum mapping; Yoruba
+
+@ a12 | driver
+N RAYMOND KOWALCZYK | | ray.kowalczyk@example.com | 414 555 0159 | Milwaukee, WI |
+X CDL-A Driver | Great Lakes Tank Lines | Milwaukee, WI | 2014-02 | now
+- Haul milk and food-grade oils in tankers across Wisconsin, Illinois and Iowa.
+- 1.2 million miles without a preventable accident.
+X CDL-A Driver | Schuyler Freight | Green Bay, WI | 2006-04 | 2014-01
+- Ran 48 states dry van, then dedicated Midwest.
+X Dock Worker | Schuyler Freight | Green Bay, WI | 2003-09 | 2006-03
+- Loaded and unloaded trailers on second shift.
+E Waukesha County Technical College | Commercial Driving Certificate | Pewaukee, WI | 2006 | 2006
++ Licenses
+. Class A CDL with tanker, hazmat and doubles endorsements
+. TWIC card, valid to 2029
+. Clean MVR
+K Pre-trip inspection; ELD logs; Washout procedures; Tire chains
+
+@ a13 | international | fr
+N Clémence Vautrin | Pharmacienne hospitalière | clemence.vautrin@example.fr | +33 4 55 55 01 42 | Lyon |
+S Pharmacienne hospitalière spécialisée en oncologie, attachée à la sécurité du circuit du médicament.
+X Pharmacienne, unité de chimiothérapie | Hôpital Saint-Irénée | Lyon | 2017-11 | now
+- Validation de 120 préparations de chimiothérapie par jour.
+- Réduction de 35 % des retours de poches grâce à une planification la veille.
+- Encadrement de six préparateurs et de deux internes.
+X Pharmacienne adjointe | Pharmacie des Terreaux | Lyon | 2015-01 | 2017-10
+- Conseil aux patients et gestion des stocks de plus de 9 000 références.
+X Interne en pharmacie | CHU de Grenoble | Grenoble | 2011-11 | 2014-10
+E Université Claude-Bernard | Doctorat en pharmacie | Lyon | 2005 | 2014
+K Logiciels: Chimio; Pharma; Excel
+K Domaines: Oncologie; Essais cliniques; Stérilité
++ Langues
+. Français (langue maternelle)
+. Anglais (C1)
+. Italien (B1)
++ Publications
+. « Stabilité de la gemcitabine en poche », Annales de pharmacie clinique, 2020
+I Escalade; Chant choral
+
+@ a16 | gap
+N Hannah Ruth Weissberg | | hannah.weissberg@example.com | (617) 555-0194 | Somerville, MA | linkedin.com/in/hannah-weissberg-example
+S Grant writer returning to full-time work after five years caring for a parent.
+X Freelance Grant Writer | Self-employed | Somerville, MA | 2025-02 | now
+- Wrote nine proposals for food and housing nonprofits; six funded for $412,000 in total.
+X Development Manager | Charles River Land Trust | Cambridge, MA | 2014-03 | 2019-08
+- Raised $1.9M a year from 40 foundations and kept 92% of them year to year.
+- Wrote the case statement for a $7M campaign that closed early.
+X Program Associate | Bay Colony Foundation | Boston, MA | 2010-07 | 2014-02
+- Read 300 applications a year and wrote the board docket.
+E Brandywine College | B.A. in English, cum laude | Chester, PA | 2006 | 2010
++ Career Break
+. Full-time family caregiver, September 2019 to January 2025
++ Volunteer Work
+* Board Secretary | Somerville Community Fridge | Somerville, MA | 2022 | now
+K Grant writing; Foundation prospecting; Raiser's Edge; Budgets; Copyediting
+
+@ a18 | admin
+N Lorraine Pettibone | Executive Assistant | lpettibone@example.com | 816-555-0140 | Kansas City, Missouri |
+S Executive assistant to two CEOs and a very busy general counsel. Twenty-two years of keeping secrets and calendars.
+X Executive Assistant to the CEO | Heartland Mutual Insurance | Kansas City, MO | 2012-09 | now
+- Manage calendar, travel and correspondence for the CEO and support a nine-member board.
+- Plan the annual agents' meeting for 650 people, on budget eleven years running.
+- Moved board materials from three-ring binders to a secure portal.
+X Legal Secretary | Dunmore, Pratt & Ives LLP | Kansas City, MO | 2004-05 | 2012-08
+- Prepared filings for four litigators and tracked every deadline by hand and by software.
+X Receptionist | Truman Orthopedic Clinic | Independence, MO | 2002-02 | 2004-04
+E Metropolitan Community College | Certificate, Office Administration | Kansas City, MO | 2001 | 2002
+K Outlook; Concur; Diligent Boards; Excel; Notary Public; 85 words per minute
+
+@ a19 | long
+N Gerald Whitcombe Ainsley | Senior Civil Engineer, P.E. | g.ainsley@example.com | (916) 555-0107 | Sacramento, California | linkedin.com/in/gwainsley-example
+S Civil engineer with thirty-four years in water. I have designed, built, inspected, repaired and once evacuated the kinds of dams and levees that most people never think about, and I have spent the last decade teaching younger engineers to think about them.
+X Principal Engineer | Delta Water Partners | Sacramento, CA | 2014-08 | now
+- Serve as engineer of record for 41 miles of levee protecting 62,000 residents and three water intakes.
+- Direct a group of 19 engineers and geologists with a yearly budget of $11M.
+- Led the emergency response to the February 2017 seepage at Bouldin Bend, where crews placed 9,000 tons of rock in 31 hours and nobody was hurt.
+- Wrote the inspection manual adopted by eight reclamation districts in the Delta.
+- Negotiated the setback levee at Twitchell Slough with farmers, tribes, two counties and the state over four years.
+- Testify before the state legislature on flood funding, most recently in 2024.
+X Supervising Engineer | California Bureau of Dam Safety | Sacramento, CA | 2005-02 | 2014-07
+- Supervised the inspection of 212 dams a year by a staff of eleven.
+- Ordered reservoir restrictions at six dams after finding cracked outlet works; all six have since been repaired.
+- Modernized the hazard classification rules, the first update since 1978.
+- Trained inspectors from Oregon, Nevada and the Philippines.
+- Sat on the failure review board for the Prosser Ditch breach.
+X Senior Engineer | Ferris-Lowe Consulting | Walnut Creek, CA | 1998-06 | 2005-01
+- Designed the seismic retrofit of a 140-foot embankment dam while it stayed in service.
+- Managed nine projects at a time worth $26M in construction.
+- Built the firm's first finite element model for rapid drawdown.
+- Opened the Fresno office and hired its first seven staff.
+X Project Engineer | Ferris-Lowe Consulting | Walnut Creek, CA | 1994-03 | 1998-05
+- Ran drilling programs on eleven sites and logged more than 400 borings.
+- Drafted plans and specifications for pump stations and spillway repairs.
+- Stood in a lot of cold rivers with a survey rod.
+X Junior Engineer | Yolo County Public Works | Woodland, CA | 1991-07 | 1994-02
+- Inspected culverts, small bridges and storm drains.
+- Answered flood complaints from the public, which taught me more than graduate school.
+E University of California, Davis | M.S. Geotechnical Engineering | Davis, CA | 1989 | 1991
+- Thesis: Piping in Layered Foundation Sands
+E Humboldt State University | B.S. Environmental Resources Engineering | Arcata, CA | 1984 | 1989
+K Engineering: Embankment dams; Levees; Seepage analysis; Seismic retrofit; Spillways
+K Software: GeoStudio; PLAXIS; HEC-RAS; ArcGIS; AutoCAD Civil 3D
+K Management: Public hearings; Emergency response; Contract negotiation
++ Registrations
+. Professional Civil Engineer, California, C-55501
+. Geotechnical Engineer, California, GE-2555
+. Professional Engineer, Nevada, 15550
++ Publications
+. Ainsley, G. W., and Tran, H. "Setback Levees and Subsiding Peat." Journal of Flood Works, 2021.
+. Ainsley, G. W. "What the Prosser Ditch Taught Us." Dam Safety Quarterly, 2012.
+. Ainsley, G. W., and Lowe, B. "Rapid Drawdown in Practice." Proceedings of the Western Dams Conference, 2001.
+. Ainsley, G. W. "Reading a Boring Log Honestly." Field Notes for Engineers, 1997.
++ Professional Memberships
+. American Society of Water Engineers, Fellow since 2016
+. Association of Dam Officials
++ Volunteering
+* Head Coach | Land Park Youth Rowing | Sacramento, CA | 2008 | 2019
+- Coached 14 seasons of beginners, nobody drowned.
+* Science Mentor | Sacramento High School Engineering Club | Sacramento, CA | 2015 | now
+A Flood Fighter of the Year, Delta Counties Coalition, 2017
+A Engineer of the Year, Sacramento Section, 2011
+I Rowing; Railroad history; Growing tomatoes
+
+@ a20 | finance
+N Siobhan McAllister-Dunne | Internal Auditor, CPA | siobhan.md@example.com | (704) 555-0133 | Charlotte, NC | linkedin.com/in/siobhan-md-example
+S Auditor who writes findings people can act on.
+X Internal Audit Manager | Piedmont Trust Bank | Charlotte, NC | 2021-05 | now
+- Lead 16 audits a year across lending, treasury and vendor risk.
+- Found a duplicate-payment pattern worth $730,000 and got it all back.
+- Rewrote the audit report template from 30 pages to six.
+X Senior Associate, Assurance | Marlowe Finch LLP | Charlotte, NC | 2017-09 | 2021-04
+- Ran fieldwork for three public bank audits with teams of up to eight.
+- Promoted a year early.
+X Audit Associate | Marlowe Finch LLP | Raleigh, NC | 2015-09 | 2017-08
+- Tested controls over cash, payroll and revenue.
+E Wake Forest Hills University | Master of Science in Accountancy | Winston-Salem, NC | 2014 | 2015
+E Wake Forest Hills University | B.S. in Accountancy, magna cum laude | Winston-Salem, NC | 2010 | 2014
++ Certifications
+. Certified Public Accountant, North Carolina, No. 55517
+. Certified Internal Auditor, 2022
+K SOX; COSO; ACL; Alteryx; SQL; Workiva; Interviewing
+L Treasurer | Queen City Irish Dance Association | Charlotte, NC | 2019 | now
+- Keep the books for 210 families.
+
+@ a22 | legal
+N Bartholomew Oyelaran | Attorney at Law | b.oyelaran@example.com | 312.555.0179 | Chicago, Illinois |
+X Partner, Labor and Employment | Garrison Pike LLP | Chicago, IL | 2019-01 | now
+- First-chaired nine jury trials, seven to verdict for the client.
+- Advise 40 employers on wage-hour rules, layoffs and union elections.
+- Bring in $3.1M a year in new work.
+X Associate | Garrison Pike LLP | Chicago, IL | 2011-09 | 2018-12
+- Briefed and argued two appeals before the Seventh Circuit.
+X Law Clerk to the Hon. Miriam T. Falk | U.S. District Court, Northern District of Illinois | Chicago, IL | 2010-08 | 2011-08
+- Drafted opinions on civil rights, employment and discovery motions.
+E Northwestern Lake School of Law | Juris Doctor, Order of the Coif | Chicago, IL | 2007 | 2010
+- Managing Editor, Law Review
+E Howard Heights University | B.A. Political Science, summa cum laude | Washington, DC | 2003 | 2007
++ Bar Admissions
+. Illinois, 2010
+. U.S. Court of Appeals for the Seventh Circuit, 2013
+. Supreme Court of the United States, 2018
++ Pro Bono
+* Volunteer Attorney | Cabrini Legal Clinic | Chicago, IL | 2012 | now
+- Expungement petitions, about 25 a year.
+A Forty Under Forty, Chicago Legal Weekly, 2020
+
+@ a23 | international | es
+N Joaquín Ibáñez Cordero | Ingeniero agrónomo | joaquin.ibanez@example.es | +34 955 555 013 | Sevilla |
+S Ingeniero agrónomo especializado en riego por goteo y olivar superintensivo.
+X Responsable de explotación | Aceites Guadalquivir S.L. | Carmona, Sevilla | 2016-02 | now
+- Gestión de 1.350 hectáreas de olivar con un equipo de 24 personas.
+- Reducción del consumo de agua en un 31 % con sondas de humedad.
+- Certificación ecológica de 400 hectáreas en tres campañas.
+X Técnico de campo | Cooperativa La Campiña | Écija, Sevilla | 2010-09 | 2016-01
+- Asesoramiento a 180 agricultores sobre abonado y plagas.
+X Becario | Instituto de Agricultura Sostenible | Córdoba | 2009-10 | 2010-08
+E Universidad de Córdoba | Ingeniero Agrónomo | Córdoba | 2003 | 2009
+E IES Maestro Padilla | Bachillerato | Carmona, Sevilla | 2001 | 2003
+K QGIS; AutoCAD; Poda mecanizada; Riego por goteo; Carné de aplicador; Permiso C
++ Idiomas
+. Español (nativo)
+. Inglés (B2)
+. Portugués (A2)
+A Premio Joven Agricultor de Andalucía, 2014
+
+@ a24 | nonprofit
+N Malia Kahananui | Program Director | malia.kahananui@example.org | 808-555-0145 | Hilo, Hawaiʻi |
+S Runs programs that put local food on school trays.
+X Program Director | Kupuna Farm to School | Hilo, HI | 2018-01 | now
+- Signed 37 farms and 22 schools; 19% of school food now comes from the island, up from 3%.
+- Manage six staff, 11 AmeriCorps members and a $1.1M budget.
+- Wrote and won a three-year federal grant of $840,000.
+X Volunteer Coordinator | Hāmākua Watershed Alliance | Honokaʻa, HI | 2014-06 | 2017-12
+- Brought out 2,600 volunteers to plant 48,000 native trees.
+X Peace Corps Volunteer, Agriculture | U.S. Peace Corps | Luganville, Vanuatu | 2011-09 | 2013-11
+- Built 14 school gardens with teachers on Espiritu Santo.
+E University of Hawaiʻi at Hilo | B.S. in Agroecology | Hilo, HI | 2007 | 2011
++ Languages
+. Hawaiian (conversational), Bislama (fluent), English (native)
+K Grant management; Volunteer training; Food safety; Community meetings; Salesforce NPSP
+I Outrigger paddling; Slack-key guitar
+
+@ a25 | data
+N Zbigniew "Zig" Mazurkiewicz | Data Scientist | zig@example.io | (312) 555-0198 | Remote (Chicago) | zig.example.io; github.com/zig-example; kaggle.com/zig-example
+S Data scientist who ships models that survive Monday morning.
+X Lead Data Scientist | Farebox Analytics | Remote | 2022-03 | now
+- Demand forecast for 80 bus agencies; error down 22% against the vendor it replaced.
+- Killed three dashboards nobody read and saved 14 hours a week of analyst time.
+X Data Scientist | Lakeview Health Plan | Chicago, IL | 2019-08 | 2022-02
+- Readmission model used by 45 case managers every day.
+- Wrote the drift monitor that caught a coding change before finance did.
+X Actuarial Analyst | Prairie Life | Omaha, NE | 2016-06 | 2019-07
+- Priced term life for six states.
+E University of Warsaw | M.Sc. in Mathematics | Warsaw, Poland | 2014 | 2016
+E University of Warsaw | B.Sc. in Mathematics | Warsaw, Poland | 2011 | 2014
+K Python (pandas, scikit-learn, PyTorch); R; SQL; dbt; Airflow; Causal inference
+P Ghost Buses | Open source | | 2023 | now
+- Maps scheduled buses that never came; quoted in two newspapers.
++ Languages
+. Polish, English, some Spanish
+
+@ a26 | science
+N Leilani Brightwater | Wildlife Biologist | leilani.brightwater@example.org | 907-555-0122 | Homer, Alaska |
+X Wildlife Biologist | Kachemak Bay Research Reserve | Homer, AK | 2017-05 | now
+- Count sea otters from a skiff and a drone across 320 miles of shoreline.
+- Trained 60 volunteers for the beached-bird survey.
+- Lead author of the 2023 otter recovery report.
+X Seasonal Field Technician | U.S. Fish and Wildlife Service | Kodiak, AK | 2014-05 | 2016-09
+- Collared 31 brown bears over three summers.
+X Fisheries Observer | Alaska Groundfish Program | Dutch Harbor, AK | 2012-10 | 2014-04
+- 214 days at sea on trawlers and longliners.
+E University of Alaska Fairbanks | M.S. Wildlife Biology | Fairbanks, AK | 2015 | 2017
+E Evergreen Coast College | B.S. Ecology | Olympia, WA | 2008 | 2012
++ Certifications
+. Wilderness First Responder, 2025
+. FAA Part 107 Remote Pilot
+. Motorboat Operator Certification Course
+K R; ArcGIS Pro; Telemetry; Skiff handling; Firearms and bear safety; Grant reports
+
+@ a27 | hospitality
+N Jean-Baptiste Toussaint | General Manager, Hotels | jb.toussaint@example.com | +1 305 555 0165 | Miami, FL | linkedin.com/in/jbtoussaint-example
+S Hotel general manager fluent in four languages and one very old property management system.
+X General Manager | The Coral Arms Hotel | Miami Beach, FL | 2019-10 | now
+- Took a 118-room hotel from 71st to 6th of 212 on the big review site.
+- RevPAR up 38% on 2019; owner paid back the renovation two years early.
+- Kept every full-time employee on payroll through 2020.
+X Front Office Manager | Hôtel Biscayne | Miami, FL | 2014-04 | 2019-09
+- Ran a desk of 16 agents, night audit and the bell staff.
+X Night Auditor | Hôtel Biscayne | Miami, FL | 2011-06 | 2014-03
+E Florida Gulf Institute | B.S. Hospitality Management | Miami, FL | 2007 | 2011
+K Opera PMS; Revenue management; Labor scheduling; Union contracts; Hurricane planning
++ Languages
+. French, Haitian Creole, English, Spanish
+A Hotelier of the Year, Greater Miami Lodging Association, 2023
+
+@ a28 | construction
+N Big Mike Delvecchio | Site Superintendent | mike.delvecchio@example.com | 732-555-0109 | Toms River, NJ |
+S 25 years in the field. Schools, hospitals, one casino.
+X Site Superintendent | Garden State Builders | Edison, NJ | 2010-03 | now
+- Ran the $88M Monmouth Regional High School job, done 23 days early.
+- Coordinate up to 26 trades and 180 people on site.
+- No recordable injuries in the last 610,000 hours.
+X Carpenter Foreman | Shoreline Framing | Brick, NJ | 2004-04 | 2010-02
+- Framed 140 houses with a crew of eight.
+X Carpenter | Local 254 | New Brunswick, NJ | 1999-06 | 2004-03
+E Ocean County Vo-Tech | Carpentry Program | Toms River, NJ | 1997 | 1999
+K Procore; Primavera P6; Concrete; Steel; Reading people; Reading drawings
++ Tickets
+. OSHA 30, OSHA 500 trainer
+. Rigging and signal person
+. First aid and CPR
+
+@ a30 | student
+N Guadalupe "Lupe" Arredondo | | lupe.arredondo@example.edu | (956) 555-0151 | Edinburg, TX |
+S Junior studying social work, bilingual, looking for a summer placement with children and families.
+E University of Texas Rio Grande Valley | Bachelor of Social Work | Edinburg, TX | 2023-08 | May 2027 (expected)
+- 3.86 GPA, Honors College
+E Donna North High School | Diploma, Valedictorian | Donna, TX | 2019 | 2023
+X Residential Advisor | UTRGV Housing | Edinburg, TX | 2024-08 | now
+- Look after 44 first-year residents and run two programs a month.
+X Shift Lead | Whataburger Junction | Donna, TX | 2021-06 | 2023-07
+- Closed the store four nights a week while in high school.
+L President | Trabajadores Sociales Unidos | Edinburg, TX | 2025-01 | now
+- Organized a coat drive that gave away 730 coats.
+L Volunteer | Valley Children's Advocacy Center | Edinburg, TX | 2023-10 | now
+K Spanish and English; Case notes; De-escalation; Excel; Canva
+A Terry Valley Scholar, full tuition
+A Dean's List, four semesters
+O SEXLKA
+
+@ a31 | mechanic
+N Otis Granderson | A&P Mechanic | otis.granderson@example.com | (316) 555-0186 | Wichita, KS |
+X Lead Aircraft Mechanic | Flint Hills Aviation Services | Wichita, KS | 2015-01 | now
+- Inspect and repair King Air and Citation airframes, engines and landing gear.
+- Sign off heavy checks as holder of an Inspection Authorization.
+- Trained eleven apprentices; nine passed their A&P on the first try.
+X Aircraft Mechanic | Prairie Regional Airlines | Salina, KS | 2008-07 | 2014-12
+- Line maintenance on Saab 340s, mostly at night and mostly in the wind.
+X Helicopter Repairer (15T) | U.S. Army | Fort Campbell, KY | 2002-06 | 2008-05
+- Crewed UH-60 Black Hawks; two tours in Iraq.
+E Kansas State Aerospace Center | A&P Program | Salina, KS | 2008 | 2009
++ Certificates
+. FAA Airframe and Powerplant, 2009
+. Inspection Authorization, 2016
+K Sheet metal; Turbine engines; Borescope; Avionics basics; Technical manuals; Torque
+A Air Medal
+
+@ a32 | international | pt
+N Thaís Albuquerque Figueira | Arquiteta e urbanista | thais.figueira@example.com.br | +55 81 5555-0143 | Recife, PE | thaisfigueira.example.com.br
+S Arquiteta com atuação em habitação social e restauro de edifícios históricos.
+X Arquiteta sênior | Estúdio Maré Alta | Recife, PE | 2019-03 | now
+- Coordenação de 320 unidades de habitação social em três municípios.
+- Restauro do Mercado da Boa Vista, entregue dentro do prazo.
+X Arquiteta | Prefeitura de Olinda | Olinda, PE | 2014-05 | 2019-02
+- Análise de projetos no sítio histórico.
+- Criação do guia de fachadas distribuído a 1.100 moradores.
+X Estagiária | Ateliê Capibaribe | Recife, PE | 2012-02 | 2013-12
+E Universidade Federal de Pernambuco | Bacharelado em Arquitetura e Urbanismo | Recife, PE | 2009 | 2013
+K Revit; SketchUp; AutoCAD; Orçamento de obras; Desenho à mão
++ Idiomas
+. Português (nativo), Inglês (avançado), Espanhol (intermediário)
+A Prêmio Jovem Arquiteta do Nordeste, 2018
+I Capoeira; Fotografia
+
+@ a33 | career changer
+N Patrick O'Shaughnessy | From firefighter to UX researcher | patrick.oshaughnessy@example.com | 773-555-0132 | Chicago, IL | patrick-osh.example.com
+S Firefighter for eleven years, UX researcher for two. Both jobs are mostly listening under pressure.
+X UX Researcher | Beacon Alert Systems | Chicago, IL | 2023-06 | now
+- Interviewed 74 dispatchers and cut the call-taking screen from 31 fields to 12.
+- Dispatch time fell by nine seconds in the pilot counties.
+X Firefighter/EMT | Chicago Fire Department, Engine 78 | Chicago, IL | 2012-04 | 2023-05
+- Answered more than 6,000 calls.
+- Rewrote the radio checklist now used in three battalions.
+X Bartender | The Rusty Anchor | Chicago, IL | 2009-05 | 2012-03
+E Designworks Chicago | Certificate in User Experience | Chicago, IL | 2022 | 2023
+E Loyola Lakeshore University | B.A. in Psychology | Chicago, IL | 2005 | 2009
+K Interviews; Contextual inquiry; Usability testing; Dovetail; Figma; EMT-B
++ Certifications
+. Emergency Medical Technician, Illinois
+. Certified Usability Analyst, 2024
+
+@ a34 | music
+N Yevgenia Petrosyan-Hale | Violist | yevgenia.viola@example.com | 215-555-0173 | Philadelphia, PA | yevgeniaviola.example.com
+X Assistant Principal Viola | Delaware Valley Philharmonic | Philadelphia, PA | 2016-09 | now
+- Lead the section in about 30 of 110 concerts a season.
+- Sit on the orchestra's artistic advisory committee.
+X Section Viola | Richmond Symphony Orchestra | Richmond, VA | 2012-09 | 2016-06
+X Adjunct Instructor of Viola | Brandywine College | Chester, PA | 2018-01 | now
+- Private studio of nine students and a weekly chamber coaching.
+E Curtis Hill Conservatory | Artist Diploma, Viola | Philadelphia, PA | 2010 | 2012
+E Yerevan State Conservatory | Bachelor of Music | Yerevan, Armenia | 2006 | 2010
++ Competitions
+. Second Prize, Lionel Hartford Viola Competition, 2013
+. Finalist, Primrose Valley Competition, 2011
++ Recordings
+. Armenian Songs for Viola and Piano, Quarry Records, 2021
++ Teachers
+. Roberta Dziedzic, Michel Aubert-Klein
+
+@ a35 | security
+N Darnell Whitfield-Osei | Information Security Analyst | darnell.wo@example.net | 571-555-0160 | Reston, VA | 
+S Security analyst with an active TS/SCI clearance and a soft spot for logs.
+X Senior Security Analyst | Potomac Signal Group | Reston, VA | 2021-04 | now
+- Lead the night watch for 14,000 endpoints across nine agencies.
+- Tuned detection rules and cut false alarms by 68%.
+- Handled 23 confirmed intrusions, none past the first host.
+X SOC Analyst | Potomac Signal Group | Reston, VA | 2018-06 | 2021-03
+- Triaged 60 alerts a shift.
+X Network Technician | Fairfax County Schools | Fairfax, VA | 2015-07 | 2018-05
+- Kept wireless running in 41 buildings.
+E George Mason Hills University | B.S. in Information Technology | Fairfax, VA | 2013 | 2017
++ Clearance
+. TS/SCI with CI polygraph
++ Certifications
+. CISSP, 2022
+. GCIH, 2020
+. Security+, 2017
+K Splunk; Sigma; Zeek; Wireshark; Python; PowerShell; MITRE ATT&CK
+O S++XKE
+
+@ a37 | long
+N Philippa Montague-Greaves | Diplomat and Trade Negotiator | p.montague-greaves@example.co.uk | +44 20 7946 0117 | London, United Kingdom |
+S Thirty-one years in the foreign service, in five capitals and rather more airport lounges. Led delegations of up to sixty on trade, fisheries and civil aviation. Retired from government in 2023 and now advise companies and charities on working with public officials.
+X Senior Adviser | Greaves Hartley Associates | London | 2023-09 | now
+- Advise eleven clients on market access in the Gulf and Southeast Asia.
+- Teach a two-day negotiation course for early-career officials.
+X Director, Trade Negotiations | Department for International Commerce | London | 2018-04 | 2023-08
+- Led three free-trade negotiations from first round to signature.
+- Managed 140 staff and an annual budget of £19M.
+- Settled a nine-year dispute over scallop quotas, for which I was given a framed scallop.
+- Appeared before select committees on fourteen occasions.
+X Deputy Head of Mission | British Embassy | Jakarta, Indonesia | 2014-08 | 2018-03
+- Ran an embassy of 210 people across four buildings during a full relocation.
+- Coordinated the consular response to two earthquakes and a ferry sinking.
+- Chaired the visa integrity board.
+X Counsellor, Economic Affairs | British Embassy | Abu Dhabi, United Arab Emirates | 2010-01 | 2014-07
+- Opened the market for 60 British food producers.
+- Negotiated the air services agreement that added 21 weekly flights.
+X First Secretary, Political | British High Commission | Nairobi, Kenya | 2005-06 | 2009-12
+- Reported on two elections and the coalition talks that followed the second.
+- Set up a small grants programme for county journalists.
+X Desk Officer, East Asia | Foreign Office | London | 2000-09 | 2005-05
+- Prepared ministers for summits, and prepared summits for ministers.
+- Drafted 380 briefings and, by request, one poem.
+X Second Secretary | British Embassy | Prague, Czech Republic | 1996-07 | 2000-08
+- Followed the enlargement talks and the beer industry with equal care.
+X Graduate Entrant | Foreign Office | London | 1992-09 | 1996-06
+E University of Durham | MA in International Relations | Durham | 1991 | 1992
+E University of St Andrews | MA (Hons) in Arabic and Economics | St Andrews | 1987 | 1991
++ Languages
+. Arabic (C2)
+. Indonesian (B2)
+. Czech (B1)
+. French (C1)
++ Honours
+. OBE, for services to trade, 2019
++ Trusteeships
+* Trustee | Voices Across Water | London | 2020 | now
+- Chair the grants committee.
+* Governor | Hillingbourne Primary School | London | 2001 | 2005
++ Publications
+. The Patient Table: Notes on Negotiating (Fennimore Press, 2024)
+. "Fish, Flags and Face," International Affairs Quarterly, 2016
+I Change ringing; Walking the coast path in stages; Bad detective novels
+K Negotiation; Crisis management; Media; Public speaking; Drafting
+
+@ a38 | physician
+N Dr. Amara Nwachukwu-Bell, MD | Pediatric Emergency Physician | amara.nbell@example.org | (513) 555-0169 | Cincinnati, OH |
+X Attending Physician, Pediatric Emergency Medicine | Queen City Children's Hospital | Cincinnati, OH | 2018-08 | now
+- See about 2,400 children a year in a level I trauma center.
+- Direct the ultrasound program and credential 31 physicians.
+- Brought median time to antibiotics in sepsis from 71 to 38 minutes.
+E Queen City Children's Hospital | Fellowship, Pediatric Emergency Medicine | Cincinnati, OH | 2015 | 2018
+E Rainbow Harbor Hospital | Residency, Pediatrics | Cleveland, OH | 2012 | 2015
+E Meharry Valley Medical College | Doctor of Medicine | Nashville, TN | 2008 | 2012
+E Oberlin Woods College | B.A. in Neuroscience | Oberlin, OH | 2004 | 2008
++ Board Certification
+. American Board of Pediatrics, General Pediatrics, 2015
+. American Board of Pediatrics, Emergency Medicine, 2019
++ Licensure
+. State Medical Board of Ohio, active
++ Research
+. Nwachukwu-Bell A, Sorensen P. Bedside ultrasound for skull fracture in infants. Pediatric Acute Care. 2021;9(3):144–150.
+. Sorensen P, Nwachukwu-Bell A. A sepsis clock for the waiting room. Emergency Notes. 2019;4:22–27.
+A Golden Stethoscope for Teaching, 2020 and 2024
+O XE+++A
+
+@ a39 | writer
+N Calliope Strand | Editor and Science Writer | calliope.strand@example.com | | Asheville, NC | calliopestrand.example.com
+S Editor of long, difficult things.
+X Senior Editor | Understory Magazine | Remote | 2019-05 | now
+- Edit six features an issue, from pitch to proof.
+- Two stories shortlisted for national awards; one changed a state law on well testing.
+X Staff Writer | Blue Mountain Ledger | Asheville, NC | 2014-10 | 2019-04
+- Covered water, forests and the county commission.
+- Broke the story on the Swannanoa solvent leak.
+X Fact Checker | Meridian Quarterly | New York, NY | 2012-06 | 2014-09
+E Columbia Heights School of Journalism | M.A., Science Journalism | New York, NY | 2011 | 2012
+E Warren Wilson Farm College | B.A., Biology and Creative Writing | Swannanoa, NC | 2006 | 2010
++ Selected Clips
+. "The Well Tester," Understory, Spring 2023
+. "What the Salamanders Know," Understory, Autumn 2021
+. "Solvent," Blue Mountain Ledger, March 12, 2018
+K Developmental editing; Fact checking; Chicago style; Public records requests; InCopy
+

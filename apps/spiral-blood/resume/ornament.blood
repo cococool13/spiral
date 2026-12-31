@@ -1,0 +1,86 @@
+/// What a page draws around the names of its sections: "— Skills —", "» Skills", "[ Skills ]", "3. Skills",
+/// "S K I L L S". The names Spiral knows show the drawing, and the drawing shows the other names.
+namespace resume.ornament
+
+/// A heading with its ornament off.
+pub struct Bare { pub at: u64, pub text: str, pub spaced: bool = false }
+
+/// What stands before and after the words of a line, by its first mark. A number is `1`.
+@derive(Copy, Eq)
+priv struct Dress { before: u32, after: u32, spaced: bool }
+
+priv fn is_ornament(c: std.text.Char) -> bool {
+    c == '-' || c == '=' || c == '*' || c == '#' || c == '>' || c == '<' || c == '~' || c == '/' || c == '|' || c == '[' || c == ']' || c == '{' || c == '}' || c == '_' || c == '+' || c == ':' || c == 0xB7 || c == 0xBB || c == 0xAB || c == 0x2013 || c == 0x2014 || c == 0x2022 || c == 0x203A || c == 0x2039 || c >= 0x2190 && c <= 0x2BFF
+}
+
+/// "M Y   P A T H": the words, when every letter stands alone.
+priv fn unspaced(text: str) -> Option<str> {
+    let letters: u64 = 0
+    let out = ""
+    let spaces: u64 = 0
+    for c in resume.chars.trim_end_by(text, { c => c == ':' }).chars() {
+        if resume.chars.is_space(c) {
+            spaces += 1
+            continue
+        }
+        if spaces == 0 && letters > 0 { return .None }
+        if spaces >= 2 { out.push(" ") }
+        out.push_char(c)
+        spaces = 0
+        letters += 1
+    }
+    if letters >= 4 { .Some(out) } else { .None }
+}
+
+priv fn undressed(text: str) -> Option<(Dress, str)> {
+    if text.len() > 90 { return .None }
+    let t = resume.chars.trim(text)
+    if t.is_empty() { return .None }
+    if unspaced(t) is .Some(whole) { return .Some((Dress { before: ' ', after: ' ', spaced: true }, whole)) }
+    let number = resume.headings.number_before(t)
+    if number > 0 { return .Some((Dress { before: '1', after: ' ', spaced: false }, resume.chars.trim_by(t[number..], { c => c == ':' || resume.chars.is_space(c) }).to_owned())) }
+    let inner = resume.chars.trim_by(t, { c => is_ornament(c) || resume.chars.is_space(c) })
+    if inner.is_empty() || inner.len() == t.len() { return .None }
+    let first = std.text.decode_char(t, 0).c
+    let last = std.text.decode_char(t, t.floor_char_boundary(t.len() - 1)).c
+    let dress = Dress { before: if is_ornament(first) { first } else { ' ' }, after: if is_ornament(last) { last } else { ' ' }, spaced: false }
+    if dress.before == ' ' && dress.after == ':' { .None } else { .Some((dress, inner.to_owned())) }
+}
+
+priv fn could_name(s: str) -> bool { resume.chars.word_count(s) <= 6 && s.char_count() <= 40 && resume.chars.has_text(s) && !resume.chars.any(s, { c => c >= '0' && c <= '9' || c == ',' || c == '@' || c == ':' || c == '.' }) }
+
+/// The headings of a page that come with an ornament, without it.
+pub fn headings_in(lines: [str]) -> Vec<Bare> {
+    let out: Vec<Bare> = []
+    let dressed: Vec<(u64, Dress, str)> = []
+    // The first line is the name of the person, however it is set.
+    let first = true
+    for i in 0..lines.len() {
+        if !resume.chars.has_text(lines[i]) { continue }
+        if !first && dressed.len() < 2_000 && undressed(lines[i]) is .Some(d) { dressed.push((i, d.0, d.1)) }
+        first = false
+    }
+    let done: Vec<Dress> = []
+    for d in dressed {
+        if done.len() >= 24 || done.any({ x => x == d.1 }) { continue }
+        done.push(d.1)
+        let names: u64 = 0
+        let known: u64 = 0
+        let others: u64 = 0
+        for e in dressed {
+            if e.1 != d.1 { continue }
+            if !could_name(e.2) { others += 1 } else {
+                names += 1
+                if resume.headings.heading_of(e.2) is .Some(_) { known += 1 }
+            }
+        }
+        // A mark on one side only is more often the mark of a list.
+        let both = d.1.before != ' ' && d.1.after != ' ' || d.1.spaced
+        let sure = if both { names >= 2 && known >= 1 && others <= names / 3 } else if d.1.before == '1' { names >= 2 && known >= 1 && others == 0 } else { names >= 3 && known * (if d.1.before == ' ' { 8 } else { 3 }) >= names && others == 0 && known > 0 }
+        // Nobody lists things with "#", "»" or "==".
+        if !sure && names >= 3 && others == 0 && names <= 12 && (d.1.before == '#' || d.1.before == 0xBB || d.1.before == '=') { sure = true }
+        if !sure { continue }
+        for e in dressed { if e.1 == d.1 && could_name(e.2) { out.push(Bare { at: e.0, text: e.2.clone(), spaced: d.1.spaced }) } }
+    }
+    out
+}

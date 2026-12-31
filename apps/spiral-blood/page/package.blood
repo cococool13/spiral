@@ -1,0 +1,13 @@
+/// The page a person types on: what each key and drag does, and how the lines move.
+Package {
+    name: "page"
+    test_caps: [.Fs, .Env, .Clock]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "resume" }
+        Dep { name: "press", allow_ffi: true }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "kit", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

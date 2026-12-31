@@ -1,0 +1,20 @@
+namespace paper
+
+test "a file that holds no resume is refused in every form" {
+    provide { std.tasks.PoolTasks, Sys, ReadSys, ScanSys, mac.Cf, mac.Ns, mac.PictureSys } {
+        let starts_of: Vec<Vec<u8>> = [[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2], [0xFF, 0xD8, 0xFF, 0xE0, 1, 2], std.bytes.of_str("%PDF-1.7 nothing"), std.bytes.of_str("PK\x03\x04 nothing")]
+        for bytes in starts_of {
+            let said = resume_in(bytes, .None)?.text catch { Unreadable { why } => why.clone() }
+            assert said.contains("Try") || said.contains("paste") || said.contains("Paste") || said.contains("not a Word")
+        }
+    }
+}
+
+priv fn seen_at(y: f64, text: str) -> (Spot, str, bool) { (Spot { x0: 0.0, y0: y, x1: 100.0, y1: y, tall: 10.0 }, text.clone(), false) }
+
+test "a word the two readings of a page differ on is marked" {
+    let found: Vec<(Spot, str, bool)> = [seen_at(20.0, "Krochler's Market"), seen_at(80.0, "Columbus, OH")]
+    let again: Vec<(Spot, str, bool)> = [seen_at(21.0, "Kroehler's"), seen_at(21.0, "market"), seen_at(80.0, "Columbus. OH"), seen_at(300.0, "Krochler")]
+    compare_readings(mut found, again)
+    assert found[0].2 && !found[1].2
+}

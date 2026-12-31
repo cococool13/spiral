@@ -18,13 +18,10 @@ priv fn orders(folder: str) -> std.sync.Mutex<Orders> needs { std.sys.Clock } { 
 pub layer app.Visitor.Orders(move folder: str): app.Visitor needs { ui.WindowHost, strip.Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     let now: std.sync.Mutex<Orders> = orders(folder)
     fn here() -> bool { true }
-    fn step(mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut band: Option<strip.Strip>) {
+    fn step(mut s: app.State, mut _r: ui.app.Runner<ui.app.Main, app.Msg>, mut band: Option<strip.Strip>) {
         if move band.take() is .Some(b) {
             if now.with({ mut o => o.step(mut b) }) { s.prefs.quit = true }
             band = .Some(move b)
-        } else if (std.sys.Fs.read_text(std.path.join(folder, "do")) catch { _ => "" }).trim() == "continue" {
-            std.sys.Fs.remove(std.path.join(folder, "do")) catch { _ => {} }
-            press(mut s, mut r, .Prefs { m: .Continue })
         }
     }
 }
