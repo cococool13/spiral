@@ -1,5 +1,11 @@
 # changelog
 
+## 2026-12-30 — Spiral 3.1.0
+
+Resume is rebuilt around the page. Drop in a PDF, a Word file, text or a photo, and a finished page appears; click any line to change it, and drag the bottom edge to fit two pages, one, half a page or a short bio. There is no AI in it, and your resume stays on your Mac.
+
+The form, the twelve templates and every model, download and key setting are gone. Resumes you already saved still open. A page has six styles, prints on A4 or Letter by the Mac's region, and saves as PDF and Word together. Spiral asks short questions about thin lines and can put your lines in order for a job ad you copied, using only what you wrote. Lines it was not sure it read are underlined. On 100 resumes kept back until the end, 93.1% of facts landed in the right place, up from 34.8% in 3.0.0; scans are the weakest, so check them.
+
 ## 2026-12-28 — Spiral 3.0.0
 
 Spiral is rebuilt. Your resume preview now follows every key you type, the app is a third of the size, and it uses less memory. Needs macOS 14.4 or later.
