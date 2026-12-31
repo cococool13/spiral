@@ -274,7 +274,7 @@ priv fn gather(shelf: find.Shelf, here: Here, all: [u64], most: u64) -> Vec<Shot
         let .Some(e) = shelf.entry(at) else { continue }
         if !fits(e) { continue }
         let id = core.origins.item_id((try std.num.parse_u64(e.id)).ok() ?? 0)
-        out.push(Shot { at, small: here.small.get_str(id) ?? "", large: here.large.get_str(id) ?? "", huge: here.huge.get_str(id) ?? "", id, source: e.source, title: e.title, name: core.plain_text(e.name, 72), by: e.by, licence: e.licence, width: e.width, height: e.height, focus_x: e.focus_x, focus_y: e.focus_y, group: e.group })
+        out.push(Shot { at, small: here.small.get_str(id) ?? "", large: here.large.get_str(id) ?? "", huge: here.huge.get_str(id) ?? "", id, source: e.source, title: e.title, name: core.plain_text(e.name, 72), by: e.by, licence: e.licence, width: e.width, height: e.height, focus_x: e.focus_x, focus_y: e.focus_y, border: e.border, group: e.group })
     }
     out
 }
@@ -285,7 +285,7 @@ priv fn Shot.item(s: Shot, width: u64) -> core.Item {
 }
 
 pub fn Shot.picture(s: Shot, preview: str) -> stage.Picture {
-    stage.Picture { preview: preview.clone(), width: s.width, height: s.height, focus_x: s.focus_x, focus_y: s.focus_y, maker: s.by.clone(), licence: s.licence.clone(), page: s.page() }
+    stage.Picture { preview: preview.clone(), width: s.width, height: s.height, focus_x: s.focus_x, focus_y: s.focus_y, border: s.border, maker: s.by.clone(), licence: s.licence.clone(), page: s.page() }
 }
 
 /// One job, on any thread but the main one.

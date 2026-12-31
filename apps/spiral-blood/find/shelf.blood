@@ -18,6 +18,8 @@ pub struct Entry {
     pub name: str
     /// Where its subject is, from 0 to 1.
     pub focus_x: f64, pub focus_y: f64
+    /// The part of every side that is paper, canvas edge or frame.
+    pub border: f64
     /// The file on our own host that holds its small copy, or empty when it is in none yet.
     pub group: str
 }
@@ -69,11 +71,11 @@ pub fn Shelf.entry(s: Shelf, at: u64) -> Option<Entry> {
     if at >= s.count { return .None }
     let line = (try s.map.view_of()[s.lines(s.line(at))..s.lines(s.line(at + 1))].to_vec().to_str()).ok()?
     let f = line.split("\t")
-    if f.len() != 10 { return .None }
+    if f.len() != 11 { return .None }
     .Some(Entry {
         at, source: f[0].clone(), id: f[1].clone(), title: f[2].clone(), by: f[3].clone(), licence: f[4].clone()
         width: (try std.num.parse_u64(f[5])).ok()?, height: (try std.num.parse_u64(f[6])).ok()?
-        name: f[7].clone(), focus_x: thousandths(f[8])?, focus_y: thousandths(f[9])?, group: s.group(at)
+        name: f[7].clone(), focus_x: thousandths(f[8])?, focus_y: thousandths(f[9])?, border: thousandths(f[10])?, group: s.group(at)
     })
 }
 

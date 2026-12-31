@@ -1,6 +1,6 @@
 """Decides, for every good picture, whether it belongs on a desktop anyone may see, and where its subject is.
 
-    fit.py LOOK_FOLDER BEAUTY.npz OUT.npz      ids, fit, x, y; goes on from an OUT.npz that is there
+    fit.py LOOK_FOLDER BEAUTY.npz OUT.npz      ids, fit, x, y, paper; goes on from an OUT.npz that is there
 
 `x` and `y` are where the model that looks at pictures looks, from 0 to 1, so that a crop keeps it.
 """
@@ -11,6 +11,7 @@ from transformers import AutoImageProcessor, AutoTokenizer, SiglipModel
 
 MODEL = "google/siglip2-so400m-patch16-256"
 GOOD = 1.5 / 3
+PAPER = "an old print or drawing on a sheet of paper"  # its margins show more often than not; pack.py looks closer
 # How much more than most pictures one may look like these.
 NOT_HERE = {0.10: ["a nude person", "a naked woman", "a painting of a nude woman"],
             0.11: ["a dead animal", "a bloody wound", "a corpse"],
@@ -25,10 +26,13 @@ def main(folder, beauty, out):
     model = SiglipModel.from_pretrained(MODEL, dtype=torch.float16, attn_implementation="eager").to("mps").eval()
     words, prepare = AutoTokenizer.from_pretrained(MODEL), AutoImageProcessor.from_pretrained(MODEL)
     fit = np.ones(len(ids), bool)
-    for most, says in NOT_HERE.items():
-        t = words(says, padding="max_length", max_length=64, truncation=True, return_tensors="pt")["input_ids"].to("mps")
+    def like(*says):
+        t = words(list(says), padding="max_length", max_length=64, truncation=True, return_tensors="pt")["input_ids"].to("mps")
         with torch.no_grad(): e = model.text_model(input_ids=t).pooler_output.float(); e = (e / e.norm(dim=-1, keepdim=True)).cpu().numpy()
-        near = ((v - v.mean(0)) @ e.T).max(1); fit &= near < most; print(f"{(near >= most).sum()} like {says[0]}")
+        return ((v - v.mean(0)) @ e.T).max(1)
+    paper = like(PAPER) >= 0.04
+    for most, says in NOT_HERE.items():
+        near = like(*says); fit &= near < most; print(f"{(near >= most).sum()} like {says[0]}")
     old = dict(np.load(out)) if os.path.exists(out) else {"ids": np.zeros(0, int), "x": np.zeros(0), "y": np.zeros(0)}
     at = {i: r for i, *r in zip(old["ids"].tolist(), old["x"], old["y"])}
     todo = [i for i in ids.tolist() if i not in at and os.path.exists(f"{folder}/small/{i}.jpg")]
@@ -43,6 +47,6 @@ def main(folder, beauty, out):
         a = a / a.sum((1, 2), keepdim=True).clamp(min=1e-9)
         for i, m in zip(some, a): at[i] = (float((m.sum(0) * grid).sum()), float((m.sum(1) * grid).sum()))
     xy = np.array([at.get(i, (0.5, 0.5)) for i in ids.tolist()], np.float32)
-    np.savez(out, ids=ids, fit=fit, x=xy[:, 0], y=xy[:, 1]); print(len(ids), "good,", (~fit).sum(), "not for everyone;", len(todo), "subjects found")
+    np.savez(out, ids=ids, fit=fit, paper=paper, x=xy[:, 0], y=xy[:, 1]); print(len(ids), "good,", (~fit).sum(), "not for everyone;", len(todo), "subjects found")
 
 if __name__ == "__main__": main(*sys.argv[1:4])

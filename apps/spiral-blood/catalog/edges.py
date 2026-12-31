@@ -47,6 +47,16 @@ def inside(image):
     if shut(g) or bare(g): return None
     return l / W, t / H, 1 - r / W, 1 - b / H
 
+def mounted(image):
+    """Whether two sides across from each other are flat, alike and end in a straight line: a mount, or black bars."""
+    g = np.asarray(image.convert("L"), np.float32)
+    def pair(g):
+        n = edge(g), edge(g[::-1])
+        if min(n) < 4: return False
+        a, b = g[1:max(3, n[0] - 3)], g[-max(3, n[1] - 3):-1]
+        return max(a.std(), b.std()) < 6 and abs(a.mean() - b.mean()) < 8
+    return bool(pair(g) or pair(g.T))
+
 def rough(image):
     """Whether bare canvas or paper shows along two sides, in a strip too ragged for `inside` and about 1 wide in 100."""
     g = np.asarray(image.convert("L"), np.float32); part = []

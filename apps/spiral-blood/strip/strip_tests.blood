@@ -11,7 +11,7 @@ priv fn band(n: u64) -> Band {
     b.fill(row(n))
     b
 }
-priv fn entry(title: str, width: u64, height: u64) -> find.Entry { find.Entry { at: 0, source: "commons", id: "1", title: title.clone(), by: "A", licence: "CC0", width, height, name: "", focus_x: 0.5, focus_y: 0.5, group: "" } }
+priv fn entry(title: str, width: u64, height: u64) -> find.Entry { find.Entry { at: 0, source: "commons", id: "1", title: title.clone(), by: "A", licence: "CC0", width, height, name: "", focus_x: 0.5, focus_y: 0.5, border: 0.0, group: "" } }
 
 test "a full band goes round and never shows a gap" {
     let b = band(12)
@@ -149,10 +149,12 @@ test "credit names the picture, its maker, its licence and its page, and no file
 }
 
 test "the subject stays in view in the band and on the desktop" {
-    let s = Shot { focus_x: 0.95, focus_y: 0.1, ..shot(3, "Ada") }
+    let s = Shot { focus_x: 0.95, focus_y: 0.1, border: 0.03, ..shot(3, "Ada") }
     for size in [(504u64, 336u64), (436, 336), (3440, 1440), (1080, 1920)] {
         let c = s.picture("").crop(size.0, size.1)
         assert c.x <= 0.95 && c.x + c.width >= 0.95 && c.y <= 0.1 && c.y + c.height >= 0.1
+        // The paper around it does not.
+        assert c.x >= 0.03 && c.y >= 0.03 && c.x + c.width <= 0.9701 && c.y + c.height <= 0.9701
     }
 }
 
