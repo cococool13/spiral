@@ -219,9 +219,9 @@ priv fn open_words(folder: str) -> Option<find.Words> needs { std.sys.Fs } {
     (try find.Words.open(move map)).ok()
 }
 
-/// Leaves out what is only closest because something has to be. Over 4,096 pictures words that name one
-/// score 0.55 to 0.97 of a full match, and letters that mean nothing 0.30 to 0.45. What is much further
-/// than the best goes too.
+/// Leaves out what is only closest because something has to be: over 29,602 pictures 98 of 100 real
+/// searches score above 0.45 of a full match. Letters that mean nothing often do too, and then get what is
+/// closest. What is much further than the best goes as well.
 pub fn near_enough(way: Vec<f32>, move hits: Vec<find.Hit>) -> Vec<find.Hit> {
     if hits.is_empty() { return hits }
     let top: f64 = 0.0
@@ -231,7 +231,7 @@ pub fn near_enough(way: Vec<f32>, move hits: Vec<find.Hit>) -> Vec<find.Hit> {
         sum += x.to_f64() * x.to_f64()
     }
     let full = std.f64.sqrt(sum) / top * 127.0 * 127.0
-    let bar = std.num.max(full * 0.48, hits[0].score.to_f64() * 0.6)
+    let bar = std.num.max(full * 0.4, hits[0].score.to_f64() * 0.6)
     hits.filter({ h => h.score.to_f64() >= bar })
 }
 
