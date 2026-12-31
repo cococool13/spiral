@@ -1,10 +1,21 @@
-/// Raw text into the lines the parser reads. Everything here repairs how the text arrived: markdown,
+/// Plain text into the lines the parser reads. Everything here repairs how the text arrived: markdown,
 /// bullets stranded on their own line, headings welded to the entry beside them, and what a page
-/// prints.
+/// prints. Blank lines, indents and markdown are what plain text has in place of a layout.
 namespace resume.lines
 
 /// A bullet even alone on a line. A row of dashes is a rule.
-priv fn is_lone_mark(c: std.text.Char) -> bool { is_inline_mark(c) || c == 0x25AB || c == 0x25E6 || c == 0x2219 }
+priv fn stands_alone(c: std.text.Char) -> bool {
+    is_inline_mark(c) || c == 0x25AB || c == 0x25E6 || c == 0x2219 || (c >= 0x25A0 && c <= 0x25A1) || (c >= 0x25C6 && c <= 0x25C7) || c == 0x25CB || c == 0x2756
+        || (c >= 0x2713 && c <= 0x2714) || (c >= 0x2794 && c <= 0x27BE) || c == 0x2605 || c == 0x2606 || c == 0x25B6 || c == 0x25B7 || c == 0x25B9 || c == 0x2043 || c == 0x29BF || (c >= 0xE000 && c <= 0xF8FF)
+}
+
+/// Whether a text is nothing but the mark in front of what comes next.
+pub fn is_lone_mark(s: str) -> bool {
+    let one = resume.chars.trim(s)
+    if one.len() == 0 { return false }
+    let d = std.text.decode_char(one, 0)
+    d.len == one.len() && (stands_alone(d.c) || is_mark(d.c) || needs_space(d.c) || d.c == 'o')
+}
 
 /// A bullet wherever it appears: a page in columns gives "Analyst • Wrote it• Cut it" as one line. A
 /// hyphen and an interpunct are not here, because both appear inside sentences.
@@ -15,7 +26,17 @@ priv fn is_inline_mark(c: std.text.Char) -> bool {
 /// Every character a resume marks a bullet with. `0xF0B7` is the one Word writes.
 pub fn is_mark(c: std.text.Char) -> bool {
     if c < 128 { return c == '-' || c == '*' }
-    is_lone_mark(c) || c == 0x2013 || c == 0x2014
+    stands_alone(c) || c == 0x2013 || c == 0x2014
+}
+
+/// A mark only with a space after it: "+1 415" is a number and "»Buch«" a title.
+priv fn needs_space(c: std.text.Char) -> bool { c == '+' || c == '>' || c == '~' || c == '=' || c == 0xB7 || c == 0xBB || c == 0x203A || is_sign(c) }
+/// Arrows, shapes and ornaments, whichever a designer liked.
+priv fn is_sign(c: std.text.Char) -> bool { (c >= 0x2190 && c <= 0x22FF) || (c >= 0x2300 && c <= 0x23FF) || (c >= 0x2500 && c <= 0x27BF) || (c >= 0x27E0 && c <= 0x2BFF) }
+priv fn is_spaced_mark(line: str) -> bool {
+    if line.len() < 3 { return false }
+    let d = std.text.decode_char(line, 0)
+    needs_space(d.c) && d.len < line.len() && resume.chars.is_space(std.text.decode_char(line, d.len).c)
 }
 
 /// Word's second level is a lowercase o, so "o " in front of a capital is a mark and "of" is not.
@@ -23,12 +44,13 @@ priv fn is_sub_bullet(line: str) -> bool {
     line.len() > 2 && line.byte(0) == 'o' && line.byte(1) == ' ' && resume.chars.is_upper(std.text.decode_char(line, 2).c)
 }
 
-pub fn is_bullet(line: str) -> bool { resume.chars.starts(line, { c => is_mark(c) }) || is_sub_bullet(line) }
+pub fn is_bullet(line: str) -> bool { resume.chars.starts(line, { c => is_mark(c) }) || is_sub_bullet(line) || is_spaced_mark(line) }
 
 pub fn unmarked(line: str) -> view str { resume.chars.trim(resume.chars.trim_start_by(line, { c => is_mark(c) })) }
 
 pub fn bullet_text(line: str) -> view str {
-    if is_sub_bullet(line) { return resume.chars.trim(line[1..]) }
+    if is_sub_bullet(line) || is_spaced_mark(line) { return resume.chars.trim(line[std.text.decode_char(line, 0).len..]) }
+    if is_lone_mark(line) { return line[line.len()..] }
     unmarked(line)
 }
 
@@ -177,7 +199,8 @@ pub fn number_marker(line: str) -> Option<u64> {
     while at < line.len() && at < digits + 2 && resume.chars.is_digit(line.byte(at)) { at += 1 }
     if at == digits || at >= line.len() || (line.byte(at) != '.' && line.byte(at) != ')') { return .None }
     let end = at + 1 + resume.chars.start_without(line[at + 1..], { c => resume.chars.is_space(c) })
-    if end == at + 1 { .None } else { .Some(end) }
+    // "(31) 5550-0164".
+    if end == at + 1 || !resume.chars.has_text(line[end..]) && resume.contact.phone(line) is .Some(_) { .None } else { .Some(end) }
 }
 
 /// Drops the "__" pairs that mark bold text. They sit on the edges of words; the ones inside
@@ -212,8 +235,31 @@ priv fn is_punctuation(c: std.text.Char) -> bool { c > ' ' && c < 127 && !std.te
 /// A resume kept in a text editor is kept in markdown. `*` is also a bullet, so the marks go before
 /// "**Analyst**, Admiralty" is read as one.
 pub fn unmarkdown(line: str) -> str {
-    if line.contains("**") || line.contains("__") { return unmarkdown_edges(without_bold_underscores(line.replace("**", ""))) }
-    unmarkdown_edges(line)
+    let plain = without_link_marks(line)
+    if plain.contains("**") || plain.contains("__") { plain = without_bold_underscores(plain.replace("**", "")) }
+    without_stars(unmarkdown_edges(plain))
+}
+
+/// "*Summa Cum Laude*, GPA 3.95" without the pair around the first three words.
+priv fn without_stars(line: str) -> str {
+    let from = line.find("*") ?? return line.clone()
+    let opens = from + 1 < line.len() && !resume.chars.is_space(std.text.decode_char(line, from + 1).c) && (from == 0 || !resume.chars.is_word(resume.chars.before(line, from).c))
+    if !opens { return line.clone() }
+    let to = line.find_from("*", from + 1) ?? return line.clone()
+    let closes = !resume.chars.is_space(resume.chars.before(line, to).c) && (to + 1 == line.len() || !resume.chars.is_word(std.text.decode_char(line, to + 1).c))
+    if !closes { return line.clone() }
+    "${line[..from]}${line[from + 1..to]}${without_stars(line[to + 1..].clone())}"
+}
+
+/// "[ada.dev](https://ada.dev)" as "ada.dev". Words that name no address keep the one behind them.
+priv fn without_link_marks(line: str) -> str {
+    let middle = line.find("](") ?? return line.clone()
+    let from = line[..middle].rfind("[") ?? return line.clone()
+    let to = line.find_from(")", middle) ?? return line.clone()
+    let said = line[from + 1..middle].clone()
+    let address = line[middle + 2..to].clone()
+    let shown = if said.contains(".") || said.contains("@") || !address.contains(".") { said } else { "$said $address" }
+    "${line[..from]}$shown${without_link_marks(line[to + 1..].clone())}"
 }
 
 priv fn unmarkdown_edges(line: str) -> str {
@@ -221,8 +267,11 @@ priv fn unmarkdown_edges(line: str) -> str {
     let bare = resume.chars.trim(resume.chars.trim_start_by(quoted, { c => c == '#' }))
     // "*Jan 2021 - Present*" is one pair of marks around content, not a bullet.
     let paired = (bare.starts_with("*") && bare.ends_with("*")) || (bare.starts_with("_") && bare.ends_with("_"))
+    // "[ Education ]".
+    if bare.len() > 4 && bare.starts_with("[") && bare.ends_with("]") && bare.count("[") == 1 { return resume.chars.trim(bare[1..bare.len() - 1]).to_owned() }
     let text = if bare.len() > 2 && paired && bare.byte(1) != ' ' { resume.chars.trim(bare[1..bare.len() - 1]) } else { bare }
     if number_marker(text) is .Some(end) {
+        if resume.headings.heading_of(text[end..]) is .Some(_) { return text[end..].clone() }
         let out = "- "
         out.push(text[end..])
         return out
@@ -232,9 +281,20 @@ priv fn unmarkdown_edges(line: str) -> str {
 
 /// What the page printed and nobody wrote: a page number, or a rule drawn out of underscores. A bare
 /// "2019" is a date on a degree, and dropping it would delete a fact.
-priv fn is_furniture(line: str) -> bool { !resume.chars.has_text(line) || is_page_number(line) || resume.headings.is_page_heading(line) }
+pub fn is_furniture(line: str) -> bool { (!resume.chars.has_text(line) && resume.contact.phone(line) is .None) || is_page_number(line) || is_running_foot(line) || resume.headings.is_notice(line) }
 
 priv fn is_dash(c: std.text.Char) -> bool { c == '-' || c == 0x2013 || c == 0x2014 }
+
+/// "Priya Nair – Page 1 of 2".
+priv fn is_running_foot(line: str) -> bool {
+    if line.len() > 80 { return false }
+    let low = std.text.lower(line)
+    // "1 of 2 – Priya Nair".
+    let dash = low.find(" – ") ?? low.find(" - ") ?? low.find(" | ") ?? 0
+    if dash > 0 && low[..dash].contains(" of ") && is_page_number(low[..dash].clone()) && resume.chars.word_count(low[dash..]) <= 7 { return true }
+    let at = low.rfind("page ") ?? return false
+    at > 0 && resume.chars.word_count(low[..at]) <= 6 && low[at..].contains(" of ") && is_page_number(low[at..].clone())
+}
 
 priv fn is_page_number(line: str) -> bool {
     let from = resume.chars.start_without(line, { c => is_dash(c) })
@@ -258,7 +318,10 @@ priv fn is_page_number(line: str) -> bool {
 
 priv fn only_digits(s: str, most: u64) -> bool { s.len() > 0 && s.len() <= most && std.text.skip_bytes(s, 0, { b => resume.chars.is_digit(b) }) == s.len() }
 
-/// The line with one space where it had several, and a word whose letters were spread put back
+/// As many spaces as nobody types between two words.
+priv const WIDE: u64 = 4
+
+/// The line with one space where it had several, or a tab where the gap was wide, and a word whose letters were spread put back
 /// together: designers write "A D A   L O V E L A C E", and an extractor hands that over as spaces.
 /// The wider gap is what tells one word from the next, so both repairs are made at once.
 priv fn tidy(line: str) -> str {
@@ -267,9 +330,10 @@ priv fn tidy(line: str) -> str {
     let part_from: u64 = 0
     let words: u64 = 0
     let spread = true
+    let wide = false
     let (from, to) = resume.chars.next_word(line, 0)
     while from < to {
-        if out.len() > 0 { out.push_str(" ") }
+        if out.len() > 0 { out.push_str(if wide { "\t" } else { " " }) }
         if words == 0 {
             part = out.len()
             part_from = from
@@ -278,7 +342,7 @@ priv fn tidy(line: str) -> str {
         words += 1
         spread = spread && std.text.decode_char(line, from).len == to - from
         let (next, end) = resume.chars.next_word(line, to)
-        let one_space = next < end && std.text.decode_char(line, to).len == next - to
+        let one_space = next < end && line.byte(to) != '\t' && std.text.decode_char(line, to).len == next - to
         if !one_space {
             if spread && words >= 3 {
                 out.truncate(part)
@@ -286,41 +350,143 @@ priv fn tidy(line: str) -> str {
                     if !resume.chars.is_space(c) { out.push_char(c) }
                 }
             }
+            // A tab or a run of spaces sets something across from the text before it.
+            wide = !(spread && words >= 3) && next < end && (next - to >= WIDE || line[to..next].contains("\t"))
             words = 0
             spread = true
-        }
+        } else { wide = false }
         from = next
         to = end
     }
     out.finish()
 }
 
+/// The text with every spread-out word closed up, as `of` reads it.
+pub fn closed_up(text: str) -> str {
+    let out = std.text.with_capacity(text.len())
+    let rows: Vec<str> = [r.to_owned() for r in text.lines_views()]
+    for h in resume.ornament.headings_in(rows) { if h.spaced { rows[h.at] = h.text.clone() } }
+    for line in rows {
+        if out.len() > 0 { out.push("\n") }
+        let one = tidy(line)
+        out.push(if resume.chars.word_count(one) + 2 <= resume.chars.word_count(line) { one.replace("\t", "  ") } else { line.clone() })
+    }
+    out
+}
+
+/// How a raw line stood on its page.
+@derive(Copy)
+priv struct Stand { gap: f64 = 1.0, indent: u64 = 0, size: f64 = SIZE, bold: bool = false }
+
+/// Plain text has one size. Markdown headings are given larger ones.
+priv const SIZE: f64 = 10.0
+priv const LETTER: f64 = 5.0
+
 /// The lines of a text, with no blank ones.
-pub fn of(input: str) -> Vec<str> {
-    let out: Vec<str> = []
+pub fn of(given: str) -> Vec<resume.layout.Line> {
+    // "== Skills ==" and "3. Skills" without what stands around the name.
+    let rows: Vec<str> = [r.to_owned() for r in given.lines_views()]
+    let names: Vec<str> = []
+    for h in resume.ornament.headings_in(rows) {
+        rows[h.at] = h.text.clone()
+        names.push(h.text.clone())
+    }
+    let out = laid(std.text.join(rows, "\n"))
+    // "(2024, January —" over "2025, May)", where the text was wrapped.
+    for i in 1..out.len() {
+        if out[i].bullet || out[i].gap > 1.5 || out[i].cells.len() != 1 || out[i - 1].cells.is_empty() || out[i].cells[0].text.char_count() > 24 { continue }
+        let end = out[i - 1].cells.len() - 1
+        if !resume.layout.breaks_a_date(out[i - 1].cells[end].text, out[i].cells[0].text) { continue }
+        let rest = std.mem.take(mut out[i].cells)
+        resume.wrap.join(mut out[i - 1].cells[end].text, rest[0].text)
+    }
+    out.retain({ l => !l.cells.is_empty() })
+    for l in mut out { if !l.bullet && l.cells.len() == 1 && names.contains(l.cells[0].text) { l.titled = true } }
+    out
+}
+
+priv fn laid(input: str) -> Vec<resume.layout.Line> {
+    let out: Vec<resume.layout.Line> = []
     let waiting: Option<std.text.Char> = .None
     let stand_alone = for raw in input.lines_views() {
         if resume.headings.heading_of(unmarkdown(tidy(raw))) is .Some(_) { break true }
     } else { false }
+    let gap: f64 = 9.0
     for raw in input.lines_views() {
+        if !resume.chars.has_nonspace(raw) {
+            gap = if gap < 2.5 { 2.5 } else { gap + 0.5 }
+            continue
+        }
+        if is_rule(raw) {
+            // A row of dashes or equals signs under a line is a rule under it.
+            let last = out.len()
+            if last > 0 && gap < 2.0 { out[last - 1].ruled = true }
+            gap = 2.5
+            continue
+        }
         let from: u64 = 0
+        let whole = is_parted(raw)
         while from < raw.len() {
             let to = from + std.text.decode_char(raw, from).len
             while to < raw.len() {
                 let d = std.text.decode_char(raw, to)
-                if is_inline_mark(d.c) { break }
+                if !whole && is_inline_mark(d.c) { break }
                 to += d.len
             }
-            take(raw[from..to], stand_alone, mut waiting, mut out)
+            let at = Stand { gap, indent: resume.chars.start_without(raw, { c => resume.chars.is_space(c) }) }
+            if take(raw[from..to], stand_alone, at, mut waiting, mut out) { gap = 1.0 }
             from = to
         }
     }
     out
 }
 
-/// One line, or one bullet of it. A mark alone on its line waits for the sentence under it.
-priv fn take(raw: str, stand_alone: bool, mut waiting: Option<std.text.Char>, mut out: Vec<str>) {
-    if !resume.chars.has_nonspace(raw) { return }
+/// "Plant Director • Rayburn Plastics • McAllen, TX": a dot with room on both sides, between a few words
+/// and a few words, parts them and lists nothing.
+priv fn is_parted(raw: str) -> bool {
+    let marks: u64 = 0
+    let at: u64 = 0
+    let from: u64 = 0
+    while at <= raw.len() {
+        let d = if at < raw.len() { std.text.decode_char(raw, at) } else { std.text.decode_char("•", 0) }
+        if at == raw.len() || is_inline_mark(d.c) {
+            let part = resume.chars.trim(raw[from..at])
+            if !resume.chars.has_text(part) || resume.chars.word_count(part) > 9 || resume.wrap.ends_a_sentence(part) || resume.wrap.opens_with_an_act(part) { return false }
+            if at < raw.len() {
+                marks += 1
+                if at + d.len >= raw.len() || !resume.chars.is_space(resume.chars.before(raw, at).c) || !resume.chars.is_space(std.text.decode_char(raw, at + d.len).c) { return false }
+            }
+            from = std.num.min(at + d.len, raw.len())
+        }
+        at += d.len
+    }
+    marks > 0
+}
+
+priv fn is_rule(raw: str) -> bool {
+    let s = resume.chars.trim(raw)
+    s.len() >= 3 && !resume.chars.any(s, { c => c != '-' && c != '=' && c != '_' && c != '*' && c != '~' && c != 0x2014 && c != 0x2500 && c != 0x2501 && c != 0x2550 && c != ' ' })
+}
+
+/// How markdown sets a line.
+priv fn stood(raw: str, at: Stand) -> Stand {
+    let s = resume.chars.trim(raw)
+    let marks = resume.chars.start_without(s, { c => c == '#' })
+    let out = at
+    if marks > 0 && marks < 7 && marks < s.len() && s.byte(marks) == ' ' {
+        out.size = SIZE + 2.0 * (7 - marks).to_f64()
+        out.bold = true
+    } else if s.len() > 4 && s.starts_with("[") && s.ends_with("]") {
+        out.size = SIZE + 2.0
+        out.bold = true
+    } else if s.len() > 4 && s.starts_with("**") && s.ends_with("**") && s.count("**") == 2 { out.bold = true }
+    out
+}
+
+/// One line, or one bullet of it. A mark alone on its line waits for the sentence under it. Returns
+/// whether a line came of it.
+priv fn take(raw: str, stand_alone: bool, at: Stand, mut waiting: Option<std.text.Char>, mut out: Vec<resume.layout.Line>) -> bool {
+    if !resume.chars.has_nonspace(raw) { return false }
     let line = unmarkdown(tidy(raw))
     if waiting is .Some(mark) {
         let marked = std.text.from_scalar(mark)
@@ -331,24 +497,27 @@ priv fn take(raw: str, stand_alone: bool, mut waiting: Option<std.text.Char>, mu
     }
     if line.len() > 0 {
         let d = std.text.decode_char(line, 0)
-        if d.len == line.len() && is_lone_mark(d.c) {
+        if d.len == line.len() && stands_alone(d.c) {
             waiting = .Some(d.c)
-            return
+            return false
         }
     }
-    if is_furniture(line) { return }
+    if is_furniture(line) { return false }
+    let stand = stood(raw, at)
+    let pieces: Vec<str> = []
     let cuts = embedded_headings(line)
-    if cuts.len() == 0 {
-        push_pieces(move line, stand_alone, mut out)
-        return
-    }
-    let at: u64 = 0
+    let from: u64 = 0
     for cut in cuts {
-        push_part(line[at..cut.from], stand_alone, mut out)
-        push_part(line[cut.from..cut.to], stand_alone, mut out)
-        at = cut.to
+        push_part(line[from..cut.from], stand_alone, mut pieces)
+        push_part(line[cut.from..cut.to], stand_alone, mut pieces)
+        from = cut.to
     }
-    push_part(line[at..], stand_alone, mut out)
+    if cuts.len() == 0 { push_pieces(move line, stand_alone, mut pieces) } else { push_part(line[from..], stand_alone, mut pieces) }
+    for p in pieces {
+        out.push(line_of(p, stand))
+        stand.gap = 1.0
+    }
+    true
 }
 
 priv fn push_part(part: str, stand_alone: bool, mut out: Vec<str>) {
@@ -367,23 +536,59 @@ priv fn push_pieces(move piece: str, stand_alone: bool, mut out: Vec<str>) {
     if !push_glued_tail(piece, stand_alone, mut out) { out.push(piece) }
 }
 
-/// A line with what every later stage asks about it, worked out once.
-@derive(Default)
-pub struct Line {
-    pub text: str = ""
-    pub bullet: bool = false
-    pub chars: u64 = 0
-    pub range: Option<resume.dates.Range> = .None
-}
-
-pub fn line_of(move text: str) -> Line {
+priv fn line_of(text: str, at: Stand) -> resume.layout.Line {
     let bullet = is_bullet(text)
-    let range = resume.dates.split(text)
-    let chars = text.char_count()
-    Line { text, bullet, chars, range }
+    let words = if bullet { bullet_text(text).to_owned() } else { text.clone() }
+    let left = at.indent.to_f64() * LETTER
+    let l = resume.layout.Line { bullet, left, x: if bullet { left + LETTER * 2.0 } else { left }, size: at.size, bold: at.bold, gap: at.gap }
+    let x = l.x
+    // "Managing Editor ........ May 2005 to Dec 2011".
+    while resume.layout.leader(words) is .Some((from, to)) { words = "${words[..from]}\t${words[to..]}" }
+    for part in std.text.split(words, "\t") {
+        let said = resume.chars.trim(part)
+        let x1 = x + said.char_count().to_f64() * LETTER
+        if resume.chars.has_nonspace(said) && !is_rule(said) { l.cells.push(resume.layout.Cell { text: said.to_owned(), x0: x, x1, bold: at.bold }) }
+        x = x1 + LETTER * WIDE.to_f64()
+    }
+    l.right = x
+    l
 }
 
-pub fn Line.dated(l: Line) -> bool { l.range is .Some(_) }
+/// A letter's width and a line's height on a typed page.
+priv const TYPED: f64 = 6.0
+priv const TYPED_LINE: f64 = 12.0
 
-/// The line is a range of dates and nothing else, which closes the heading of an entry.
-pub fn Line.only_dates(l: Line) -> bool { l.range is .Some(r) && r.rest == "" }
+/// The text as a typewriter would set it, when it has wide gaps on many lines, as a page in two columns
+/// has once it is saved as text.
+pub fn sheet_of(text: str) -> Option<resume.layout.Sheet> {
+    if text.len() > 200_000 { return .None }
+    let sheet = resume.layout.Sheet { width: 612.0, height: 0.0 }
+    let gaps: u64 = 0
+    let y: f64 = 0.0
+    for raw in text.lines_views() {
+        y += TYPED_LINE
+        let at: u64 = 0
+        let column: u64 = 0
+        let spaces: u64 = 0
+        let from: Option<(u64, u64)> = .None
+        while at <= raw.len() {
+            let c = if at < raw.len() { std.text.decode_char(raw, at) } else { std.text.decode_char(" ", 0) }
+            let ends = at >= raw.len()
+            if !ends && !resume.chars.is_space(c.c) {
+                if from is .None { from = .Some((at, column)) }
+                spaces = 0
+            } else { spaces += if c.c == '\t' { WIDE } else { 1 } }
+            if (ends || spaces >= WIDE) && from is .Some(f) {
+                let said = resume.chars.trim(raw[f.0..std.num.min(at, raw.len())])
+                let x0 = f.1.to_f64() * TYPED
+                sheet.pieces.push(resume.layout.Piece { text: said.to_owned(), x0, x1: x0 + said.char_count().to_f64() * TYPED, y, size: 10.0 })
+                if f.1 > 0 { gaps += 1 }
+                from = .None
+            }
+            at += c.len
+            column += if c.c == '\t' { WIDE } else { 1 }
+        }
+    }
+    sheet.height = y
+    if gaps >= 6 { .Some(sheet) } else { .None }
+}

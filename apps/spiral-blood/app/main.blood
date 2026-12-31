@@ -1,30 +1,8 @@
 namespace app
 
-/// Provider keys live in the Keychain, beside the license.
-layer words.Keys.Vault: words.Keys needs { guard.License } {
-    fn get(provider: str) -> Option<std.Redacted<str>> fails { words.Error } {
-        let .Some(p) = provider_of(provider) else { return .None }
-        try { guard.License.provider_key(p)?.map({ move k => std.Redacted.new(move k) }) } catch { why => fail words.Error { message: why.text() } }
-    }
-    fn set(provider: str, key: std.Redacted<str>) fails { words.Error } {
-        let .Some(p) = provider_of(provider) else { return }
-        let plain = "${key.expose()}"
-        guard.License.set_provider(p, plain) catch { why => fail words.Error { message: why.text() } }
-    }
-    fn clear(provider: str) fails { words.Error } {
-        let .Some(p) = provider_of(provider) else { return }
-        guard.License.clear_provider(p) catch { why => fail words.Error { message: why.text() } }
-    }
-}
-
 layer Visitor.Nobody: Visitor {
     fn here() -> bool { false }
     fn step(mut _s: State, mut _r: ui.app.Runner<ui.app.Main, Msg>) {}
-}
-
-/// The offline model has no key.
-priv fn provider_of(id: str) -> Option<guard.Provider> {
-    match id { "anthropic" => .Some(.Anthropic), "openai" => .Some(.OpenAi), "compatible" => .Some(.Compatible), _ => .None }
 }
 
 /// Waits a moment for a copy that is on its way out, such as the one that installed this update.
@@ -46,7 +24,7 @@ pub fn main() -> u8 {
     provide {
         std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, std.Unsafe, install.Door
         mac.Cf, mac.Ns, mac.HttpSys, mac.PictureSys, mac.DesktopSys, mac.DropSys, mac.BellSys
-        paper.Sys, paper.ReadSys, words.PidSys, words.FetchSys
+        paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys
         guard.BundleSys, guard.MachineSys, guard.KeychainSys, live.HelperSys, live.LoginSys
     } {
         if install.run() is .Some(status) { return status }
@@ -61,9 +39,9 @@ pub fn main() -> u8 {
         }
         let .Some(bell) = mac.Bell.open() else { return 2 }
         let .Some(lock) = claim(h.here.places.root) else { bell.close(); return 0 }
-        provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Live, guard.Vault.Keychain(.None), words.Llama.Live, ui.desktop.Host.Live, desk.Signal.Live(bell) } {
+        provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Live, guard.Vault.Keychain(.None), ui.desktop.Host.Live } {
             provide { guard.License.Live(h.here.shop.clone()), engine.Net.Live(h.here.places.root.clone()) } {
-                provide { words.Keys.Vault, Visitor.Nobody } { run(h, bell) }
+                provide { Visitor.Nobody } { run(h, bell) }
             }
         }
         bell.close()

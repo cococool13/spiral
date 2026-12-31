@@ -1,0 +1,13 @@
+/// Resumes set as pages: any height, on screen and in files.
+Package {
+    name: "press"
+    test_caps: [.Fs, .Env, .Clock]
+    ffi: Ffi {
+        symbols: ["CF*", "CG*", "CT*", "kCF*"]
+        macos: Link { frameworks: ["CoreFoundation", "CoreGraphics", "CoreText"] }
+    }
+    deps: [
+        Dep { name: "resume" }
+        Dep { name: "mac", allow_ffi: true }
+    ]
+}

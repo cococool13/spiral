@@ -1,0 +1,276 @@
+@ e01 | long
+N Dr. Benedikta Osterhaus-Lam | Professor of Entomology and Curator of Insects | b.osterhaus-lam@example.edu | (785) 555-0126 | Lawrence, Kansas | osterhauslab.example.edu; orcid.example.org/0000-0003-5555-0126
+S Entomologist studying ground beetles of the North American prairie since 1992. Curator of 4.8 million pinned insects. Author of 31 papers and two field guides, teacher of roughly 6,000 undergraduates, and namer of 14 species.
+X Professor of Entomology | Kaw Valley University | Lawrence, KS | 2009-08 | now
+- Teach General Entomology, Insect Systematics and a summer field course at the Smoky Hills station.
+- Advise four doctoral and two master's students; eleven earlier students now hold academic posts.
+- Chaired the graduate committee from 2012 to 2016 and rewrote the qualifying exam as a research proposal.
+- Won university approval for a paid undergraduate research semester, taken by 212 students so far.
+X Curator of Insects | Kaw Valley Natural History Museum | Lawrence, KS | 2005-07 | now
+- Oversee a collection of 4.8 million specimens, two collection managers and thirty volunteers.
+- Led the digitizing of 1.1 million specimen labels, all of them free to search.
+- Moved the entire collection into new cabinets over 14 months without losing a drawer.
+- Opened "Small Majority," an exhibit seen by 190,000 visitors.
+X Associate Professor of Entomology | Kaw Valley University | Lawrence, KS | 2003-08 | 2009-07
+- Tenured in 2003 on the strength of a revision of the genus Harpalus in the central plains.
+- Set up long-term pitfall trap lines at nine prairie sites; they have run every summer since.
+X Assistant Professor of Entomology | Kaw Valley University | Lawrence, KS | 1997-08 | 2003-07
+- Built a teaching collection from nothing with 40 students and a borrowed freezer.
+- Taught introductory biology to lecture halls of 480.
+X Postdoctoral Researcher | Senckenberg Weiher Institute | Frankfurt am Main, Germany | 1995-09 | 1997-07
+- Compared 3,400 museum beetles from the nineteenth century with modern catches from the same towns.
+X Museum Technician | Field Prairie Museum | Chicago, IL | 1988-06 | 1990-07
+- Pinned, labeled and shelved 22,000 beetles.
+E Cornhusker State University | Ph.D., Entomology | Lincoln, NE | 1990 | 1995
+- Dissertation: Seasonal Activity of Ground Beetles in Burned and Unburned Tallgrass Prairie
+E Rijksuniversiteit Noorderdiep | Doctoraal, Biology | Groningen, Netherlands | 1983 | 1988
++ Books
+. Ground Beetles of the Central Plains: A Field Guide. Bluestem University Press, 2008; second edition 2019.
+. Under the Boards: Insects of Old Barns. Bluestem University Press, 2014.
++ Journal Articles
+. Osterhaus-Lam B, Whitehorse D, Pruitt K. Thirty summers of pitfall traps: ground beetle decline at nine prairie sites. Prairie Ecology. 2024;41(2):101–129.
+. Pruitt K, Osterhaus-Lam B. Road salt and the beetles beside it. Journal of Applied Insect Studies. 2022;18(4):340–352.
+. Osterhaus-Lam B, Reyes-Montoya J. Four new species of Cyclotrachelus from the Flint Hills. Plains Zoological Notes. 2021;77:1–38.
+. Whitehorse D, Osterhaus-Lam B. Bison wallows as beetle habitat. Prairie Ecology. 2019;36(1):12–27.
+. Osterhaus-Lam B. What labels leave out: error in a million specimen records. Collections and Data. 2018;5(3):201–219.
+. Reyes-Montoya J, Osterhaus-Lam B, Tan W. Flight muscle loss in isolated populations of Pterostichus. Insect Form and Function. 2016;29(2):88–104.
+. Osterhaus-Lam B, Tan W. Counting beetles in the dark: a comparison of three trap designs. Methods in Field Entomology. 2013;11(1):5–19.
+. Osterhaus-Lam B. The beetles that came with the railroad. Great Plains Natural History. 2011;62(4):411–436.
+. Tan W, Osterhaus-Lam B. Seed choice in Harpalus: size matters less than shell. Behavioral Entomology Letters. 2010;14:77–85.
+. Osterhaus-Lam B. Revision of Harpalus of the central plains. Memoirs of the Kaw Valley Museum. 2002;9:1–164.
+. Osterhaus-Lam B, Dietz H. Lost from Hesse: ground beetles collected before 1900 and not since. Senckenberg Weiher Berichte. 1998;78:55–81.
+. Osterhaus-Lam B. Fire, litter and beetle activity in tallgrass prairie. Prairie Ecology. 1996;13(3):233–249.
++ Grants and Contracts
+* Thirty Summers: Long-Term Beetle Monitoring on the Prairie | National Foundation for Field Science | | 2020 | 2027
+- $1,870,000, principal investigator
+* Digitizing Plains Insect Collections | National Foundation for Field Science | | 2013 | 2018
+- $2,400,000, lead of six museums
+* Insects of Restored Prairie | Kansas Conservation Fund | | 2010 | 2013
+- $310,000, with D. Whitehorse
+* Early Career Award | National Foundation for Field Science | | 1999 | 2004
+- $425,000
++ Species Named
+. Cyclotrachelus whitehorsei Osterhaus-Lam & Reyes-Montoya, 2021
+. Cyclotrachelus konza Osterhaus-Lam & Reyes-Montoya, 2021
+. Harpalus osageorum Osterhaus-Lam, 2002
+. Eleven others, listed at the laboratory website
++ Doctoral Students
+. Wei Tan, 2008, Associate Professor, Ozark Highlands University
+. Josefina Reyes-Montoya, 2014, Curator, Museo de Historia Natural del Norte
+. Daniel Whitehorse, 2018, Research Ecologist, Tallgrass Reserve
+. Kendra Pruitt, 2023, Postdoctoral Fellow, University of the Bruce Peninsula
++ Service
+* President | Society of Prairie Naturalists | | 2017 | 2019
+- Moved the annual meeting to a fairground and tripled attendance.
+* Subject Editor, Coleoptera | Plains Zoological Notes | | 2006 | now
+* Panel Member | National Foundation for Field Science | Washington, DC | 2008 | 2011
++ Public Talks
+. "A Beetle Walks into a Bar Ditch," Kansas Humanities Tent, twelve towns, 2023
+. "Why Museums Keep Dead Things," Lawrence Public Library, 2016
+. "Bug Night," Smoky Hills field station, every July since 2004
++ Languages
+. Dutch, English, German; reading Latin
+A Chancellor's Award for Teaching, 2006
+A Lifetime Service Medal, Society of Prairie Naturalists, 2022
+A Best Reference Book, Plains Book Awards, 2008
+K Insect systematics; Collections care; Pitfall trapping; Genitalic dissection; R; Species description; Prescribed fire crew certified
+I Barn dances; Scientific illustration in ink; Sauerkraut
+O SXE+++AK+I
+
+@ e03 | long
+N Hildegard Mbeki-Strand, RN, PhD | Chief Nursing Officer | hildegard.mbeki-strand@example.org | (612) 555-0197 | Minneapolis, Minnesota | linkedin.com/in/hms-example
+S Nurse for 33 years and nurse leader for 21. Has worked nights, Christmas and three pandemics' worth of overtime. Believes staffing is the intervention.
+X Chief Nursing Officer | Mississippi Headwaters Health | Minneapolis, MN | 2016-02 | now
+- Lead 6,400 nurses in nine hospitals and 71 clinics, with an operating budget of $890 million.
+- Set nurse-to-patient ratios in 2018, before any law asked for it; falls dropped 31% and pressure injuries 44%.
+- Cut first-year nurse turnover from 34% to 12% with a year-long residency.
+- Stood up 240 extra beds in 19 days in 2020 and staffed them.
+- Ended mandatory overtime in 2021.
+- Put a bedside nurse on every hospital's board quality committee.
+X Vice President, Patient Care Services | Mississippi Headwaters Health | Saint Paul, MN | 2010-09 | 2016-01
+- Took three hospitals through their first Magnet recognition.
+- Merged four different sets of nursing policies, 1,140 documents, into 210.
+- Led the nursing side of an electronic records launch in 26 units over nine weeks.
+X Director of Critical Care Nursing | Lake Nokomis Medical Center | Minneapolis, MN | 2004-06 | 2010-08
+- Managed 210 nurses in four intensive care units.
+- Drove central line infections to zero for 26 straight months.
+- Opened family visiting around the clock, over some objections, including at first my own.
+X Nurse Manager, Medical Intensive Care | Lake Nokomis Medical Center | Minneapolis, MN | 2001-03 | 2004-05
+- Ran a 24-bed unit with 68 nurses.
+- Halved agency staffing in the first year.
+X Staff Nurse, Medical Intensive Care | Lake Nokomis Medical Center | Minneapolis, MN | 1996-05 | 2001-02
+- Charge nurse on nights.
+- Trained new nurses on ventilators and on drinking water.
+X Staff Nurse, Surgical Ward | Groote Berg Hospital | Cape Town, South Africa | 1993-01 | 1996-03
+- Cared for up to 22 patients on a shift.
+E Twin Rivers University | Doctor of Philosophy, Nursing | Minneapolis, MN | 2005 | 2011
+- Dissertation: Who Was on Last Night? Staffing Patterns and Early Deterioration in Medical Patients
+E Twin Rivers University | Master of Science, Nursing Administration | Minneapolis, MN | 1999 | 2002
+E University of the Western Peninsula | Bachelor of Nursing | Cape Town, South Africa | 1989 | 1992
++ Licensure and Certification
+. Registered Nurse, Minnesota, R 555 197-2
+. Nurse Executive, Advanced, board certified since 2008
+. Fellow, American Academy of Nurse Leaders, 2015
++ Publications
+. Mbeki-Strand H, Olufsen T, Vang M. Ratios before rules: outcomes of voluntary staffing standards in nine hospitals. Journal of Nursing Operations. 2021;33(5):290–304.
+. Vang M, Mbeki-Strand H. What first-year nurses wish we had said. Nurse Educator Notes. 2019;24(2):61–70.
+. Mbeki-Strand H. The night shift is not a smaller day shift. Critical Care Nursing Review. 2014;40(1):15–23.
+. Mbeki-Strand H, Park S. Staffing patterns and early deterioration. Research in Hospital Nursing. 2012;35(6):511–525.
+. Park S, Mbeki-Strand H. Open visiting in four intensive care units: a before and after study. Family and Critical Care. 2009;7(3):118–127.
++ Presentations
+. "Staffing Is the Intervention," keynote, Nordic Nursing Congress, Bergen, 2024
+. "Beds Are Furniture," American Hospital Leaders Meeting, Denver, 2021
+. "Nineteen Days," Upper Midwest Emergency Preparedness Forum, Fargo, 2021
+. "Zero for Twenty-Six Months," Infection Prevention Week, Rochester, 2010
++ Teaching
+* Clinical Professor | Twin Rivers University School of Nursing | Minneapolis, MN | 2012 | now
+- Teach one course a year in nursing finance, to 35 people who thought they would hate it.
+* Visiting Lecturer | University of the Western Peninsula | Cape Town, South Africa | 2015 | 2019
++ Governance and Community
+* Board Chair | Hennepin Free Clinic | Minneapolis, MN | 2018 | now
+- Led a campaign that doubled exam rooms from six to twelve.
+* Member, Governor's Task Force on Nursing Workforce | State of Minnesota | Saint Paul, MN | 2019 | 2021
+* Volunteer Nurse | Boundary Waters Youth Camp | Ely, MN | 1998 | 2009
+- Removed fishhooks from eleven summers of campers.
+A Nurse Leader of the Year, Minnesota Nurses' Guild, 2019
+A Distinguished Alumna, University of the Western Peninsula, 2013
+A Halvorson Prize for Patient Safety, 2008
+K Nurse staffing; Labor relations; Budgeting; Magnet; Quality improvement; Emergency preparedness; Afrikaans; isiXhosa; Norwegian
+I Cross-country skiing; Rugby on television; Knitting very long scarves
+O SXE++++KA+I
+
+@ e04 | long
+N Ferdinand "Dino" Agostinelli | Production Designer and Art Director | dino@agostinelli.example.com | (818) 555-0114 | Burbank, California | agostinelli.example.com
+S Production designer for film, television and the occasional theme park. Thirty-three years, 41 screen credits, four working submarines.
+X Production Designer | Freelance | Los Angeles, CA | 2006-01 | now
+- Lead art departments of 15 to 140 people and budgets up to $22 million.
+- Designed nine features, five series and two theme park attractions.
+- Built the practical submarine interior for "Cold Fathom" on a gimbal that could roll 30 degrees.
+- Reuse at least 60% of lumber on every show since 2015; two productions reached 90%.
+- Mentor two assistants from the guild's training program each year.
+X Supervising Art Director | Paragon Street Studios | Burbank, CA | 2000-04 | 2005-12
+- Supervised six art directors across three stages and one backlot street.
+- Turned the same street into Prague, Boston, Havana and the moon.
+- Moved the drafting room from pencil to CAD, kindly.
+X Art Director | Freelance | Los Angeles, CA | 1996-02 | 2000-03
+- Art directed four features and a miniseries.
+- Drew, budgeted and oversaw a full-size paddle steamer.
+X Assistant Art Director | Various productions | Los Angeles, CA | 1993-06 | 1996-01
+- Drafted sets, surveyed locations and measured more doors than I can count.
+X Set Designer and Model Maker | Teatro Piccolo di Trieste | Trieste, Italy | 1990-09 | 1993-04
+- Built 1:25 models for 14 opera and theatre productions.
+E American Conservatory of Screen Arts | Master of Fine Arts, Production Design | Los Angeles, CA | 1993 | 1995
+E Accademia di Belle Arti del Golfo | Diploma, Scenography | Trieste, Italy | 1986 | 1990
++ Film, as Production Designer
+* Cold Fathom | dir. Marguerite Oyelowo, Halcyon Pictures | Malta and Los Angeles, CA | | 2023
+- Four submarine interiors, one of them flooded on camera nine times.
+* The Glassblower's Daughter | dir. Tomas Reinholt, Lantern Films | Venice, Italy | | 2019
+- Worked with eleven Murano furnaces to make 6,000 props.
+* Marrow Creek | dir. Alice Two Bulls, Paragon Street | Santa Fe, NM | | 2016
+* Second Avenue Local | dir. Dev Raman, Lantern Films | New York, NY | | 2013
+- Rebuilt a 1978 subway platform in a disused brewery.
+* Salt and Iron | dir. Marguerite Oyelowo, Halcyon Pictures | Halifax, Canada | | 2010
+* Nine Rooms | dir. Peter Aldous, independent | Los Angeles, CA | | 2007
+- One house, nine decades, a budget of $212,000.
++ Television, as Production Designer
+* The Long Tide (3 seasons) | Halcyon Network | Wilmington, NC | 2020 | 2024
+- 212 sets in 28 episodes.
+* Precinct Nine (seasons 1 and 2) | Halcyon Network | New York, NY | 2017 | 2019
+* Harrow Street | Channel Meridian | London, UK | 2014 | 2015
+- Victorian London in a Croydon car park.
++ Film, as Art Director
+. The Paddle Queen, 1999
+. Eleven Winters, 1998
+. A Small Republic, 1997
+. Dog Star, 1996
++ Theme Parks
+. Voyage Below, Pacific Pier, Long Beach, 2018
+. The Clockmaker's Attic, Fairhaven Park, Orlando, 2009
++ Guilds and Teaching
+* Member | Art Directors Alliance, Local 555 | Los Angeles, CA | 1996 | now
+- Served on the training committee from 2008 to 2014.
+* Guest Instructor | American Conservatory of Screen Arts | Los Angeles, CA | 2011 | now
+- Teach a spring workshop where students build one full-size room in six days.
++ Exhibitions
+. "Drawn First: Set Drawings 1993–2020," Burbank Historical Gallery, 2021
+. "Four Submarines," Museo del Mare, Trieste, 2024
+A Art Directors Alliance Award, Period Feature, 2020, for The Glassblower's Daughter
+A Television Crafts Award nominee, Outstanding Production Design, 2018, 2022 and 2023
+A Golden Trowel, Italian Scenographers' Society, 2024
+K Design: Hand drafting; Concept sketching; Model making; Period research
+K Digital: Rhino; Vectorworks; SketchUp; Unreal Engine
+K Production: Budgeting; Crew hiring; Location surveys; Water tanks; Sustainable builds
++ Languages
+. Italian and English, fluent; French, enough to argue with a greensman
+I Restoring wooden rowboats; Bocce; Tomatoes
+O SX+++++E+AK+I
+
+@ e05 | long
+N Ottoline Pemberton-Hsu | Ambassador (retired) and Senior Adviser | ottoline.ph@example.org | (202) 555-0130 | Washington, DC | opemberton-hsu.example.org
+S Career diplomat for 34 years, twice chief of mission. Negotiated two fisheries treaties, one ceasefire and countless seating charts. Now advises foundations on working in places that do not want to be worked in.
+X Senior Adviser | Larkspur Foundation | Washington, DC | 2023-03 | now
+- Advise on $60 million a year in grants across eleven countries.
+- Wrote the foundation's rules for protecting local partners after a partner was arrested.
+- Persuaded the board to fund salaries instead of workshops.
+X Ambassador to the Republic of Santa Ysolde | U.S. Foreign Service | Puerto Ysolde, Santa Ysolde | 2018-09 | 2022-12
+- Led a mission of 310 American and local staff from nine agencies.
+- Negotiated a fisheries agreement that ended eleven years of boat seizures.
+- Evacuated 1,240 citizens in five days after the 2020 earthquake.
+- Reopened the consulate in the north, closed since 1998.
+X Deputy Assistant Secretary | U.S. Department of State | Washington, DC | 2015-07 | 2018-08
+- Oversaw policy for 13 countries and a budget of $480 million.
+- Testified before Congress 11 times.
+- Hired the bureau's first full-time climate officer.
+X Ambassador to the Kingdom of Marrowby | U.S. Foreign Service | Port Marrow, Marrowby | 2012-08 | 2015-06
+- Brokered talks between the government and dockworkers that ended a 71-day strike.
+- Opened an exchange that has sent 340 Marrowby nurses to train in Ohio.
+X Deputy Chief of Mission | U.S. Embassy | Accra, Ghana | 2009-07 | 2012-07
+- Ran daily operations for 500 staff.
+- Coordinated the public health response with six ministries during the 2011 cholera outbreak.
+X Political Counselor | U.S. Embassy | Taipei, Taiwan | 2006-08 | 2009-06
+- Led a reporting team of eight whose cables won the department's writing award twice.
+X First Secretary | U.S. Mission to International Organizations | Geneva, Switzerland | 2002-09 | 2006-07
+- Drafted the text on refugee documents that 61 countries signed.
+X Country Desk Officer | U.S. Department of State | Washington, DC | 1999-08 | 2002-08
+- Covered three countries, two of which were at war with each other.
+X Second Secretary | U.S. Embassy | Montevideo, Uruguay | 1996-07 | 1999-07
+- Reported on trade, beef and the constitution, in that order.
+X Vice Consul | U.S. Consulate General | Guangzhou, China | 1993-08 | 1996-06
+- Interviewed about 90 visa applicants a day.
+- Visited 23 prisoners every quarter.
+X Volunteer Teacher | Peace Corps | Kasama, Zambia | 1989-06 | 1991-08
+- Taught mathematics to classes of 60 with one textbook.
+E Fletcher-Medford School of Diplomacy | Master of Arts in Law and Diplomacy | Medford, MA | 1991 | 1993
+E Wooster Hills College | Bachelor of Arts, Mathematics | Wooster, OH | 1985 | 1989
+- Phi Beta Kappa
+- Captain, women's rugby
++ Treaties and Agreements
+. Agreement on Coastal Fisheries with the Republic of Santa Ysolde, 2021, chief negotiator
+. Marrowby Harbor Labor Accord, 2014, mediator
+. Geneva Protocol on Refugee Travel Papers, 2005, drafting group
+. South Banks Ceasefire, 2001, member of the monitoring team
++ Publications
+. The Seating Chart: Notes on Small Diplomacy. Potomac Lane Books, 2024.
+. "What Fishermen Know About Borders." Review of Foreign Practice, 2022.
+. "Leaving Well: How to Close an Embassy." Review of Foreign Practice, 2017.
+. "Sixty Students, One Textbook." The Volunteer Reader, 1994.
++ Boards and Affiliations
+* Trustee | Wooster Hills College | Wooster, OH | 2016 | now
+- Chair the committee on scholarships.
+* Member | Council on Oceans and Law | Washington, DC | 2021 | now
+* Adjunct Lecturer | Potomac Graduate School of Public Affairs | Washington, DC | 2015 | 2018
+- Taught "Negotiation When You Have No Leverage" to 22 students a term.
++ Languages
+. Mandarin: professional
+. Spanish: professional
+. French: working
+. Bemba: enough to be laughed at kindly
++ Security Clearance
+. Top Secret, active, last reviewed 2022
+A Presidential Rank Award, 2017
+A Distinguished Honor Award, for the evacuation of Puerto Ysolde, 2020
+A Superior Honor Award, 2005, 2009 and 2014
+A Director General's Award for Political Reporting, 2008
+K Negotiation; Crisis management; Congressional testimony; Interagency leadership; Speechwriting; Media under pressure
+I Rugby, now only watching; Paper marbling; Long trains
+O SX+E+++KA+I

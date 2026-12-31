@@ -1,0 +1,10 @@
+/// Sets made-up careers as pages and writes both files for other people's programs to read.
+Package {
+    name: "readback"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "resume" }
+        Dep { name: "press", allow_ffi: true }
+        Dep { name: "mac", allow_ffi: true }
+    ]
+}

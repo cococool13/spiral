@@ -21,7 +21,7 @@ Some are privacy-conscious and chose Spiral because it makes no hidden network c
 | Module | Who, specifically |
 | --- | --- |
 | Wallpaper | People who want a desktop wallpaper without ceremony. They are in a 30-second errand: open, browse, click, done. |
-| Resume | People with a resume and an application to send, who want it typeset and still saying what they wrote. |
+| Resume | People with years of work behind them and an old resume that undersells it. They come once, and Spiral remembers what they told it. |
 
 ## Product purpose
 
@@ -34,7 +34,7 @@ stated on screen, and has nothing still running afterwards.
 | Module | What it is for |
 | --- | --- |
 | Wallpaper | A wallpaper setter over Wallhaven, museum, space and Commons sources. Click a wallpaper, it downloads and applies. The app quits when the window closes. A Spiral license covers it. |
-| Resume | A resume goes in. A typeset PDF or Word file comes out. The wording can be tightened. No fact is allowed to change. Digit runs and capitalized names are compared in order after every rewrite. |
+| Resume | A resume goes in: PDF, Word, text, or a photo of one. A finished page is on screen at once, and it is the whole tool: click a line to change it, answer a question to make it stronger, drag the bottom edge to make it any length. PDF and Word files match it. No fact is allowed to change. Built-in rules do it: no AI, no model and no key. |
 
 ## Positioning
 
@@ -42,7 +42,7 @@ A neighbouring wallpaper or resume tool can copy a feature list. None of them
 can truthfully copy this: **no account, every network host named on
 screen, and anonymous usage stats you can turn off**. Usage stats are
 privacy-safe: no personal data or content, IP discarded, and you can turn
-them off in Settings. In Resume, a fact that moves is a rejected rewrite.
+them off in Settings. In Resume, nothing rewrites a fact.
 
 The website is a separate product with a separate charter. It may use motion
 and video. The app may not import that ambition, and the site may not import
@@ -58,7 +58,7 @@ Work happens on the person's machine, on their files. Homebrew casks in
 `cococool13/homebrew-tap` are how macOS installs stay current. Releases are
 cut with `node scripts/release.mjs spiral <x.y.z>`, never a bare git tag.
 
-Resume's Check screen is the human backstop for a mis-parse. Wallpaper's
+Resume marks each line it was not sure it read, on the page, and shows the original words. Wallpaper's
 Settings names the thumbnail cache cap.
 
 ## Capabilities and constraints
@@ -84,13 +84,13 @@ Per module:
   can see. On open the app checks its license, asking Spiral's licensing Worker
   about once a week, and the updater may ask GitHub once whether a newer build
   exists. Closing the window quits.
-- Resume's free pass never opens a connection. A model runs only if you add
-  your own API key or download one to disk, and the app names which engine did
-  the work. Titles, employers, dates, schools and numbers are extracted before
-  a model sees anything and checked afterwards.
+- Resume never opens a connection and has no AI. Tidying is a short list of
+  built-in rules, and every number, name and date on the page traces to the person's file
+  or something they typed. "Fit to copied job ad" puts their own lines that fit first. It never adds
+  a word from the job.
 
-Out of Resume, recorded so later work does not add them: job-description
-tailoring, cover letters, ATS scores, a bundled CJK face.
+Out of Resume, recorded so later work does not add them: AI of any kind, cover letters,
+ATS or match scores, a bundled CJK face.
 
 ## Brand commitments
 
@@ -127,8 +127,7 @@ rates, or "users say" copy. This repo does not contain those numbers.
 3. **The person's data stays on the machine.** A network call is an exception
    that must name its host.
 4. **The architecture spec beats this file** when they disagree.
-5. **Lightweight is a feature**, with one measured exception: Resume embeds
-   Typst in a helper so preview and export cannot disagree, and the README says so.
+5. **Lightweight is a feature.**
 
 **The website plays by different rules.** Decorative motion is wanted there, and
 video belongs there. See [`collection/README.md`](../collection/README.md)

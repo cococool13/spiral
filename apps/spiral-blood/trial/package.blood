@@ -11,11 +11,13 @@ Package {
         Dep { name: "guard", allow_ffi: true }
         Dep { name: "live", allow_ffi: true }
         Dep { name: "mac", allow_ffi: true }
+        Dep { name: "page", allow_ffi: true }
         Dep { name: "paper", allow_ffi: true }
+        Dep { name: "press", allow_ffi: true }
+        Dep { name: "kit", allow_ffi: true }
         Dep { name: "prefs", allow_ffi: true }
         Dep { name: "resume" }
         Dep { name: "wall", allow_ffi: true }
-        Dep { name: "words", allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }

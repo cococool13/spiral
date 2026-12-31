@@ -8,11 +8,7 @@ pub struct Home { pub here: prefs.Here, pub fonts: str }
 
 priv fn resume_folder(h: Home) -> str { std.path.join(h.here.places.root, "resume") }
 
-priv fn known_models() -> Vec<guard.KnownModel> {
-    words.CATALOGUE.to_vec().map({ m => guard.KnownModel { id: m.id.clone(), file: m.file.clone(), bytes: m.bytes } })
-}
-
-priv fn work(h: Home, move job: Job) -> Option<Done> needs { desk.Signal, words.Keys, words.Llama, words.PidSys, words.FetchSys, paper.Sys, paper.ReadSys, guard.License, guard.Vault, guard.BundleSys, live.Helper, engine.Net, mac.Http, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+priv fn work(h: Home, move job: Job) -> Option<Done> needs { paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys, guard.License, guard.Vault, guard.BundleSys, live.Helper, engine.Net, mac.Http, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     let pin = guard.Pin { root: h.here.places.root.clone(), helper: guard.helper_app(h.here.app) }
     match move job {
         .Wall { j } => wall.work(pin, move j).map({ move d => .Wall { d } })
@@ -32,12 +28,12 @@ pub service Visitor {
 }
 
 /// Opens the window and runs until it closes.
-pub fn run(h: Home, bell: mac.Bell) needs { Visitor, mac.DropSys, ui.WindowHost, ui.desktop.Host, desk.Signal, words.Keys, words.Llama, words.PidSys, words.FetchSys, paper.Sys, paper.ReadSys, guard.License, guard.Vault, guard.BundleSys, live.Helper, live.LoginItem, engine.Net, mac.Http, mac.Desktop, mac.Cf, mac.Ns, mac.PictureSys, mac.BellSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+pub fn run(h: Home, bell: mac.Bell) needs { Visitor, mac.DropSys, mac.DesktopSys, ui.WindowHost, ui.desktop.Host, paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys, guard.License, guard.Vault, guard.BundleSys, live.Helper, live.LoginItem, engine.Net, mac.Http, mac.Desktop, mac.Cf, mac.Ns, mac.PictureSys, mac.BellSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let root = h.here.places.root.clone()
     let watched = Visitor.here()
     let settings = prefs.open(h.here)
     // After the settings, which look at the old folder to learn what was used.
-    let _ = (try guard.adopt(h.here.places, known_models())).ok()
+    let _ = (try guard.adopt(h.here.places)).ok()
     let s = State.new(move settings, wall.open(root), desk.open(resume_folder(h), h.fonts))
     s.wall.fit = s.prefs.general.fit
     let dropping = false
@@ -60,9 +56,9 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, mac.DropSys, ui.WindowHost,
         while r.next(
             mut s
             { s, mut sh => {
-                sh.window(ui.app.MAIN, "Spiral", 1280.0, 820.0)
+                sh.window(ui.app.MAIN, "Spiral", 1280.0, 940.0)
                 sh.fd(bell.ends.read, .Rang)
-                if s.wall.waits() { sh.every("wall", std.time.seconds(1), .Tick) }
+                if s.wall.waits() || s.desk.waits() { sh.every("wall", std.time.seconds(1), .Tick) }
                 if watched { sh.every("watched", std.time.millis(100), .Tick) }
             } }
             { _w, s, mut v => draw(s, mut v) }
@@ -111,10 +107,13 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, mac.DropSys, ui.WindowHost,
             for j in std.mem.take(mut s.prefs.outbox) { let _ = jobs.send(.Prefs { j: j.clone() }) }
             for j in std.mem.take(mut s.desk.outbox) { let _ = jobs.send(.Desk { j: j.clone() }) }
             if s.looked { for j in std.mem.take(mut s.wall.outbox) { let _ = jobs.send(.Wall { j: j.clone() }) } }
-            if changed { r.invalidate_all() }
+            if changed {
+                r.invalidate_all()
+                // Whatever changed after this turn was drawn is drawn now, not at the next event.
+                r.wake_now()
+            }
             if s.prefs.quit { r.request_quit() }
         }
-        desk.stop()
         jobs.close()
         std.tasks.Task.join_ok(move team)
     }

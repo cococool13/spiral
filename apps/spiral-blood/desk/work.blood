@@ -1,138 +1,89 @@
-/// Everything Resume does outside its own state: files, panels, the page, the wording pass.
+/// Everything Resume does outside its own state: files, panels, the page.
 namespace desk
 
-priv const TYPES: [str; 4] = ["pdf", "docx", "txt", "md"]
+priv const TYPES: [str; 9] = ["pdf", "docx", "txt", "md", "png", "jpg", "jpeg", "heic", "tiff"]
 priv const MAX_BYTES: u64 = 20 * 1024 * 1024
-priv const THUMB_PIXELS: u64 = 152
-/// A long note is broken so the window keeps its shape.
-priv const NOTICE_LINE: f32 = 18.0
+priv const NO_FONTS: str = "Spiral's fonts are missing. Install Spiral again."
 
-/// One job, off the main thread. `root` is the resume data folder and `fonts` the `paper/fonts` one.
-pub fn work(root: str, fonts: str, move job: Job) -> Option<Done> needs { Signal, words.Keys, words.Llama, words.PidSys, words.FetchSys, mac.Http, mac.Cf, mac.Ns, paper.Sys, paper.ReadSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process } {
-    let answer: Done = match move job {
+/// One job, off the main thread. `root` is the resume data folder and `fonts` the typefaces.
+pub fn work(root: str, fonts: str, move job: Job) -> Option<Done> needs { std.tasks.Tasks, mac.Cf, mac.Ns, mac.PictureSys, paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys, std.sys.Fs, std.sys.Clock } {
+    .Some(match move job {
         .Start => {
-            words.open(root)
+            let _ = (try std.sys.Fs.remove_tree(std.path.join(root, "cache/build"))).ok()
             return .None
         }
+        .Wake => { paper.wake(); return .None }
         .Read { path } => {
-            try {
-                let source = text_of(path)?
-                .Read { doc: resume.intake(source, path)?, source }
-            } catch {
-                paper.Unreadable { why } => .Unread { why }
-                resume.Unreadable { message } => .Unread { why: message }
-            }
+            try { .Read { read: resume_at(path)?, name: std.path.file_name(path) ?? path } } catch { paper.Unreadable { why } => .Unread { why } }
         }
-        .Parse { text } => .Read { doc: resume.parse(text), source: text }
-        .Save { draft } => {
-            try {
-                write_down(root, draft)?
-                .Saved
-            } catch { std.sys.IoError { kind, .. } => .NotSaved { why: "Could not save the resume: ${kind.message()}." } }
+        .Parse { text } => .Read { read: resume.read_text(text), name: "Pasted text" }
+        .Keep { stored } => {
+            try { write_down(root, stored)?; .Kept } catch { std.sys.IoError { kind, .. } => .NotKept { why: "Could not save the resume: ${kind.message()}." } }
         }
-        .Engine { ask, from, said } => {
-            try { .Engine { engine: answered(root, ask)?, from, said } } catch { words.Error { message } => .NoEngine { why: message, from } }
+        .Write { doc, sources, cut, order, paper, dir } => {
+            try { .Written { files: write(fonts, page.arranged(page.proven(doc, sources), cut, order), cut, order, paper, dir)? } } catch { NotWritten { why } => .NotWritten { why } }
         }
-        .Models { what } => {
-            try {
-                .Models { rows: listed(root, what)?, fetched: what is .Download { .. } }
-            } catch { words.Error { message } => .NoModels { why: message } }
-        }
-        .Export { draft, dir, replace } => {
-            try { export(root, fonts, draft, dir, replace)? } catch { words.Error { message } => .NotExported { why: message } }
-        }
-    }
-    .Some(move answer)
+    })
 }
 
 /// The words in a file the person chose.
-priv fn text_of(path: str) -> str needs { std.sys.Fs, paper.ReadSys, paper.Sys, mac.Cf } fails { paper.Unreadable } {
+priv fn resume_at(path: str) -> resume.Intake needs { std.sys.Fs, paper.ReadSys, paper.ScanSys, paper.Sys, mac.Cf, mac.Ns, mac.PictureSys, std.tasks.Tasks } fails { paper.Unreadable } {
     let name = std.path.file_name(path) ?? path
     let real = std.sys.Fs.resolve(path) ?? path
-    let stat = std.sys.Fs.stat(real) catch { std.sys.IoError { .. } => fail paper.Unreadable { why: "Spiral could not find $name. Open the file again." } }
-    if stat.kind is .Dir { fail paper.Unreadable { why: "$name is a folder. Open one PDF, Word or text file instead." } }
+    let stat = std.sys.Fs.stat(real) catch { std.sys.IoError { .. } => fail paper.Unreadable { why: "$name is no longer there. Open it again." } }
+    if stat.kind is .Dir { fail paper.Unreadable { why: "$name is a folder. Drop the resume inside it." } }
     let ext = std.text.lower(std.path.extension(path) ?? "")
-    if !TYPES.any({ t => t == ext }) { fail paper.Unreadable { why: "Spiral reads PDF, Word (.docx) and text files, and $name is none of these. Save it as a PDF or paste the text instead." } }
-    if stat.len > MAX_BYTES { fail paper.Unreadable { why: "$name is over 20 MB, which is too large for a resume. Save a smaller copy or paste the text instead." } }
-    let bytes = std.sys.Fs.read(real) catch { std.sys.IoError { kind, .. } => fail paper.Unreadable { why: "Spiral could not read $name: ${kind.message()}. Open the file again." } }
-    paper.read(bytes, .Some(ext))?
+    if !TYPES.any({ t => t == ext }) { fail paper.Unreadable { why: "Spiral can't read $name. Save it as a PDF and drop that." } }
+    if stat.len > MAX_BYTES { fail paper.Unreadable { why: "$name is over 20 MB. Save a smaller copy and drop that." } }
+    let bytes = std.sys.Fs.read(real) catch { std.sys.IoError { kind, .. } => fail paper.Unreadable { why: "$name would not open: ${kind.message()}." } }
+    paper.resume_in(bytes, .Some(ext))?
 }
 
-priv fn write_down(root: str, d: Draft) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    resume.save(root, resume.Stored {
-        doc: d.doc.clone(), saved_at: std.time.format_rfc3339(std.sys.Clock.wall()), template: d.template.clone()
-        format: d.format.clone(), accent: d.accent.clone(), tighten: d.tighten
-    })?
+priv fn write_down(root: str, d: resume.Stored) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    resume.save(root, resume.Stored { saved_at: std.time.format_rfc3339(std.sys.Clock.wall()), ..d.clone() })?
 }
 
-priv fn answered(root: str, ask: Ask) -> words.Engine needs { words.Keys, std.sys.Fs } fails { words.Error } {
-    match ask {
-        .Read => words.engine(root)?
-        .Rules => words.use_rules(root)?
-        .Model { provider, model, base } => words.use_model(root, provider, model, base, "")?
-        .Key { provider, key, model, base } => {
-            let _ = words.use_model(root, provider, model, base, "")?
-            words.Keys.set(provider, key)?
-            words.engine(root)?
-        }
-        .Forget { provider } => {
-            words.Keys.clear(provider)?
-            words.engine(root)?
-        }
+priv struct NotWritten { why: str }
+
+/// Both files, or neither. A file already there is never touched: the new ones take the next number.
+priv fn write(fonts: str, doc: resume.Doc, cut: resume.Cut, order: Vec<str>, paper: press.Paper, dir: str) -> Vec<str> needs { mac.Cf, press.Sys, std.sys.Fs } fails { NotWritten } {
+    if !is_folder(dir) { fail NotWritten { why: "The folder is no longer there." } }
+    let pr = press.Press.open(fonts) catch { press.NoFaces {} => fail NotWritten { why: NO_FONTS } }
+    defer pr.close()
+    let fitted = pr.fit(doc, order, on(paper, cut.style), press.accent(cut.accent), cut.height)
+    let built = [pr.pdf(fitted, doc), pr.word(fitted, doc)]
+    let stem = file_stem(doc)
+    let names: Vec<str> = []
+    for n in 1..1000 {
+        let base = std.path.join(dir, if n == 1 { stem.clone() } else { "$stem $n" })
+        if !(std.sys.Fs.exists("$base.pdf") ?? true) && !(std.sys.Fs.exists("$base.docx") ?? true) { names = ["$base.pdf", "$base.docx"]; break }
     }
-}
-
-priv fn listed(root: str, what: Models) -> Vec<words.ModelRow> needs { Signal, words.Keys, words.FetchSys, mac.Cf, mac.Ns, std.sys.Fs } fails { words.Error } {
-    match what {
-        .List => words.models(root)
-        .Download { id } => provide { words.Watch.Lane(.Download, 100) } { words.download(root, id)? }
-        .Use { id } => {
-            let _ = words.use_model(root, "local", "", "", id)?
-            words.models(root)
-        }
-        .Remove { id } => words.remove(root, id)?
-    }
-}
-
-/// Both files with the same words, or neither. Files already there are listed, not touched, unless
-/// `replace` is set.
-priv fn export(root: str, fonts: str, d: Draft, dir: str, replace: bool) -> Done needs { Signal, words.Keys, words.Llama, words.PidSys, mac.Http, mac.Cf, paper.Sys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process } fails { words.Error } {
-    let .Some(look) = paper.template(d.template) else { fail words.Error { message: "That style is no longer available." } }
-    if !is_folder(dir) { fail words.Error { message: "That folder is no longer there. Export again and choose another folder." } }
-    let stem = paper.export_stem(d.doc)
-    let names = ["$stem.pdf", "$stem.docx"]
-    let targets = [std.path.join(dir, n) for n in names]
-    let files: Vec<str> = []
-    for i in 0..2 { if std.sys.Fs.exists(targets[i]) ?? false { files.push(names[i].clone()) } }
-    if !files.is_empty() && !replace { return .Taken { files, dir: dir.clone() } }
-
-    let done = provide { words.Gate.Facts, words.Watch.Lane(.Export, 40) } { words.rewrite(root, d.doc, "", d.tighten)? }
-    let doc = if done.needs_rules { resume.tighten(done.doc) } else { done.doc.clone() }
-    if Signal.stopped() { fail words.Error { message: words.CANCELLED } }
-    Signal.note(.Export, 40)
-    let press = paper.Press.open(fonts) catch { paper.NoFaces {} => fail words.Error { message: NO_FONTS } }
-    defer press.close()
-    let built = [press.pdf(doc, look.clone(), d.accent), paper.word(doc, look, d.accent)]
-    Signal.note(.Export, 90)
-    if built[0].is_empty() { fail words.Error { message: "The PDF could not be made." } }
-    let notes = done.notes.clone()
-    for n in press.notes(doc) { if !notes.contains(n) { notes.push(n.clone()) } }
-
-    let parts = ["$t.part" for t in targets]
+    if names.is_empty() { fail NotWritten { why: "The folder can't be read." } }
     for i in 0..2 {
-        std.sys.Fs.write_atomic(parts[i], built[i].clone()) catch { std.sys.IoError { kind, .. } => {
-            drop_files(parts)
-            fail words.Error { message: "Could not write into $dir: ${kind.message()}. Check the folder lets you save files, then export again." }
+        std.sys.Fs.write_atomic(names[i], built[i].clone()) catch { std.sys.IoError { kind, .. } => {
+            if i == 1 { let _ = (try std.sys.Fs.remove(names[0])).ok() }
+            fail NotWritten { why: "The page was not saved: ${kind.message()}." }
         } }
     }
-    let wrong = place(parts, targets)
-    if !wrong.is_empty() {
-        drop_files(parts)
-        fail words.Error { message: wrong }
-    }
-    .Exported { saved: targets, engine: done.engine.clone(), notes }
+    names
 }
-priv const NO_FONTS: str = "Spiral's fonts are missing. Install Spiral again."
+
+/// `Ada Lovelace Resume`, the name both exported files share. Only letters, digits, hyphens and
+/// apostrophes survive, so a name can't carry a path into the folder the person chose.
+priv fn file_stem(doc: resume.Doc) -> str {
+    let words: Vec<str> = []
+    for w in std.text.split_whitespace(doc.contact.name) {
+        let kept = ""
+        let letters = false
+        for c in w.chars() {
+            let alnum = std.text.is_alphanumeric(c)
+            letters = letters || alnum
+            if alnum || c == '-' || c == '\'' || c == 0x2019 { kept.push_scalar(c) }
+        }
+        if letters { words.push(move kept) }
+    }
+    if words.is_empty() { "Resume" } else { "${std.text.join(words, " ")} Resume" }
+}
 
 priv fn is_folder(dir: str) -> bool needs { std.sys.Fs } {
     let real = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => return false }
@@ -140,53 +91,11 @@ priv fn is_folder(dir: str) -> bool needs { std.sys.Fs } {
     stat.kind is .Dir
 }
 
-priv fn drop_files(paths: [str]) needs { std.sys.Fs } {
-    for p in paths { try { std.sys.Fs.remove(p)? } catch { std.sys.IoError { .. } => {} } }
-}
-
-/// Moves every part onto its target, or leaves every target as it was. What is being replaced is set
-/// aside first, so a file that will not move is found before anything has changed. Returns what went
-/// wrong, or nothing.
-priv fn place(parts: [str], targets: [str]) -> str needs { std.sys.Fs } {
-    let kept: Vec<(str, str)> = []
-    let placed: Vec<str> = []
-    let wrong = ""
-    for i in 0..targets.len {
-        let target = targets[i]
-        if !(std.sys.Fs.exists(target) ?? false) { continue }
-        let why = if is_folder(target) { "a folder has that name" } else { moved(target, "$target.old") }
-        if why.is_empty() { kept.push(("$target.old", target.clone())) } else { wrong = stuck(target, why); break }
-    }
-    for i in 0..parts.len {
-        if !wrong.is_empty() { break }
-        let why = moved(parts[i], targets[i])
-        if why.is_empty() { placed.push(targets[i].clone()) } else { wrong = stuck(targets[i], why) }
-    }
-    if wrong.is_empty() {
-        for k in kept { drop_files([k.0.clone()]) }
-        return ""
-    }
-    drop_files(placed)
-    for k in kept {
-        if !moved(k.0, k.1).is_empty() { wrong = "Could not finish the export. Your earlier ${k.1} is now at ${k.0}." }
-    }
-    wrong
-}
-
-priv fn stuck(target: str, why: str) -> str { "Could not save $target: $why. Nothing was replaced. Close the file if it is open, then export again." }
-
-/// Why the move failed, or nothing.
-priv fn moved(from: str, to: str) -> str needs { std.sys.Fs } {
-    try {
-        std.sys.Fs.rename(from, to)?
-        ""
-    } catch { std.sys.IoError { kind, .. } => kind.message() }
-}
-
-/// Reads the last resume and the fonts. `root` is the resume data folder.
-pub fn open(root: str, fonts: str) -> State needs { std.sys.Fs, std.sys.Clock, paper.Sys, mac.Cf } {
-    let s = State { fonts: fonts.clone(), outbox: [.Start] }
-    s.press = try { .Some(paper.Press.open(fonts)?) } catch { paper.NoFaces {} => .None }
+/// Reads the last record and the typefaces, and opens straight onto its page.
+pub fn open(root: str, fonts: str) -> State needs { std.sys.Fs, std.sys.Clock, press.Sys, mac.Cf } {
+    let s = State { fonts: fonts.clone(), outbox: [.Start], today: std.time.format_rfc3339(std.sys.Clock.wall()) }
+    s.paper_size = press.paper_here()
+    s.press = try { .Some(press.Press.open(fonts)?) } catch { press.NoFaces {} => .None }
     let stored = resume.load(root) catch { resume.Unreadable { message } => {
         // Nothing is written over a file nobody has seen.
         s.load_error = message
@@ -194,59 +103,109 @@ pub fn open(root: str, fonts: str) -> State needs { std.sys.Fs, std.sys.Clock, p
     } }
     s.can_save = true
     if stored is .Some(last) {
-        s.now = Opened {
-            draft: Draft {
-                doc: last.doc.clone(), template: last.template.clone(), accent: if last.accent.is_empty() { "ink" } else { last.accent.clone() }
-                format: if last.format == "pdf" || last.format == "docx" { last.format.clone() } else { "" }, tighten: last.tighten
-            }
-            baseline: last.doc.clone()
+        let cut = if last.cuts.is_empty() { resume.Cut { style: last.template.clone(), accent: last.accent.clone() } } else { last.cuts[0].clone() }
+        s.folder = last.folder.clone()
+        if has_words(last.doc) {
+            let p = page.open(last.doc.clone(), last.sources.clone(), move cut, s.today, s.paper_size)
+            let _ = p.check()
+            s.now = .Some(move p)
+            s.asked = s.stored()
+            s.thumbs_left = styles(s.paper_size).len()
         }
-        s.asked = .Some(s.now.draft.clone())
-        s.saved = when(last.saved_at)
     }
     s
 }
 
-/// `12/28/2026, 3:04 PM`, in this Mac's time.
-priv fn when(at: str) -> str needs { std.sys.Clock } {
-    let t = std.time.parse_rfc3339(at) catch { std.Malformed { .. } => return "an earlier day" }
-    let d = std.time.local(t) catch { std.sys.IoError { .. } => std.time.utc(t) }
-    let hour = d.time.hour.to_u64()
-    let minute = d.time.minute.to_u64()
-    "${d.date.month.to_u64()}/${d.date.day.to_u64()}/${d.date.year}, ${if hour % 12 == 0 { 12 } else { hour % 12 }}:${if minute < 10 { "0" } else { "" }}$minute ${if hour < 12 { "AM" } else { "PM" }}"
-}
+/// How long a toast stays.
+priv const TOAST_NS: u64 = 9_000_000_000
 
-/// Runs once a turn on the main thread, after `update` and before the window draws, so a page follows
-/// the key that changed it in the same frame. Returns whether there is more to do, which means the
-/// window must take another turn.
-pub fn act(mut s: State, mut w: ui.Window) -> bool needs { Signal, ui.WindowHost, ui.desktop.Host, paper.Sys, mac.Cf } {
-    let more = false
-    let export = Signal.percent(.Export)
-    let download = Signal.percent(.Download)
-    if s.phase is .Working { .. } && s.percent != export { s.percent = export; more = true }
-    if !s.fetching.is_empty() && s.fetched != download { s.fetched = download; more = true }
+/// How long a zoom takes to settle, as `Page` settles its lines.
+priv const SETTLE: f64 = 22.0
 
+priv const STEP: u64 = 128
+
+/// Runs once a turn on the main thread, after `update` and before the window draws, so the page
+/// follows the key that changed it in the same frame. Returns whether to draw and turn again.
+pub fn act(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, ui.desktop.Host, press.Sys, mac.Cf, mac.DesktopSys, std.sys.Clock } {
+    let more = s.grant(w)
+    if !s.woke { s.woke = true; s.outbox.push(.Wake) }
+    if s.waits() {
+        let now = std.sys.Clock.now()
+        if s.toast_until == 0 { s.toast_until = now + TOAST_NS } else if now > s.toast_until { s.toast = .None; more = true }
+    }
     let px = w.pixel_size()
     if px.w > 0 {
         s.scale = if w.window_display() is .Some(d) { d.scale } else { s.scale }
         let room = ui.Size { w: px.w.to_f32() / s.scale, h: px.h.to_f32() / s.scale }
         if room.w != s.room.w || room.h != s.room.h {
             s.room = room
-            s.flags_stale = true
+            s.zoom = 0.0
             more = true
         }
     }
-    if s.wait {
-        s.wait = false
-        return true
+    let .Some(pr) = std.mem.replace(mut s.press, .None) else {
+        s.read_error = NO_FONTS
+        return more
     }
-    if s.grant(w) { more = true }
-    if s.type_in(w) { more = true }
-    if s.stage is .Editor {
-        s.lay_out(w)
-        if s.typeset(mut w) { more = true }
+    let .Some(o) = std.mem.replace(mut s.now, .None) else {
+        s.press = .Some(move pr)
+        return more
     }
+    let now = std.sys.Clock.now()
+    o.still = mac.still()
+    let look = on(s.paper_size, o.cut.style)
+    let ink = press.accent(o.cut.accent)
+    let changed = o.waits() && o.turn(mut pr, w, look, ink, now)
+
+    let want = s.zoom_for(o)
+    if s.zoom == 0.0 || o.still { s.zoom = want }
+    if s.zoom != want {
+        let dt = if s.clock == 0 { 0.008 } else { ((now - s.clock).to_f64() / 1_000_000_000.0).min(0.033) }
+        s.zoom += (want - s.zoom) * (1.0 - std.f64.exp(0.0 - SETTLE * dt))
+        if (s.zoom - want).abs() < 0.001 { s.zoom = want }
+        more = true
+    }
+    s.clock = now
+    let wide = (s.paper_size.width * s.zoom * s.scale.to_f64()).round().to_u64()
+    // On the move, letters are drawn at a few sizes and scaled, since a new size a frame draws every one again.
+    if s.zoom != want || o.pulled { wide = (wide + STEP - 1) / STEP * STEP }
+    if changed || wide != s.drawn_at {
+        o.paint(mut pr, mut s.sheets, mut w, wide)
+        s.drawn_at = wide
+        more = true
+    } else if s.thumbs_left > 0 && !o.waits() {
+        s.thumb(o, mut pr, mut w, ink)
+        more = true
+    }
+    if o.waits() { more = true }
+    s.press = .Some(move pr)
+    s.now = .Some(move o)
     more
+}
+
+/// One style card a turn, so they never hold up a key.
+fn State.thumb(mut s: State, p: page.Page, mut pr: press.Press, mut w: ui.Window, ink: u32) needs { ui.WindowHost, press.Sys, mac.Cf } {
+    let all = styles(s.paper_size)
+    let at = all.len() - s.thumbs_left
+    while s.thumbs.len() <= at { s.thumbs.push(ui.ImageId.none()) }
+    let f = pr.fit(p.doc, p.printing(), all[at], ink, s.paper_size.height)
+    let pic = pr.sheet(f, 0, (THUMB * s.scale).round().to_u64())
+    s.thumbs[at] = w.replace_image(s.thumbs[at], pic.rgba, pic.width, pic.height)
+    s.thumbs_left -= 1
+}
+
+/// Room under the page for its edge and how long it is.
+priv const FOOT: f32 = 76.0
+/// Room at each side for the styles and the notes.
+priv const SIDE: f32 = 232.0
+
+/// One sheet fills the room. While the edge is pulled past it, the whole page stays in sight.
+fn State.zoom_for(s: State, p: page.Page) -> f64 { s.zoom_of(if p.pulled && p.cut.height > s.paper_size.height { p.cut.height + page.APART } else { s.paper_size.height }) }
+
+fn State.zoom_of(s: State, tall: f64) -> f64 {
+    let h = (s.room.h - kit.TOP - FOOT).max(200.0).to_f64()
+    let wide = ((s.room.w - SIDE * 2.0).max(280.0) / s.paper_size.width.to_f32()).to_f64()
+    (h / tall).min(wide).min(1.6)
 }
 
 /// Does the one thing asked of the main thread.
@@ -257,13 +216,22 @@ fn State.grant(mut s: State, w: ui.Window) -> bool needs { ui.WindowHost, ui.des
             let picked = pick(ui.desktop.OpenFileOptions { title: .Some("Open a resume"), allowed_extensions: [t.clone() for t in TYPES] })
             if picked is .Some(path) { s.read(path) }
         }
-        .Folder => {
-            let picked = pick(ui.desktop.OpenFileOptions { title: .Some(CHOOSE), prompt: .Some("Export"), can_choose_files: false, can_choose_directories: true })
-            if picked is .Some(dir) { s.export(dir, false) } else { s.phase = .Idle }
+        .Paste => {
+            let text = w.clipboard_read() ?? ""
+            if resume.chars.word_count(text) < 5 { s.read_error = "Copy the text of your resume first, then paste it here." }
+            else { s.reading = "the pasted text"; s.read_error = ""; s.outbox.push(.Parse { text }) }
         }
-        .Reveal { path } => { let _ = try ui.desktop.Host.reveal_file(path) }
-        .Url { url } => ui.desktop.Host.open_url(url) catch { _ => { s.setup_error = "Your browser did not open. The page is $url." } }
-        .Copy => s.copied = w.clipboard_write(resume.plain_text(s.now.draft.doc))
+        .Job => {
+            let text = w.clipboard_read() ?? ""
+            s.wants_ad = resume.chars.word_count(text) < 25
+            if !s.wants_ad { with_page(mut s, { mut p => p.take(.Job { text: text.clone() }) }) }
+        }
+        .Folder => {
+            let picked = pick(ui.desktop.OpenFileOptions { title: .Some("Save the PDF and Word file"), prompt: .Some("Save here"), can_choose_files: false, can_choose_directories: true })
+            if picked is .Some(dir) { s.folder = dir.clone(); s.write(dir) }
+        }
+        .Show { path } => { let _ = try ui.desktop.Host.reveal_file(path) }
+        .Copy => if s.now is .Some(o) { if w.clipboard_write(resume.plain_text(o.printed())) { s.tell(Toast { text: "Copied as text" }) } }
     }
     true
 }
@@ -274,176 +242,84 @@ priv fn pick(o: ui.desktop.OpenFileOptions) -> Option<str> needs { ui.desktop.Ho
     if paths.is_empty() { .None } else { .Some(paths[0].clone()) }
 }
 
-/// Lets the text boxes wrap, and takes what they changed.
-fn State.type_in(mut s: State, w: ui.Window) -> bool needs { ui.WindowHost } {
-    let more = false
-    s.summary.width = fields_width(s.room.w) - FIELD_PAD
-    s.key.width = 592.0
-    s.paste.width = (s.room.w - 96.0).min(640.0)
-    if s.stage is .Editor && s.summary.due() {
-        more = true
-        if s.summary.settle(w) {
-            // The timers that follow typing need an `update`, so the save goes out from here.
-            s.now.draft.doc.summary = s.summary.text.clone()
-            s.edited = true
-            s.edits += 1
-            s.page_stale = true
-            s.compare()
-            s.keep(s.now.draft)
-            s.check()
-            s.thumbs_left = paper.TEMPLATE_IDS.len()
-        }
-    }
-    if s.stage is .Paste && s.paste.due() {
-        more = true
-        let _ = s.paste.settle(w)
-    }
-    if s.sheet is .Some(_) && s.key.due() {
-        more = true
-        let _ = s.key.settle(w)
-    }
-    more
-}
-
-/// Breaks the notices and the flags into rows, so `draw` knows how much room the page has.
-fn State.lay_out(mut s: State, w: ui.Window) needs { ui.WindowHost } {
-    s.notice_h = [(w.measure_text(n.text, 13.0, ui.FACE_REGULAR, "") / (s.room.w - 260.0)).ceil().max(1.0) * NOTICE_LINE + 12.0 for n in s.notices()]
-    if !s.flags_stale { return }
-    s.flags_stale = false
-    s.flag_rows = []
-    let x: f32 = 0.0
-    let room = s.room.w - kit.EDGE * 2.0
-    for i in 0..s.findings.len() {
-        let f = s.findings[i]
-        let wide = 22.0 + w.measure_text(flag_text(f), 12.5, ui.FACE_REGULAR, "") + if f.fix() is .Some(label) { 24.0 + w.measure_text(label, 12.0, ui.FACE_MEDIUM, "") } else { 0.0 }
-        if i == 0 || x + wide > room {
-            s.flag_rows.push(i)
-            x = 0.0
-        }
-        x += wide + 10.0
-    }
-}
-
-/// Typesets the page if it changed or its place did, then one style card. Returns whether cards are
-/// left.
-fn State.typeset(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, paper.Sys, mac.Cf } {
-    let .Some(press) = std.mem.replace(mut s.press, .None) else {
-        s.page_error = NO_FONTS
-        return false
-    }
-    let empty = !has_facts(s.now.draft.doc)
-    let wide = (s.page_size().w * s.scale).round().max(1.0).to_u64()
-    if s.page_stale || (wide != s.drawn_at && !empty) {
-        s.page_stale = false
-        s.drawn_at = wide
-        let look = paper.template(s.look())
-        s.page_error = if look is .None { "That style is no longer available." } else { "" }
-        let sheets: Vec<mac.Picture> = if move look is .Some(l) && !empty { press.preview(s.now.draft.doc, move l, s.now.draft.accent, wide) } else { [] }
-        for i in 0..sheets.len() {
-            if i < s.pages.len() { s.pages[i] = w.replace_image(s.pages[i], sheets[i].rgba, sheets[i].width, sheets[i].height) }
-            else { s.pages.push(w.upload_image(sheets[i].rgba, sheets[i].width, sheets[i].height)) }
-        }
-        while s.pages.len() > sheets.len() { if (try s.pages.pop()).ok() is .Some(id) { w.release_image(id) } }
-    } else if s.thumbs_left > 0 {
-        let at = paper.TEMPLATE_IDS.len() - s.thumbs_left
-        while s.thumbs.len() <= at { s.thumbs.push(ui.ImageId.none()) }
-        if paper.template(paper.TEMPLATE_IDS[at]) is .Some(look) {
-            let sheets = press.preview(s.now.draft.doc, look.clone(), s.now.draft.accent, THUMB_PIXELS)
-            s.thumbs[at] = w.replace_image(s.thumbs[at], sheets[0].rgba, sheets[0].width, sheets[0].height)
-        }
-        s.thumbs_left -= 1
-    }
-    s.press = .Some(move press)
-    s.thumbs_left > 0
-}
-
 /// Takes one worker answer, on the main thread.
 pub fn settle(move answer: Done, mut s: State) {
     match move answer {
-        .Read { doc, source } => {
-            s.reading = false
-            s.start(move doc, move source, false)
+        .Read { read, name } => {
+            s.reading = ""
+            if !has_words(read.doc) { s.read_error = "Spiral found no words in $name."; return }
+            let rough = read.rough
+            s.take_file(move read, name)
+            // The Mac's careful reader takes some gigabytes to set up, and tries again only at the next launch.
+            if rough { s.tell(Toast { text: "This Mac could only read that scan roughly, so check every line. It needs about 15 GB free to read it well: make room, open Spiral again and drop it again.", undo: s.toast is .Some(t) && t.undo }) }
         }
-        .Unread { why } => {
-            s.reading = false
-            s.read_error = move why
-        }
-        .Saved => {
+        .Unread { why } => { s.reading = ""; s.read_error = move why }
+        .Kept => { s.saving = false; s.save_error = ""; s.pump() }
+        .NotKept { why } => {
             s.saving = false
-            s.save_error = ""
+            if s.to_save is .None { s.asked = .None; s.save_error = move why }
             s.pump()
         }
-        .NotSaved { why } => {
-            s.saving = false
-            if s.to_save is .None {
-                s.asked = .None
-                s.save_error = move why
-            }
-            s.pump()
-        }
-        .Engine { engine, from, said } => {
-            s.engine = .Some(engine.clone())
-            match from {
-                .Quiet | .Card => {}
-                .Tighten => if engine.needs_setup && s.sheet is .None { s.open_sheet(.Pick) }
-                .First => {
-                    s.busy = false
-                    s.close_sheet()
-                }
-                .Change => {
-                    s.busy = false
-                    s.key.set("")
-                    s.said = move said
-                    if s.sheet is .Some(.Change) {
-                        let local = engine.provider == "local" && !engine.rules_only
-                        s.form = .Some(move engine)
-                        if local { s.list_models() }
-                    }
-                }
-            }
-        }
-        .NoEngine { why, from } => match from {
-            .Quiet | .Tighten => s.card_error = move why
-            .Card => s.card_error = "That did not save: $why. Try again."
-            .First | .Change => {
-                s.busy = false
-                s.setup_error = move why
-            }
-        }
-        .Models { rows, fetched } => {
-            s.fetching = ""
-            let ready = rows.any({ m => m.installed && m.in_use })
-            s.models = .Some(move rows)
-            if fetched && ready && s.sheet is .Some(.Download) { s.ask(.Model { provider: "local", model: "", base: "" }, .First, "") }
-        }
-        .NoModels { why } => {
-            s.fetching = ""
-            s.setup_error = move why
-        }
-        .Exported { saved, engine, notes } => {
+        .Written { files } => {
+            s.writing = false
             s.exported += 1
-            s.wish = .Reveal { path: saved[0].clone() }
-            s.phase = .Done { saved: move saved, engine: move engine, notes: move notes }
+            s.save_error = ""
+            let folder = std.path.file_name(std.path.parent(files[0]) ?? "") ?? ""
+            s.tell(Toast { text: "Saved a PDF and a Word file to $folder", file: files[0].clone() })
+            s.keep()
         }
-        .Taken { files, dir } => s.phase = .Confirm { files: move files, dir: move dir }
-        .NotExported { why } => s.phase = .Failed { message: "$why Nothing was saved. Try Export again." }
+        .NotWritten { why } => { s.writing = false; s.folder = ""; s.save_error = "$why Save again and choose a folder." }
     }
 }
 
-/// Ends what the workers are doing, so the window can close. Call it before joining them.
-pub fn stop() needs { Signal, words.Llama } {
-    Signal.stop()
-    words.Llama.stop()
-}
-
-/// Saves what was typed since the last save and lets the fonts go. Call it after the workers ended.
+/// Saves what was typed since the last save and lets the typefaces go. Call it after the workers ended.
 /// Returns false when what is on screen could not be saved.
 pub fn close(root: str, mut s: State) -> bool needs { std.sys.Fs, std.sys.Clock, mac.Cf } {
     if std.mem.replace(mut s.press, .None) is .Some(p) { p.close() }
-    let kept = s.asked is .Some(d) && d == s.now.draft && s.to_save is .None && !s.saving
-    if !s.edited || !s.can_save || kept { return true }
-    try {
-        write_down(root, s.now.draft)?
-        true
-    } catch { std.sys.IoError { .. } => false }
+    if !s.can_save { return true }
+    let .Some(now) = s.stored() else { return true }
+    if !has_words(now.doc) || (s.asked == .Some(now.clone()) && s.to_save is .None && !s.saving) { return true }
+    try { write_down(root, now)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// A file from the same person adds to the record. Anyone else's opens in its place. Undo takes back either.
+fn State.take_file(mut s: State, move read: resume.Intake, name: str) {
+    let source = resume.Source { id: "", name: name.clone(), at: s.today.clone(), text: read.text.clone(), read: read.doc.clone(), flags: read.flags.clone() }
+    if s.now is .Some(o) && has_words(o.doc) {
+        let next = page.open(o.doc.clone(), o.sources.clone(), o.cut.clone(), s.today, s.paper_size)
+        let same = same_person(o.doc.contact.name, read.doc.contact.name)
+        source.id = "file-${o.sources.len()}"
+        if same {
+            let before = lines_in(next.doc)
+            next.join_file(move source)
+            let more = lines_in(next.doc) - before
+            s.swap(move next)
+            s.tell(Toast { text: if more == 0 { "Nothing new in $name" } else if more == 1 { "Added 1 line from $name" } else { "Added $more lines from $name" }, undo: more > 0 })
+            return
+        }
+        let fresh = page.open(resume.Doc {}, [], resume.Cut { height: o.cut.height, style: o.cut.style.clone(), accent: o.cut.accent.clone() }, s.today, s.paper_size)
+        fresh.join_file(move source)
+        s.swap(move fresh)
+        s.tell(Toast { text: "This replaced the resume that was open", undo: true })
+        return
+    }
+    source.id = "file-0"
+    let first = page.open(resume.Doc {}, [], resume.Cut {}, s.today, s.paper_size)
+    first.join_file(move source)
+    s.swap(move first)
+}
+
+/// Whether two files are about one person: the same last name, or a name missing from either.
+priv fn same_person(a: str, b: str) -> bool {
+    let x = std.text.lower(resume.chars.trim(a).to_owned()).split(" ")
+    let y = std.text.lower(resume.chars.trim(b).to_owned()).split(" ")
+    let (n, m) = (x[x.len() - 1].clone(), y[y.len() - 1].clone())
+    n.is_empty() || m.is_empty() || (n == m && std.text.decode_char(x[0], 0).c == std.text.decode_char(y[0], 0).c)
+}
+
+priv fn lines_in(d: resume.Doc) -> u64 {
+    let n: u64 = 0
+    d.each_role({ r => n += r.bullets.len() })
+    for x in d.extras { n += x.lines.len(); for r in x.entries { n += r.bullets.len() } }
+    n + d.awards.len()
 }

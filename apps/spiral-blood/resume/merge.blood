@@ -1,0 +1,112 @@
+/// Everything ever told, in one record. A file adds what is new and changes nothing that is there: a
+/// job both have becomes one, a line both have stays once, and the file itself is kept whole.
+namespace resume
+
+/// Adds what a file says. The first file fills an empty record the same way.
+pub fn merge(mut doc: Doc, mut sources: Vec<Source>, move source: Source) {
+    let files: u64 = 0
+    for s in sources {
+        if s.id == source.id { return }
+        if !s.is_yours() { files += 1 }
+    }
+    let told = told(source, files)
+    fill(mut doc.contact.name, told.contact.name)
+    fill(mut doc.contact.email, told.contact.email)
+    fill(mut doc.contact.phone, told.contact.phone)
+    fill(mut doc.contact.location, told.contact.location)
+    fill(mut doc.headline, told.headline)
+    fill(mut doc.summary, told.summary)
+    join_items(mut doc.contact.links, told.contact.links)
+    join_items(mut doc.awards, told.awards)
+    join_items(mut doc.interests, told.interests)
+    join_skills(mut doc.skills, told.skills)
+    // Which jobs are one is asked of the files, as the proof will ask it, and not of the record, where
+    // a name may have been typed over.
+    let all = sources.clone()
+    all.push(source.clone())
+    let l = Ledger.of(all)
+    join_roles(l, mut doc.experience, told.experience)
+    join_roles(l, mut doc.projects, told.projects)
+    join_roles(l, mut doc.leadership, told.leadership)
+    for s in told.education {
+        let twin = twin_of(l, [e.id.clone() for e in doc.education], s.id)
+        if twin is .Some(at) {
+            fill(mut doc.education[at].location, s.location)
+            fill(mut doc.education[at].credential, s.credential)
+            fill_dates(mut doc.education[at].start, mut doc.education[at].end, s.start, s.end)
+            join_lines(mut doc.education[at].notes, s.notes)
+        } else { doc.education.push(s.clone()) }
+    }
+    for x in told.extras {
+        let twin = twin_of(l, [e.id.clone() for e in doc.extras], x.id)
+        if twin is .Some(at) {
+            join_lines(mut doc.extras[at].lines, x.lines)
+            join_roles(l, mut doc.extras[at].entries, x.entries)
+        } else { doc.extras.push(x.clone()) }
+    }
+    sources.push(source)
+}
+
+priv fn fill(mut into: str, from: str) { if into == "" { into = from.clone() } }
+
+/// A job still going in one file and over in the other is over.
+priv fn fill_dates(mut start: DateMark, mut end: DateMark, new_start: DateMark, new_end: DateMark) {
+    if start.raw == "" { start = new_start.clone() }
+    if end.raw == "" || (end.present && new_end.year.is_some()) { end = new_end.clone() }
+}
+
+priv fn twin_of(l: Ledger, ids: [str], id: str) -> Option<u64> {
+    let .Some(b) = l.places.get_view(id) else { return .None }
+    for i in 0..ids.len() { if l.places.get_view(ids[i]) is .Some(a) { if one_job(l, a.0, b.0) { return .Some(i) } } }
+    .None
+}
+
+priv fn join_roles(l: Ledger, mut into: Vec<Role>, from: [Role]) {
+    for r in from {
+        if twin_of(l, [e.id.clone() for e in into], r.id) is .Some(at) {
+            fill(mut into[at].title, r.title)
+            fill(mut into[at].location, r.location)
+            fill_dates(mut into[at].start, mut into[at].end, r.start, r.end)
+            join_lines(mut into[at].bullets, r.bullets)
+            // One file may have it still going and the other over, which changes the tense.
+            let tense = into[at].end.tense()
+            for b in mut into[at].bullets { if b.said != "" { b.text = tidy(b.said, tense).text } }
+            continue
+        }
+        let at = into.len()
+        if r.start.year is .Some(year) {
+            for i in 0..into.len() { if into[i].start.year is .Some(y) { if y < year { at = i; break } } }
+        }
+        into.insert(at, r.clone()) catch { std.NotFound { .. } => into.push(r.clone()) }
+    }
+}
+
+/// Lines not there yet, whatever their capitals and full stops.
+priv fn join_lines(mut into: Vec<Bullet>, from: [Bullet]) {
+    let have: Set<str> = Set.new()
+    for b in into { have.insert(folded_line(b.words())) }
+    for b in from { if have.insert(folded_line(b.words())) { into.push(b.clone()) } }
+}
+
+/// In one case, with typed quotes: a page Spiral printed has the printer's.
+priv fn folded_line(s: str) -> str { std.text.lower(resume.chars.squeeze(resume.chars.trim_end_by(s, { c => c == '.' || resume.chars.is_space(c) }))).replace("’", "'").replace("‘", "'").replace("“", "\"").replace("”", "\"") }
+
+/// The line as the person said it.
+pub fn Bullet.words(b: Bullet) -> view str { if b.said == "" { b.text } else { b.said } }
+
+priv fn join_items(mut into: Vec<str>, from: [str]) {
+    let have: Set<str> = Set.new()
+    for item in into { have.insert(folded_words(item)) }
+    for item in from { if have.insert(folded_words(item)) { into.push(item.clone()) } }
+}
+
+priv fn join_skills(mut into: Vec<SkillGroup>, from: [SkillGroup]) {
+    let have: Set<str> = Set.new()
+    for g in into { for item in g.items { have.insert(folded_line(item)) } }
+    for g in from {
+        let items = [item.clone() for item in g.items if have.insert(folded_line(item))]
+        if items.is_empty() { continue }
+        let at = into.find_index({ k => k.label == g.label })
+        if at is .Some(i) { for item in items { into[i].items.push(item.clone()) } } else { into.push(SkillGroup { label: g.label.clone(), items }) }
+    }
+}

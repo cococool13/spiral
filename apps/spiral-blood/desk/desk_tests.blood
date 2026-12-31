@@ -1,63 +1,55 @@
 namespace desk
 
-const ADA: str = "Ada Lovelace\nada@example.com · (555) 123-4567 · London\n\nSUMMARY\nAnalytical engine programmer with a bias for provable results.\n\nEXPERIENCE\nAnalyst, Admiralty\nPortsmouth\nJan 2021 - Present\n- Was responsible for the first algorithm\n- Cut report turnaround from 9 days to 2\n\nIntern, Difference Works\nJun 2020 - Dec 2020\n- Checked 400 tables of logarithms\n\nPROJECTS\nDifference Engine\n- Drafted the notes\n\nEDUCATION\nUniversity of London\nBSc Mathematics\nCambridge\n2016 - 2019\n- GPA 3.9\n\nLEADERSHIP & ACTIVITIES\nPresident, Mathematical Society\n2018 - 2019\n- Ran a weekly seminar for 60 members\n\nAWARDS\nDe Morgan Medal\n\nSKILLS\nTechnical: Rust, Analysis\n\nINTERESTS\nWeaving, Music\n"
-const FONTS: str = "paper/fonts"
+const ADA: str = "Ada Lovelace\nada@example.com · (555) 123-4567 · London\n\nSUMMARY\nAnalytical engine programmer with a bias for provable results.\n\nEXPERIENCE\nAnalyst, Admiralty\nPortsmouth\nJan 2021 - Present\n- Was responsible for the first algorithm\n- Cut report turnaround from 9 days to 2\n\nIntern, Difference Works\nJun 2020 - Dec 2020\n- Checked 400 tables of logarithms\n\nEDUCATION\nUniversity of London\nBSc Mathematics\nCambridge\n2016 - 2019\n- GPA 3.9\n\nSKILLS\nTechnical: Rust, Analysis\n"
+const FONTS: str = "press/fonts"
 
-/// No provider has a key, so nothing here can ask for a model.
-layer words.Keys.Empty: words.Keys {
-    fn get(_provider: str) -> Option<std.Redacted<str>> { .None }
-    fn set(_provider: str, _key: std.Redacted<str>) {}
-    fn clear(_provider: str) {}
-}
-layer words.Llama.Never: words.Llama {
-    fn start(_binary: str, _args: Vec<str>) -> u32 { 0 }
-    fn running() -> bool { false }
-    fn stop() {}
-}
-layer mac.Http.Offline: mac.Http {
-    fn send(_r: mac.Request) -> mac.Response fails { mac.HttpError } { fail .Offline }
-}
-layer Signal.Quiet(over: bool): Signal {
-    fn note(_lane: Lane, _percent: u64) {}
-    fn percent(_lane: Lane) -> u64 { 0 }
-    fn stop() {}
-    fn stopped() -> bool { over }
-}
-
-priv fn tell(mut s: State, move m: Msg) -> Vec<ui.Effect<Msg>> {
+priv fn tell(mut s: State, move m: Msg) {
     let cmds: ui.Cmds<Msg> = ui.Cmds.new()
     update(mut s, move m, mut cmds)
-    let out: Vec<ui.Effect<Msg>> = []
-    while cmds.pop() is .Some(e) { out.push(move e) }
-    out
+    while cmds.pop() is .Some(_) {}
 }
 
-/// What the person sees half a second after they stop typing.
-priv fn rest(mut s: State) { for step in 0..3 { let _ = tell(mut s, .Pause { edit: s.edits, step }) } }
+/// Half a second after typing stops.
+priv fn rest(mut s: State) { let edit = s.edits(); tell(mut s, .Pause { edit }) }
 
-priv fn fresh() -> State { State { can_save: true } }
+priv fn read(mut s: State, text: str) { settle(.Read { read: resume.read_text(text), name: "old.pdf" }, mut s) }
 
 priv fn opened() -> State {
-    let s = fresh()
-    settle(.Read { doc: resume.parse(ADA), source: ADA }, mut s)
+    let s = State { can_save: true }
+    read(mut s, ADA)
     s
 }
 
-priv fn saves(mut s: State) -> Vec<Draft> {
-    let out: Vec<Draft> = []
-    for j in std.mem.take(mut s.outbox) { if j is .Save { draft } { out.push(draft.clone()) } }
+priv fn rename(mut s: State, name: str) {
+    with_page(mut s, { mut p => { p.at = press.At { spot: "name", byte: 0 }; p.anchor = p.doc.contact.name.len(); p.write(name) } })
+    rest(mut s)
+}
+
+priv fn name(s: State) -> str { if s.now is .Some(o) { o.doc.contact.name.clone() } else { "" } }
+
+/// Whether every word is as the person wrote it.
+priv fn same(d: resume.Doc) -> bool {
+    let was = resume.parse(ADA)
+    let now = d.clone()
+    for r in mut now.experience { for b in mut r.bullets { if !b.said.is_empty() { b.text = b.said.clone() } } }
+    resume.plain_text(now) == resume.plain_text(was)
+}
+
+priv fn saves(mut s: State) -> Vec<resume.Stored> {
+    let out: Vec<resume.Stored> = []
+    for j in std.mem.take(mut s.outbox) { if j is .Keep { stored } { out.push(stored.clone()) } }
     out
 }
 
-test "what was read is saved once, and typing is saved once it stops" {
+test "what was read is saved once with the words it came from, and typing once it stops" {
     let s = opened()
-    assert s.stage is .Editor && s.before is .None
-    assert saves(mut s).len() == 1
-    settle(.Saved, mut s)
+    let first = saves(mut s)
+    assert first.len() == 1 && first[0].sources[0].text == std.text.trim(ADA) && first[0].sources[0].name == "old.pdf"
+    settle(.Kept, mut s)
     rest(mut s)
     assert saves(mut s).is_empty()
-    for name in ["Ada K", "Ada Ki", "Ada King"] { let _ = tell(mut s, .Edit { spot: .Name, text: name.clone() }) }
-    let _ = tell(mut s, .Pause { edit: s.edits - 1, step: 0 })
+    with_page(mut s, { mut p => { p.at = press.At { spot: "name", byte: 0 }; p.anchor = p.doc.contact.name.len(); p.write("Ada"); p.write(" King") } })
+    tell(mut s, .Pause { edit: 1 })
     assert saves(mut s).is_empty()
     rest(mut s)
     let sent = saves(mut s)
@@ -66,360 +58,175 @@ test "what was read is saved once, and typing is saved once it stops" {
 
 test "saves go out one at a time, and a failed one is said and tried again" {
     let s = opened()
-    let first = saves(mut s)
-    let _ = tell(mut s, .Edit { spot: .Name, text: "A" })
-    rest(mut s)
-    assert first.len() == 1 && saves(mut s).is_empty()
-    settle(.NotSaved { why: "Could not save the resume: no space left." }, mut s)
-    assert s.save_error.is_empty()
     assert saves(mut s).len() == 1
-    settle(.NotSaved { why: "Could not save the resume: no space left." }, mut s)
-    assert s.save_error == "Could not save the resume: no space left."
-    let _ = tell(mut s, .Edit { spot: .Name, text: "A" })
+    rename(mut s, "A")
+    assert saves(mut s).is_empty()
+    settle(.NotKept { why: "No space left." }, mut s)
+    assert s.save_error.is_empty() && saves(mut s).len() == 1
+    settle(.NotKept { why: "No space left." }, mut s)
+    assert s.save_error == "No space left."
     rest(mut s)
     assert saves(mut s).len() == 1
-    settle(.Saved, mut s)
+    settle(.Kept, mut s)
     assert s.save_error.is_empty()
 }
 
-test "a blank document is not saved over the last resume, and Undo brings that back" {
+test "a blank page is not saved over the last resume, and Undo brings back what was replaced" {
     let s = opened()
     let _ = saves(mut s)
-    settle(.Saved, mut s)
-    let _ = tell(mut s, .Scratch)
-    let _ = tell(mut s, .Style { at: 3 })
+    settle(.Kept, mut s)
+    tell(mut s, .Scratch)
     rest(mut s)
-    assert s.now.scratch && saves(mut s).is_empty()
-    assert s.before is .Some(b) && b.draft.doc.contact.name == "Ada Lovelace"
-    let _ = tell(mut s, .Edit { spot: .Name, text: "Grace" })
-    rest(mut s)
-    assert saves(mut s).len() == 1
-    settle(.Saved, mut s)
-    let _ = tell(mut s, .UndoSwap)
-    assert s.now.draft.doc == resume.parse(ADA)
-    assert saves(mut s)[0].doc == resume.parse(ADA)
-    assert s.before is .Some(b) && b.draft.doc.contact.name == "Grace"
+    assert saves(mut s).is_empty()
+    tell(mut s, .UndoSwap)
+    assert name(s) == "Ada Lovelace"
+    settle(.Kept, mut s)
+    let _ = saves(mut s)
+    read(mut s, ADA.replace("Ada Lovelace", "Grace Hopper"))
+    assert name(s) == "Grace Hopper" && s.toast is .Some(t) && t.undo
+    let _ = saves(mut s)
+    settle(.Kept, mut s)
+    tell(mut s, .UndoSwap)
+    assert name(s) == "Ada Lovelace" && s.toast is .None && same(saves(mut s)[0].doc)
 }
 
 test "nothing is written over a file that could not be read until the person says so" {
     let s = State { load_error: "The saved resume is damaged." }
-    settle(.Read { doc: resume.parse(ADA), source: ADA }, mut s)
-    let _ = tell(mut s, .Edit { spot: .Name, text: "Ada" })
-    rest(mut s)
+    read(mut s, ADA)
+    rename(mut s, "Ada")
     assert saves(mut s).is_empty()
-    assert s.notices()[0].text == "The saved resume is damaged. What you do here is not being saved."
-    let _ = tell(mut s, .ReplaceUnread)
-    assert saves(mut s)[0].doc.contact.name == "Ada" && s.notices().is_empty()
+    tell(mut s, .ReplaceUnread)
+    assert saves(mut s)[0].doc.contact.name == "Ada" && s.load_error.is_empty()
 }
 
-test "a file that fails to open leaves what is open alone" {
+test "a file that fails to open leaves the page alone" {
     let s = opened()
-    let before = s.now.draft.clone()
-    s.reading = true
-    settle(.Unread { why: "Spiral could not find x.pdf. Open the file again." }, mut s)
-    assert s.now.draft == before && s.stage is .Editor && s.notices()[0].wrong
+    s.reading = "x.pdf"
+    settle(.Unread { why: "x.pdf would not open." }, mut s)
+    assert name(s) == "Ada Lovelace" && s.read_error == "x.pdf would not open." && s.ready()
 }
 
-test "an empty paste is refused and a closed panel is silent" {
-    let s = fresh()
-    let _ = tell(mut s, .PasteText)
-    assert s.stage is .Paste
-    s.paste.set(" \n\t ")
-    let _ = tell(mut s, .ReadPaste)
-    assert s.outbox.is_empty() && !s.reading
-    s.paste.set(ADA)
-    let _ = tell(mut s, .ReadPaste)
-    assert s.outbox[0] is .Parse { text } && text == ADA
-}
-
-test "an id is never used twice, even after a role or a line is removed" {
+test "a scan the Mac could only skim says so, and undo still works" {
     let s = opened()
-    let _ = tell(mut s, .Remove { spot: .Role { section: .Experience, at: 0, part: .Title } })
-    let _ = tell(mut s, .Add { new: .Role { section: .Experience } })
-    let all = roles(s.now.draft.doc, .Experience)
-    assert all[0].id == "exp-1" && all[1].id == "exp-2" && all[1].bullets[0].id == "exp-2-b-0"
-    let _ = tell(mut s, .Add { new: .Bullet { section: .Experience, at: 1 } })
-    assert roles(s.now.draft.doc, .Experience)[1].bullets[1].id == "exp-2-b-1"
-    let _ = tell(mut s, .Add { new: .Note { at: 0 } })
-    assert s.now.draft.doc.education[0].notes[1].id == "edu-0-b-1"
-}
-
-test "a typed date keeps the person's words and is read again" {
-    let s = opened()
-    let _ = tell(mut s, .Edit { spot: .Role { section: .Experience, at: 0, part: .End }, text: "Mar 2024" })
-    let end = roles(s.now.draft.doc, .Experience)[0].end
-    assert end.raw == "Mar 2024" && end.year == .Some(2024) && !end.present
-    let _ = tell(mut s, .Edit { spot: .Role { section: .Experience, at: 0, part: .End }, text: "Present" })
-    assert roles(s.now.draft.doc, .Experience)[0].end.present
-}
-
-test "tightening shows what a line would become and changes it only when asked" {
-    let s = opened()
-    let before = s.now.draft.doc.clone()
-    s.engine = .Some(rules())
-    let _ = tell(mut s, .Tighten)
-    assert s.now.draft.doc == before && s.sheet is .None
-    let id = "exp-0-b-0"
-    assert s.reviews.lookup(id) is .Some(r) && r.text != "Was responsible for the first algorithm"
-    let _ = tell(mut s, .UseIt { section: .Experience, at: 0, line: 0 })
-    assert s.reviews.lookup(id) is .Some(now) && now.text == s.now.draft.doc.experience[0].bullets[0].text
-}
-
-priv fn rules() -> words.Engine { words.Engine { provider: "anthropic", model: "", base_url: "", has_key: false, host: "api.anthropic.com", key_url: "https://console.anthropic.com/settings/keys", needs_setup: false, rules_only: true } }
-
-test "tightening asks for a model once, and rules only answers it" {
-    let s = opened()
-    s.engine = .Some(words.Engine { needs_setup: true, rules_only: false, ..rules() })
-    let _ = tell(mut s, .Tighten)
-    assert s.sheet is .Some(.Pick)
-    s.outbox = []
-    let _ = tell(mut s, .RulesOnly)
-    assert s.busy && s.outbox[0] is .Engine { ask: .Rules, .. }
-    settle(.Engine { engine: rules(), from: .First, said: "" }, mut s)
-    assert s.sheet is .None && !s.busy
-    let _ = tell(mut s, .Tighten)
-    let _ = tell(mut s, .Tighten)
-    assert s.sheet is .None
-    let _ = tell(mut s, .Setup { sheet: .Change })
-    assert s.sheet is .Some(.Change) && s.form is .Some(_)
-}
-
-test "a key is sent once, never logged and never left in the box" {
-    let s = opened()
-    let _ = tell(mut s, .Setup { sheet: .Key })
-    let _ = tell(mut s, .SaveKey)
-    assert !s.busy
-    s.key.set("  sk-abc ")
-    s.outbox = []
-    let _ = tell(mut s, .SaveKey)
-    let _ = tell(mut s, .SaveKey)
-    assert s.outbox.len() == 1
-    assert s.outbox[0] is .Engine { ask: .Key { provider, key, .. }, .. } && provider == "anthropic" && key.expose() == "sk-abc"
-    settle(.Engine { engine: rules(), from: .First, said: "" }, mut s)
-    assert s.key.text.is_empty()
-}
-
-test "one download at a time, and the first model to arrive is the one used" {
-    let s = opened()
-    let _ = tell(mut s, .Setup { sheet: .Download })
-    s.outbox = []
-    let _ = tell(mut s, .Models { what: .Download { id: "a" } })
-    let _ = tell(mut s, .Models { what: .Download { id: "b" } })
-    assert s.outbox.len() == 1 && s.fetching == "a"
-    let row = words.ModelRow { id: "a", name: "A", note: "", size: "1 GB", installed: true, path: "", in_use: true }
-    settle(.Models { rows: [row], fetched: true }, mut s)
-    assert s.fetching.is_empty() && s.outbox[1] is .Engine { ask: .Model { provider, .. }, .. } && provider == "local"
-}
-
-test "an export is counted, shown and cannot be started twice" {
-    let s = opened()
-    let _ = tell(mut s, .Export)
-    assert s.phase is .Working { line } && line == CHOOSE
-    s.wish = .Nothing
-    let _ = tell(mut s, .Export)
-    assert s.wish is .Nothing
-    let _ = tell(mut s, .Dismiss)
-    assert s.phase is .Working { .. }
-    settle(.Exported { saved: ["/d/a.pdf", "/d/a.docx"], engine: "", notes: [] }, mut s)
-    assert s.exported == 1 && s.wish is .Reveal { path } && path == "/d/a.pdf"
-    let _ = tell(mut s, .Dismiss)
-    assert s.phase is .Idle
-}
-
-test "a finding goes to the field it is about, and types nothing" {
-    let s = fresh()
-    let text = ADA.replace("ada@example.com · ", "").replace("2016 - 2019", "last spring")
-    settle(.Read { doc: resume.parse(text), source: text }, mut s)
-    let before = s.now.draft.doc.clone()
-    for i in 0..s.findings.len() {
-        let f = s.findings[i].clone()
-        let effects = tell(mut s, .Fix { at: i })
-        if f is .MissingContact(.Email) { assert effects.len() == 1 && effects[0] is .Focus { key } && key == s.field(.Email) }
-    }
-    assert s.findings.len() > 0 && s.now.draft.doc == before
-}
-
-/// Every field a finding can point at is where `State.field` says it is.
-test "field ids match what is drawn" {
-    let s = opened()
-    s.home = ui.key("home")
-    let scene: ui.Scene<Msg> = ui.Scene.open(4096, 1280.0, 820.0)
-    let shell = ui.FakeShell {}
-    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, { s, mut v => v.stack("home", ui.Box { h: .Fill }) { mut v => draw(s, mut v) } })
-    for spot in [
-        Spot.Name, .Email, .Phone, .Location, .Role { section: .Experience, at: 1, part: .Start }, .Role { section: .Projects, at: 0, part: .End }
-        .Role { section: .Leadership, at: 0, part: .Who }, .Role { section: .Experience, at: 0, part: .Place }, .School { at: 0, part: .End }, .School { at: 0, part: .Title }
-    ] { assert scene.rect_of(s.field(spot)) is .Some(_) }
-}
-
-test "the summary box edits like a text box" {
-    let a = Area {}
-    a.set("one two")
-    assert a.take(.Type { text: "!" }) && a.take(.Type { text: "?" }) && a.text == "one two!?"
-    assert a.take(.Key { key: .Delete { unit: .Word, right: false } })
-    assert a.take(.Key { key: .Undo }) && a.text == "one two!?"
-    assert a.take(.Key { key: .Undo }) && a.text == "one two"
-    assert !a.take(.Key { key: .Undo })
-    assert a.take(.Key { key: .Redo }) && a.text == "one two!?"
-    let _ = a.take(.Key { key: .SelectAll })
-    assert a.take(.Type { text: "a\r\nb" }) && a.text == "a\nb"
-    // A paste waits for the main thread, and so does what is typed after it.
-    assert !a.take(.Key { key: .Paste }) && !a.take(.Type { text: "z" }) && a.text == "a\nb"
-}
-
-test "a rewrite that moves a fact is refused" {
-    provide { words.Gate.Facts } {
-        assert words.Gate.check("Cut costs by 12% at Google", "Cut costs by 21% at Google") is .Rejected { .. }
-        assert words.Gate.check("Ran 3 teams at Google", "Led 3 teams at Amazon") is .Rejected { .. }
-        assert words.Gate.check("Checked 400 tables", "Checked 400 tables") is .Unchanged
-        assert !words.Gate.openers().is_empty()
-    }
-}
-
-priv fn exports(root: str, dir: str, d: Draft, replace: bool) -> Result<Done, words.Error> needs { std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, mac.Cf, paper.Sys, words.PidSys } {
-    provide { words.Keys.Empty, words.Llama.Never, mac.Http.Offline, Signal.Quiet(false) } { try export(root, FONTS, d, dir, replace) }
-}
-
-priv fn text_at(path: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read(path)).ok().map({ move b => std.bytes.to_str(b) ?? "bytes" }).unwrap_or("gone") }
-
-test "an export writes both files, or says which are there, or leaves everything as it was" {
-    provide { std.sys.Host, mac.Cf, paper.Sys, words.PidSys } {
-        let temp = std.test.TempDir.with_prefix("desk")?
-        defer std.test.TempDir.close_quiet(move temp)
-        let dir = temp.path()
-        let root = std.path.join(dir, "data")
-        let d = Draft { doc: resume.parse(ADA), template: "column" }
-        let stem = std.path.join(dir, paper.export_stem(d.doc))
-
-        std.sys.Fs.write("$stem.docx", std.bytes.of_str("mine"))?
-        assert exports(root, dir, d, false) is .Ok(.Taken { files, .. }) && files.len() == 1
-        assert text_at("$stem.docx") == "mine" && text_at("$stem.pdf") == "gone"
-
-        assert exports(root, dir, d, true) is .Ok(.Exported { saved, .. }) && saved == ["$stem.pdf", "$stem.docx"]
-        for end in ["pdf", "docx"] {
-            assert std.sys.Fs.stat("$stem.$end")?.len > 1000
-            assert !std.sys.Fs.exists("$stem.$end.part")? && !std.sys.Fs.exists("$stem.$end.old")?
-        }
-
-        // The Word file cannot land, so the PDF that was there stays.
-        std.sys.Fs.write("$stem.pdf", std.bytes.of_str("mine"))?
-        std.sys.Fs.remove("$stem.docx")?
-        std.sys.Fs.make_dir_all("$stem.docx")?
-        assert exports(root, dir, d, true) is .Err(e) && e.message.contains("a folder has that name")
-        assert text_at("$stem.pdf") == "mine"
-        assert !std.sys.Fs.exists("$stem.pdf.part")? && !std.sys.Fs.exists("$stem.docx.part")?
-
-        assert exports(root, std.path.join(dir, "gone"), d, false) is .Err(e) && e.message.contains("no longer there")
-    }
-}
-
-/// The promise of the whole tool. Only the person's own typing may change a fact.
-test "styles, colours, tightening, exporting and saving never change a fact" {
-    provide { std.sys.Host, mac.Cf, paper.Sys, paper.ReadSys, words.PidSys } {
-        let temp = std.test.TempDir.with_prefix("desk")?
-        defer std.test.TempDir.close_quiet(move temp)
-        let root = std.path.join(temp.path(), "data")
-        let doc = resume.parse(ADA)
-        let s = opened()
-        s.engine = .Some(rules())
-        assert s.now.draft.doc == doc
-
-        for at in 0..paper.TEMPLATE_IDS.len() { let _ = tell(mut s, .Style { at }); rest(mut s); assert s.now.draft.doc == doc }
-        for at in 0..paper.ACCENTS.len() { let _ = tell(mut s, .Accent { at }); assert s.now.draft.doc == doc }
-        for tab in [Tab.Facts, .Plain, .Page] { let _ = tell(mut s, .Look { tab }) }
-        let _ = tell(mut s, .Tighten)
-        rest(mut s)
-        assert s.now.draft.doc == doc
-        for row in resume.compare_facts(doc, s.now.draft.doc) { assert row.state is .Unchanged }
-
-        // On disk and back, in every style.
-        for id in paper.TEMPLATE_IDS {
-            write_down(root, Draft { template: id.clone(), ..s.now.draft.clone() })?
-            let back = open(root, FONTS)
-            assert back.now.draft.doc == doc && back.now.draft.template == id && back.load_error.is_empty()
-            assert close(root, mut back)
-        }
-
-        // The files themselves, with tightening on. Read back, every number and name is still there.
-        for id in paper.TEMPLATE_IDS {
-            let dir = std.path.join(temp.path(), id)
-            std.sys.Fs.make_dir_all(dir)?
-            let draft = Draft { template: id.clone(), ..s.now.draft.clone() }
-            let done = exports(root, dir, draft, false)
-            assert done is .Ok(.Exported { .. }) && draft.doc == doc
-            for file in ["pdf", "docx"] {
-                let bytes = std.sys.Fs.read(std.path.join(dir, "${paper.export_stem(doc)}.$file"))?
-                let text = resume.chars.squeeze(std.text.lower(paper.read(bytes, .Some(file.clone()))?))
-                for fact in ["ada lovelace", "ada@example.com", "(555) 123-4567", "admiralty", "portsmouth", "2021", "9 days to 2", "difference works", "400 tables", "university of london", "bsc mathematics", "3.9", "2016", "60 members", "de morgan medal", "analysis", "weaving"] {
-                    assert text.contains(fact)
-                }
-            }
-        }
-
-        // Typing changes the one fact typed into and no other.
-        let _ = tell(mut s, .Edit { spot: .Phone, text: "555 0000" })
-        let changed = resume.compare_facts(doc, s.now.draft.doc).filter({ r => !(r.state is .Unchanged) })
-        assert changed.len() == 1 && changed[0].original == "(555) 123-4567" && changed[0].current == "555 0000"
-    }
-}
-
-priv fn shown(s: State, mut v: ui.View<Msg>) { v.stack("home", ui.Box { h: .Fill }) { mut v => draw(s, mut v) } }
-priv fn heard(mut s: State, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    update(mut s, move m, mut cmds)
-    cmds
-}
-
-/// Presses and types through the drawn window, the way a person does.
-test "keys, clicks and shortcuts reach what they are drawn on" {
-    let s = opened()
-    s.home = ui.key("home")
-    let w: ui.Scene<Msg> = ui.Scene.open(4096, 1280.0, 820.0)
-    let shell = ui.FakeShell {}
-    let _ = w.step_with(s, mut shell, ui.OutlineText {}, shown)
-    let fields = s.home.child("desk").child("page").child("editor").child("panes").child("fields")
-
-    w.input_with(mut s, .Focus { id: s.field(.Name) }, shown, heard)
-    let _ = w.step_with(s, mut shell, ui.OutlineText {}, shown)
-    w.input_with(mut s, .Commit { text: "!" }, shown, heard)
-    assert s.now.draft.doc.contact.name.contains("!") && s.now.draft.doc.contact.name.len() == 13
-    let _ = w.step_with(s, mut shell, ui.OutlineText {}, shown)
-
-    w.input_with(mut s, .Focus { id: fields.child("summary").child("text") }, shown, heard)
-    let _ = w.step_with(s, mut shell, ui.OutlineText {}, shown)
-    assert s.summary.focused
-    w.input_with(mut s, .Commit { text: "?" }, shown, heard)
-    assert s.now.draft.doc.summary.ends_with("provable results.?")
-    let _ = w.step_with(s, mut shell, ui.OutlineText {}, shown)
-    w.input_with(mut s, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }, shown, heard)
-    assert s.now.draft.doc.summary.ends_with("provable results.")
-    let _ = w.step_with(s, mut shell, ui.OutlineText {}, shown)
-
-    w.input_with(mut s, .Key { key: .Char { ch: '3' }, mods: ui.Mods { cmd: true } }, shown, heard)
-    assert s.now.draft.template == paper.TEMPLATE_IDS[2]
-    let _ = w.step_with(s, mut shell, ui.OutlineText {}, shown)
-    w.input_with(mut s, .Activate { id: s.home.child("desk").child("page").child("editor").child("panes").child("proof").child("pane").child("bar").child("export") }, shown, heard)
-    assert s.phase is .Working { .. } && s.wish is .Folder
-
-    // Return keeps the old files.
-    settle(.Taken { files: ["a.pdf"], dir: "/d" }, mut s)
-    s.wish = .Nothing
-    s.outbox = []
-    w.invalidate()
-    let _ = w.step_with(s, mut shell, ui.OutlineText {}, shown)
-    w.input_with(mut s, .Key { key: .Enter }, shown, heard)
-    assert !s.outbox.any({ j => j is .Export { .. } })
+    let read = resume.read_text("Bea Quill\n\nExperience\nClerk, Harbour\n2019 - 2020\n- Filed the port's papers\n")
+    read.rough = true
+    settle(.Read { read, name: "scan.pdf" }, mut s)
+    assert name(s) == "Bea Quill" && s.toast is .Some(t) && t.text.contains("check every line") && t.undo
+    tell(mut s, .UndoSwap)
+    assert name(s) == "Ada Lovelace"
 }
 
 test "a dropped file is read, and several are not" {
     let s = State {}
     assert s.ready() && s.dragged(.Over) && s.over && !s.dragged(.Over)
     assert s.dragged(.None) && !s.over && !s.dragged(.None)
+    assert s.dragged(.Files { paths: ["/a.pdf", "/b.pdf"] }) && s.outbox.is_empty() && s.read_error == "Drop one resume at a time."
+    assert s.dragged(.Files { paths: ["/d/a.pdf"] }) && s.reading == "a.pdf" && s.read_error.is_empty() && !s.ready()
+    assert s.outbox[0] is .Read { path } && path == "/d/a.pdf"
+}
 
-    assert s.dragged(.Files { paths: ["/a.pdf", "/b.pdf"] })
-    assert !s.reading && s.outbox.is_empty()
-    assert s.read_error == "Drop one resume at a time. Spiral did not read any of these files."
+test "the first save asks for a folder, the next does not, and one runs at a time" {
+    let s = opened()
+    tell(mut s, .Save)
+    assert s.wish is .Folder
+    s.wish = .Nothing
+    s.outbox = []
+    s.folder = "/d"
+    tell(mut s, .Save)
+    tell(mut s, .Save)
+    assert s.wish is .Nothing && s.outbox.len() == 1
+    settle(.Written { files: ["/d/a.pdf", "/d/a.docx"] }, mut s)
+    assert s.exported == 1 && s.toast is .Some(t) && t.file == "/d/a.pdf"
+    s.folder = "/gone"
+    tell(mut s, .Save)
+    settle(.NotWritten { why: "The folder is no longer there." }, mut s)
+    assert s.folder.is_empty() && !s.save_error.is_empty() && s.exported == 1
+}
 
-    assert s.dragged(.Files { paths: ["/a.pdf"] })
-    assert s.reading && s.read_error.is_empty() && !s.ready()
-    assert s.outbox.len() == 1 && s.outbox[0] is .Read { path } && path == "/a.pdf"
+priv fn put(path: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(path, std.bytes.of_str("mine"))? }
+priv fn mine(path: str) -> bool needs { std.sys.Fs } { if (try std.sys.Fs.read(path)).ok() is .Some(b) { b == std.bytes.of_str("mine") } else { false } }
+
+test "saving writes both files and never touches one that is there" {
+    provide { std.sys.Host, mac.Cf, mac.Ns, mac.PictureSys, press.Sys } {
+        let temp = std.test.TempDir.with_prefix("desk")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let dir = temp.path()
+        let doc = resume.parse(ADA)
+        let stem = std.path.join(dir, file_stem(doc))
+        put("$stem.docx")?
+        let order = page.open(doc.clone(), [], resume.Cut {}, "", press.LETTER).printing()
+        assert (try write(FONTS, doc, resume.Cut {}, order, press.LETTER, dir)) is .Ok(files) && files == ["$stem 2.pdf", "$stem 2.docx"]
+        assert mine("$stem.docx") && !std.sys.Fs.exists("$stem.pdf")? && std.sys.Fs.exists("$stem 2.docx")?
+        assert (try write(FONTS, doc, resume.Cut {}, order, press.LETTER, std.path.join(dir, "gone"))) is .Err(e) && e.why.contains("no longer there")
+    }
+}
+
+/// Earlier versions kept a model, its settings and a reference list beside the resume, and no cuts.
+test "a resume saved by an earlier version opens on its page, and only its build cache goes" {
+    provide { std.tasks.PoolTasks, std.sys.Host, mac.Cf, mac.Ns, mac.PictureSys, paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys } {
+        let temp = std.test.TempDir.with_prefix("desk")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let root = temp.path()
+        write_down(root, resume.Stored { doc: resume.parse(ADA), template: "column", accent: "navy", tighten: true })?
+        std.sys.Fs.make_dir_all(std.path.join(root, "models"))?
+        std.sys.Fs.make_dir_all(std.path.join(root, "cache/build"))?
+        let kept = ["engine.json", "models.ref.json", "llama.pid", "models/a.gguf"]
+        for k in kept { put(std.path.join(root, k))? }
+        assert work(root, FONTS, .Start) is .None
+        for k in kept { assert mine(std.path.join(root, k)) }
+        assert !std.sys.Fs.exists(std.path.join(root, "cache/build"))?
+        let s = open(root, FONTS)
+        assert s.load_error.is_empty() && s.now is .Some(o) && same(o.doc) && o.cut.accent == "navy" && o.cut.height == 792.0
+        rename(mut s, "Ada King")
+        assert close(root, mut s)
+        let back = open(root, FONTS)
+        assert name(back) == "Ada King"
+        assert close(root, mut back)
+    }
+}
+
+test "a second file from the same person adds to the record, and Undo takes it out" {
+    let s = opened()
+    let before = if s.now is .Some(o) { o.doc.clone() } else { resume.Doc {} }
+    settle(.Read { read: resume.read_text(MORE), name: "older.pdf" }, mut s)
+    assert s.toast is .Some(t) && t.undo && t.text == "Added 2 lines from older.pdf"
+    assert s.now is .Some(o) && o.doc.experience.len() == 3 && o.sources.len() == 2 && o.doc.contact.email == "ada@example.com"
+    settle(.Read { read: resume.read_text(MORE), name: "same.pdf" }, mut s)
+    assert s.toast is .Some(t) && !t.undo && t.text == "Nothing new in same.pdf"
+    let s = opened()
+    settle(.Read { read: resume.read_text(MORE), name: "older.pdf" }, mut s)
+    tell(mut s, .UndoSwap)
+    assert s.now is .Some(o) && o.doc == before
+}
+
+const MORE: str = "Ada Lovelace\nada@old.example.com\n\nEXPERIENCE\nIntern, Difference Works\nJun 2020 - Dec 2020\n- Checked 400 tables of logarithms\n- Found 12 errors in them\n\nTutor, London School\n2015 - 2016\n- Taught 30 pupils algebra\n"
+
+priv fn stem_of(name: str) -> str { file_stem(resume.Doc { contact: resume.Contact { name: name.clone() } }) }
+
+test "the file name is the name and cannot leave the folder" {
+    assert stem_of("  Ada   Lovelace ") == "Ada Lovelace Resume"
+    assert stem_of("Seán O'Brien-Ní") == "Seán O'Brien-Ní Resume"
+    assert stem_of("../../etc/passwd .. \u{7}") == "etcpasswd Resume"
+    assert stem_of(" -- ") == "Resume"
+}
+
+test "a page is called what it is on either paper" {
+    for paper in [press.LETTER, press.A4] {
+        let at = paper.stops()
+        assert length_name(at[0], paper) == "A few lines" && length_name(at[1], paper) == "Half a page"
+        assert length_name(at[2], paper) == "One page" && length_name(at[3], paper) == "Two pages"
+        assert length_name(at[2] - 8.0, paper) == "Under a page" && length_name(at[2] + 8.0, paper) == "Over a page"
+    }
+}
+
+test "what was saved stays said until the page is touched, and other news goes by itself" {
+    let s = opened()
+    settle(.Written { files: ["/tmp/Ada Lovelace Resume.pdf"] }, mut s)
+    assert s.toast is .Some(_) && !s.waits()
+    tell(mut s, .Page { m: .Focus { on: true } })
+    assert s.toast is .Some(_)
+    tell(mut s, .Page { m: .Grab })
+    assert s.toast is .None
+    settle(.Read { read: resume.read_text(MORE), name: "older.pdf" }, mut s)
+    assert s.waits()
 }

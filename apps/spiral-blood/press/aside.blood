@@ -1,0 +1,21 @@
+/// Words that sit on the screen page and are never printed: a question beside the line it is about.
+namespace press
+
+/// How large a question is beside the body.
+priv const ASIDE: f64 = 0.94
+
+/// Points `text` takes on one line beside type of `size`.
+pub fn Press.aside_width(mut p: Press, text: str, look: Layout, accent: u32, size: f64) -> f64 needs { Sys, mac.Cf } {
+    let i = p.para([aside_say(text)], look.family, accent)
+    let seams: view Vec<Seam> = p.measured[i].seams
+    seams[seams.len() - 1].ink * size / REF
+}
+
+/// `text` starting at `x` on baseline `y`.
+pub fn Press.aside(mut p: Press, text: str, look: Layout, accent: u32, size: f64, sheet: u64, x: f64, y: f64) -> Placed needs { Sys, mac.Cf } {
+    let i = p.para([aside_say(text)], look.family, accent)
+    let end = p.measured[i].seams[p.measured[i].seams.len() - 1]
+    Placed { block: 0, row: 0, sheet, x, y, width: end.ink * size / REF, height: size * 1.4, size, type_size: size * ASIDE, para: i, from: 0, to: end.at, start: 0.0 }
+}
+
+priv fn aside_say(text: str) -> Say { Say { text: text.clone(), cast: .Italic, scale: ASIDE, ink: .Accent } }

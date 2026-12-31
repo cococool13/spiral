@@ -66,7 +66,7 @@ test "taking the dates out keeps the punctuation of the text" {
         ("2021 - 2023 | Analyst", "Analyst")
         ("Analyst 2021 - 2023 | London", "Analyst | London")
         ("Analyst, Acme, 2021 - 2023, London", "Analyst, Acme, London")
-        ("Analyste, Acme janvier 2020 - mars 2021", "Analyste, Acme janvier mars")
+        ("Analyste, Acme janvier 2020 - mars 2021", "Analyste, Acme")
     ]
     for c in cases { assert range(c.0)?.rest == c.1 }
 }
@@ -123,4 +123,37 @@ test "only an end date can be open" {
         assert resume.dates.read(raw, true) == resume.DateMark { raw: raw.clone(), present: true }
         assert !resume.dates.read(raw).present
     }
+}
+
+test "any order and any mark a person reads as a date" {
+    let cases: Vec<(str, Option<u64>, Option<u64>, Option<u64>, Option<u64>)> = [
+        ("2016, October – now", .Some(2016), .Some(10), .None, .None)
+        ("2008, April – 2016, September", .Some(2008), .Some(4), .Some(2016), .Some(9))
+        ("[2016, October - Current]", .Some(2016), .Some(10), .None, .None)
+        ("[2009, September to 2013, May]", .Some(2009), .Some(9), .Some(2013), .Some(5))
+        ("2021, July to now", .Some(2021), .Some(7), .None, .None)
+        ("2013.01 – 2015.06", .Some(2013), .Some(1), .Some(2015), .Some(6))
+        ("Aug/2012 – Sep/2014", .Some(2012), .Some(8), .Some(2014), .Some(9))
+        ("February '18 - March '20", .Some(2018), .Some(2), .Some(2020), .Some(3))
+        ("Jan 2019 - Till Date", .Some(2019), .Some(1), .None, .None)
+        ("Jan 2019 till date", .Some(2019), .Some(1), .None, .None)
+        ("JANUARY 2019 – PRESENT", .Some(2019), .Some(1), .None, .None)
+        ("marzec 2017 – obecnie", .Some(2017), .Some(3), .None, .None)
+        ("Oct ’15 — Present", .Some(2015), .Some(10), .None, .None)
+        ("05-2007 – 04-2011", .Some(2007), .Some(5), .Some(2011), .Some(4))
+        ("July 2021 until Current", .Some(2021), .Some(7), .None, .None)
+        ("2016/Oct – 2018/Nov", .Some(2016), .Some(10), .Some(2018), .Some(11))
+        ("2016年10月 – 现在", .Some(2016), .Some(10), .None, .None)
+    ]
+    for (text, y, m, z, n) in cases {
+        let r = range(text)?
+        assert "$text|${r.rest}" == "$text|"
+        assert r.start.year == y && r.start.month == m
+        assert r.end.year == z && r.end.month == n
+        assert r.end.present == (z is .None)
+    }
+    // One date, and no range.
+    assert resume.dates.find("Diploma, 2016, October") is .Some(r) && r.rest == "Diploma" && r.end.month == .Some(10)
+    // A year and a list go on as they are.
+    assert resume.dates.find("Best Paper 2016, Octopus Labs") is .None || (resume.dates.find("Best Paper 2016, Octopus Labs") is .Some(r) && r.end.month is .None)
 }

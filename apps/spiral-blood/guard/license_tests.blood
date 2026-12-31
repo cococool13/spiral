@@ -389,28 +389,3 @@ test "removing a license also stops the old copy coming back, even when a delete
         assert when("set", SERVICE, CLEARED) < when("remove", SERVICE, KEY)
     }
 }
-
-test "a writing key is kept, found again, taken over from the old app, and never shown" {
-    provide { std.sys.Clock.Live, Vault.Memory, Scripted([]) } {
-        put(OLD_PROVIDERS, "anthropic", "sk-ant-old")
-        put_as(OLD_PROVIDERS, "openai", "sk-openai", .Locked)
-        provide { License.Live(shop()) } {
-            assert License.provider(.Anthropic)? is .Present
-            assert VaultProbe.secret(SERVICE, "provider:anthropic") == .Some("sk-ant-old")
-            assert VaultProbe.secret(OLD_PROVIDERS, "anthropic") == .Some("sk-ant-old")
-            VaultProbe.forget_ops()
-            assert License.provider(.Anthropic)? is .Present
-            assert count("set", "") == 0 && count("get", OLD_PROVIDERS) == 0
-            assert License.provider(.OpenAi)? is .NeedsPaste
-            assert count("ask", "") == 0
-            assert License.provider(.Compatible)? is .Absent
-            License.set_provider(.OpenAi, "  sk-new \n")?
-            assert License.provider_key(.OpenAi)? == .Some("sk-new")
-            let why = try { License.set_provider(.OpenAi, "  ")?; Refusal.Network } catch { r => r }
-            assert why is .ProviderKeyEmpty
-            assert License.provider(.OpenAi)? is .Present
-            License.clear_provider(.OpenAi)?
-            assert VaultProbe.secret(SERVICE, "provider:openai") is .None
-        }
-    }
-}

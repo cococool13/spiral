@@ -25,6 +25,21 @@ Where a term names code, the file is given. Keep the two in step. Limits and hos
 | **Credit** | The line, licence and page a source gives each picture. Shown in quick look. |
 | **Prefixed id** | Every id starts with its source's letter (`w-`, `n-`…), so two sources never collide. |
 
+## Resume
+
+| Term | Meaning |
+| --- | --- |
+| **The record** | Everything the person's files said and everything they typed since, kept in one save on this Mac. The page shows some of it. Nothing leaves the record because it left the page. |
+| **Page** | What is on screen and what both files hold. `page/` is the live page, `desk/` the room around it. |
+| **Press** | `press/`: six styles, line breaking and fitting, and the PDF and Word files, all from one layout. |
+| **Reader** | `paper/` takes words and their places out of a PDF, Word file, text or picture. `resume/` decides what each line is. |
+| **Doubt** | A line the reader was not sure of. Marked on the page until the person says it is right or changes it. |
+| **Question** | Hand-written, picked by what a line lacks (`resume/ask.blood`). The answer is the person's own words, put in their line. |
+| **Tidying** | The short fixed list of edits in `resume/tidy.blood`. `resume/trace.blood` proves each fact still comes from the person. |
+| **Fit to a job** | Orders and picks the person's lines by a pasted job. It never adds the job's words and never gives a score. |
+| **Cut** | One page made from the record: style, accent and height. |
+| **Paper** | Letter or A4, taken from the Mac's region. A cut made on one opens as the same length on the other. |
+
 ## Network and disk
 
 | Term | Meaning |

@@ -1024,7 +1024,7 @@ fieldset.ctl-group {
   background: var(--site-paper);
   color: var(--site-ink);
   border-top: 1px solid var(--site-paper-2);
-  font: 400 13.5px / 1.35 var(--font-system);
+  font: 400 14.5px / 1.35 var(--font-serif);
 }
 .cell-r.first {
   border-radius: 6px 6px 0 0;
@@ -1032,25 +1032,6 @@ fieldset.ctl-group {
 }
 .cell-r.last {
   border-radius: 0 0 6px 6px;
-}
-.tpl-serif .cell-r {
-  font-family: var(--font-serif);
-  font-size: 14.5px;
-}
-.tpl-compact .cell-r {
-  padding-block: 8px;
-  font-size: 12px;
-}
-.tpl-compact .cell-l,
-.tpl-compact .cell-m {
-  padding-block: 8px;
-}
-.plain {
-  min-height: 360px;
-  padding: 18px 22px 24px;
-  font: 400 12.5px / 1.65 var(--spiral-font-mono);
-  color: var(--site-paper-2);
-  white-space: pre-wrap;
 }
 
 /* ============================================================

@@ -1,0 +1,96 @@
+/// The page on screen: paper, caret, selection, and the edge that is pulled.
+namespace page
+
+/// What the window keeps for each sheet.
+pub struct Sheets { pub images: Vec<ui.ImageId> = [], tall: Vec<f64> = [] }
+
+/// Paints the sheets as they are this moment.
+pub fn Page.paint(p: Page, mut pr: press.Press, mut s: Sheets, mut w: ui.Window, pixels: u64) needs { press.Sys, mac.Cf, ui.WindowHost } {
+    let n = (p.cut.height / p.paper.height).ceil().max(1.0).to_u64()
+    s.tall = []
+    for i in 0..n {
+        let tall = p.paper.sheet(p.cut.height, i)
+        let pic = pr.paint(p.drawn(i), p.paper.width, tall, pixels)
+        if i < s.images.len() { s.images[i] = w.replace_image(s.images[i], pic.rgba, pic.width, pic.height) }
+        else { s.images.push(w.upload_image(pic.rgba, pic.width, pic.height)) }
+        s.tall.push(tall)
+    }
+    while s.images.len() > n { if s.images.try_pop() is .Some(id) { w.release_image(id) } }
+}
+
+/// The page at `zoom` screen points to a page point.
+pub fn draw(p: Page, s: Sheets, zoom: f32, mut v: ui.View<Msg>) {
+    let wide = p.paper.width.to_f32() * zoom
+    v.col("page", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v =>
+        v.stack("paper", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v =>
+            v.describe(0, "Resume page. ${p.words()}")
+            v.col("sheets", ui.Box { w: .Fixed(wide), gap: APART.to_f32() * zoom }) { mut v =>
+                for i in 0..s.images.len() {
+                    let paper = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), radius: 2.0, clip_children: true, shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.35 })
+                    v.stack_at("sheet", i, ui.Box { style: paper, w: .Fixed(wide), h: .Fixed(s.tall[i].to_f32() * zoom) }) { mut v =>
+                        v.image("ink", ui.Size { w: wide, h: s.tall[i].to_f32() * zoom }, s.images[i])
+                    }
+                }
+            }
+            let doubt = v.style(ui.Style { bg: .Some(kit.brand.glass_400()), radius: 1.0 })
+            for i in 0..p.doubts.len() { let d = p.doubts[i]; bar(mut v, "doubt", i, p.paper.height + APART, press.Bar { sheet: d.sheet, x: d.x, y: d.y + d.height, width: d.width, height: 1.4 }, zoom, 4.0, doubt) }
+            let tint = v.style(ui.Style { bg: .Some(kit.brand.glass_500().with_alpha(0.16)), radius: 2.0 })
+            for i in 0..p.marks.len() { bar(mut v, "mark", i, p.paper.height + APART, p.marks[i], zoom, 0.0, tint) }
+            if p.focused && p.caret is .Some(c) && p.marks.is_empty() {
+                let ink = v.style(ui.Style { bg: .Some(kit.brand.glass_500()), radius: 1.0 })
+                bar(mut v, "caret", 0, p.paper.height + APART, c, zoom, 2.0, ink)
+            }
+        }
+        v.on_input { move e => reply(p, e, zoom) }
+        edge(p, zoom, wide, mut v)
+    }
+}
+
+priv fn bar(mut v: ui.View<Msg>, key: str, i: u64, each: f64, b: press.Bar, zoom: f32, least: f32, st: ui.StyleId) {
+    let y = (b.sheet.to_f64() * each + b.y).to_f32() * zoom
+    v.row_at(key, i, ui.Box { pad: ui.Insets { left: b.x.to_f32() * zoom, top: y } }) { mut v =>
+        v.rect("bar", ui.Box { style: st, w: .Fixed((b.width.to_f32() * zoom).max(least)), h: .Fixed(b.height.to_f32() * zoom) })
+    }
+}
+
+/// The bottom of the page, to pull it to any length.
+priv fn edge(p: Page, zoom: f32, wide: f32, mut v: ui.View<Msg>) {
+    v.row("edge", ui.Box { w: .Fixed(wide), h: .Fixed(28.0), align: .Center, justify: .Center }) { mut v =>
+        let grip = v.style(ui.Style { bg: .Some(if p.pulled { kit.brand.room_paper() } else { kit.brand.room_paper().with_alpha(0.45) }), radius: 2.5 })
+        v.rect("grip", ui.Box { style: grip, w: .Fixed(64.0), h: .Fixed(5.0) })
+    }
+    v.describe_range(p.cut.height.to_f32(), SHORTEST.to_f32(), (p.paper.height * 2.0).to_f32(), true, true)
+    v.on_drag { e => match e.kind {
+        .Start => .Some(.Grab)
+        .Move => .Some(.Pull { by: ((e.y - e.start_y) / zoom).to_f64() })
+        _ => .Some(.Drop)
+    } }
+    v.key(.Down, ui.Mods { opt: true }, .Nudge { longer: true })
+    v.key(.Up, ui.Mods { opt: true }, .Nudge { longer: false })
+}
+
+priv fn reply(p: Page, e: ui.InputEvent, zoom: f32) -> ui.Reply<Msg> {
+    let x = e.x / zoom
+    let y = e.y / zoom
+    match e.kind {
+        .Down { button: .Left, clicks } => .Send(.Press { x, y, clicks, extend: e.mods.shift })
+        .Move => if p.held { .Send(.Drag { x, y }) } else { .Pass }
+        .Up { .. } | .Cancel => .Send(.Release)
+        .Text { text } => .Send(.Type { text: text.clone() })
+        .Composing { text, .. } => .Send(.Compose { text: text.clone() })
+        .Focus => .Send(.Focus { on: true })
+        .Blur => .Send(.Focus { on: false })
+        .Key { key, .. } => match key {
+            .Enter => .Send(.Return)
+            .Escape => .Send(.Leave)
+            .Tab => .Send(.Tab { back: e.mods.shift })
+            .Space => .Send(.Type { text: " " })
+            .Up | .Down => if e.mods.opt || e.mods.cmd { .Pass } else { .Send(.Climb { down: key is .Down, extend: e.mods.shift }) }
+            _ => {
+                let k = ui.edit_key(key, e.mods)
+                if k is .Pass { .Pass } else { .Send(.Key { key: k }) }
+            }
+        }
+        _ => .Pass
+    }
+}

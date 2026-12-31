@@ -1,0 +1,378 @@
+/// Twelve long careers with the lines a careful editor would keep, picked by hand before the ranking
+/// was written. `4` is one of the best four, `8` of about eight, `16` of about sixteen, `-` none.
+/// The last four careers were kept aside: nothing was tuned on them.
+namespace resume.careers_tests
+
+const CAREERS: str = """
+# logistics director
+@ Senior Vice President, Operations | Harlan Freight | 2014 | Present
+4 Took on-time delivery from 81% to 97% in two years
+4 Led 420 people across nine depots
+8 Closed three depots without laying anyone off
+8 Cut fuel spend by $6.2M a year with new routes
+16 Wrote the winter driving plan the company still uses
+16 Took overtime from 14% of payroll to 6% without a strike
+- Sat on the drivers' hardship fund for three years
+- Moved the head office to a smaller building
+@ Vice President, Supply Chain | Corbett & Rowe | 2009 | 2014
+4 Cut the time from order to shelf from 19 days to 8
+8 Renegotiated 26 supplier contracts and dropped four suppliers for unsafe sites
+16 In charge of planning for 1,100 grocery stores
+16 Started the forklift apprenticeship; 38 people finished it
+16 Built the first forecast that included the weather
+- Taught the new planners for a month every autumn
+- Assisted with the move to the new Joliet warehouse
+@ Director, Distribution | Corbett & Rowe | 2005 | 2009
+4 Kept the Memphis hub open through the 2008 flood
+8 Took over a site with 41% staff turnover; it was 16% when I left
+16 Brought damage claims down by nearly a third
+- Drove a truck myself for two weeks when we were short
+- Rewrote the pallet rules after a near miss
+@ Operations Manager | Delacroix Foods | 2000 | 2005
+16 Ran the frozen line, 34 people on two shifts
+16 Did not miss a food safety audit in five years
+- Reduced frozen waste by a fifth
+- Planned the holiday rota for six seasons
+@ Shift Supervisor | Delacroix Foods | 1996 | 2000
+- Started on the loading dock and was running a shift within a year
+- Trained four new dock workers
+- Counted stock every Sunday for two years
+
+# charge nurse
+@ Charge Nurse, ICU | Halden Hospital | 2015 | Present
+4 Went 19 months without a central line infection on a 22-bed unit
+4 Supervise 14 nurses on nights
+4 Cut handover from 40 minutes to 15 with a one-page sheet
+8 Precepted 31 new graduates; 29 are still nurses
+16 Ran the unit through the 2020 surge, at twice the usual beds
+- Order supplies for the unit
+- Attend the monthly falls meeting
+@ Staff Nurse, ICU | Halden Hospital | 2008 | 2015
+4 First nurse on the unit certified for ECMO
+8 Started the family update call at 6 pm, now used on four wards
+16 Cared for two ventilated patients a shift
+16 Trained 12 nurses on the new pumps
+- Helped with the move to electronic charts
+- Kept the crash cart checked
+@ Staff Nurse, Medical-Surgical | Mercy Clinic | 2002 | 2008
+8 Won the county nursing award in 2006
+16 Cared for up to 6 patients a shift
+16 Caught a dosing error that led to a new pharmacy check
+- Covered holidays three years running
+- Floated to pediatrics when needed
+@ Nursing Assistant | Mercy Clinic | 1998 | 2002
+16 Worked nights while finishing the nursing degree
+16 Bathed, fed and turned 10 patients a shift
+- Answered call lights
+- Stocked rooms
+
+# master electrician
+@ Owner | Bell Electric | 2011 | Present
+4 Wired the Tulsa Transit garage, a $1.2M job, 3 weeks early
+4 No lost-time accidents since we opened
+4 Run a crew of 4 to 9 depending on the job
+8 Grew from one van to five without a loan
+16 Rewired 60 homes after the 2019 storm
+16 Trained six apprentices; four have their license
+- Do the books and the bids
+- Keep the vans running
+@ Journeyman | Hank's Electrical Service | 2003 | 2011
+4 Passed the master's exam in 2010 on the first try
+8 Ran the crew that rewired Lincoln High over one summer
+8 Did about 900 service calls a year across Tulsa county
+16 Found the ground fault that had closed a plant for two days
+16 Swapped more than 400 panels
+- Drove the on-call truck every third week
+- Helped in the shop on slow days
+@ Apprentice | Union Local 584 | 1999 | 2003
+8 Finished 8,000 hours on the job
+16 Bent conduit for two hospitals
+16 Named apprentice of the year in 2002
+- Pulled wire at the airport
+- Swept up
+@ Warehouse Hand | Tulsa Pipe | 1996 | 1999
+- Loaded trucks
+16 Drove a forklift without a claim for three years
+
+# school principal
+@ Principal | Eastfield Middle School | 2016 | Present
+4 Raised eighth-grade reading from 48% to 71% at grade level
+4 Lead 62 teachers and 840 students
+8 Cut suspensions by more than half in three years
+8 Passed a $9M bond to replace the roof and the labs
+16 Kept every elective through two budget cuts
+- Write the Friday letter home
+- Stand at the front door every morning
+@ Assistant Principal | Eastfield Middle School | 2011 | 2016
+4 Built the schedule that gave every teacher a daily planning hour
+8 Brought chronic absence down from 22% to 12%
+16 Handled discipline for 400 students
+16 Hired 27 teachers
+- Supervised the lunchroom
+@ Mathematics Teacher | Lowell High School | 2002 | 2011
+4 Took AP calculus from 9 students to 64
+8 Teacher of the year in 2008
+16 Coached the math team to its first state final
+16 Taught five classes a day
+- Ran the Saturday tutoring room
+- Sat on the textbook committee
+@ Teaching Assistant | Lowell High School | 2000 | 2002
+16 Worked one to one with students who were failing algebra
+- Graded papers
+- Covered study hall
+@ Camp Counselor | Camp Aldwick | 1997 | 2000
+16 Looked after a cabin of 12 boys each summer
+- Led hikes
+
+# software engineer
+@ Staff Engineer | Bluefin Payments | 2019 | Present
+4 Moved billing off a 14-year-old mainframe with no downtime
+4 Cut card failures from 3.1% to 0.9%, worth $11M a year
+8 Lead the 8 engineers who run the ledger
+8 Wrote the incident guide every team now uses
+16 Brought the nightly close from 6 hours to 20 minutes
+- Interview about two candidates a week
+- Review designs from other teams
+@ Senior Engineer | Tern Software | 2013 | 2019
+4 Built the search service that handles 40,000 requests a second
+8 Halved the cloud bill in one quarter
+16 Mentored five engineers; three were promoted
+16 Split the monolith into 12 services
+- Helped with the office move
+- Took part in on-call one week in six
+@ Software Engineer | Tern Software | 2009 | 2013
+4 Shipped the first mobile app, 2 million downloads
+8 Fixed the race that had lost orders every Black Friday
+16 Wrote the test runner that cut builds from 50 minutes to 9
+- Fixed bugs in the admin site
+- Kept the wiki up to date
+@ Junior Developer | Pixel & Pine | 2005 | 2009
+16 Built 40 sites for local shops
+16 Taught the designers to use version control
+- Answered support mail
+- Updated client sites
+@ Help Desk | State University | 2003 | 2005
+16 Closed about 30 tickets a day
+- Reset passwords
+- Set up projectors
+
+# army logistics
+@ Sergeant First Class | US Army | 2012 | 2020
+4 Moved 1,400 vehicles home from Kandahar without losing one
+4 Led a platoon of 38 soldiers
+8 Awarded the Bronze Star
+8 Took vehicle readiness from 72% to 94% in nine months
+16 Ran a $30M property book with no losses
+- Planned ranges and weekend duty
+- Wrote evaluations
+@ Staff Sergeant | US Army | 2006 | 2012
+4 Ran 60 supply convoys in Iraq, all of them back
+8 Trained 200 soldiers to drive the new trucks
+16 Led a squad of 11
+16 Rebuilt the parts room so a part took minutes and not days
+- Filled in for the platoon sergeant
+- Taught first aid
+@ Specialist | US Army | 2002 | 2006
+8 Soldier of the quarter twice
+16 Drove fuel trucks on 45 missions
+16 Kept 14 trucks running through a winter in Kosovo
+- Pulled guard duty
+- Kept the tool room
+@ Stock Clerk | Dillard's | 2000 | 2002
+16 Ran the receiving dock on weekends
+- Unloaded trucks
+- Tagged clothes
+@ Logistics Coordinator | Red River Supply | 2020 | Present
+4 Cut late shipments from 18% to 5% in the first year
+8 Coordinate 25 drivers and three warehouses
+16 Set up the first cycle count; stock is now 99% right
+- Answer carrier emails
+
+# restaurant chef
+@ Executive Chef | The Alder Room | 2015 | Present
+4 Earned a Michelin star in 2018 and have kept it
+4 Run a kitchen of 19
+8 Brought food cost from 36% to 28% without shrinking a plate
+8 Opened a second dining room that sold out for its first 5 months
+16 Write a new menu every six weeks
+- Order from eleven farms
+- Do the rota
+@ Sous Chef | Maison Belcourt | 2009 | 2015
+4 Ran the pass for 220 covers a night
+8 Trained nine cooks who now run their own kitchens
+16 Took over the pastry section for a year when the chef left
+16 Passed every health inspection with no points off
+- Helped with catering
+- Tested recipes for the cookbook
+@ Line Cook | Maison Belcourt | 2005 | 2009
+8 Went from salads to the grill in 14 months
+16 Cooked 90 steaks on a Saturday
+- Made staff meal
+- Broke down fish
+@ Prep Cook | Harbor Grill | 2002 | 2005
+16 Prepped for 300 covers a day
+16 Learned to butcher whole lambs
+- Peeled potatoes
+- Washed pots when the dishwasher quit
+@ Dishwasher | Harbor Grill | 2001 | 2002
+16 Promoted to prep after four months
+- Washed dishes
+@ Volunteer Cook | St. Brigid's Shelter | 2010 | 2016
+4 Cooked a hot meal for 80 people every Monday
+16 Got three restaurants to give their leftovers
+- Drove the van
+
+# biology professor
+@ Professor of Biology | Whitman State | 2014 | Present
+4 Won a $3.4M grant to study coral heat tolerance
+4 Found the gene that lets reef coral survive 34-degree water
+8 Advised 14 PhD students; 11 hold research jobs
+8 Head a lab of 12
+4 Published 41 papers, two in Nature
+- Sit on the tenure committee
+- Review for six journals
+@ Associate Professor | Whitman State | 2008 | 2014
+4 Built the first open map of Pacific reef DNA, used by 300 labs
+8 Took the dropout rate in first-year biology from 31% to 12%
+16 Taught 400 students a year
+16 Raised $900,000 for the new greenhouse
+- Ran the seminar series
+- Helped rewrite the safety manual
+@ Assistant Professor | Whitman State | 2002 | 2008
+8 Got tenure a year early
+16 Set up the lab from an empty room
+16 Published 15 papers
+- Taught evening classes
+- Served on the library board
+@ Postdoctoral Fellow | Scripps Institution | 1999 | 2002
+16 Logged 210 research dives
+16 Wrote the counting method still used in reef surveys
+- Looked after the tanks
+- Gave tours
+@ Research Assistant | Whitman State | 1996 | 1999
+- Washed glassware
+- Entered field data
+16 Spent two seasons on the survey boat
+
+# retail manager
+@ District Manager | Fern & Field | 2017 | Present
+4 Took 11 stores from last to second of 14 districts
+4 Grew sales from $38M to $52M in four years
+4 Lead 11 store managers and about 260 staff
+8 Cut staff turnover from 74% to 41%
+16 Opened three stores on time during the pandemic
+- Visit each store every two weeks
+- Join the Monday sales call
+@ Store Manager | Fern & Field | 2011 | 2017
+4 Turned a store losing $300,000 a year into one making $450,000
+8 Promoted 9 people to manager
+16 Cut theft by a third
+16 Ran a team of 32
+- Did the window displays
+- Closed the store three nights a week
+@ Assistant Manager | Boots & Barrow | 2007 | 2011
+8 Best shoe sales in the region three years in a row
+16 Hired and trained 40 seasonal staff
+16 Set up the first online returns desk
+- Counted the tills
+- Made the rota
+@ Sales Associate | Boots & Barrow | 2003 | 2007
+16 Sold $410,000 of shoes in 2006
+- Helped customers
+- Unpacked stock
+@ Cashier | Greenway Market | 2001 | 2003
+16 Trained every new cashier for a year
+- Worked the till
+- Stacked shelves
+
+# newspaper photographer
+@ Photo Editor | The Harbor Times | 2013 | Present
+4 Led the flood coverage that was a Pulitzer finalist
+4 Run a desk of 7 photographers on a budget cut by 40%
+4 Put 90 years of negatives online, 210,000 pictures
+8 Got the paper back into the statehouse after a two-year ban
+16 Started the Sunday portrait page
+- Assign shoots
+- Edit about 200 pictures a day
+@ Staff Photographer | The Harbor Times | 2004 | 2013
+4 Won World Press Photo for the ferry fire series
+8 Spent five weeks with the 101st in Mosul
+16 Shot three Olympic Games
+16 Photographed four governors
+- Covered high school sports
+- Helped at the photo counter
+@ Freelance Photographer | Self-employed | 1999 | 2004
+8 Published in Time, Stern and The Guardian
+16 Shot 120 weddings
+16 Sold a picture that ran on 60 front pages
+- Did school portraits
+- Chased invoices
+@ Darkroom Technician | Kessler Photo | 1996 | 1999
+16 Printed 400 rolls a week
+- Mixed chemicals
+- Served at the counter
+@ Teacher, evening class | Harbor Arts Center | 2009 | 2015
+16 Taught 200 adults to print in a darkroom
+- Bought the chemicals
+
+# social worker
+@ Program Director | Bridge House | 2016 | Present
+4 Moved 312 families out of shelters and into homes
+4 Kept 91% of them housed after two years
+4 Raised $2.1M, up from $600,000
+8 Lead 23 caseworkers
+16 Talked the county into paying for a night nurse
+- Report to the board every quarter
+- Cover the front desk on Fridays
+@ Senior Caseworker | Bridge House | 2010 | 2016
+4 Wrote the intake form that cut the wait from 11 days to 2
+8 Carried 40 cases, the most on the team
+16 Trained 15 caseworkers
+16 Testified in 70 custody hearings
+- Helped with the winter coat drive
+- Kept the files in order
+@ Child Protection Worker | Lane County | 2004 | 2010
+8 Found homes for 58 foster children
+16 Investigated about 150 reports a year
+16 Set up the first sibling visits program
+- Was on call every fourth weekend
+- Drove children to visits
+@ Youth Worker | YMCA | 2001 | 2004
+16 Ran the after-school room for 45 kids
+- Coached basketball
+- Put out snacks
+@ Volunteer | Crisis Line | 1999 | 2001
+16 Answered 600 calls
+- Trained on suicide prevention
+
+# finance to teaching
+@ Economics Teacher | Rosewood Academy | 2018 | Present
+4 Took economics from 14 students to 96 in four years
+4 88% of students scored 4 or 5 on the AP exam
+8 Started the student-run credit union, now 340 accounts
+8 Named new teacher of the year in 2019
+16 Teach six classes a day
+- Chaperone the spring trip
+- Attend department meetings
+@ Vice President, Credit | Marlowe Bank | 2010 | 2018
+4 Ran a $1.8B loan book with losses under 0.3%
+4 Led 16 analysts
+8 Wound down the oil portfolio before the 2015 crash, saving $70M
+16 Rewrote the credit policy after the audit
+- Presented to the risk committee
+- Attended client dinners
+@ Associate, Credit | Marlowe Bank | 2005 | 2010
+8 Flagged two frauds worth $12M
+16 Promoted twice in four years
+16 Built the model used to price every small loan
+- Updated the weekly report
+- Helped with the merger
+@ Analyst | Finch & Low | 2002 | 2005
+16 Covered 30 regional banks
+16 Wrote the note that called the 2004 bank merger
+- Proofread reports
+- Kept the data room
+@ Tutor | Self-employed | 2000 | 2018
+8 Taught math to about 120 students on weekends
+- Printed worksheets
+"""
