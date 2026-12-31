@@ -54,7 +54,7 @@ Supersedes Proof Plate for the app shell. Built on branch `redesign/red-glass-no
 
 **What shipped (frontend).**
 - Wallpaper: keyboard grid (arrows, Home/End, Return sets, Space quick look, Esc, `/` search, `[` `]` recent), quick look, "Fits W × H" filter, recent row in local storage, plain-language activity drawer, undo to the previous Spiral-set wallpaper, toast.
-- Resume: one drop zone (file, paste, scratch), first result with no model setup, optional setup card after the first page, two-pane editor with template strip (⌘1–9), ⌘O, ⌘E, parse flags with one-click fixes that move focus and never type a value, Facts locked diff, Plain text tab, one Export (PDF then DOCX).
+- Resume: one drop zone (file, paste, scratch), two-pane editor with template strip (⌘1–9), ⌘O, ⌘E, parse flags with one-click fixes that move focus and never type a value, Facts locked diff, Plain text tab, one Export (PDF then DOCX).
 - Native-only work sits behind `src/capabilities.ts`, all off in production. `?caps=on` in the dev mock shows it tagged Preview: live/generative gallery (WebGL), apply-to per display, colour swatches, extra sources.
 
 **Screens.** `2026-10-26/after/app-*.png` (grid, quick look, activity, parked preview, drop, editor, facts, plain).

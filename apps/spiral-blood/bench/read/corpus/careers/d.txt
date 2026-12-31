@@ -1,0 +1,523 @@
+@ d01 | long
+N Margaret Ellen Threlkeld | Chief Engineer, Water and Power | margaret.threlkeld@example.com | (509) 555-0141 | Spokane, WA | linkedin.com/in/methrelkeld-example
+S Civil engineer with 34 years in dams, hydropower and municipal water. Began with a clipboard on a spillway and now answers for eleven dams. Testified before two state legislatures and one very skeptical garden club.
+X Chief Engineer | Columbia Plateau Power Authority | Spokane, WA | 2015-01 | now
+- Answer for the safety of eleven dams, 1,940 MW of generation and 410 employees in engineering and maintenance.
+- Led a nine-year, $680 million program to replace 26 turbines; it finished seven months early and $31 million under budget.
+- Rewrote the emergency action plans with six counties and rehearsed them every spring, once with an unplanned real flood.
+- Set up a fish passage design group whose ladders now pass 97% of spring chinook at Whitlow Dam.
+- Created a two-year rotation for young engineers; 31 of the 36 graduates are still with the authority.
+- Present capital plans to a publicly elected board of five each quarter.
+X Director of Dam Safety | Columbia Plateau Power Authority | Spokane, WA | 2008-06 | 2014-12
+- Built the dam safety program from three inspectors to a department of 27.
+- Found and repaired a void under the north abutment of Ferris Dam before the 2011 high water.
+- Moved all instrumentation from paper logs to live telemetry: 2,300 sensors at eleven sites.
+- Negotiated the relicensing of four dams with state, tribal and federal parties over 41 months.
+- Introduced independent review boards, which have since become state policy.
+X Principal Engineer, Hydraulic Structures | Lemhi & Stroud Consulting Engineers | Boise, ID | 2001-03 | 2008-05
+- Designed spillway improvements for 14 dams in Idaho, Montana and Oregon.
+- Managed a $9 million annual book of work and a team of 16.
+- Served as engineer of record for the Pine Gulch labyrinth weir, 1,150 feet of crest in a 300-foot gap.
+- Won back a client the firm had lost in 1996 by going fishing with him and listening.
+X Senior Engineer | Lemhi & Stroud Consulting Engineers | Boise, ID | 1996-09 | 2001-02
+- Ran physical scale models of three stilling basins at the state hydraulics laboratory.
+- Wrote the firm's design guide for concrete joints, still in use.
+- Checked calculations for eleven junior engineers and sent most of them back once.
+X Civil Engineer | City of Pocatello Water Department | Pocatello, ID | 1993-04 | 1996-08
+- Replaced 38 miles of cast-iron main and mapped another 200 that nobody had drawn.
+- Sited and drilled two municipal wells, 1,400 and 2,100 gallons a minute.
+X Field Engineer | Bitterroot Constructors | Missoula, MT | 1991-06 | 1993-03
+- Inspected concrete placement on the Lolo Creek diversion, night shift, one winter.
+- Kept the daily log, the slump tests and the coffee.
+E University of Idaho at Clearwater | Master of Science, Civil Engineering (Hydraulics) | Moscow, ID | 1989 | 1991
+- Thesis: Scour Downstream of Low-Head Weirs in Gravel Rivers
+E Gallatin State College | Bachelor of Science, Civil Engineering | Bozeman, MT | 1985 | 1989
++ Licenses
+. Professional Engineer: Washington, Idaho, Montana, Oregon
+. FERC-approved Independent Consultant, 2004
++ Publications
+. Threlkeld M, Aguinaldo R. "What the Piezometers Were Telling Us: Ferris Dam, 2009–2011." Dam Safety Journal 19(3), 2013.
+. Threlkeld M. "Labyrinth Weirs in Narrow Canyons." Proceedings of the Western Hydraulics Conference, 2006.
+. Threlkeld M. "Joints: A Short Sermon." Concrete in Water 11(1), 2000.
++ Professional Service
+* President | Northwest Dam Safety Association | Portland, OR | 2017 | 2019
+- Doubled scholarship money to $60,000 a year.
+* Member, Peer Review Panel | State Dam Safety Office | Olympia, WA | 2010 | 2016
+* Mentor | Girls Build Bridges | Spokane, WA | 2009 | now
+- Eleven summers, some 340 girls, a great many popsicle sticks.
+A Engineer of the Year, Inland Northwest Society of Engineers, 2018
+A Distinguished Alumna, Gallatin State College, 2014
+K Dam safety; Hydraulics; Capital planning; Regulatory negotiation; Public testimony; Concrete; Mentoring
+I Fly fishing; Contra dance; Restoring a 1954 tractor
+
+@ d02 | long
+N Alphonse Beaulieu-Hart, MD, FACS | Trauma Surgeon and Department Chair | a.beaulieu-hart@example.org | (225) 555-0188 | Baton Rouge, Louisiana |
+X Chair, Department of Surgery | Pelican State University Medical Center | Baton Rouge, LA | 2014-07 | now
+- Lead 64 faculty surgeons, 41 residents and a clinical budget of $118 million.
+- Took the hospital from Level II to Level I trauma verification in 26 months.
+- Lowered mortality in severe hemorrhage from 29% to 18% with a massive transfusion protocol that starts in the helicopter.
+- Opened a violence recovery clinic; repeat injury among its patients is half the city average.
+- Recruited 22 surgeons, 12 of them women.
+X Chief of Trauma and Acute Care Surgery | Pelican State University Medical Center | Baton Rouge, LA | 2006-01 | 2014-06
+- Operated on more than 2,800 injured patients.
+- Coordinated surgical care for 340 people evacuated during Hurricane Gustav.
+- Started a weekly morbidity conference where the most senior person speaks last.
+X Attending Surgeon | Grady Hill Memorial Hospital | Atlanta, GA | 2000-08 | 2005-12
+- Took trauma call every third night for five years.
+- Directed the surgical intensive care unit, 24 beds.
+X Major, Medical Corps | U.S. Army Reserve | Landstuhl, Germany, and Balad, Iraq | 1998-03 | 2006-05
+- Two deployments with a combat support hospital, 2003 and 2005.
+X Fellow, Surgical Critical Care | Chesapeake Shock Trauma Institute | Baltimore, MD | 1999-07 | 2000-07
+X Resident, General Surgery | Charity-Tulane Avenue Hospital | New Orleans, LA | 1994-07 | 1999-06
+- Chief resident, 1998 to 1999.
+E Meharry Hill School of Medicine | Doctor of Medicine | Nashville, TN | 1990 | 1994
+- Alpha Omega Alpha
+E Dillard Oaks University | B.S., Biology, summa cum laude | New Orleans, LA | 1986 | 1990
++ Board Certification
+. American Board of Surgery, 2000, recertified 2010 and 2020
+. Surgical Critical Care, 2001, recertified 2011 and 2021
++ Selected Publications
+. Beaulieu-Hart A, Fontenot J, Ruiz C. Whole blood before the hospital: outcomes in 412 rural trauma patients. J Rural Trauma. 2022;14(2):101–110.
+. Beaulieu-Hart A, Chukwu N. Stop the bleed training for school bus drivers. Community Surg. 2019;6:33–39.
+. Ruiz C, Beaulieu-Hart A. Damage control laparotomy after midnight: does the hour matter? Acute Care Surg Q. 2015;27(4):512–520.
+. Beaulieu-Hart A. What Balad taught Baton Rouge. South Surg Rev. 2008;80:7–12.
+. Beaulieu-Hart A, Osei P. Tourniquets: the case for giving them back. Mil Surg Lett. 2006;3:18–21.
++ Grants
+. Rural Whole Blood Program, State of Louisiana, $3.2 million, 2020–2025, principal investigator
+. Violence Recovery Clinic, Pelican Health Foundation, $900,000, 2017–2020
++ Invited Lectures
+. "The Golden Hour Is a Rumor," Gulf States Trauma Symposium, Mobile, 2023
+. "Teaching Hands," Keynote, Residency Directors' Forum, Chicago, 2018
+. "Blood on the Bayou," Grand Rounds, Chesapeake Shock Trauma Institute, 2016
+A Physician of the Year, Louisiana Emergency Network, 2021
+A Bronze Star Medal, 2005
+A Golden Scalpel Teaching Award, 2002, 2007, 2012
+I Zydeco accordion; Bird dogs
+O XE+A+++I
+
+@ d03 | long
+N Lorraine Kowalczyk | Newspaper Editor | lorraine.kowalczyk@example.com | (414) 555-0120 | Milwaukee, WI | lkowalczyk.example.com
+S Editor and reporter for 36 years. Has run newsrooms of 9 and of 190. Believes in short sentences, second sources and paying interns.
+X Editor in Chief | Lake Michigan Ledger | Milwaukee, WI | 2017-02 | now
+- Lead a nonprofit newsroom of 34 that did not exist before 2017.
+- Raised $11.8 million from 14,000 readers and nine foundations.
+- Published "Lead in the Lines," which got 19,000 water pipes replaced.
+- Print nothing; mail a postcard edition to 8,000 people without internet.
+X Managing Editor | Milwaukee Morning Courier | Milwaukee, WI | 2009-05 | 2016-12
+- Ran daily coverage with 190 journalists, then 120, then 88.
+- Protected the investigations desk through five rounds of cuts.
+- Edited the series on nursing home inspections that won a national prize.
+X Metro Editor | Milwaukee Morning Courier | Milwaukee, WI | 2002-08 | 2009-04
+- Managed 41 reporters and 6 assistant editors.
+- Started the paper's first Spanish-language page.
+X Assistant Metro Editor | Milwaukee Morning Courier | Milwaukee, WI | 1999-01 | 2002-07
+X Investigative Reporter | Twin Ports Herald | Duluth, MN | 1994-03 | 1998-12
+- Exposed a county sheriff who billed for 212 prisoners he did not have.
+- Covered taconite, lake shipping and the coldest courthouse in America.
+X City Hall Reporter | Fox Valley Post | Appleton, WI | 1991-06 | 1994-02
+- Filed two stories a day, three on Tuesdays.
+X Night Police Reporter | Rockford Evening Star | Rockford, IL | 1989-06 | 1991-05
+E Marquette Heights University | B.A., Journalism | Milwaukee, WI | 1985 | 1989
+- Editor of the student paper, 1988 to 1989
+L Board President | Midwest Nonprofit News Alliance | | 2020 | now
+L Juror | Great Lakes Journalism Prizes | | 2011 | 2015
++ Teaching
+* Lecturer, Investigative Reporting | Marquette Heights University | Milwaukee, WI | 2010 | now
+- One seminar every fall; 160 students, 70 of them now working in news.
+* Trainer | Community Reporters Project | Racine, WI | 2018 | 2020
+A Gerald Loomis Prize for Local Investigation, 2013
+A Badger State Editor of the Year, 2008 and 2019
+A Fellow, Prairie Journalism Fellowship, 1997
+K Investigations; Libel law; Budgets; Fundraising; Public records; Coaching writers; Polish
+
+@ d04 | long
+N Hector Villaseñor | Plant Director | hector.villasenor@example.com | (956) 555-0178 | Laredo, TX | linkedin.com/in/hvillasenor-example
+S Manufacturing leader on both sides of the border for 31 years. Started on the press line. Has opened four plants and closed one, the hardest job of all.
+X Plant Director | Frontera Molding Group | Laredo, TX and Nuevo Laredo, Mexico | 2016-03 | now
+- Run two plants with 1,850 people making dashboards and door panels.
+- Launched 14 vehicle programs with no missed start of production.
+- Cut scrap from 6.2% to 1.7% of sales, worth $7.4 million a year.
+- Opened an on-site clinic and day care; absenteeism fell by half.
+- Brought in 46 robots without laying off a single operator.
+X Operations Manager | Frontera Molding Group | Nuevo Laredo, Mexico | 2011-01 | 2016-02
+- Managed production, maintenance, quality and logistics for 900 employees.
+- Moved the paint line 140 miles in one Easter week.
+X Plant Manager | Rayburn Plastics | Reynosa, Mexico | 2005-07 | 2010-12
+- Opened a 220,000 square foot plant from a bare field to full production in 13 months.
+- Hired and trained the first 480 employees.
+- Kept every customer through the 2009 downturn by sharing work hours instead of cutting people.
+X Production Manager | Rayburn Plastics | McAllen, TX | 2001-02 | 2005-06
+- Introduced kanban on 38 presses; inventory went from 21 days to 6.
+X Quality Engineer | Rayburn Plastics | McAllen, TX | 1998-05 | 2001-01
+- Led the plant's first QS-9000 registration.
+X Shift Supervisor | Industrias Río Bravo | Matamoros, Mexico | 1996-01 | 1998-04
+X Press Operator | Industrias Río Bravo | Matamoros, Mexico | 1994-06 | 1995-12
+E Universidad Tamaulipeca del Norte | Executive MBA | Monterrey, Mexico | 2007 | 2009
+E Instituto Técnico de Matamoros | Ingeniero Industrial | Matamoros, Mexico | 1990 | 1994
+K Injection molding; Program launch; IATF 16949; Lean; Union relations; Customs and IMMEX; Budgeting; Robotics
++ Certifications
+. Six Sigma Black Belt, 2003
+. Certified Maintenance and Reliability Professional, 2012
++ Languages
+. Spanish and English, both daily
++ Community
+* Board Member | Laredo Food Pantry | Laredo, TX | 2018 | now
+* Youth Baseball Coach | Liga Pequeña de Nuevo Laredo | Nuevo Laredo, Mexico | 2012 | 2017
+- Two league titles and one broken windshield.
+A Supplier of the Year, awarded by three different automakers: 2014, 2019, 2022
+
+@ d06 | long
+N Raymond "Skip" Oyler | Master Machinist | skip.oyler@example.net | (330) 555-0167 | Akron, OH |
+S Machinist since 1987. Manual, CNC and everything that came between.
+X Toolroom Lead | Summit Precision | Akron, OH | 2012-05 | now
+- Lead six toolmakers building fixtures and gauges for aerospace parts
+- Hold two ten-thousandths on a jig grinder older than I am
+- Program five-axis mills in Mastercam
+- Rebuilt a Moore jig borer over two winters
+- Take on one apprentice a year; nine have finished
+X Tool and Die Maker | Goodrich Street Tool Co. | Akron, OH | 2003-09 | 2012-04
+- Built progressive dies up to 14 stations for appliance brackets
+- Cut die repair time in half by keeping spare inserts on the shelf
+- Quoted jobs when the owner was out sick, which became every Friday
+X CNC Machinist | Portage Valve | Ravenna, OH | 1996-02 | 2003-08
+- Set up and ran four turning centers on valve bodies
+- Wrote the shop's first setup sheets with pictures
+X Machinist | Portage Valve | Ravenna, OH | 1990-06 | 1996-01
+- Ran engine lathes, a boring mill and a very loud shaper
+X Apprentice Machinist | Mahoning Gear Works | Youngstown, OH | 1987-06 | 1990-05
+E Cuyahoga Valley Career Center | Journeyman Machinist Certificate, 8,000 hours | Brecksville, OH | 1987 | 1990
+E Barberton Central High School | Diploma | Barberton, OH | | 1987
+K Machines: Bridgeport; Moore jig grinder; Haas; Mazak; Wire EDM
+K Measuring: CMM; Surface plate work; GD&T; Gauge blocks
+K Software: Mastercam; SolidWorks
++ Certifications
+. NIMS Level III
+. Overhead crane operator
+I Model steam engines; Euchre; Cleveland baseball, regrettably
+
+@ d07 | student
+N Mateo Quispe-Andersen | | mateo.qa@example.edu | (385) 555-0112 | Salt Lake City, UT | mateoqa.example.com
+E Wasatch Front University | Bachelor of Architecture | Salt Lake City, UT | 2022-08 | Expected May 2027
+- GPA 3.6
+- Semester abroad, Escuela de Arquitectura Andina, Cusco, spring 2025
+X Architecture Intern | Bonneville Shelter Studio | Salt Lake City, UT | 2026-05 | 2026-08
+- Drew details for a straw-bale visitor center in Rhino and Revit.
+- Built the 1:50 model that won over the client.
+X Carpenter's Helper | Andersen & Sons Framing | Provo, UT | 2020-06 | 2022-08
+P Bus Stop for Wind | Third-year studio | | 2024-09 | 2024-12
+- A shelter that hums when the canyon wind blows; shown at the city library.
+P Adobe Tiny House | Design-build class | | 2025-08 | 2026-04
+- Eight students, 2,200 bricks, one finished house for a family in Bluff.
+L Shop Monitor | College of Architecture Woodshop | Salt Lake City, UT | 2023-09 | now
+K Rhino; Grasshopper; Revit; Laser cutter; Table saw; Adobe brickmaking; Spanish; Quechua (some)
+A First prize, Mountain States Student Design Competition, 2025
+O EPXLKA
+
+@ d08 | student
+N Kaylee Brandt | | kaylee.brandt@example.com | 605-555-0144 | Brookings, SD |
+S High school senior looking for part-time work after school and on weekends. Reliable, early, and good with animals.
+E Prairie Lakes High School | High School Diploma | Brookings, SD | | Expected 2027
+- A/B honor roll every term
+X Kennel Helper | Four Paws Veterinary Clinic | Brookings, SD | 2025-06 | now
+- Feed, walk and clean up after as many as 20 dogs
+- Hold animals for the vet
+X Babysitter | Neighborhood families | Brookings, SD | 2023 | now
+L Vice President | Brookings County 4-H | Brookings, SD | 2025-09 | now
+- Raised and showed a grand champion market lamb
+K Animal care; Cash register; Typing 65 wpm; Driver's license
+A Blue ribbon, State Fair sheep show, 2025
+
+@ d09 | musician
+N Theodora Blankenship | Violist | theodora@blankenship.example.com | (513) 555-0159 | Cincinnati, OH | theodorablankenship.example.com
+X Section Viola | Queen City Symphony | Cincinnati, OH | 2016-09 | now
+- Play 38 weeks a year; member of the players' negotiating committee in 2022.
+X Violist | Marrow Quartet | Cincinnati, OH | 2013 | now
+- 220 concerts in 31 states; three recordings.
+X Substitute Viola | Indiana Philharmonic | Indianapolis, IN | 2013 | 2016
+X Teaching Artist | Strings on Vine | Cincinnati, OH | 2014-01 | 2019-05
+- Taught free lessons to 40 children in Over-the-Rhine.
+E Curtis-Locust Institute of Music | Artist Diploma, Viola | Philadelphia, PA | 2011 | 2013
+E Cleveland School of Music | B.M., Viola Performance | Cleveland, OH | 2007 | 2011
++ Recordings
+. Shostakovich: Quartets 7, 8 and 9. Marrow Quartet. Tin Roof Records, 2022.
+. New Songs for Low Strings. Marrow Quartet. Tin Roof Records, 2018.
+. Clarke: Viola Sonata. With Ji-ho Lim, piano. Self-released, 2015.
++ Competitions
+. Primrose Hill International Viola Competition, second prize, 2014
+. Fischoff Lake Chamber Music Competition, finalist, 2015
++ Instrument
+. Viola by Anton Krutz, 2009
+O X+E++
+
+@ d10 | software
+N JIN-SOO "JAY" PARK | IOS ENGINEER | jay.park@example.com | (213) 555-0186 | Los Angeles, CA | github.com/jaypark-example; apps.example.com/jaypark
+X Senior iOS Engineer | Marigold Health | Los Angeles, CA | 2021-07 | now
+- Rebuilt the medication reminder app in SwiftUI; crash-free sessions rose to 99.93%.
+- Shipped widgets and a watch app that remind 380,000 people to take their pills.
+- Made every screen work with VoiceOver, tested with three blind customers a quarter.
+X iOS Engineer | Popcorn Labs | Santa Monica, CA | 2018-03 | 2021-06
+- Wrote the video player used in 11 streaming apps.
+- Reduced app launch from 3.8 seconds to 0.9.
+X Contractor | Various clients | Los Angeles, CA | 2016-09 | 2018-02
+- Built apps for a surf school, a mosque and a taco truck.
+P Sundial | App Store | | 2019 | now
+- A sunrise alarm with 90,000 downloads. No ads, no account.
+E Pacific Coast State University, Long Beach | B.S. Computer Science | Long Beach, CA | 2012 | 2016
+K Swift; SwiftUI; Objective-C; Core Data; AVFoundation; Instruments; XCTest; Accessibility
+
+@ d12 | pharmacist
+N Tremaine Colquitt, PharmD | Clinical Pharmacist | tremaine.colquitt@example.com | (205) 555-0138 | Birmingham, AL |
+X Clinical Pharmacist, Oncology | Red Mountain Cancer Center | Birmingham, AL | 2019-07 | now
+- Verify 60 chemotherapy orders a day and round with the lymphoma team.
+- Caught 214 dosing errors in 2024 before they reached a patient.
+- Got $5.6 million in drugs donated to patients who could not pay.
+X Staff Pharmacist | Magic City Drugs | Birmingham, AL | 2016-08 | 2019-06
+X Resident, PGY-1 and PGY-2 Oncology | Vestavia University Hospital | Birmingham, AL | 2014-07 | 2016-06
+E Cahaba College of Pharmacy | Doctor of Pharmacy | Auburn, AL | 2010 | 2014
+E Tuskegee Hills University | B.S. Chemistry | Tuskegee, AL | 2006 | 2010
++ Licensure and Certification
+. Registered Pharmacist, Alabama 55513
+. Board Certified Oncology Pharmacist, 2018
++ Presentations
+. "Rounding Doses, Saving Vials," Southern Oncology Pharmacy Meeting, 2023
+. "Oral Chemo at Home: What Goes Wrong," Alabama Pharmacy Days, 2021
+K Chemotherapy; Pharmacokinetics; Epic Beacon; IV admixture; Prior authorization
+
+@ d13 | journalist
+N Noor Al-Hashimi | Audio Producer | noor@alhashimi.example.com | (612) 555-0190 | Minneapolis, MN | alhashimi.example.com/audio
+S I make radio about ordinary people, slowly.
+X Senior Producer, "The Long Way Home" | North Star Public Radio | Saint Paul, MN | 2020-09 | now
+- Produce a weekly hour carried by 214 stations.
+- Reported a four-part story on a town that moved itself six miles uphill.
+X Producer | North Star Public Radio | Saint Paul, MN | 2017-04 | 2020-08
+- Cut tape for the morning show starting at 2:45 a.m.
+X Freelance Reporter | Independent | Amman, Jordan | 2014-01 | 2017-03
+- Filed 90 stories for eight outlets in English and Arabic.
+E Mississippi Bluffs University | M.A., Journalism | Minneapolis, MN | 2012 | 2013
+E American College of Amman | B.A., History | Amman, Jordan | 2008 | 2012
+A Third Shore Audio Award, Best Documentary, 2022
+A Heartland Edward R. Merrow Award, 2019, 2021
+K Pro Tools; Field recording; Story editing; Arabic; Hosting; Archival research
+
+@ d14 | trade
+N Ignacio Barrientos | HVAC Service Technician | ignacio.barrientos@example.com | (702) 555-0154 | Henderson, NV |
+X Lead Service Technician | Mojave Air | Las Vegas, NV | 2018-05 | now
+- Run 6 to 9 calls a day in July, when it is 114 degrees and everyone is mad.
+- Maintain rooftop units on 22 schools.
+- Callback rate of 1.4%, lowest of 31 technicians.
+X HVAC Installer | Mojave Air | Las Vegas, NV | 2015-03 | 2018-04
+- Installed over 400 split systems.
+X Kitchen Equipment Repair | Strip Side Services | Las Vegas, NV | 2012-06 | 2015-02
+- Fixed ice machines and walk-in coolers in 60 restaurants.
+E Desert Springs Technical Institute | HVAC/R Certificate | North Las Vegas, NV | 2011 | 2012
+K Refrigerant recovery; Heat pumps; Controls; Brazing; Ductwork; Customer communication; Spanish
++ Certifications
+. EPA 608 Universal
+. NATE: Air Conditioning, Heat Pumps
+. Nevada C-21 contractor license, exam passed 2024
+O KX+E
+
+@ d15 | nonprofit
+N Philippa Tamarkin-Reyes | Executive Director | philippa.tr@example.org | (505) 555-0192 | Santa Fe, NM | linkedin.com/in/ptr-example
+S Nonprofit leader in housing and hunger. Good at asking for money and better at thanking people for it.
+X Executive Director | Acequia Housing Trust | Santa Fe, NM | 2018-11 | now
+- Built 212 permanently affordable homes in five years.
+- Grew the annual budget from $1.9M to $8.3M with clean audits throughout.
+- Brought tenants onto the board: five of thirteen seats.
+X Deputy Director | Sangre de Cristo Food Bank | Santa Fe, NM | 2013-05 | 2018-10
+- Opened 31 school pantries.
+X Development Manager | Sangre de Cristo Food Bank | Santa Fe, NM | 2010-02 | 2013-04
+- Raised $640,000 from one letter about a truck.
+X AmeriCorps Member | Rio Arriba Literacy Council | Española, NM | 2008-09 | 2009-08
+E Turquoise Trail University | Master of Public Administration | Albuquerque, NM | 2011 | 2013
+E Oberlander College | B.A., Religion | Oberlin, OH | 2004 | 2008
++ Boards and Commissions
+* Commissioner | City of Santa Fe Planning Commission | Santa Fe, NM | 2021 | now
+* Board Member | New Mexico Community Land Trusts | | 2019 | 2023
+K Fundraising; Low-income housing tax credits; Board development; Spanish; Media
+
+@ d16 | actor
+N Lysander Obuya | SAG-AFTRA, AEA | lysander.obuya@example.com | (917) 555-0127 | New York, NY | lysanderobuya.example.com
++ Physical
+. Height 6'1", baritone, brown eyes, shaved head
++ Theater
+* Mercutio, Romeo and Juliet | Riverbank Shakespeare | New York, NY | | 2024
+* Levee, Ma Rainey's Black Bottom | Trinity Hill Repertory | Providence, RI | | 2022
+* Ensemble and understudy, The Lighthouse Men | Belasco Street Theatre | New York, NY | | 2019
++ Film and Television
+* Detective Amos (recurring) | Precinct Nine, Halcyon Network | | 2023 | 2025
+* Lead | Salt Ferry, dir. M. Oyelaran | | | 2021
+E Yarrow School of Drama | MFA, Acting | New Haven, CT | 2014 | 2017
+E Morgan Hill State University | BFA, Theatre Arts | Baltimore, MD | 2009 | 2013
+K Stage combat (rapier and dagger); Swahili; Yoruba and London accents; Trumpet; Roller skating; Valid driver's license
+O ++E+K
+
+@ d17 | manager
+N Curtis Abellard | General Manager, Hotels | curtis.abellard@example.com | (305) 555-0175 | Fort Lauderdale, FL | linkedin.com/in/curtisabellard-example
+X General Manager | The Mangrove Hotel | Fort Lauderdale, FL | 2021-05 | now
+- Run a 312-room beachfront hotel with 240 staff and $41 million in revenue
+- Reopened after an 11-month renovation with 86% of the old staff returning
+- Guest satisfaction rose from 78 to 91
+X Hotel Manager | Harborline Hotels | Tampa, FL | 2016-08 | 2021-04
+- Managed three properties through two hurricanes and one pandemic
+X Front Office Manager | Harborline Hotels | Miami, FL | 2013-04 | 2016-07
+X Night Auditor | Harborline Hotels | Miami, FL | 2010-09 | 2013-03
+X Bellman | Sable Point Resort | Naples, FL | 2008-06 | 2010-08
+E Biscayne International University | B.S., Hospitality Management | Miami, FL | 2009 | 2014
+K Revenue management; Opera PMS; Union contracts; Renovation; Crisis response; French; Haitian Creole
++ Certifications
+. Certified Hotel Administrator (CHA), 2020
+. ServSafe Manager
+A General Manager of the Year, Florida Lodging Guild, 2023
+
+@ d19 | finance
+N Augustin Leclair-Mbeki | Portfolio Manager, CFA | augustin.lm@example.com | (203) 555-0149 | Stamford, CT | linkedin.com/in/augustin-lm-example
+X Portfolio Manager, Emerging Market Debt | Long Ridge Asset Management | Stamford, CT | 2017-01 | now
+- Manage $3.4bn in local-currency bonds across 26 countries.
+- Beat the benchmark in seven of eight calendar years, by 1.9% a year on average.
+X Senior Analyst | Long Ridge Asset Management | Stamford, CT | 2012-06 | 2016-12
+- Called the 2015 cedi devaluation six weeks early.
+X Associate, Sovereign Ratings | Prudhomme & Vance | London, UK | 2008-09 | 2012-05
+- Rated nine African and four Caribbean governments.
+E London College of Economics and Finance | MSc Finance, Distinction | London, UK | 2007 | 2008
+E Université du Fleuve | Maîtrise, Mathématiques | Dakar, Senegal | 2002 | 2006
+K Fixed income; FX hedging; Bloomberg; Python; Country risk; French; Wolof
++ Professional Designations
+. CFA charterholder, 2013
+. FRM, 2011
+I Squash; West African history
+
+@ d20 | hairdresser
+N Gigi Lamontagne | Master Stylist and Salon Owner | gigi@gigis-chair.example.com | (603) 555-0119 | Portsmouth, NH | gigis-chair.example.com
+X Owner and Stylist | Gigi's Chair | Portsmouth, NH | 2015-04 | now
+- Six chairs, five stylists, booked three weeks ahead.
+- Free haircuts before job interviews: 420 so far.
+X Stylist | Salon Atlantique | Portsmouth, NH | 2009-07 | 2015-03
+- Colour specialist; built a book of 260 regular clients.
+X Assistant | Salon Atlantique | Portsmouth, NH | 2008-06 | 2009-06
+E Seacoast Academy of Cosmetology | Cosmetology Diploma, 1,500 hours | Dover, NH | 2007 | 2008
+K Balayage; Curly cuts; Bridal; Wigs; Small-business books; Québécois French
++ License
+. Master Cosmetologist, New Hampshire, 55517, renewed 2025
+
+@ d21 | administrator
+N Jerome Tidewell-Santos | Executive Assistant | jerome.ts@example.com | (510) 555-0198 | Oakland, CA |
+S Executive assistant to people who are always late, and the reason they are not.
+X Executive Assistant to the CEO | Redwood Transit Technologies | Oakland, CA | 2020-01 | now
+- Keep one calendar honest across nine time zones.
+- Planned 14 board meetings and a 600-person company gathering, $70,000 under budget.
+- Turned a 41-step expense process into 6.
+X Executive Assistant | Contra Costa Children's Museum | Walnut Creek, CA | 2015-10 | 2019-12
+- Supported the director and a board of 24.
+X Office Coordinator | Lakeside Law Group | Oakland, CA | 2012-05 | 2015-09
+X Mail Clerk | Lakeside Law Group | Oakland, CA | 2010-07 | 2012-04
+E Peralta Shore College | A.A., Business Office Technology | Oakland, CA | 2008 | 2010
+K Calendar management; Travel; Minutes; Google Workspace; Concur; Notary Public; Tagalog; Discretion
+
+@ d22 | paramedic
+N Annika Szymborski | Flight Paramedic | annika.szymborski@example.com | (307) 555-0156 | Casper, WY |
+X Flight Paramedic | Wind River Air Rescue | Casper, WY | 2019-06 | now
+- 640 missions by helicopter, most over an hour from the nearest trauma center.
+- Base safety officer since 2022.
+X Paramedic | Natrona County Ambulance | Casper, WY | 2014-03 | 2019-05
+- 24-hour shifts on a one-ambulance side of the county.
+X EMT-Basic | Big Horn Ski Patrol | Buffalo, WY | 2011-12 | 2014-02
+E Casper Mountain College | A.S., Paramedic Technology | Casper, WY | 2012 | 2014
++ Certifications
+. Certified Flight Paramedic (FP-C), 2020
+. Advanced Trauma Life Support, audited
+. Pediatric Advanced Life Support
+. Advanced Cardiovascular Life Support, instructor
++ Volunteer Work
+* Avalanche Educator | Snowy Range Backcountry Alliance | Laramie, WY | 2016 | now
+- Teach four weekend classes each winter.
+K Ventilators; Ultrasound; Night vision goggles; Winter survival
+
+@ d23 | product
+N Cosima Van Houten | VP of Product | cosima@vanhouten.example.com | (415) 555-0111 | San Francisco, CA | linkedin.com/in/cosima-vh-example; medium.example.com/@cosima
+S Product executive. Two startups to sale, one to the ground, all three useful.
+X VP of Product | Birchbark | San Francisco, CA | 2022-02 | now
+- Lead 14 product managers and 9 designers on invoicing software used by 210,000 small firms.
+- Killed 11 features; support tickets fell 28% and nobody wrote in.
+- Lifted net revenue retention from 97% to 113%.
+X Director of Product | Birchbark | San Francisco, CA | 2019-04 | 2022-01
+- Launched payments, now 44% of revenue.
+X Co-founder and Head of Product | Porchlight (acquired by Birchbark) | Oakland, CA | 2015-08 | 2019-03
+- Took a neighborhood lending app from a church basement to 90,000 users.
+X Product Manager | Quilt & Needle | San Francisco, CA | 2012-07 | 2015-07
+X Co-founder | Snackdash | Berkeley, CA | 2011-01 | 2012-06
+- Shut down. Paid everyone back.
+E University of the Bay | B.A., Cognitive Science | Berkeley, CA | 2006 | 2010
++ Patents
+. US 11,555,012: Method for reconciling partial payments, 2022
+. US 10,555,340: Trust scoring among neighbors, 2019
++ Advising
+* Advisor | Founders of Color Collective | Oakland, CA | 2020 | now
+K Pricing; Roadmaps; Hiring; User research; SQL; Saying no
+
+@ d25 | researcher
+N Xiomara Pellegrini-Watts | Education Researcher | xiomara.pw@example.org | (301) 555-0107 | Hyattsville, MD |
+X Senior Researcher | Center for Early Learning Evidence | Washington, DC | 2019-03 | now
+- Lead a randomized trial of tutoring in 118 schools across four states.
+- Found that twenty minutes a day beats an hour a week, and by how much.
+X Research Associate | Center for Early Learning Evidence | Washington, DC | 2015-09 | 2019-02
+X Kindergarten Teacher | Langley Park Elementary | Hyattsville, MD | 2007-08 | 2011-06
+- Taught 24 children in two languages.
+E Chesapeake University | Ph.D., Education Policy | College Park, MD | 2011 | 2015
+E Chesapeake University | B.S., Early Childhood Education | College Park, MD | 2003 | 2007
++ Reports
+. Short and Often: Tutoring Schedules That Work (2024)
+. Who Shows Up? Attendance in Summer Programs (2021)
+. Two Languages by Third Grade, with T. Nguyen (2018)
++ Media
+. Quoted in the Baltimore Harbor News and on North Star Public Radio
+K Stata; R; Survey design; Hierarchical models; Classroom observation; Spanish
+A Emerging Scholar, Society for Research on Schooling, 2017
+
+@ d26 | tradesperson
+N Moses Adeleke-Finch | Finish Carpenter | moses@finchwork.example.com | (828) 555-0123 | Brevard, NC | finchwork.example.com
+X Finish Carpenter, Sole Proprietor | Finchwork | Brevard, NC | 2017 | now
+- Stairs, built-ins and doors for custom homes
+- Work booked eight months out, all by word of mouth
+X Cabinetmaker | Pisgah Millwork | Asheville, NC | 2012 | 2017
+- Built 70 kitchens
+- Kept the CNC router fed and its operator company
+X Framer | Cooper Brothers Builders | Greenville, SC | 2008 | 2012
+E Haywood Forest Community College | Professional Crafts: Wood | Clyde, NC | 2010 | 2012
+K Hand-cut joinery; Stair layout; Timber framing; SketchUp; Spray finishing; Estimating
++ Selected Work
+. Spiral stair in white oak, private residence, Highlands, NC, 2023
+. Altar and rail, Church of the Good Shepherd, Cashiers, NC, 2021
+. 1,100 linear feet of crown molding, Hotel Transylvania County, 2019
+
+@ d27 | veterinarian
+N Clementine Osei-Wright | Large Animal Veterinarian | clementine.ow@example.com | (859) 555-0164 | Lexington, Kentucky |
+S Equine vet on the road by 5 a.m. in foaling season.
+X Associate Veterinarian | Bluegrass Equine Associates | Lexington, KY | 2019-06 | now
+- Deliver and treat about 150 foals each spring.
+- Added a portable MRI that found 31 fractures X-rays had missed.
+X Veterinary Intern | Shawnee Run Equine Hospital | Harrodsburg, KY | 2018-06 | 2019-05
+X Veterinary Technician | Tidewater Farm Clinic | Suffolk, VA | 2011-06 | 2014-07
+E Old Dominion College of Veterinary Medicine | DVM | Blacksburg, VA | 2014 | 2018
+E Virginia Peanut State University | B.S., Animal Science | Petersburg, VA | 2007 | 2011
++ Licenses
+. Veterinarian, Kentucky, 55518
+. USDA Category II accreditation
+K Equine reproduction; Lameness exams; Field surgery; Ultrasound; Dentistry; Record keeping
+I Three-day eventing; Barbecue judging
+
+@ d29 | manager
+N Obadiah Prewitt | | obadiah.prewitt@example.com | (601) 555-0100 | Jackson, Mississippi |
+S Grocery manager for 19 years. Started as a bagger at 16 and never found a reason to leave.
+X Store Director | Magnolia Foods | Jackson, MS | 2016 | now
+- Run a 52,000 square foot store with 130 employees and $29 million in yearly sales.
+- Reopened in four days after the 2022 water crisis and gave away 60 pallets of water.
+X Assistant Store Director | Magnolia Foods | Clinton, MS | 2012 | 2016
+X Produce Manager | Magnolia Foods | Vicksburg, MS | 2009 | 2012
+- Won the chain's watermelon display contest three summers running.
+X Bagger, Stocker, Cashier | Magnolia Foods | Vicksburg, MS | 2004 | 2009
+E Hinds River Community College | A.A., General Studies | Raymond, MS | 2005 | 2008
+L Deacon | Mount Pisgah Baptist Church | Jackson, MS | 2015 | now
+K Shrink control; Ordering; Scheduling; WIC and SNAP rules; Hiring; Community events
+A Store Director of the Year, 2019 and 2022
+

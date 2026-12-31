@@ -1,0 +1,57 @@
+/// `CORPUS=<folder of records>`: every record in every style at many heights, and what is wrong with any.
+/// `PART=folio` does one style, so they can run side by side, and `ON=a4` uses the other paper.
+namespace press.corpus_tests
+
+const HEIGHTS: [f64; 14] = [96.0, 116.0, 160.0, 219.0, 260.0, 396.0, 500.0, 640.0, 792.0, 900.0, 1010.0, 1188.0, 1400.0, 1584.0]
+
+fn faults(f: press.Fitted, h: f64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..f.lines.len() {
+        let l = f.lines[i]
+        let b: view press.Block = f.blocks[l.block]
+        let who = "${b.id}/${b.name}/${l.row}"
+        if l.x < 30.0 || l.x + l.width > f.paper.width - 40.0 { out.push("margin $who from ${l.x.round()} to ${(l.x + l.width).round()}") }
+        if l.y > f.paper.sheet(h, l.sheet) - 10.0 || l.y < 14.0 { out.push("foot $who at ${l.y.round()}") }
+        for k in i + 1..std.num.min(i + 24, f.lines.len()) {
+            let m = f.lines[k]
+            if m.sheet != l.sheet { continue }
+            if !(l.x + l.width <= m.x || m.x + m.width <= l.x || (l.y - m.y).abs() > l.type_size.min(m.type_size) * 0.8) { out.push("collide $who and ${f.blocks[m.block].id}/${f.blocks[m.block].name}/${m.row}") }
+        }
+        if (i + 1 == f.lines.len() || f.lines[i + 1].sheet != l.sheet) && b.name == "title" { out.push("heading alone $who") }
+        if b.id == "name" && l.row > 0 && h >= 220.0 { out.push("name broken") }
+    }
+    out
+}
+
+test "every career fits every page" {
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let from = std.sys.Env.var("CORPUS") ?? ""
+        let part = std.sys.Env.var("PART") ?? ""
+        if from.is_empty() { return }
+        let p = press.Press.open("press/fonts")?
+        let paper = if std.sys.Env.var("ON") == .Some("a4") { press.A4 } else { press.LETTER }
+        let pages: u64 = 0
+        let bad: u64 = 0
+        let whole: u64 = 0
+        for e in std.sys.Fs.list(from)? {
+            if !e.name.ends_with(".json") { continue }
+            let d = std.json.decode<resume.Doc>(std.sys.Fs.read_text(std.path.join(from, e.name))?)?
+            press.sheets_tests.with_ids(mut d)
+            let ids = press.sheets_tests.order(d)
+            for id in press.STYLES {
+                if !part.is_empty() && part != id { continue }
+                for h in HEIGHTS {
+                    let f = p.fit(d, ids, press.Layout { paper, ..press.style(id) }, 0, h * paper.height / 792.0)
+                    pages += 1
+                    if h == 1584.0 && f.shown == ids.len() { whole += 1 }
+                    let all = faults(f, f.height)
+                    if all.is_empty() { continue }
+                    bad += 1
+                    std.sys.Stdio.write_out("${e.name} $id ${h.to_u64()} ${f.shown}/${ids.len()}: ${all.len()} x ${all[0]}\n")?
+                }
+            }
+        }
+        std.sys.Stdio.write_out("SUM $part $pages pages, $bad with a fault, $whole careers whole on two\n")?
+        p.close()
+    }
+}

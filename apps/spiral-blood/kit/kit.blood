@@ -105,6 +105,19 @@ pub fn dome<M>(mut v: ui.View<M>, label: str, name: str, on: bool, move msg: M) 
     }
 }
 
+/// The main action once there is something to lose by missing it: the same glass, with its name on it.
+pub fn named_dome<M>(mut v: ui.View<M>, label: str, name: str, on: bool, move msg: M) {
+    v.stack("named", ui.Box { w: .Hug, h: .Fixed(50.0) }) { mut v =>
+        let glass = v.style(ui.Style {
+            font: ui.Font.sized(14.5, ui.FACE_SEMIBOLD), color: .Some(brand.on_glass()), radius: 25.0, border_w: 1.0, border: .Some(brand.glass_400())
+            gradient: .Some(ui.Gradient { from: brand.glass_400(), to: brand.glass_600(), vertical: true }), pad: ui.Insets { left: 44.0, top: 15.5, right: 21.0, bottom: 15.5 }
+            shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.4, opacity: if on { 1.0 } else { 0.5 }
+        })
+        v.button_box("hit", label, .Hug, .Fixed(50.0), glass, move msg)
+        symbol(mut v, name, 50.0, brand.on_glass())
+    }
+}
+
 /// How a text field looks in the dark room. Pass to `v.field` or `v.text_field`.
 pub fn field_spec<M>(mut v: ui.View<M>, w: ui.Sizing) -> ui.FieldSpec {
     let st = v.style(ui.Style {

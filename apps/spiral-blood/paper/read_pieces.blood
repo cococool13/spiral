@@ -1,0 +1,151 @@
+/// The letters a page draws, put together into the pieces of text a person sees: letters into words,
+/// words into pieces, up to the first wide gap.
+namespace paper
+
+/// One drawn character, or the few a ligature stands for: bytes `from` to `to` of its page's text.
+@derive(Copy)
+priv struct Placed {
+    x: f64
+    /// From the top of the page to the baseline.
+    y: f64
+    w: f64
+    size: f64
+    from: u32
+    to: u32
+    blank: bool
+    bold: bool
+    italic: bool
+}
+
+priv struct Drawn {
+    width: f64
+    height: f64
+    text: str = ""
+    letters: Vec<Placed> = []
+    rules: Vec<resume.layout.Rule> = []
+    /// Small filled shapes, any of which may be a bullet: left, right and middle.
+    dots: Vec<(f64, f64, f64)> = []
+    /// Codes that stood for no character, and letters nobody can see.
+    lost: u64 = 0
+    hidden: u64 = 0
+}
+
+// Fractions of the letter size.
+priv const SAME_LINE: f64 = 0.2
+/// A gap that reads as a space, and one that sets the next words apart.
+priv const SPACE: f64 = 0.12
+priv const APART: f64 = 1.5
+priv const MOST_RULES: u64 = 2_000
+
+priv fn put(mut s: Drawn, x: f64, y: f64, w: f64, size: f64, text: str, bold: bool, italic: bool) {
+    let from = s.text.len().to_u32()
+    s.text.push(text)
+    s.letters.push(Placed { x, y, w, size, from, to: s.text.len().to_u32(), blank: std.text.trim(text).is_empty(), bold, italic })
+}
+
+/// The page as the parser takes it.
+priv fn sheet_of(d: Drawn) -> resume.layout.Sheet {
+    let pieces: Vec<resume.layout.Piece> = []
+    let from: u64 = 0
+    for i in 1..d.letters.len() + 1 {
+        if i < d.letters.len() && runs_on(d.letters[i], d.letters[i - 1]) { continue }
+        d.piece(from, i, mut pieces)
+        from = i
+    }
+    // Drawn twice a hair apart to look bold.
+    let seen: Map<str, u64> = Map.new()
+    let kept: Vec<resume.layout.Piece> = []
+    for p in pieces {
+        let key = "${(p.y / 2.0).round().to_i64()} ${(p.x0 / 2.0).round().to_i64()} ${p.text}"
+        if seen.lookup(key) is .Some(at) {
+            kept[at].bold = true
+            continue
+        }
+        seen.insert(key, kept.len())
+        kept.push(p.clone())
+    }
+    for dot in d.dots {
+        let beside = false
+        let size = 0.0
+        let y = 0.0
+        for p in kept {
+            if beside || p.x0 < dot.1 || p.x0 > dot.1 + 30.0 || p.y < dot.2 || p.y - p.size * 0.75 > dot.2 || dot.1 - dot.0 > p.size * 0.6 { continue }
+            beside = true
+            size = p.size
+            y = p.y
+        }
+        if beside && kept.len() < MOST_RULES * 2 { kept.push(resume.layout.Piece { text: "•", x0: dot.0, x1: dot.1, y, size }) }
+    }
+    resume.layout.Sheet { width: d.width, height: d.height, pieces: kept, rules: d.rules.clone() }
+}
+
+priv fn runs_on(g: Placed, last: Placed) -> bool {
+    let gap = g.x - (last.x + last.w)
+    (g.y - last.y).abs() <= g.size.max(last.size) * SAME_LINE && gap < g.size.max(last.size) * APART && gap > 0.0 - g.size.max(last.w + g.size * 0.3)
+}
+
+/// The piece the letters `from` to `to` make, or the pieces when a run of spaces divides them.
+priv fn Drawn.piece(d: Drawn, from: u64, to: u64, mut out: Vec<resume.layout.Piece>) {
+    let bytes: [u8] = d.text
+    // The letters that show, each with the gap before it.
+    let shown: Vec<(u64, f64, bool)> = []
+    let blank = false
+    for i in from..to {
+        let g = d.letters[i]
+        if g.blank {
+            blank = true
+            continue
+        }
+        let gap = if shown.is_empty() { 0.0 } else {
+            let last = d.letters[shown[shown.len() - 1].0]
+            // The same letter again in the same place is one letter drawn bold.
+            if (g.x - last.x).abs() < g.size * 0.08 && (g.y - last.y).abs() < g.size * 0.08 && bytes[g.from.to_u64()..g.to.to_u64()] == bytes[last.from.to_u64()..last.to.to_u64()] { continue }
+            g.x - (last.x + last.w)
+        }
+        shown.push((i, gap, blank))
+        blank = false
+    }
+    if shown.is_empty() { return }
+    let space = spread(d, shown)
+    let text = std.text.with_capacity(shown.len() + 8)
+    let first = d.letters[shown[0].0]
+    // A heading whose words stand far apart is one heading.
+    let whole = shown.len() <= 44 && resume.known_heading(std.text.join([std.text.from_utf8_lossy(bytes[d.letters[s.0].from.to_u64()..d.letters[s.0].to.to_u64()]) for s in shown], ""))
+    let p = resume.layout.Piece { text: "", x0: first.x, x1: first.x, y: first.y, size: 0.0, bold: true, italic: true }
+    for (i, gap, blank) in shown {
+        let g = d.letters[i]
+        // A heading in the margin can stand close to the text across from it.
+        let other = gap > g.size * 0.5 && (p.bold != g.bold || (p.size - g.size).abs() > g.size * 0.1)
+        let headed = gap > g.size * 0.7 && space is .None && resume.known_heading(text)
+        // Words are never this far apart unless a space was typed and stretched.
+        let apart = gap > g.size * (if blank || space is .Some(_) { APART } else { 0.75 })
+        if (apart || other || headed) && !whole && text.len() > 0 {
+            p.text = text.clone()
+            out.push(p.clone())
+            text = ""
+            p = resume.layout.Piece { text: "", x0: g.x, x1: g.x, y: g.y, size: 0.0, bold: true, italic: true }
+        } else if text.len() > 0 && (if space is .Some(least) { gap > least } else { blank || gap > g.size * SPACE }) { text.push(" ") }
+        text.push(std.text.from_utf8_lossy(bytes[g.from.to_u64()..g.to.to_u64()]))
+        p.x1 = p.x1.max(g.x + g.w)
+        p.size = p.size.max(g.size)
+        p.bold = p.bold && g.bold
+        p.italic = p.italic && g.italic
+        if i == from || p.x0 == g.x { p.leads = g.bold }
+    }
+    p.text = text.clone()
+    out.push(p)
+}
+
+/// The gap between words when letters are set apart as a heading's often are: "E X P E R I E N C E".
+priv fn spread(d: Drawn, shown: Vec<(u64, f64, bool)>) -> Option<f64> {
+    if shown.len() < 4 { return .None }
+    let apart: u64 = 0
+    for k in 1..shown.len() { if shown[k].2 || shown[k].1 > d.letters[shown[k].0].size * SPACE { apart += 1 } }
+    let gaps: Vec<f64> = [shown[k].1 for k in 1..shown.len()]
+    gaps.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    let usual = gaps[gaps.len() / 2]
+    let size = d.letters[shown[0].0].size
+    // Capitals set a little apart, where a pair such as "RT" stands farther off than the rest.
+    if apart * 10 < (shown.len() - 1) * 8 { return if usual > size * 0.04 && !shown.any({ g => g.2 }) { .Some(usual + size * SPACE) } else { .None } }
+    .Some((usual.max(0.0) * 1.45 + size * 0.04).max(usual + size * SPACE))
+}

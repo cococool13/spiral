@@ -1,0 +1,51 @@
+/// What the person types, kept as theirs, so every word on the page can be looked up.
+namespace page
+
+/// The name `resume` gives a spot. An item of a skill list is proven by its whole list.
+priv fn proof_name(spot: str) -> str {
+    if spot.ends_with(".who") { return "${spot[..spot.len() - 4]}.org" }
+    if spot.ends_with(".what") { return "${spot[..spot.len() - 5]}.title" }
+    for (named, list) in [("link", "link"), ("awards", "award"), ("interests", "interest"), ("skills", "skills")] {
+        if !spot.starts_with("$named-") { continue }
+        let rest = spot[named.len() + 1..].clone()
+        let dash = rest.find("-") ?? rest.len()
+        return "$list.${rest[..dash]}"
+    }
+    spot.clone()
+}
+
+/// Keeps what is at `spot` now as typed by the person.
+fn Page.mine(mut p: Page, spot: str) {
+    let .Some(text) = text_at(p.doc, spot) else { return }
+    let _ = p.typed.insert(spot.clone())
+    if line(p.doc, spot) is .Some(_) { resume.retype(mut p.doc, mut p.sources, spot, text, p.today); return }
+    let name = proof_name(spot)
+    if spot.starts_with("skills-") && !spot.ends_with(".label") {
+        for i in 0..p.doc.skills.len() { if name == "skills.$i" { text = std.text.join(p.doc.skills[i].items, ", ") } }
+    }
+    resume.keep_typed(mut p.sources, name, text, p.today)
+}
+
+/// After Undo, what was typed is what is there again. A line that is back to a file's words is left alone.
+fn Page.recall(mut p: Page) {
+    let spots: Vec<str> = []
+    for s in p.typed.items_view() { spots.push(s.clone()) }
+    for s in spots {
+        if line(p.doc, s) is .Some(b) && b.from != resume.typed_id(s) { continue }
+        p.mine(s)
+    }
+}
+
+/// The record with nothing in it the person did not give. It is the only thing that is ever saved as a file.
+pub fn proven(doc: resume.Doc, sources: [resume.Source]) -> resume.Doc { resume.Ledger.of(sources).prove(doc).doc }
+
+/// Puts back anything the record says that no source does. Returns what was put back.
+pub fn Page.check(mut p: Page) -> Vec<resume.Refused> {
+    let found = resume.Ledger.of(p.sources).prove(p.doc)
+    let real = [r.clone() for r in found.refused if resume.chars.has_nonspace(r.text)]
+    if !real.is_empty() {
+        p.doc = found.doc.clone()
+        p.changed()
+    }
+    real
+}

@@ -1,6 +1,11 @@
 namespace resume.lines_tests
 
-priv fn one(input: str) -> str { std.text.join(resume.lines.of(input), "\n") }
+/// The lines, each with its parts and its mark.
+priv fn one(input: str) -> str {
+    let out: Vec<str> = []
+    for l in resume.lines.of(input) { out.push("${if l.bullet { "• " } else { "" }}${std.text.join([c.text.clone() for c in l.cells], "  ")}") }
+    std.text.join(out, "\n")
+}
 
 test "letters spread across a line are read back as words" {
     assert one("A D A   L O V E L A C E") == "ADA LOVELACE"
@@ -44,9 +49,11 @@ test "headings in capitals are cut out of a run-on line" {
 }
 
 test "every heading name finds itself" {
+    let lost: Vec<str> = []
     for h in resume.headings.HEADINGS {
-        assert resume.headings.heading_of(h.0) == .Some(h.1)
-        assert resume.headings.heading_of(std.text.upper(h.0).replace(" AND ", " & ")) == .Some(h.1)
-        assert resume.headings.heading_of(h.0.replace(" ", "")) == .Some(h.1)
+        for name in [h.0.clone(), std.text.upper(h.0).replace(" AND ", " & "), h.0.replace(" ", "")] {
+            if resume.headings.heading_of(name) != .Some(h.1) { lost.push(name.clone()) }
+        }
     }
+    std.test.assert_msg(lost.is_empty(), std.text.join(lost, "; "))
 }

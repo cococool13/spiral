@@ -51,14 +51,12 @@ export default function PrivacyPage() {
           <section>
             <h2>Resume</h2>
             <p>
-              The free pass never opens a connection. A model runs only if you add your
-              own API key or download one to disk, and the app names which engine did the
-              work. With your own key, the text of your resume bullets goes to the host
-              you chose, never the rest of the resume: <code>api.anthropic.com</code>,{" "}
-              <code>api.openai.com</code>, or the address you typed in. Offline models are
-              downloaded from <code>huggingface.co</code> when you press Download, and
-              then run on your computer. Every rewrite is checked, and one that moves a
-              fact is discarded.
+              Resume never opens a connection, and there is no AI in it. Your Mac reads
+              the file, scans included, and your resume and the answers you give stay in
+              Spiral&apos;s folder on your Mac. Spiral 3.0 and earlier could send resume
+              bullets to a model if you added your own API key, or run one you downloaded.
+              Spiral 3.1 took that out. If an old model is still on your disk, Settings
+              shows it and can delete it.
             </p>
           </section>
 

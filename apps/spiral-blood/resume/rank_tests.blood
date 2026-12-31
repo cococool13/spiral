@@ -1,0 +1,148 @@
+namespace resume.rank_tests
+
+/// The hand picks of one career: 4, 8, 16, or 99 for a line no editor would keep.
+struct Career { name: str, doc: resume.Doc, picks: Map<str, u64> }
+
+priv fn careers() -> Vec<Career> fails { NotFound, std.Malformed, std.Overflow } {
+    let out: Vec<Career> = []
+    for line in resume.careers_tests.CAREERS.lines() {
+        if line.starts_with("# ") { out.push(Career { name: line[2..].clone(), doc: resume.Doc {}, picks: Map.new() }); continue }
+        if line == "" { continue }
+        let c = out.len() - 1
+        if line.starts_with("@ ") {
+            let part = line[2..].clone().split(" | ")
+            out[c].doc.experience.push(resume.Role { id: resume.entry_id("exp", out[c].doc.experience.len()), title: part[0].clone(), organization: part[1].clone(), start: resume.dates.read(part[2]), end: resume.dates.read(part[3], true) })
+            continue
+        }
+        let gap = line.find(" ")?
+        let e = out[c].doc.experience.len() - 1
+        let id = resume.bullet_id("exp", e, out[c].doc.experience[e].bullets.len())
+        out[c].doc.experience[e].bullets.push(resume.Bullet { id: id.clone(), text: line[gap + 1..].clone() })
+        out[c].picks.insert(id, if line.starts_with("-") { 99 } else { std.num.parse_u64(line[..gap])? })
+    }
+    out
+}
+
+priv fn lines_of(doc: resume.Doc, cut: resume.Cut) -> Vec<str> { [r.id.clone() for r in resume.rank(doc, cut) if r.entry != ""] }
+
+/// How many of the editor's best `tier` are in as many of `order`, and how many there are.
+priv fn overlap(c: Career, order: [str], tier: u64) -> (u64, u64) fails { NotFound } {
+    let want: u64 = 0
+    for k in c.picks.keys_view() { if c.picks.get(k)? <= tier { want += 1 } }
+    let hit: u64 = 0
+    for i in 0..want { if c.picks.get(order[i])? <= tier { hit += 1 } }
+    (hit, want)
+}
+
+/// The first line of every job, then the second of every job, and so on: what the person's own order
+/// gives with no ranking at all.
+priv fn by_place(doc: resume.Doc) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..12 { for r in doc.experience { if i < r.bullets.len() { out.push(r.bullets[i].id.clone()) } } }
+    out
+}
+
+priv fn total(all: [Career], tier: u64, ranked: bool) -> (u64, u64) fails { NotFound } {
+    let sum: (u64, u64) = (0, 0)
+    for c in all {
+        let got = overlap(c, if ranked { lines_of(c.doc, resume.Cut {}) } else { by_place(c.doc) }, tier)?
+        sum = (sum.0 + got.0, sum.1 + got.1)
+    }
+    sum
+}
+
+test "the ranking keeps most of what an editor would" {
+    let all = careers()?
+    for (name, some) in [("tuned on", all.slice(0, 8)), ("held out", all.slice(8, 12))] {
+        for tier in [4u64, 8, 16] {
+            let got = total(some, tier, true)?
+            let plain = total(some, tier, false)?
+            let _ = dbg("$name, best $tier: ${got.0} of ${got.1}; by place alone ${plain.0}")
+            assert got.0 * 100 >= got.1 * (if tier == 16 { 85u64 } else { 60u64 })
+        }
+    }
+}
+
+test "the newest jobs always show" {
+    for c in careers()? {
+        let top = lines_of(c.doc, resume.Cut {}).slice(0, 8)
+        let newest = c.doc.experience.clone()
+        newest.sort_by({ (a, b) -> Ordering => (if b.end.present { 9999 } else { b.end.year ?? 0 }).cmp(if a.end.present { 9999 } else { a.end.year ?? 0 }) })
+        for r in newest.slice(0, 2) { std.test.assert_msg(top.any({ id => id.starts_with("${r.id}-") }), "${c.name}: ${r.title}") }
+    }
+}
+
+test "an entry comes just before its best line" {
+    for c in careers()? {
+        let seen: Vec<str> = []
+        for r in resume.rank(c.doc, resume.Cut {}) { if r.entry == "" { seen.push(r.id.clone()) } else { assert seen.contains(r.entry) } }
+    }
+}
+
+/// A typo, a full stop or a capital is not news.
+test "small changes to a line leave the page in order" {
+    let tried: u64 = 0
+    let moved: u64 = 0
+    for c in careers()? {
+        let before = lines_of(c.doc, resume.Cut {})
+        for e in 0..c.doc.experience.len() { for i in 0..c.doc.experience[e].bullets.len() {
+            let text = c.doc.experience[e].bullets[i].text.clone()
+            for now in ["$text.", "$text and s", text[..text.len() - 1].clone(), std.text.lower(text), "$text there"] {
+                let doc = c.doc.clone()
+                doc.experience[e].bullets[i].text = now.clone()
+                tried += 1
+                if lines_of(doc, resume.Cut {}) != before { moved += 1 }
+            }
+        } }
+    }
+    let _ = dbg("$moved of $tried")
+    assert moved * 50 <= tried
+}
+
+test "pinned lines come first and lines that are off never come" {
+    for c in careers()? {
+        let last = lines_of(c.doc, resume.Cut {})
+        let low = last[last.len() - 1].clone()
+        let high = last[0].clone()
+        let gone = ""
+        for r in c.doc.experience { if !low.starts_with("${r.id}-") && !high.starts_with("${r.id}-") { gone = r.id.clone() } }
+        let cut = resume.Cut { pinned: [low.clone()], off: [high.clone(), gone.clone()] }
+        let now = resume.rank(c.doc, cut)
+        assert now[1].id == low && now[0].id == now[1].entry
+        for r in now { assert r.id != high && !r.id.starts_with(gone) }
+    }
+}
+
+priv fn place(doc: resume.Doc, cut: resume.Cut, id: str) -> u64 { lines_of(doc, cut).find_index({ l => l == id }) ?? 99 }
+
+test "a pasted advert raises the lines that share its words" {
+    let c = careers()?.get(1)?
+    let pumps = "exp-1-b-3"
+    let plain = place(c.doc, resume.Cut {}, pumps)
+    let fitted = place(c.doc, resume.Cut { job: "We are looking for a strong nurse with years of experience training staff on infusion pumps. You will train the team." }, pumps)
+    assert fitted < plain && fitted <= 2
+    // Words every advert has move nothing.
+    assert lines_of(c.doc, resume.Cut { job: "We are looking for an ideal candidate with years of experience and excellent skills." }) == lines_of(c.doc, resume.Cut {})
+}
+
+test "the same line from two resumes does not take two places" {
+    let doc = careers()?.get(0)?.doc
+    let again = resume.Bullet { id: "exp-10000-b-0", text: "Took on-time delivery from 81% to 97% within two years" }
+    doc.experience[0].bullets.push(again)
+    let order = lines_of(doc, resume.Cut {})
+    assert order[0] == "exp-0-b-0" && !order.slice(0, 8).contains("exp-10000-b-0")
+}
+
+test "nothing is lost and an empty record ranks nothing" {
+    assert resume.rank(resume.Doc {}, resume.Cut {}).is_empty()
+    for c in careers()? { assert lines_of(c.doc, resume.Cut {}).len() == c.picks.len() }
+}
+
+test "an advert about safety finds the lines about it, whatever words they use" {
+    let job = "Head of Safety and Compliance. You will own depot safety, audits, incident reporting and driver training, and work with regulators."
+    let doc = resume.parse("Margaret Osei\n\nEXPERIENCE\nChief Operating Officer, Halden Freight\n2017 - Present\n- Led 420 people across 9 depots\n- Won the first contract with a hospital group, worth 11 million a year\n- Moved the whole company off paper manifests in 14 months\n\nShift Supervisor, Port of Rotterdam\n2002 - 2006\n- Supervised 60 dock workers on nights\n- Zero serious injuries in four years on the busiest quay\n")
+    let injuries = "exp-1-b-1"
+    assert place(doc, resume.Cut { job: job.clone() }, injuries) + 1 < place(doc, resume.Cut {}, injuries) || place(doc, resume.Cut { job: job.clone() }, injuries) == 0
+    // An advert for something else does not.
+    assert place(doc, resume.Cut { job: "Pastry chef for a busy hotel kitchen making laminated doughs and desserts." }, injuries) == place(doc, resume.Cut {}, injuries)
+}

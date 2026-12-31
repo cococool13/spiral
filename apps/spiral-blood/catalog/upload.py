@@ -3,12 +3,12 @@
     upload.py SHELF.bin GROUPS      goes on from what is there; nothing on the host is changed or deleted
 
 Uses the `cf` tool and whoever is signed in to it. Cloudflare takes 1,200 requests in five minutes from the
-whole account, so this stays well under that and leaves the rest to other projects.
+whole account and one `cf` call can be two, so this stays at about half and leaves the rest to other projects.
 """
 import json, struct, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
-BUCKET, A_SECOND = "spiral-pictures", 2.5
+BUCKET, A_SECOND = "spiral-pictures", 1.2
 gate, next_at = threading.Lock(), [0.0]
 
 def cf(*args):

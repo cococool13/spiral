@@ -10,11 +10,7 @@ priv fn resume_folder(h: Home) -> str { std.path.join(h.here.places.root, "resum
 
 priv fn stock(h: Home) -> strip.Stock { strip.Stock { root: h.here.places.root.clone(), shipped: h.catalog.clone(), pictures: engine.PICTURES } }
 
-priv fn known_models() -> Vec<guard.KnownModel> {
-    words.CATALOGUE.to_vec().map({ m => guard.KnownModel { id: m.id.clone(), file: m.file.clone(), bytes: m.bytes } })
-}
-
-priv fn work(h: Home, move job: Job) -> Option<Done> needs { strip.Sys, stage.Sys, desk.Signal, words.Keys, words.Llama, words.PidSys, words.FetchSys, paper.Sys, paper.ReadSys, guard.License, guard.Vault, guard.BundleSys, live.Helper, engine.Net, mac.Http, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+priv fn work(h: Home, move job: Job) -> Option<Done> needs { strip.Sys, stage.Sys, paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys, guard.License, guard.Vault, guard.BundleSys, live.Helper, engine.Net, mac.Http, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let pin = guard.Pin { root: h.here.places.root.clone(), helper: guard.helper_app(h.here.app) }
     match move job {
         .Strip { j } => strip.work(stock(h), move j).map({ move d => .Strip { d } })
@@ -37,12 +33,12 @@ pub service Visitor {
 priv const LAST_NS: u64 = 16_000_000_000
 
 /// Opens Spiral and runs until it is closed: the band on the desktop for Wallpaper, the window for the rest.
-pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage.Choice, mac.DesktopSys, mac.DropSys, ui.WindowHost, ui.desktop.Host, desk.Signal, words.Keys, words.Llama, words.PidSys, words.FetchSys, paper.Sys, paper.ReadSys, guard.License, guard.Vault, guard.BundleSys, live.Helper, live.LoginItem, engine.Net, mac.Http, mac.Desktop, mac.Cf, mac.Ns, mac.PictureSys, mac.BellSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage.Choice, mac.DesktopSys, mac.DropSys, ui.WindowHost, ui.desktop.Host, paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys, guard.License, guard.Vault, guard.BundleSys, live.Helper, live.LoginItem, engine.Net, mac.Http, mac.Desktop, mac.Cf, mac.Ns, mac.PictureSys, mac.BellSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let root = h.here.places.root.clone()
     let watched = Visitor.here()
     let settings = prefs.open(h.here)
     // After the settings, which look at the old folder to learn what was used.
-    let _ = (try guard.adopt(h.here.places, known_models())).ok()
+    let _ = (try guard.adopt(h.here.places)).ok()
     let s = State.new(move settings, desk.open(resume_folder(h), h.fonts))
     let dropping = false
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
@@ -101,8 +97,8 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage
                     b.enter()
                     b.run(strip.Around { settings: if s.prefs.update_ready().is_empty() { "Settings" } else { s.prefs.update_ready() } })
                     match b.wish.take() {
-                        .Some(.Resume) => s.tell(.Open { tool: .Resume })
-                        .Some(.Settings) => s.tell(.Settings)
+                        .Some(.Resume) => tell(mut s, .Open { tool: .Resume })
+                        .Some(.Settings) => tell(mut s, .Settings)
                         .Some(.Quit) => open = false
                         .Some(.Keep) => s.prefs.asking = true
                         .None => {}
@@ -173,7 +169,11 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage
             prefs.act(h.here, mut s.prefs)
             Visitor.step(mut s, mut r, mut band)
             s.send(jobs)
-            if changed { r.invalidate_all() }
+            if changed {
+                r.invalidate_all()
+                // Whatever changed after this turn was drawn is drawn now, not at the next event.
+                if s.tool() is .Some(.Resume) { r.wake_now() }
+            }
             if s.prefs.quit { open = false }
         }
         if move band is .Some(b) {
@@ -196,7 +196,6 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage
             }
             b.close()
         }
-        desk.stop()
         jobs.close()
         asks.close()
         std.tasks.Task.join_ok(move team)
@@ -217,10 +216,11 @@ priv fn wake(banded: std.sync.Atomic<bool>, bell: mac.Bell) needs { strip.Sys, m
 priv fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, bell: mac.Bell, visible: bool, busy: bool, watched: bool) -> bool needs { ui.WindowHost } {
     r.next(
         mut s
-        { _s, mut sh => {
-            sh.window_with(ui.app.MAIN, "Spiral", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1280.0, h: 820.0 }, visible } })
+        { s, mut sh => {
+            sh.window_with(ui.app.MAIN, "Spiral", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1280.0, h: 940.0 }, visible } })
             sh.fd(bell.ends.read, .Rang)
             if busy { sh.every("busy", std.time.millis(30), .Tick) }
+            if s.desk.waits() { sh.every("desk", std.time.seconds(1), .Tick) }
             if watched { sh.every("watched", std.time.millis(100), .Tick) }
         } }
         { _w, s, mut v => draw(s, mut v) }
@@ -241,7 +241,7 @@ priv fn State.weigh(mut s: State, mut b: strip.Strip) needs { strip.Sys, stage.S
 }
 
 /// Does what a button on the band asks of the rest.
-priv fn State.tell(mut s: State, move m: prefs.Msg) {
+pub fn tell(mut s: State, move m: prefs.Msg) {
     let own: ui.Cmds<prefs.Msg> = ui.Cmds.new()
     prefs.update(mut s.prefs, move m, mut own)
 }

@@ -1,0 +1,51 @@
+/// What Spiral's own files read back as.
+namespace desk.back_tests
+
+const LONG: str = "Moved the reporting tables of the whole Admiralty from paper ledgers to Babbage Analytical Engines and trained Royal Navy Officers and Harbour Clerks to read them without help"
+const PRINTED: str = "Ada Lovelace\nSenior Analyst\nada@example.com · (555) 123-4567 · London, UK\n\nSUMMARY\nAnalytical engine programmer with a bias for provable results.\n\nEXPERIENCE\nAnalyst, Admiralty\nPortsmouth, UK\nJan 2021 - Present\n- $LONG\n- Cut report turnaround from 9 days to 2\n\nIntern, Difference Works\nJun 2020 - Dec 2020\n- Checked 400 tables of logarithms\n\nEDUCATION\nUniversity of London\nBSc Mathematics\n2016 - 2019\n\nSKILLS\nRust, Analysis\n"
+
+fn words_in(text: str) -> Vec<str> { [std.text.lower(text[from..to]) for (from, to) in resume.chars.split_by(text, { c => !resume.chars.is_alnum(c) }) if from < to] }
+
+test "both files of every style read back as the resume that was printed" {
+    provide { press.Sys, paper.Sys, paper.ReadSys, paper.ScanSys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Host, std.tasks.PoolTasks } {
+        let p = press.Press.open("press/fonts")?
+        let doc = resume.parse(PRINTED)
+        let order: Vec<str> = ["contact", "summary", "exp-0", "exp-0-b-0", "exp-0-b-1", "exp-1", "exp-1-b-0", "edu-0", "skills"]
+        for n in 0..press.STYLES.len * 2 {
+            let id = press.STYLES[n / 2]
+            let on = if n % 2 == 0 { press.LETTER } else { press.A4 }
+            let f = p.fit(doc, order, press.Layout { paper: on, ..press.style(id) }, press.accent("navy"), on.height)
+            for (kind, file) in [("PDF", p.pdf(f, doc)), ("Word", p.word(f, doc))] {
+                let r = paper.resume_in(file, .None)?
+                let has = words_in(r.text)
+                for row in resume.compare_facts(resume.Doc {}, r.doc) {
+                    for w in words_in(row.current) { std.test.assert_msg(has.contains(w), "$id $kind: $w is not in the text") }
+                }
+                let jobs: Vec<str> = [std.text.lower("${j.title}, ${j.organization}, ${std.text.join([b.text.clone() for b in j.bullets], "|")}") for j in r.doc.experience]
+                std.test.assert_msg(jobs == [std.text.lower("analyst, admiralty, $LONG|Cut report turnaround from 9 days to 2"), "intern, difference works, checked 400 tables of logarithms"], "$id $kind: ${std.text.join(jobs, " / ")} from\n${r.text}")
+                std.test.assert_msg(std.text.lower(r.doc.contact.name) == "ada lovelace" && r.doc.contact.email == doc.contact.email && r.doc.contact.phone == doc.contact.phone && r.doc.contact.location == doc.contact.location, "$id $kind: ${r.doc.contact.name} ${r.doc.contact.location}")
+                std.test.assert_msg(r.doc.education.len() == 1, "$id $kind read ${r.doc.education.len()} schools")
+            }
+        }
+        p.close()
+    }
+}
+
+test "a PDF cut short or scratched anywhere still gets an answer" {
+    provide { press.Sys, paper.Sys, paper.ReadSys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        let doc = resume.Doc { contact: resume.Contact { name: "Ada Lovelace" }, summary: "Wrote it" }
+        let good = p.pdf(p.fit(doc, ["contact", "summary"], press.style("plain"), press.accent("ink"), 792.0), doc)
+        assert paper.read(good, .None)?.contains("Wrote it")
+        for i in 0..150 {
+            let _ = (try paper.read(good[0..good.len() * i / 150], .None)).ok()
+            let bad = good.clone()
+            for k in 0..8 {
+                let spot = (i * 7919 + k * 104729) % bad.len()
+                bad[spot] = bad[spot] ^ 0x5A
+            }
+            let _ = (try paper.read(bad, .None)).ok()
+        }
+        p.close()
+    }
+}

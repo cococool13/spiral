@@ -14,7 +14,7 @@ pub fn BundleError.text(e: BundleError) -> str {
         .Rename => "Spiral could not rename the app. Try again."
         .LoginItem => "Spiral could not update the login item. The name did not change."
         .Reopen => "Spiral could not reopen the renamed app."
-        .Trash => "Spiral could not move that copy to the Trash."
+        .Trash => "Spiral could not move that to the Trash."
     }
 }
 
@@ -128,6 +128,23 @@ pub fn trash_copy(app: str, folders: [str], path: str) needs { std.sys.Fs, std.s
     let .Some(offered) = trash_target(app, folders, path) else { fail BundleError.Trash }
     if !ran("/usr/bin/osascript", ["-e", "tell application \"Finder\" to delete POSIX file \"$offered\""]) { fail BundleError.Trash }
 }
+
+/// The AI models Resume downloaded before it stopped using any, up to 5.7 GB, and what they weigh.
+pub fn old_models(root: str) -> u64 needs { std.sys.Fs } {
+    let total: u64 = 0
+    let folder = models_in(root)
+    let entries = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => return 0 }
+    for e in entries { total += (std.sys.Fs.stat(std.path.join(folder, e.name)) catch { std.sys.IoError { .. } => continue }).len }
+    total
+}
+
+pub fn trash_models(root: str) needs { std.sys.Fs, std.sys.Process } fails { BundleError } {
+    let folder = models_in(root)
+    for c in ["\\", "\"", "\n", "\r"] { if folder.contains(c) { fail BundleError.Trash } }
+    if !ran("/usr/bin/osascript", ["-e", "tell application \"Finder\" to delete POSIX file \"$folder\""]) { fail BundleError.Trash }
+}
+
+priv fn models_in(root: str) -> str { std.path.join(root, "resume/models") }
 
 priv fn trash_target(app: str, folders: [str], path: str) -> Option<str> needs { std.sys.Fs } {
     // These would end the path inside the script.

@@ -90,6 +90,26 @@ test "a running program names its app" {
     assert app_of("spiral") is .None
 }
 
+test "the models an older Spiral left are weighed, and only they go to the Trash" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        assert old_models(root) == 0
+        std.sys.Fs.create_dir(std.path.join(root, "resume"))?
+        std.sys.Fs.create_dir(std.path.join(root, "resume/models"))?
+        std.sys.Fs.write(std.path.join(root, "resume/doc.json"), std.bytes.of_str("a resume"))?
+        std.sys.Fs.write(std.path.join(root, "resume/models/a.gguf"), std.bytes.of_str("12345"))?
+        assert old_models(root) == 5
+        provide { std.sys.Process.Pretend(true) } {
+            trash_models(root)?
+            assert Ran.all() == ["/usr/bin/osascript -e tell application \"Finder\" to delete POSIX file \"$root/resume/models\""]
+            assert (try trash_models("$root\" & \"")).is_err()
+        }
+        provide { std.sys.Process.Pretend(false) } { assert (try trash_models(root)).is_err() }
+    }
+}
+
 test "another copy is found by its id, and only that copy can go to the Trash" {
     provide { std.sys.Host } {
         let t = std.test.TempDir.with_prefix("guard")?

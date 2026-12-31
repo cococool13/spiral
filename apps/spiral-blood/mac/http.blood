@@ -13,21 +13,7 @@ pub struct Request {
     pub stall: f64 = 30.0
     /// Seconds for the whole exchange before giving up with `TimedOut`. Zero means no limit.
     pub total: f64 = 0.0
-    /// Lets another thread give the request up, before or while it is sent.
-    pub cancel: Option<Cancel> = .None
 }
-
-/// Stops the requests that carry it. Copies are one handle: any thread may hold one, until
-/// whoever opened it closes it.
-@derive(Copy)
-pub struct Cancel { priv progress: Obj }
-
-pub fn Cancel.open() -> Cancel needs { Ns, HttpSys } { Cancel { progress: Ns.new(HttpSys.progress_class()) } }
-
-/// The request ends with `Cancelled`; one already answered is not changed.
-pub fn Cancel.cancel(c: Cancel) needs { HttpSys } { HttpSys.cancel(c.progress) }
-
-pub fn Cancel.close(c: Cancel) needs { Cf } { Cf.release(c.progress) }
 
 pub struct Response {
     pub status: i64
@@ -44,8 +30,6 @@ pub enum HttpError {
     Offline
     /// Nothing arrived for `stall` seconds, or the whole exchange took longer than `total`.
     TimedOut
-    /// Its `Cancel` was used.
-    Cancelled
     TooLarge
     /// The connection dropped part way, or the certificate was refused.
     Broken
@@ -73,7 +57,6 @@ pub shareable extern service HttpSys {
     @objc_class("NSMutableData") priv fn data_class() -> Class
     @objc_class("NSMutableURLRequest") priv fn request_class() -> Class
     @objc_class("NSURLSession") priv fn session_class() -> Class
-    @objc_class("NSProgress") priv fn progress_class() -> Class
     @objc_class("NSURLSessionConfiguration") priv fn config_class() -> Class
     priv fn new_class(parent: Class, name: std.ffi.CStr, extra: u64) -> Option<Class> = "objc_allocateClassPair"
     priv fn add_word(cls: Class, name: std.ffi.CStr, size: u64, align: u8, types: std.ffi.CStr) -> bool = "class_addIvar"
@@ -88,9 +71,6 @@ pub shareable extern service HttpSys {
     @objc("appendData:") priv fn append(d: Obj, more: Obj)
     @objc("length") priv fn length(d: Obj) -> u64
     @objc("cancel") priv fn cancel(t: Obj)
-    @objc("isCancelled") priv fn cancelled(p: Obj) -> bool
-    @objc("progress") priv fn progress(t: Obj) -> Obj
-    @objc("addChild:withPendingUnitCount:") priv fn add_child(p: Obj, child: Obj, units: i64)
     @objc("code") priv fn code(e: Obj) -> i64
     @objc("requestWithURL:") priv fn request(cls: Class, u: Obj) -> Obj
     @objc("setHTTPMethod:") priv fn set_method(r: Obj, m: Obj)
@@ -234,10 +214,6 @@ priv fn exchange(session: Obj, cls: Class, r: Request) -> Response needs { Cf, N
     let _ = HttpSys.set_word(delegate, c"_limit", r.limit)
     let task = HttpSys.task(session, request)
     HttpSys.set_delegate(task, delegate)
-    if r.cancel is .Some(c) {
-        HttpSys.add_child(c.progress, HttpSys.progress(task), 1)
-        if HttpSys.cancelled(c.progress) { HttpSys.cancel(task) }
-    }
     HttpSys.resume(task)
     let until = if r.total > 0.0 { HttpSys.moment(0, (r.total * 1.0e9).to_i64()) } else { FOREVER }
     let late = HttpSys.wait(done, until) != 0
@@ -247,7 +223,6 @@ priv fn exchange(session: Obj, cls: Class, r: Request) -> Response needs { Cf, N
         let _ = HttpSys.wait(done, FOREVER)
     }
 
-    if r.cancel is .Some(c) && HttpSys.cancelled(c.progress) { fail .Cancelled }
     if late { fail .TimedOut }
     if word(delegate, c"_large") == 1 { fail .TooLarge }
     let code = word(delegate, c"_code").to_i64()

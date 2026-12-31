@@ -41,24 +41,7 @@ const ROWS: { src: string; out: ReactNode }[] = [
   },
 ];
 
-const PLAIN = `MARA OKAFOR
-Product Designer
-mara.sample@example.com, Lisbon, PT
-
-EXPERIENCE
-Lumen Health, Senior Product Designer, 2021-2024
-  Rebuilt onboarding; activation rose from 31% to 49%.
-Fieldwork Studio, Designer, 2018-2021
-  Shipped a booking flow used by 12,000 guests a month.
-
-SKILLS
-Figma, Framer, SQL, user research`;
-
-const TEMPLATES = ["Sans", "Serif", "Compact"] as const;
-
 export default function ResumeStage() {
-  const [view, setView] = useState<"facts" | "plain">("facts");
-  const [tpl, setTpl] = useState<(typeof TEMPLATES)[number]>("Sans");
   const [phase, setPhase] = useState<"idle" | "running" | "done">("idle");
   const timer = useRef(0);
 
@@ -91,7 +74,7 @@ export default function ResumeStage() {
                   : "Drop a resume"}
             </b>
             <small className="drop-sub">
-              PDF, DOCX or pasted text. This sample is Mara Okafor, who is not real.
+              PDF, Word, text or a photo. This sample is Mara Okafor, who is not real.
             </small>
           </span>
           <span className="drop-prog" aria-hidden="true">
@@ -99,76 +82,48 @@ export default function ResumeStage() {
           </span>
         </button>
 
-        <div className={`doc tpl-${tpl.toLowerCase()}`}>
+        <div className="doc">
           <div className="doc-bar">
-            {(["facts", "plain"] as const).map((v) => (
-              <button
-                key={v}
-                type="button"
-                className="chip"
-                aria-pressed={view === v}
-                onClick={() => setView(v)}
-              >
-                {v === "facts" ? "Facts locked" : "Plain text"}
-              </button>
-            ))}
             <span className="doc-name">mara-okafor.pdf</span>
           </div>
-          {view === "facts" ? (
-            <div className={phase === "running" ? "diff is-dim" : "diff"}>
-              <span className="diff-hd">Your original</span>
-              <span className="diff-hd c">Check</span>
-              <span className="diff-hd">Spiral’s page</span>
-              {ROWS.map((r, i) => (
-                <div key={r.src} style={{ display: "contents" }}>
-                  <span className="cell-l">{r.src}</span>
-                  <span className="cell-m">
-                    <span className="ok">
-                      <Icon name="check" />
-                      <span>unchanged</span>
-                    </span>
+          <div className={phase === "running" ? "diff is-dim" : "diff"}>
+            <span className="diff-hd">Your original</span>
+            <span className="diff-hd c">Check</span>
+            <span className="diff-hd">Spiral’s page</span>
+            {ROWS.map((r, i) => (
+              <div key={r.src} style={{ display: "contents" }}>
+                <span className="cell-l">{r.src}</span>
+                <span className="cell-m">
+                  <span className="ok">
+                    <Icon name="check" />
+                    <span>unchanged</span>
                   </span>
-                  <span
-                    className={`cell-r${i === 0 ? " first" : ""}${i === ROWS.length - 1 ? " last" : ""}`}
-                  >
-                    <span>{r.out}</span>
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <pre className="plain">{PLAIN}</pre>
-          )}
-        </div>
-
-        <fieldset className="ctl" aria-label="Template" style={{ marginTop: 18 }}>
-          <span className="lab" aria-hidden="true">
-            Template
-          </span>
-          <span className="ctl-group">
-            {TEMPLATES.map((t) => (
-              <button
-                key={t}
-                type="button"
-                className="chip"
-                aria-pressed={tpl === t}
-                onClick={() => setTpl(t)}
-              >
-                {t}
-              </button>
+                </span>
+                <span
+                  className={`cell-r${i === 0 ? " first" : ""}${i === ROWS.length - 1 ? " last" : ""}`}
+                >
+                  <span>{r.out}</span>
+                </span>
+              </div>
             ))}
-          </span>
-        </fieldset>
+          </div>
+        </div>
       </div>
 
       <ul className="ledger">
-        <li>A resume goes in. A typeset PDF or Word file comes out.</li>
         <li>
-          No fact may change. Names, dates, employers and numbers are checked after every
-          rewrite, and a rewrite that moves one is thrown away.
+          A resume goes in: PDF, Word, text or a photo. A finished page comes out, as PDF
+          and Word.
         </li>
-        <li>The first pass never opens a connection.</li>
-        <li>A model runs only if you add your own key or download one to disk.</li>
+        <li>
+          Spiral adds no facts of its own. Every line comes from your resume or from
+          something you typed.
+        </li>
+        <li>
+          If Spiral is not sure it read a line right, it underlines it for you to check.
+        </li>
+        <li>Drag the bottom edge to fit two pages, one, half a page or a short bio.</li>
+        <li>No AI, and your resume never leaves your Mac.</li>
       </ul>
     </div>
   );

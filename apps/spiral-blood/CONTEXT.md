@@ -32,6 +32,21 @@ Where a term names code, the file is given. Keep the two in step. Limits and hos
 | **Address from a title** | Commons files are never looked up: `core/commons.blood` works their address out from the name. A picture that is not there is left out. When Commons itself does not answer, the list stays and it is asked again later and later (`strip/calls.blood`). |
 | **Source** | Where pictures come from: Wikimedia Commons, and nothing to pick. The other sites in `core/sources.blood` belong to the old gallery in `wall/`, which no screen opens. |
 
+## Resume
+
+| Term | Meaning |
+| --- | --- |
+| **The record** | Everything the person's files said and everything they typed since, kept in one save on this Mac. The page shows some of it. Nothing leaves the record because it left the page. |
+| **Page** | What is on screen and what both files hold. `page/` is the live page, `desk/` the room around it. |
+| **Press** | `press/`: six styles, line breaking and fitting, and the PDF and Word files, all from one layout. |
+| **Reader** | `paper/` takes words and their places out of a PDF, Word file, text or picture. `resume/` decides what each line is. |
+| **Doubt** | A line the reader was not sure of. Marked on the page until the person says it is right or changes it. |
+| **Question** | Hand-written, picked by what a line lacks (`resume/ask.blood`). The answer is the person's own words, put in their line. |
+| **Tidying** | The short fixed list of edits in `resume/tidy.blood`. `resume/trace.blood` proves each fact still comes from the person. |
+| **Fit to a job** | Orders and picks the person's lines by a pasted job. It never adds the job's words and never gives a score. |
+| **Cut** | One page made from the record: style, accent and height. |
+| **Paper** | Letter or A4, taken from the Mac's region. A cut made on one opens as the same length on the other. |
+
 ## Network and disk
 
 | Term | Meaning |

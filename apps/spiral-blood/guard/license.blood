@@ -19,7 +19,6 @@ priv const CLEANUP: str = "wallpaper-cleanup"
 priv const CLEARED: str = "license-cleared"
 priv const PENDING: str = "pending"
 priv const CLEARED_MARK: str = "cleared"
-priv const OLD_PROVIDERS: str = "app.spiral.resume"
 
 @derive(Eq, Show)
 pub enum Refusal {
@@ -35,7 +34,6 @@ pub enum Refusal {
     RateLimited
     NeedsInteraction
     Denied
-    ProviderKeyEmpty
     Other { code: str }
 }
 
@@ -53,7 +51,6 @@ pub fn Refusal.text(r: Refusal) -> str {
         .RateLimited => "Too many tries. Wait a few minutes and try again."
         .NeedsInteraction => "macOS will ask to let Spiral read it."
         .Denied => "Spiral could not read that key. Use email instead."
-        .ProviderKeyEmpty => "That key is empty. Paste it again."
         .Other { code } => "License check failed ($code)."
     }
 }
@@ -76,16 +73,6 @@ pub enum LicenseView {
     Retry { why: Refusal }
     Locked { why: Refusal }
 }
-
-/// Keys the person pasted for writing help.
-@derive(Copy, Eq, Show)
-pub enum Provider { Anthropic, OpenAi, Compatible }
-
-@derive(Copy, Eq, Show)
-pub enum ProviderView { Present, NeedsPaste, Absent }
-
-priv fn old_account(p: Provider) -> str { match p { .Anthropic => "anthropic", .OpenAi => "openai", .Compatible => "compatible" } }
-priv fn account_of(p: Provider) -> str { "provider:${old_account(p)}" }
 
 /// Which server to ask, whose signatures count, and what this Mac is called.
 @derive(Eq, Show)
@@ -113,10 +100,6 @@ pub shareable service License {
     fn clear() fails { Refusal }
     /// Passes only when licensed; every paid action starts here.
     fn require() fails { Refusal }
-    fn provider(p: Provider) -> ProviderView fails { Refusal }
-    fn set_provider(p: Provider, key: str) fails { Refusal }
-    fn clear_provider(p: Provider) fails { Refusal }
-    fn provider_key(p: Provider) -> Option<str> fails { Refusal }
 }
 
 pub layer License.Live(move shop: Shop): License needs { Vault, mac.Http, std.sys.Clock } {
@@ -155,14 +138,6 @@ pub layer License.Live(move shop: Shop): License needs { Vault, mac.Http, std.sy
             }
         })
     }
-    fn provider(p: Provider) -> ProviderView fails { Refusal } { find_provider(p)? }
-    fn set_provider(p: Provider, key: str) fails { Refusal } {
-        let tidy = std.text.trim(key)
-        if tidy.is_empty() { fail Refusal.ProviderKeyEmpty }
-        save(account_of(p), tidy, .User)?
-    }
-    fn clear_provider(p: Provider) fails { Refusal } { forget(account_of(p))? }
-    fn provider_key(p: Provider) -> Option<str> fails { Refusal } { fetch(SERVICE, account_of(p), .Silent)? }
 }
 
 priv fn no_license() -> LicenseView { LicenseView.NeedsActivation { offer: .None } }
@@ -319,14 +294,6 @@ priv fn move_from(app: OldApp) needs { Vault } fails { Refusal } {
 priv fn copy_status(service: str, key: str, ask: Ask) needs { Vault } fails { Refusal } {
     let status = try { fetch(service, STATUS, ask)? } catch { Refusal.NeedsInteraction | Refusal.Denied => Option<str>.None, _ => ? }
     if status is .Some(s) { if age_of(s, key, 0).is_some() { save(STATUS, s, ask)? } }
-}
-
-priv fn find_provider(p: Provider) -> ProviderView needs { Vault } fails { Refusal } {
-    if !(present_in(SERVICE, account_of(p))? is .Absent) { return .Present }
-    let old = try { fetch(OLD_PROVIDERS, old_account(p), .Silent)? } catch { Refusal.NeedsInteraction | Refusal.Denied => return .NeedsPaste, _ => ? }
-    let .Some(key) = old else { return .Absent }
-    save(account_of(p), key, .Silent)?
-    .Present
 }
 
 @derive(Eq, Show, std.Json)

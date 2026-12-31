@@ -1,0 +1,314 @@
+/// The questions a good interviewer asks, one at a time, chosen by what a job or a line leaves out.
+/// Every question is written here by hand. An answer is the person's own words and goes under the job
+/// it was asked about. A skipped question is kept as one answered with nothing, so it never returns.
+namespace resume
+
+@derive(Eq, Show)
+pub struct Question {
+    pub id: str
+    /// The line or the job it is about.
+    pub about: str
+    pub text: str
+}
+
+/// Who a question is for. `Anyone` is asked last, after what fits the work.
+@derive(Copy, Eq, Show)
+enum Trade { Anyone, Nurse, Teacher, Hands, Manager, Soldier, Artist, Scholar, Service, Maker, Office }
+
+/// When a question makes sense: always, in a job that is over, in one that is not, or in a first job.
+@derive(Copy, Eq)
+enum When { Any, Over, Still, First }
+
+struct Ask {
+    /// Part of saved ids. Never changed or used twice.
+    key: str
+    trade: Trade
+    when: When = .Any
+    text: str
+    /// A job with one of these words in it has already answered.
+    told: Vec<str> = []
+}
+
+const JOB_ASKS: [Ask; 83] = [
+    Ask { key: "broken", trade: .Anyone, text: "What was broken when you arrived?", told: ["inherited", "rebuilt", "turned around", "took over", "fixed", "broken"] }
+    Ask { key: "slow", trade: .Anyone, text: "What took too long before you, and how long does it take now?", told: ["faster", "minutes to", "hours to", "days to", "weeks to", "halved"] }
+    Ask { key: "unasked", trade: .Anyone, text: "What did you do there that nobody asked you to?", told: ["started the", "set up the first", "on my own"] }
+    Ask { key: "argue", trade: .Anyone, text: "Which decision of yours would people there still argue about?", told: ["decided", "refused", "argued"] }
+    Ask { key: "helped", trade: .Anyone, text: "What did you help with, but not run yourself?", told: ["helped", "assisted", "supported", "contributed", "part of"] }
+    Ask { key: "worst", trade: .Anyone, text: "Tell me about the worst week.", told: ["flood", "fire", "strike", "outage", "surge", "crisis", "storm"] }
+    Ask { key: "never", trade: .Anyone, text: "What never went wrong, because of you?", told: ["never", "without", "no lost", "zero", "did not miss"] }
+    Ask { key: "promoted", trade: .Anyone, when: .Over, text: "How did you get your first promotion there?", told: ["promoted", "promotion", "made lead", "moved up"] }
+    Ask { key: "missed", trade: .Anyone, when: .Over, text: "What did they miss once you had gone?" }
+    Ask { key: "still", trade: .Anyone, when: .Over, text: "What did you leave there that they still use?", told: ["still use", "still used", "still in use"] }
+    Ask { key: "ask-you", trade: .Anyone, text: "What do people come to you for first?", when: .Still }
+    Ask { key: "since", trade: .Anyone, text: "What works now that didn't when you started?", when: .Still }
+    Ask { key: "taught", trade: .Anyone, text: "Who did you teach, and what can they do now?", told: ["trained", "taught", "mentored", "coached", "precepted"] }
+    Ask { key: "thanks", trade: .Anyone, text: "What did someone thank you for?", told: ["thanked", "award", "named"] }
+    Ask { key: "less", trade: .Anyone, text: "What did you get done with less than you needed?", told: ["without", "short-staffed", "no budget"] }
+    Ask { key: "trusted", trade: .Anyone, when: .First, text: "What was the first thing they trusted you to do alone?", told: ["alone", "on my own"] }
+    Ask { key: "keys", trade: .Anyone, when: .First, text: "Did they ever leave you in charge? Of what?", told: ["in charge", "ran", "led"] }
+    Ask { key: "learned", trade: .Anyone, when: .First, text: "What could you do by the end that you couldn't on day one?", told: ["learned", "learnt"] }
+    Ask { key: "busiest", trade: .Anyone, when: .First, text: "What was the busiest day like?", told: ["busiest", "a day", "a shift"] }
+
+    Ask { key: "nurse-load", trade: .Nurse, text: "How many patients did you have on a usual shift?", told: ["patients a shift", "patients per shift", "patients a day", "-bed", "caseload"] }
+    Ask { key: "nurse-caught", trade: .Nurse, text: "What did you catch before it became serious?", told: ["caught", "spotted", "noticed"] }
+    Ask { key: "nurse-ratio", trade: .Nurse, text: "What was the hardest night on the unit, and what did you do?", told: ["surge", "nights"] }
+    Ask { key: "nurse-family", trade: .Nurse, text: "What did you change for patients or their families?", told: ["family", "families"] }
+    Ask { key: "nurse-new", trade: .Nurse, text: "How many new people did you show the ropes?", told: ["precepted", "oriented", "trained", "graduates"] }
+    Ask { key: "nurse-trust", trade: .Nurse, text: "Which patients did they give to you and not to others?", told: ["ecmo", "ventilated", "complex"] }
+
+    Ask { key: "teach-size", trade: .Teacher, text: "How many students did you have, and what ages?", told: ["students", "pupils", "kids", "children"] }
+    Ask { key: "teach-turn", trade: .Teacher, text: "Which student turned around, and what did you do?", told: ["one to one", "failing"] }
+    Ask { key: "teach-start", trade: .Teacher, text: "What did you start that the school didn't have?", told: ["started", "founded", "set up", "launched"] }
+    Ask { key: "teach-result", trade: .Teacher, text: "What could your class do in June that it couldn't in September?", told: ["scored", "passed", "grade level", "exam"] }
+    Ask { key: "teach-lesson", trade: .Teacher, text: "Which lesson of yours did other teachers borrow?", told: ["curriculum", "schedule"] }
+    Ask { key: "teach-parent", trade: .Teacher, text: "What did a parent tell you that you still remember?", told: ["parent", "parents"] }
+
+    Ask { key: "hands-size", trade: .Hands, text: "What's the biggest job you did, and how long did it take?", told: ["biggest", "largest", "job,", "weeks early"] }
+    Ask { key: "hands-fault", trade: .Hands, text: "What did you find that others had missed?", told: ["found", "traced"] }
+    Ask { key: "hands-safe", trade: .Hands, text: "How long did you go without anyone getting hurt?", told: ["accident", "accidents", "injury", "injuries", "claim", "safety"] }
+    Ask { key: "hands-crew", trade: .Hands, text: "How many were on your crew, and who called the shots?", told: ["crew", "team of"] }
+    Ask { key: "hands-ticket", trade: .Hands, text: "Which licenses or tickets did you earn there?", told: ["licensed", "license", "certified", "ticket", "journeyman's", "master's"] }
+    Ask { key: "hands-built", trade: .Hands, text: "What can you drive past today and say you built or fixed?", told: ["built", "wired", "installed"] }
+
+    Ask { key: "boss-people", trade: .Manager, text: "How many people answered to you, at the most?", told: ["people", "staff", "team of", "reports", "managers", "employees"] }
+    Ask { key: "boss-money", trade: .Manager, text: "How much money were you trusted with in a year?", told: ["budget", "$", "£", "€", "p&l"] }
+    Ask { key: "boss-stopped", trade: .Manager, text: "What did you stop doing, and what did that free up?", told: ["closed", "dropped", "stopped", "cut"] }
+    Ask { key: "boss-hire", trade: .Manager, text: "Who did you hire that you're proudest of, and where are they now?", told: ["hired", "promoted 1", "promoted 2", "promoted 3", "were promoted"] }
+    Ask { key: "boss-bad", trade: .Manager, text: "What bad news did you have to give, and how did it go?", told: ["laying", "layoffs", "without a strike"] }
+    Ask { key: "boss-before", trade: .Manager, text: "What were the numbers when you took over, and what are they now?", told: ["%"] }
+    Ask { key: "boss-no", trade: .Manager, text: "What did you say no to?", told: ["refused", "turned down"] }
+
+    Ask { key: "army-people", trade: .Soldier, text: "How many people were you responsible for?", told: ["squad", "platoon", "company", "soldiers", "sailors", "airmen", "marines"] }
+    Ask { key: "army-kit", trade: .Soldier, text: "What equipment did you sign for, and what was it worth?", told: ["property", "equipment", "$", "vehicles", "trucks"] }
+    Ask { key: "army-move", trade: .Soldier, text: "What did you get from one place to another, and how far?", told: ["moved", "convoys", "shipped"] }
+    Ask { key: "army-plain", trade: .Soldier, text: "What would you tell a neighbor you did all day?" }
+    Ask { key: "army-train", trade: .Soldier, text: "What did you train others to do, and how many of them?", told: ["trained", "instructed", "taught"] }
+    Ask { key: "army-award", trade: .Soldier, text: "Which award did you get, and what was it for?", told: ["medal", "award", "awarded", "star", "of the quarter", "commendation"] }
+
+    Ask { key: "art-seen", trade: .Artist, text: "Where was your work shown, played or printed?", told: ["shown", "exhibited", "published", "performed", "printed in"] }
+    Ask { key: "art-proud", trade: .Artist, text: "Which piece would you show first, and who was it for?", told: ["for the"] }
+    Ask { key: "art-number", trade: .Artist, text: "How many did you make in a year?", told: ["a year", "a week", "per year"] }
+    Ask { key: "art-brief", trade: .Artist, text: "What did the client want, and what did you talk them into?", told: ["client", "persuaded"] }
+    Ask { key: "art-reach", trade: .Artist, text: "How many people saw it, as far as you know?", told: ["viewers", "visitors", "readers", "audience", "sold out", "front pages"] }
+    Ask { key: "art-prize", trade: .Artist, text: "Was any of it picked for a prize, a show or a collection?", told: ["prize", "award", "finalist", "collection", "won"] }
+
+    Ask { key: "scholar-found", trade: .Scholar, text: "What did you find out, in words your family would follow?", told: ["found", "discovered", "showed"] }
+    Ask { key: "scholar-used", trade: .Scholar, text: "Who uses your work now, and for what?", told: ["used by", "still used", "cited"] }
+    Ask { key: "scholar-money", trade: .Scholar, text: "What did you win the money to do, and how much was it?", told: ["grant", "fellowship", "funded", "raised"] }
+    Ask { key: "scholar-students", trade: .Scholar, text: "How many students did you see through, and where are they now?", told: ["students", "advised", "supervised"] }
+    Ask { key: "scholar-wrong", trade: .Scholar, text: "What did the field have wrong?", told: ["disproved", "overturned"] }
+    Ask { key: "scholar-tool", trade: .Scholar, text: "What did you build to get the answer?", told: ["built", "wrote the", "developed"] }
+
+    Ask { key: "serve-rush", trade: .Service, text: "How many people did you serve on a full day?", told: ["covers", "customers a day", "customers a", "a night", "a day"] }
+    Ask { key: "serve-angry", trade: .Service, text: "Tell me about a customer you won back.", told: ["complaint", "complaints", "won back"] }
+    Ask { key: "serve-back", trade: .Service, text: "What did regulars come back for?", told: ["regulars", "repeat"] }
+    Ask { key: "serve-close", trade: .Service, text: "What were you trusted with: the keys, the till, the ordering?", told: ["keys", "till", "tills", "closed the", "opened the", "ordered"] }
+    Ask { key: "serve-short", trade: .Service, text: "What did you do when two people called in sick?", told: ["short-staffed", "called in"] }
+    Ask { key: "serve-sold", trade: .Service, text: "What did you sell more of than anyone else?", told: ["sold", "sales", "best"] }
+
+    Ask { key: "make-used", trade: .Maker, text: "How many people use what you built?", told: ["users", "customers", "downloads", "requests", "used by"] }
+    Ask { key: "make-night", trade: .Maker, text: "What woke you up at night, and what did you do so it wouldn't again?", told: ["on-call", "on call", "incident", "outage"] }
+    Ask { key: "make-removed", trade: .Maker, text: "What did you delete, and what got better?", told: ["deleted", "removed", "replaced", "retired"] }
+    Ask { key: "make-fast", trade: .Maker, text: "What got faster, from what to what?", told: ["faster", "seconds", "minutes", "ms", "halved"] }
+    Ask { key: "make-own", trade: .Maker, text: "Which part would nobody touch without asking you?", told: ["owned", "own the", "sole"] }
+    Ask { key: "make-bug", trade: .Maker, text: "What was the hardest bug, and how did you find it?", told: ["bug", "race", "leak", "traced"] }
+
+    Ask { key: "office-pile", trade: .Office, text: "How many did you get through in a week: calls, files, orders?", told: ["a week", "a day", "a month", "per week", "calls", "invoices"] }
+    Ask { key: "office-error", trade: .Office, text: "What mistake did you catch that would have cost them?", told: ["caught", "flagged", "found", "error", "errors"] }
+    Ask { key: "office-order", trade: .Office, text: "What was a mess before you put it in order?", told: ["organised", "organized", "sorted", "set up"] }
+    Ask { key: "office-who", trade: .Office, text: "Who relied on you, and for what?", told: ["reported to", "for the ceo", "supported"] }
+    Ask { key: "office-close", trade: .Office, text: "What deadline did you never miss?", told: ["on time", "deadline", "never missed"] }
+    Ask { key: "office-paper", trade: .Office, text: "What did you get rid of: a form, a meeting, a spreadsheet?", told: ["replaced", "removed", "automated", "paper"] }
+
+    Ask { key: "care-day", trade: .Nurse, text: "What did a good day look like for the people you cared for?", told: ["good day"] }
+    Ask { key: "hands-hard", trade: .Hands, text: "What was the hardest place you had to work in?", told: ["height", "underground", "confined"] }
+    Ask { key: "teach-after", trade: .Teacher, text: "What did you run outside class?", told: ["coached", "club", "after school", "after-school"] }
+]
+
+/// Titles that show the trade. The first match wins, so "nurse manager" is asked as a nurse and
+/// "engineering manager" as a manager.
+priv const TITLES: [(str, Trade); 107] = [
+    ("nurse", .Nurse), ("nursing", .Nurse), ("rn", .Nurse), ("lpn", .Nurse), ("midwife", .Nurse), ("paramedic", .Nurse), ("emt", .Nurse), ("carer", .Nurse), ("caregiver", .Nurse), ("therapist", .Nurse), ("physician", .Nurse), ("doctor", .Nurse)
+    ("sergeant", .Soldier), ("corporal", .Soldier), ("lieutenant", .Soldier), ("infantry", .Soldier), ("infantryman", .Soldier), ("infantrywoman", .Soldier), ("platoon", .Soldier), ("squad", .Soldier), ("airman", .Soldier), ("seaman", .Soldier), ("soldier", .Soldier), ("petty", .Soldier), ("commander", .Soldier), ("army", .Soldier), ("navy", .Soldier), ("marines", .Soldier)
+    ("professor", .Scholar), ("lecturer", .Scholar), ("researcher", .Scholar), ("research", .Scholar), ("postdoctoral", .Scholar), ("postdoc", .Scholar), ("scientist", .Scholar), ("historian", .Scholar)
+    ("teacher", .Teacher), ("teaching", .Teacher), ("tutor", .Teacher), ("instructor", .Teacher), ("educator", .Teacher), ("principal", .Teacher), ("counselor", .Teacher), ("coach", .Teacher)
+    ("photographer", .Artist), ("designer", .Artist), ("illustrator", .Artist), ("artist", .Artist), ("musician", .Artist), ("composer", .Artist), ("actor", .Artist), ("actress", .Artist), ("dancer", .Artist), ("writer", .Artist), ("filmmaker", .Artist), ("animator", .Artist), ("sculptor", .Artist), ("painter", .Artist)
+    ("electrician", .Hands), ("plumber", .Hands), ("carpenter", .Hands), ("welder", .Hands), ("mechanic", .Hands), ("builder", .Hands), ("roofer", .Hands), ("mason", .Hands), ("machinist", .Hands), ("journeyman", .Hands), ("apprentice", .Hands), ("foreman", .Hands), ("technician", .Hands), ("fitter", .Hands), ("operator", .Hands), ("laborer", .Hands), ("labourer", .Hands)
+    ("manager", .Manager), ("director", .Manager), ("head", .Manager), ("chief", .Manager), ("vp", .Manager), ("president", .Manager), ("supervisor", .Manager), ("owner", .Manager), ("founder", .Manager)
+    ("engineer", .Maker), ("developer", .Maker), ("programmer", .Maker), ("architect", .Maker)
+    ("cook", .Service), ("chef", .Service), ("server", .Service), ("waiter", .Service), ("waitress", .Service), ("barista", .Service), ("bartender", .Service), ("cashier", .Service), ("sales", .Service), ("retail", .Service), ("host", .Service), ("stylist", .Service)
+    ("analyst", .Office), ("assistant", .Office), ("clerk", .Office), ("coordinator", .Office), ("administrator", .Office), ("accountant", .Office), ("receptionist", .Office)
+]
+
+/// Verbs after which the reader wonders what it was before.
+priv const CHANGES: [str; 20] = [
+    "cut", "reduced", "raised", "increased", "grew", "improved", "lowered", "doubled", "halved", "tripled", "brought", "took", "turned",
+    "rebuilt", "sped", "shortened", "expanded", "boosted", "decreased", "moved"
+]
+
+/// The size of a line, asked in the words that fit it. The last one fits any.
+priv const SIZE_ASKS: [(str, str); 7] = [
+    ("trained taught mentored coached tutored precepted instructed", "How many people did you teach?")
+    ("led managed supervised ran headed lead manage supervise run head oversaw oversee", "How big was it? People, places, money: whatever you'd count first.")
+    ("raised sold won negotiated saved earned", "How much was it, as near as you remember?")
+    ("built wrote designed made created developed launched opened", "How big was it, and how long did it take?")
+    ("answered served handled processed treated cared drove delivered cleaned", "How many in a usual day or week?")
+    ("cut reduced lowered improved increased grew brought", "By how much, as near as you remember?")
+    ("", "How big was it? Count anything: people, money, sites, days.")
+]
+
+/// The most that is asked about one job, by how far back it is. After that Spiral leaves it alone.
+priv const PATIENCE: [u64; 5] = [6, 4, 3, 2, 1]
+
+priv fn trade_of(r: Role) -> Trade {
+    let words = " ${folded_words("${r.title} ${r.organization}")} "
+    for t in TITLES { if words.contains(" ${t.0} ") { return t.1 } }
+    .Anyone
+}
+
+/// Every question's id is its key and what it is about, and the source of its answer ends in that id.
+priv fn ask_id(key: str, about: str) -> str { "$key/$about" }
+
+priv fn has_figure(text: str) -> bool {
+    if resume.chars.any(text, { c => resume.chars.is_numeric(c) }) { return true }
+    let words = " ${folded_words(text)} "
+    for w in COUNTED { if words.contains(" $w ") { return true } }
+    false
+}
+
+/// Whether the line says how things were before, as "from 9 days to 2" does.
+priv fn has_before(text: str) -> bool {
+    let words = " ${folded_words(text)} "
+    for w in [" from ", " before ", " after ", " was ", " were ", " used to ", " instead of ", " down to ", " up from "] { if words.contains(w) { return true } }
+    false
+}
+
+priv fn starts_with_any(text: str, verbs: str) -> bool {
+    let first = std.text.ascii_lower_str(resume.chars.first_word(text).to_owned())
+    first != "" && " $verbs ".contains(" $first ")
+}
+
+/// The next thing worth asking about what is on the page, or nothing. `seen` holds the ids of the
+/// lines and entries that show.
+pub fn next_question(doc: Doc, sources: [Source], seen: [str]) -> Option<Question> {
+    let done: Set<str> = Set.new()
+    let keys: Set<str> = Set.new()
+    for s in sources {
+        if !s.is_yours() { continue }
+        let at = s.id.find_from(":", YOU.len()) catch { NotFound {} => continue }
+        let id = s.id[at + 1..].clone()
+        // A question about a job is asked once in a life, not once a job.
+        let slash = id.find("/") catch { NotFound {} => continue }
+        keys.insert(id[..slash].clone())
+        done.insert(id)
+    }
+    let roles: Vec<Role> = []
+    doc.each_role({ r => if resume.chars.listed(seen, r.id) || r.bullets.any({ b => resume.chars.listed(seen, b.id) }) { roles.push(r.clone()) } })
+    let earliest = if doc.experience.is_empty() { "" } else { doc.experience[doc.experience.len() - 1].id.clone() }
+    for depth in 0..PATIENCE[0] {
+        for i in 0..roles.len() {
+            let r: view Role = roles[i]
+            let asked: u64 = 0
+            for id in done.items_view() { if belongs(id, r) { asked += 1 } }
+            // One round goes through every job before any is asked again.
+            if asked != depth || asked >= PATIENCE[std.num.min(i, PATIENCE.len() - 1)] { continue }
+            let deep = depth > 1 && !keys.contains("nearly")
+            // By turns: a line, the trade, a line, then what is asked of anyone.
+            if depth % 2 == 0 && about_line(r, seen, done, deep) is .Some(q) { return .Some(q.clone()) }
+            if about_job(r, r.id == earliest, depth % 4 < 2, keys) is .Some(q) { return .Some(q.clone()) }
+            if about_line(r, seen, done, deep) is .Some(q) { return .Some(q.clone()) }
+        }
+    }
+    .None
+}
+
+/// Whether a question was about this job or a line of it.
+priv fn belongs(question: str, r: Role) -> bool {
+    question.ends_with("/${r.id}") || r.bullets.any({ b => question.ends_with("/${b.id}") })
+}
+
+/// The best line that lacks something, asked for that one thing. One question a line, ever.
+priv fn about_line(r: Role, seen: [str], done: Set<str>, deep: bool) -> Option<Question> {
+    for b in r.bullets {
+        if !resume.chars.listed(seen, b.id) || resume.chars.word_count(b.text) < 2 || (b.from.starts_with(YOU) && b.from.contains("/")) { continue }
+        if ["size", "before", "nearly"].any({ k => done.contains(ask_id(k, b.id)) }) { continue }
+        if !has_figure(b.text) {
+            // "Helped with" and "Worked the till" have no size to ask for.
+            let small = SMALL.any({ w => starts_with_any(b.text, w) })
+            for s in SIZE_ASKS { if (s.0 == "" && !small) || starts_with_any(b.text, s.0) { return .Some(Question { id: ask_id("size", b.id), about: b.id.clone(), text: s.1.clone() }) } }
+        }
+        let changed = false
+        for w in CHANGES { if starts_with_any(b.text, w) { changed = true } }
+        if changed && !has_before(b.text) { return .Some(Question { id: ask_id("before", b.id), about: b.id.clone(), text: "What was it like before you changed this?" }) }
+        if changed && deep { return .Some(Question { id: ask_id("nearly", b.id), about: b.id.clone(), text: "What nearly went wrong?" }) }
+    }
+    .None
+}
+
+priv fn about_job(r: Role, first: bool, trade_first: bool, keys: Set<str>) -> Option<Question> {
+    let text = " "
+    for b in r.bullets { text.push(std.text.lower(b.words())); text.push(" ") }
+    let trade = trade_of(r)
+    let tense = r.end.tense()
+    for own in [trade_first, !trade_first] {
+        if own && trade is .Anyone { continue }
+        for a in JOB_ASKS {
+            if a.trade != (if own { trade } else { .Anyone }) || keys.contains(a.key) { continue }
+            let fits = match a.when { .Any => true, .Over => tense is .Past, .Still => tense is .Now, .First => first }
+            if !fits || a.told.any({ t => says_word(text, t) }) { continue }
+            return .Some(Question { id: ask_id(a.key, r.id), about: r.id.clone(), text: a.text.clone() })
+        }
+    }
+    .None
+}
+
+/// Whether `phrase` is in `text` and starts on a word.
+priv fn says_word(text: str, phrase: str) -> bool {
+    let at: u64 = 0
+    while true {
+        let found = text.find_from(phrase, at) catch { NotFound {} => return false }
+        if found == 0 || !resume.chars.is_word(resume.chars.before(text, found).c) || !resume.chars.is_word(std.text.decode_char(phrase, 0).c) { return true }
+        at = found + 1
+    }
+    false
+}
+
+/// Puts an answer on the page as a line of its own, under the line or at the end of the job it was
+/// asked about. Gives the new line's id. A blank answer is a skip.
+pub fn answer(mut doc: Doc, mut sources: Vec<Source>, q: Question, words: str, at: str) -> Option<str> {
+    let said = resume.chars.trim(words).to_owned()
+    if said == "" {
+        skip(mut sources, q, at)
+        return .None
+    }
+    let id: Option<str> = .None
+    if answer_in(mut doc.experience, q, said) is .Some(line) { id = .Some(line.clone()) } else if answer_in(mut doc.projects, q, said) is .Some(line) { id = .Some(line.clone()) } else if answer_in(mut doc.leadership, q, said) is .Some(line) { id = .Some(line.clone()) }
+    let .Some(line) = id else { return .None }
+    sources.push(Source { id: "${typed_id(line)}:${q.id}", name: q.text.clone(), at: at.clone(), text: said })
+    .Some(line.clone())
+}
+
+priv fn answer_in(mut roles: Vec<Role>, q: Question, said: str) -> Option<str> {
+    for i in 0..roles.len() {
+        let after = roles[i].bullets.find_index({ b => b.id == q.about })
+        if roles[i].id != q.about && after is .None { continue }
+        let id = next_bullet_id(roles[i].id, [b.id.clone() for b in roles[i].bullets])
+        let text = tidy(said, roles[i].end.tense()).text
+        let line = Bullet { id: id.clone(), said: if text == said { "" } else { said.clone() }, text, from: "${typed_id(id)}:${q.id}" }
+        let lines = std.mem.take(mut roles[i].bullets)
+        let place = if after is .Some(at) { at + 1 } else { lines.len() }
+        let tail = lines.slice(place, lines.len())
+        lines.truncate(place)
+        lines.push(line)
+        for b in move tail { lines.push(b) }
+        roles[i].bullets = lines
+        return .Some(id)
+    }
+    .None
+}
+
+/// Remembers that a question was passed over, so it is not asked again.
+pub fn skip(mut sources: Vec<Source>, q: Question, at: str) {
+    sources.push(Source { id: "${typed_id("skip")}:${q.id}", name: q.text.clone(), at: at.clone() })
+}

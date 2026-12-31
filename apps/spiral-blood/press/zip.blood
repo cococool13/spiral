@@ -1,0 +1,40 @@
+/// Writes the zip file a Word document is.
+namespace press
+
+/// 1 January 1980, the first day a zip can name. Files carry no date of their own.
+priv const NO_DATE: u32 = 0x00210000
+
+/// A zip of `files`, in order.
+priv fn zip(files: Vec<(str, Vec<u8>)>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let directory: Vec<u8> = []
+    for f in files {
+        let at = out.len().to_u32()
+        let packed = std.compress.deflate.deflate(f.1)
+        // What the two headers share: version, flags (UTF-8 names), method, date, sizes, name length.
+        let shared: Vec<u8> = []
+        for n in [20u16, 0x0800, 8] { shared.push_u16_le(n) }
+        for n in [NO_DATE, std.hash.crc32(f.1), packed.len().to_u32(), f.1.len().to_u32()] { shared.push_u32_le(n) }
+        shared.push_u16_le(f.0.len().to_u16())
+        shared.push_u16_le(0)
+        out.push_u32_le(0x04034b50)
+        out.append_copy(shared)
+        out.push_str(f.0)
+        out.append_copy(packed)
+        directory.push_u32_le(0x02014b50)
+        directory.push_u16_le(20)
+        directory.append_copy(shared)
+        directory.append_copy(Vec.filled<u8>(10, 0))
+        directory.push_u32_le(at)
+        directory.push_str(f.0)
+    }
+    let at = out.len().to_u32()
+    out.append_copy(directory)
+    out.push_u32_le(0x06054b50)
+    out.push_u32_le(0)
+    for _ in 0..2 { out.push_u16_le(files.len().to_u16()) }
+    out.push_u32_le(directory.len().to_u32())
+    out.push_u32_le(at)
+    out.push_u16_le(0)
+    out
+}

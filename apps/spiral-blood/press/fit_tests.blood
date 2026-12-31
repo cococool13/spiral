@@ -1,0 +1,386 @@
+namespace press.fit_tests
+
+/// Twenty-six years, five jobs, 29 lines.
+const CAREER: str = "Margaret Osei
+margaret@example.com
+(555) 201-7788
+Rotterdam
+
+Experience
+Halden Freight
+Chief Operating Officer
+Mar 2017 - Present
+- Led 420 people across 9 depots in 4 countries
+- Cut late deliveries from 1 in 9 to 1 in 40 within two years
+- Won the first contract with a hospital group, worth €11 million a year
+- Kept every depot open through the 2021 flood, rerouting 1,300 loads in six days
+- Moved the whole company off paper manifests in 14 months
+- Helped design the driver rest policy the union now uses as its model
+- Closed two depots without a single forced redundancy
+Brightline Logistics
+Head of Operations
+2011 - 2017
+- Rebuilt the night network after the Antwerp warehouse fire
+- Took fuel cost per parcel down 18% by planning return loads
+- Trained 31 shift leaders, 12 of whom now run their own sites
+- Opened the Lille hub three weeks early and €200,000 under budget
+- Ran the pilot for electric vans, 40 vehicles in 3 cities
+- Wrote the safety manual still in use at all 16 sites
+Brightline Logistics
+Depot Manager
+2006 - 2011
+- Turned the worst of 16 depots into the second best in 18 months
+- Halved staff turnover, from 44% to 21%, by fixing the shift pattern
+- Brought sick days down by a third
+- Set up the first returns desk in the network
+- Handled the move to a new building over one weekend
+Port of Rotterdam
+Shift Supervisor
+2002 - 2006
+- Supervised 60 dock workers on nights
+- Zero serious injuries in four years on the busiest quay
+- Introduced radio check-ins that the port made standard
+- Translated safety briefings into five languages
+Port of Rotterdam
+Dock Worker
+1999 - 2002
+- Loaded and unloaded container ships on rotating shifts
+- Promoted after spotting a mislabelled chemical container
+- First woman on the quay's crane team
+- Trained new starters in lashing and slinging
+
+Education
+Erasmus University Rotterdam
+BSc Business Economics, evenings
+2003 - 2008
+
+Skills
+Languages: Dutch, English, Twi, German
+Licences: Crane, Forklift, ADR dangerous goods
+"
+
+fn order(doc: resume.Doc) -> Vec<str> {
+    let out: Vec<str> = ["contact"]
+    for k in 0..8 {
+        for r in doc.experience {
+            if k == 0 { out.push(r.id.clone()) }
+            if k < r.bullets.len() { out.push(r.bullets[k].id.clone()) }
+        }
+        if k == 0 { for s in doc.education { out.push(s.id.clone()) }; out.push("skills") }
+    }
+    out
+}
+
+fn ms(from: u64, to: u64) -> f64 { (to - from).to_f64() / 1_000_000.0 }
+
+fn put(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+
+/// The career above with everything a record can hold.
+fn full() -> resume.Doc {
+    let d = resume.parse(CAREER)
+    d.headline = "Chief Operating Officer"
+    d.summary = "Runs freight networks that people stay at. Started on the quay, and still knows how a load is lashed."
+    d.awards = ["Dutch Logistics Prize, 2019", "Port Safety Medal, 2005"]
+    d.interests = ["Rowing", "Choral singing"]
+    d.extras = [
+        resume.Extra { id: "more-0", title: "Licences and Certificates", lines: [resume.Bullet { id: "more-0-b-0", text: "ADR dangerous goods, all classes" }] }
+        resume.Extra { id: "more-1", title: "Board Work", entries: [resume.Role { id: "more-2", title: "Trustee", organization: "Harbour Museum", start: resume.dates.read("2018"), end: resume.dates.read("Present", true) }] }
+    ]
+    d
+}
+
+fn full_order(d: resume.Doc) -> Vec<str> {
+    let out = order(d)
+    for id in ["summary", "more-0-b-0", "more-2", "awards", "interests"] { out.push(id.clone()) }
+    out
+}
+
+test "a page keeps up with typing and with its edge" {
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        for id in press.STYLES {
+            let doc = full()
+            let ids = full_order(doc)
+            let look = press.style(id)
+            let pulls: Vec<f64> = []
+            let jumps: Vec<f64> = []
+            for i in 0..300 {
+                // Down in small steps, then back and forth across the whole range.
+                let h = if i < 150 { 1584.0 - i.to_f64() * 9.8 } else { 110.0 + (i * 173 % 1474).to_f64() }
+                let a = std.sys.Clock.now()
+                let f = p.fit(doc, ids, look, 0x8A1C1C, h)
+                let _ = p.sheet(f, 0, 1224)
+                if i < 150 { pulls.push(ms(a, std.sys.Clock.now())) } else { jumps.push(ms(a, std.sys.Clock.now())) }
+            }
+            let keys: Vec<f64> = []
+            for i in 0..100 {
+                doc.experience[0].bullets[0].text = "Led 420 people across 9 depots in 4 countries and typed letter $i of it"
+                let a = std.sys.Clock.now()
+                let f = p.fit(doc, ids, look, 0x8A1C1C, 792.0)
+                let _ = p.sheet(f, 0, 1224)
+                keys.push(ms(a, std.sys.Clock.now()))
+            }
+            pulls.sort(); jumps.sort(); keys.sort()
+            put("$id: pull ${pulls[75]} p99 ${pulls[148]}, jump ${jumps[75]} p99 ${jumps[148]}, key ${keys[50]} p99 ${keys[98]} ms")?
+        }
+        p.close()
+    }
+}
+
+/// What a line is, wherever it stands.
+fn key_of(f: press.Fitted, l: press.Placed) -> str { "${f.blocks[l.block].id}/${f.blocks[l.block].name}/${l.row}" }
+
+fn whole(paper: press.Paper) needs { press.Sys, mac.Cf, std.sys.Fs, std.test.Asserts } fails { press.NoFaces } {
+    {
+        let p = press.Press.open("press/fonts")?
+        let doc = full()
+        let ids = full_order(doc)
+        for id in press.STYLES {
+            let look = press.Layout { paper, ..press.style(id) }
+            let shown: u64 = 0
+            let h: f64 = 96.0
+            while h <= paper.height * 2.0 {
+                let f = p.fit(doc, ids, look, 0, h)
+                std.test.assert_msg(f.shown >= shown || h == 220.0, "$id at $h went from $shown to ${f.shown}")
+                shown = f.shown
+                let at = "$id at $h"
+                for i in 0..f.lines.len() {
+                    let l = f.lines[i]
+                    let b: view press.Block = f.blocks[l.block]
+                    std.test.assert_msg(l.x > 30.0 && l.x + l.width < f.paper.width - 40.0, "$at: ${key_of(f, l)} leaves the margin")
+                    std.test.assert_msg(l.y < f.paper.sheet(h, l.sheet) - 10.0 && l.y > 14.0, "$at: ${key_of(f, l)} leaves the sheet")
+                    for k in i + 1..std.num.min(i + 8, f.lines.len()) {
+                        let m = f.lines[k]
+                        if m.sheet != l.sheet { continue }
+                        let apart = l.x + l.width <= m.x || m.x + m.width <= l.x || (l.y - m.y).abs() > l.type_size.min(m.type_size) * 0.8
+                        std.test.assert_msg(apart, "$at: ${key_of(f, l)} and ${key_of(f, m)} collide")
+                    }
+                    let last = i + 1 == f.lines.len() || f.lines[i + 1].sheet != l.sheet
+                    std.test.assert_msg(!last || b.name != "title", "$at: a heading ends a sheet")
+                }
+                h += 1.0
+            }
+        }
+        p.close()
+    }
+}
+
+test "at every height the page is whole: in its margins, nothing on top of anything, no heading left alone" { provide { press.Sys, mac.Cf, std.sys.Host } { whole(press.LETTER)? } }
+test "and on A4" { provide { press.Sys, mac.Cf, std.sys.Host } { whole(press.A4)? } }
+
+test "the paper is the one printers hold where the Mac is, and one page stays one page" {
+    for here in ["en_US", "es_MX", "fr_CA@calendar=gregorian", "en"] { assert press.paper_for(here) == press.LETTER }
+    for here in ["en_NL", "en_GB", "zh-Hans_CN", "de_DE@collation=phonebook"] { assert press.paper_for(here) == press.A4 }
+    assert press.A4.meant(792.0) == press.A4.height && press.LETTER.meant(press.A4.height * 2.0) == 1584.0 && press.A4.meant(396.0) == press.A4.height / 2.0
+    assert press.A4.meant(500.0) == 500.0 && press.LETTER.meant(116.0) == 116.0
+}
+
+test "pulling a full page by a point moves lines a little and never rewraps them" {
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        let doc = full()
+        let ids = full_order(doc)
+        for id in press.STYLES {
+            let look = press.style(id)
+            let was: Option<press.Fitted> = .None
+            let most: f64 = 0.0
+            let changes: u64 = 0
+            for h in 300..780 {
+                let f = p.fit(doc, ids, look, 0, h.to_f64())
+                if was is .Some(w) {
+                    if w.shown == f.shown && w.shown < ids.len() {
+                        std.test.assert_msg(w.lines.len() == f.lines.len(), "$id rewrapped at $h")
+                        for i in 0..f.lines.len() { most = most.max((f.lines[i].y - w.lines[i].y).abs()) }
+                    } else { changes += 1 }
+                }
+                was = .Some(move f)
+            }
+            put("$id: at most $most points a step, $changes changes of lines")?
+            std.test.assert_msg(most < 3.0, "$id moved a line $most points")
+        }
+        p.close()
+    }
+}
+
+test "three lines say who, what and the best thing" {
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        let doc = full()
+        for id in press.STYLES {
+            let f = p.fit(doc, full_order(doc), press.style(id), 0, 116.0)
+            for spot in ["name", "email", "exp-0.who", "exp-0.what", "exp-0-b-0"] {
+                let found = false
+                for b in f.blocks { found = found || b.prints(spot) }
+                std.test.assert_msg(found, "$id leaves out $spot")
+            }
+        }
+        p.close()
+    }
+}
+
+test "a skill label has a place of its own on a page too short for a left column" {
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        for id in press.STYLES {
+            let f = p.fit(full(), ["contact", "skills"], press.style(id), 0, 219.0)
+            assert press.corpus_tests.faults(f, 219.0).is_empty()
+        }
+        p.close()
+    }
+}
+
+test "a project opens with its own name in every style" {
+    let doc = full()
+    doc.projects = [resume.Role { id: "proj-0", title: "Sundial", organization: "App Store" }]
+    let on: Set<str> = Set.new()
+    let _ = on.insert("proj-0")
+    for id in press.STYLES {
+        let said: Vec<str> = []
+        for b in press.compose_in(doc, on, press.style(id), press.Shape {}) { if b.id == "proj-0" && b.name != "title" { for s in b.says { if !s.spot.is_empty() { said.push(s.text.clone()) } } } }
+        assert said == ["Sundial", "App Store"]
+    }
+}
+
+test "an entry with one name opens in bold, and one line under it is no list" {
+    let doc = full()
+    doc.extras = [resume.Extra { id: "more-0", title: "Community", entries: [resume.Role { id: "more-0-e-0", title: "Skills Network", bullets: [resume.Bullet { id: "more-0-e-0-b-0", text: "Coach a robotics team." }] }] }]
+    let on: Set<str> = Set.new()
+    for id in ["more-0-e-0", "more-0-e-0-b-0"] { let _ = on.insert(id.clone()) }
+    for id in press.STYLES {
+        let bold = false
+        for b in press.compose_in(doc, on, press.style(id), press.Shape {}) {
+            std.test.assert_msg(!(b.place is .Mark), "$id marks a single line")
+            for s in b.says { if s.text == "Skills Network" { bold = s.cast is .Strong } }
+        }
+        std.test.assert_msg(bold, "$id sets a lone name plain")
+    }
+}
+
+test "two offices of one employer keep their own places" {
+    let doc = full()
+    doc.experience[0].organization = "British Embassy"; doc.experience[0].location = "Jakarta"
+    doc.experience[1].organization = "British Embassy"; doc.experience[1].location = "Abu Dhabi"
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        for id in press.STYLES {
+            let f = p.fit(doc, full_order(doc), press.style(id), 0, 1584.0)
+            for spot in ["exp-0.place", "exp-1.place"] {
+                let found = false
+                for b in f.blocks { found = found || b.prints(spot) }
+                std.test.assert_msg(found, "$id leaves out $spot")
+            }
+        }
+        p.close()
+    }
+}
+
+test "a second sheet never opens on a job whose employer is named on the first, and a long name stays on one line" {
+    let doc = full()
+    doc.contact.name = "Rosalind Featherstonehaugh-Cholmondeley"
+    for i in 0..doc.experience.len() { doc.experience[i].organization = "Harbour Theatre"; doc.experience[i].location = "Bristol" }
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        let ids = full_order(doc)
+        let split: u64 = 0
+        for id in press.STYLES {
+            let h: f64 = 700.0
+            while h <= 1584.0 {
+                let f = p.fit(doc, ids, press.style(id), 0, h)
+                let whos: Set<str> = Set.new()
+                let what = false
+                for l in f.lines {
+                    let b: view press.Block = f.blocks[l.block]
+                    std.test.assert_msg(b.id != "name" || l.row == 0, "$id at $h breaks the name")
+                    if l.sheet == 0 || !b.id.starts_with("exp-") { continue }
+                    for s in b.says { if s.spot.ends_with(".who") { whos.insert(b.id.clone()) } }
+                }
+                // Every job on it, not only the first.
+                for l in f.lines { let b: view press.Block = f.blocks[l.block]; if l.sheet > 0 && b.id.starts_with("exp-") { for s in b.says { if s.spot.ends_with(".what") { what = true; std.test.assert_msg(whos.contains(b.id), "$id at $h: a job without its employer") } } } }
+                if what { split += 1 }
+                h += 11.0
+            }
+        }
+        std.test.assert_msg(split > 0, "no job reached a second sheet")
+        p.close()
+    }
+}
+
+test "what a page prints is the record, letter for letter" {
+    let doc = full()
+    let on: Set<str> = Set.new()
+    for id in full_order(doc) { let _ = on.insert(id.clone()) }
+    let said: Map<str, str> = Map.new()
+    for b in press.compose(doc, on) { for s in b.says { if !s.spot.is_empty() { said.insert(s.spot.clone(), s.text.clone()) } } }
+    assert said.lookup("name") == .Some(doc.contact.name.clone())
+    assert said.lookup("more-0-b-0") == .Some("ADR dangerous goods, all classes")
+    assert said.lookup("more-2.who") == .Some("Harbour Museum")
+    assert said.lookup("awards-1") == .Some("Port Safety Medal, 2005")
+    assert said.lookup("interests-0") == .Some("Rowing")
+    for r in doc.experience { for b in r.bullets { assert said.lookup(b.id) == .Some(b.text.clone()) } }
+}
+
+test "old saves open in the nearest style, in the nearest colour" {
+    for old in ["column", "ledger", "sheet", "rule", "card", "bullet", "brief", "chronicle", "index", "timeline", "blend", "lead", "", "nonsense"] {
+        let id = press.style(old).id
+        let known = false
+        for s in press.STYLES { known = known || s == id }
+        assert known
+    }
+    assert press.style("chronicle").id == "counsel"
+    assert press.style("ledger").id == "folio"
+    for id in press.STYLES { assert press.style(id).id == id }
+    assert press.accent("wine") == press.accent("oxblood")
+    assert press.accent("hotpink") == press.accent("ink")
+}
+
+test "every letter on the page can be clicked, and the caret lands where it was" {
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        let doc = resume.parse(CAREER)
+        doc.experience[0].bullets[1].text = "Cut “late” deliveries 🚚 from 1 in 9 to 1 in 40 across nine depots, four countries and two languages, within two years of the fire that closed Antwerp"
+        for id in press.STYLES {
+        let f = p.fit(doc, order(doc), press.style(id), 0, 792.0)
+        let tried: u64 = 0
+        for b in f.blocks {
+            for s in b.says {
+                if s.spot.is_empty() { continue }
+                let at: u64 = 0
+                while at < s.text.len() {
+                    let .Some(bar) = p.caret(f, press.At { spot: s.spot.clone(), byte: at }) else { std.test.fail_msg("no caret in ${s.spot} at $at"); return }
+                    let hit = p.hit(f, bar.sheet, bar.x + 0.2, bar.y + bar.height / 2.0)
+                    std.test.assert_msg(hit == .Some(press.At { spot: s.spot.clone(), byte: at }), "${s.spot} at $at came back as ${if hit is .Some(h) { "${h.spot} ${h.byte}" } else { "nothing" }}")
+                    tried += 1
+                    at += std.text.decode_char(s.text, at).len
+                }
+            }
+        }
+        assert tried > 900
+        }
+        p.close()
+    }
+}
+
+test "a word with a hyphen stays whole where the line has another place to end" {
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let p = press.Press.open("press/fonts")?
+        let doc = full()
+        doc.summary = ""
+        let split: u64 = 0
+        for i in 0..24 {
+            doc.experience[0].bullets[0].text = "${std.text.repeat("a ", i)}Led a six-person team through a long-planned move of every well-known customer, kept the on-call rota fair and wrote the hand-over notes that the night-shift crew still uses today"
+            for id in press.STYLES {
+                let f = p.fit(doc, full_order(doc), press.style(id), press.accent("ink"), 792.0)
+                for l in f.lines { if f.blocks[l.block].id == "exp-0-b-0" && std.text.trim_end(p.words(f, l)).ends_with("-") { split += 1 } }
+            }
+        }
+        std.test.assert_msg(split <= 6, "$split of 144 bullets split a word")
+        p.close()
+    }
+}
+
+test "quotes and apostrophes are the printer's, and addresses and measures stay as typed" {
+    assert printed_as("", "The quay's \"night shift\" (\"B\")") == "The quay’s “night shift” (“B”)"
+    assert printed_as("", "Fitted 6'2\" doors in the '90s") == "Fitted 6'2\" doors in the '90s"
+    assert printed_as("email", "o'brien@example.com") == "o'brien@example.com" && printed_as("name", "Siobhan O'Brien") == "Siobhan O’Brien"
+}
+priv fn printed_as(spot: str, text: str) -> str { press.curled(press.Say { spot: spot.clone(), text: text.clone() }) }

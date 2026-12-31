@@ -1,23 +1,70 @@
-/// Files in, plain text out. Nothing here understands a resume: a file becomes lines and
-/// `resume` reads them, which is what keeps a PDF, a Word file and a paste the same.
+/// Files in. A PDF, a Word file and a picture each become pages of placed text, a text file stays text,
+/// and `resume` reads them all the same way.
 namespace paper
 
 /// A file that can't be read, and what the person can do about it.
 @derive(Eq, Show)
 pub struct Unreadable { pub why: str }
 
-/// The text of a file's bytes. What a file is comes from how it starts, because a name is only a
-/// claim: portals hand back PDFs called .docx. `extension` is used to name a file nobody can read.
+/// A resume out of a file's bytes: the document, the page as plain text, and what to look at again.
+/// `extension` is used to name a file nobody can read.
+pub fn resume_in(bytes: [u8], extension: Option<str>) -> resume.Intake needs { ReadSys, ScanSys, Sys, mac.Cf, mac.Ns, mac.PictureSys, std.tasks.Tasks } fails { Unreadable } {
+    match form_of(bytes) {
+        .Picture => resume.read(read_picture(bytes)?)
+        .Pdf => {
+            let pages = read_pdf(bytes)?
+            look_at_pictures(mut pages, bytes)
+            if !has_text(pages) { fail Unreadable { why: "That PDF has no text in it, and none could be made out in its pictures. Paste the text instead, or export a PDF from the original document." } }
+            resume.read(pages.sheets)
+        }
+        .Word => resume.read(read_word(bytes)?)
+        .Other => resume.read_text(text_in(bytes, extension)?)
+    }
+}
+
+/// The text of a file that has letters in it, read as `resume_in` reads it.
 pub fn read(bytes: [u8], extension: Option<str>) -> str needs { ReadSys, Sys, mac.Cf } fails { Unreadable } {
-    if starts(bytes, "%PDF-") { return read_pdf(bytes)? }
-    if starts(bytes, "PK\x03\x04") { return read_word(bytes)? }
+    match form_of(bytes) {
+        .Picture => fail Unreadable { why: "That is a picture. Paste the text instead." }
+        .Pdf => {
+            let pages = read_pdf(bytes)?
+            if !has_text(pages) { fail Unreadable { why: "That PDF looks like a scan: it has no text in it. Paste the text instead, or export a PDF from the original document." } }
+            resume.read(pages.sheets).text
+        }
+        .Word => resume.read(read_word(bytes)?).text
+        .Other => text_in(bytes, extension)?
+    }
+}
+
+@derive(Copy)
+priv enum Form { Pdf, Word, Picture, Other }
+
+/// What a file is comes from how it starts, because a name is only a claim: portals hand back PDFs
+/// called .docx.
+priv fn form_of(b: [u8]) -> Form { if starts(b, "%PDF-") { .Pdf } else if starts(b, "PK\x03\x04") { .Word } else if is_picture_file(b) { .Picture } else { .Other } }
+
+/// Past this a text file is no resume.
+const MOST_TEXT: u64 = 1_000_000
+
+priv fn text_in(bytes: [u8], extension: Option<str>) -> str fails { Unreadable } {
     if bytes.len() >= 8 && bytes[0] == 0xD0 && bytes[1] == 0xCF && bytes[2] == 0x11 && bytes[3] == 0xE0 && bytes[4] == 0xA1 && bytes[5] == 0xB1 {
         fail Unreadable { why: "That is an older Word file (.doc). Open it in Word and use Save As to make a .docx, or paste the text instead." }
     }
     if starts(bytes, "{\\rtf") { fail Unreadable { why: "That is a Rich Text file (.rtf). Open it and save it as a .docx or a PDF, or paste the text instead." } }
+    if bytes.len() > MOST_TEXT { fail Unreadable { why: "That file is too long to be a resume. Paste the part you need instead." } }
     if plain(bytes) is .Some(text) { return text }
     let named = if extension is .Some(e) { "A .$e file is not something Spiral Resume can read. " } else { "" }
-    fail Unreadable { why: "${named}It reads PDF, Word (.docx) and plain text. For anything else, copy the text and paste it instead." }
+    fail Unreadable { why: "${named}It reads PDF, Word (.docx), plain text and pictures. For anything else, copy the text and paste it instead." }
+}
+
+/// PNG, JPEG, TIFF, HEIC, WebP and GIF.
+priv fn is_picture_file(b: [u8]) -> bool {
+    if b.len() < 16 { return false }
+    let png = b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G'
+    let jpeg = b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF
+    let tiff = (b[0] == 'I' && b[1] == 'I' && b[2] == 42 && b[3] == 0) || (b[0] == 'M' && b[1] == 'M' && b[2] == 0 && b[3] == 42)
+    let heic = b[4..8] == std.bytes.of_str("ftyp") && (b[8] == 'h' || b[8] == 'm' || b[8] == 'a')
+    png || jpeg || tiff || heic || (starts(b, "RIFF") && b[8..12] == std.bytes.of_str("WEBP")) || starts(b, "GIF8")
 }
 
 priv fn starts(b: [u8], with: str) -> bool {

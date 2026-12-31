@@ -1,0 +1,340 @@
+/// A page of any height. It prints as many lines as fit, most important first, then opens up the type
+/// and the space until they fill the page.
+namespace press
+
+priv fn between(a: f64, b: f64, t: f64) -> f64 { a + (b - a) * t }
+
+/// The air at `t`, from 0 to 3: first space opens up, then the type, then the margins. Text only
+/// changes size once every line is on the page, so pulling a full page never rewraps it.
+priv fn Layout.at(l: Layout, t: f64, height: f64) -> Air {
+    let i = std.num.min(t.floor().max(0.0).to_u64(), 2)
+    let a = l.air[i]
+    let b = l.air[i + 1]
+    let k = t - i.to_f64()
+    let small = (height / l.paper.height).min(1.0)
+    Air { size: between(a.size, b.size, k), lead: between(a.lead, b.lead, k), gap: between(a.gap, b.gap, k), side: between(a.side, b.side, k), top: between(17.0, between(a.top, b.top, k), small) }
+}
+
+/// Shorter than this there are no headings, only a name and what the person does.
+priv const SLIP: f64 = 220.0
+/// A second sheet shorter than this stays empty.
+priv const SECOND: f64 = 210.0
+
+/// One line on the page, in points from the top left of its sheet. `y` is its baseline.
+@derive(Copy)
+pub struct Placed {
+    pub block: u64
+    pub row: u64
+    pub sheet: u64
+    pub x: f64
+    pub y: f64
+    pub width: f64
+    pub height: f64
+    /// The body size, and the size of this line.
+    pub size: f64
+    pub type_size: f64
+    priv para: u64
+    priv from: i64
+    priv to: i64
+    priv start: f64
+    /// A line across the page that comes with this one: how thick, where from its start, and how long.
+    pub rule: f64 = 0.0
+    pub rule_x: f64 = 0.0
+    pub rule_y: f64 = 0.0
+    pub rule_width: f64 = 0.0
+}
+
+pub struct Fitted {
+    pub blocks: Vec<Block>
+    pub lines: Vec<Placed>
+    pub sheets: u64
+    /// How many of the ranked ids are on the page.
+    pub shown: u64
+    /// Points left under the last line of the last sheet.
+    pub spare: f64
+    pub height: f64
+    pub paper: Paper
+}
+
+fn Block.scale(b: Block) -> f64 {
+    let most: f64 = 0.0
+    for s in b.says { most = most.max(s.scale) }
+    if most > 0.0 { most } else { 1.0 }
+}
+
+fn Press.spread(mut p: Press, blocks: Vec<Block>, look: Layout, accent: u32) -> Vec<u64> needs { Sys, mac.Cf } {
+    [p.para(b.says, look.family, accent) for b in blocks]
+}
+
+/// Where the last line ended, and how much of each full sheet was left.
+priv struct Landing { sheets: u64, y: f64, left: Vec<f64> }
+
+/// A line as tall as body text, but a large one is set closer.
+priv fn pitch_of(b: Block, a: Air) -> f64 {
+    let scale = b.scale()
+    if scale <= 1.2 { a.size * a.lead } else { a.size * scale * between(a.lead, 1.08, ((scale - 1.2) / 1.2).min(1.0)) }
+}
+
+/// Where everything lands. Without `place` it only measures.
+fn Press.set(p: Press, blocks: Vec<Block>, paras: Vec<u64>, rail_ems: f64, look: Layout, a: Air, height: f64, place: bool, mut out: Vec<Placed>) -> Landing {
+    let rail = rail_ems * a.size
+    let body_x = a.side + if rail > 0.0 { rail + look.gutter * a.size } else { 0.0 }
+    let right = look.paper.width - a.side
+    let pages = height > look.paper.height
+    // Only the first sheet starts low.
+    let foot = a.top.min(look.air[1].top)
+    let left: Vec<f64> = []
+    let top = a.top
+    let y = top
+    // Where the column on the left ends, when it is longer than what stands beside it.
+    let side_end: f64 = 0.0
+    let i: u64 = 0
+    // Everything up to the first block that may end a page moves as one. `true` measures it.
+    let measuring = pages
+    let until: u64 = 0
+    let from_y: f64 = 0.0
+    let from_side: f64 = 0.0
+    let start: u64 = 0
+    while i < blocks.len() {
+        if measuring && i >= until {
+            start = i
+            until = i
+            while until + 1 < blocks.len() && (blocks[until].keep || !(blocks[until].place is .Body)) { until += 1 }
+            until += 1
+            from_y = y
+            from_side = side_end
+        }
+        let end = i
+        while end + 1 < blocks.len() && !(blocks[end].place is .Body) { end += 1 }
+        let b: view Block = blocks[end]
+        let fresh = y <= top + 0.01
+        let railed = false
+        let edge = 0.0
+        let space = 0.0
+        let ruled: Rule = .None
+        let weight = 0.0
+        for k in i..end + 1 {
+            let q: view Block = blocks[k]
+            railed = railed || q.place is .Rail
+            if q.place is .Edge { edge = p.measured[paras[k]].natural() * a.size / REF + a.size * 1.6 }
+            space += q.gap * a.gap + q.ems * a.size
+            if !(q.rule is .None) { ruled = q.rule; weight = q.weight }
+        }
+        if (railed || b.wide || ruled is .Over) && y < side_end { y = side_end }
+        if !fresh { y += space }
+        let rule_y = y
+        if ruled is .Over { y += a.size * 0.62 }
+        let pitch = pitch_of(b, a)
+        let scale = b.scale()
+        let base = y + pitch * 0.5 + a.size * scale * 0.33
+        let x = (if b.wide { a.side } else { body_x }) + b.indent * a.size
+        let w = right - x - edge
+        let rows = p.measured[paras[end]].count(w * REF / a.size)
+        let body_end = y + rows.to_f64() * pitch
+        if ruled is .Under { rule_y = body_end + a.size * 0.5 }
+        if ruled is .Beside { rule_y = base - a.size * 0.3 }
+        for k in i..end + 1 {
+            let q: view Block = blocks[k]
+            let para: view Para = p.measured[paras[k]]
+            let step = if k == end { pitch } else { pitch_of(q, a) }
+            let wide = if k == end { w } else { match q.place { .Rail => rail, _ => right - a.side } }
+            if q.place is .Rail { side_end = y + para.count(wide * REF / a.size).to_f64() * step }
+            if !place { continue }
+            let set = para.rows(wide * REF / a.size, q.align is .Center || q.id == "contact")
+            for r in 0..set.len() {
+                let long = set[r].width * a.size / REF
+                let at = match q.place {
+                    .Rail => a.side
+                    .Edge => right - long
+                    .Mark => x - look.hang * a.size
+                    .Body => if q.align is .Center { x + (w - long) / 2.0 } else if q.indent > 0.0 { x } else { x - set[r].hang * a.size / REF }
+                }
+                let base_r = base + step * r.to_f64()
+                let line = Placed { block: k, row: r, sheet: left.len(), x: at, y: base_r, width: long, height: step, size: a.size, type_size: a.size * q.scale(), para: paras[k], from: set[r].from, to: set[r].to, start: set[r].x }
+                if r == 0 && !(q.rule is .None) { line.rule = weight; line.rule_x = a.side - at; line.rule_y = rule_y - base_r; line.rule_width = right - a.side
+                    if q.rule is .Beside { line.rule_x = long + a.size * 0.8; line.rule_width = right - at - line.rule_x } }
+                out.push(line)
+            }
+        }
+        y = body_end
+        if ruled is .Under { y += a.size * 0.7 }
+        i = end + 1
+        if measuring && y > look.paper.height - foot + 0.01 && from_y > top + 0.01 {
+            // It does not fit here, so all of it starts the next sheet.
+            while out.len() > 0 && out[out.len() - 1].block >= start { let _ = out.try_pop() }
+            left.push(look.paper.height - foot - from_y.max(from_side))
+            top = foot
+            y = top
+            side_end = 0.0
+            i = start
+            until = i
+        }
+    }
+    Landing { sheets: left.len() + 1, y: y.max(side_end), left: move left }
+}
+
+fn Press.rows_of(p: Press, i: u64, width: f64) -> Vec<Reach> { p.measured[i].rows(width, false) }
+
+/// How wide `says` is on one line, as body sizes.
+fn Press.wide(mut p: Press, says: Vec<Say>, look: Layout, accent: u32) -> f64 needs { Sys, mac.Cf } {
+    if says.is_empty() { return 0.0 }
+    let i = p.para(says, look.family, accent)
+    p.measured[i].natural() / REF
+}
+
+/// What does not change while the lines are chosen: how large the name is, and in which language.
+fn Press.shape(mut p: Press, doc: resume.Doc, look: Layout, accent: u32, height: f64) -> Shape needs { Sys, mac.Cf } {
+    let slip = height < SLIP
+    let most = if slip { look.called.scale.min(if look.called.scale > 4.0 { 2.6 } else { 2.0 }) } else { look.called.scale }
+    let ems = p.wide([name_say(doc, look, most)], look, accent) / most
+    // However open the page gets, a long name stays on one line.
+    let narrow = std.f64.INFINITY
+    for a in look.air { narrow = narrow.min((look.paper.width - a.side * 2.0) / a.size - 0.1) }
+    let called = if ems > 0.0 { (look.wide / ems).min(most).max(1.8).min((narrow / ems).max(1.3)) } else { most }
+    let room = (look.paper.width - look.air[2].side * 2.0) / look.air[2].size
+    let unlinked = slip && p.wide(contact_says(doc, look, true), look, accent) > room
+    let beside = slip && look.align is .Left && ems * called + p.wide(contact_says(doc, look, !unlinked), look, accent) + 3.0 < room
+    Shape { slip, called, beside, unlinked, words: tongue(doc) }
+}
+
+/// One way of filling a page.
+priv struct Try { look: Layout, blocks: Vec<Block>, paras: Vec<u64>, rail: f64, height: f64 }
+
+fn Press.try_on(mut p: Press, doc: resume.Doc, order: Vec<str>, n: u64, look: Layout, shape: Shape, accent: u32, height: f64) -> Try needs { Sys, mac.Cf } {
+    let blocks = compose_in(doc, on_page(order, n), look, shape)
+    let paras = p.spread(blocks, look, accent)
+    Try { look: look.clone(), blocks: move blocks, paras: move paras, rail: if shape.slip { 0.0 } else { look.rail }, height }
+}
+
+fn Press.fits(p: Press, y: Try, t: f64) -> bool {
+    let none: Vec<Placed> = []
+    let a = y.look.at(t, y.height)
+    let l = p.set(y.blocks, y.paras, y.rail, y.look, a, y.height, false, mut none)
+    let most: u64 = if y.height > y.look.paper.height { 2 } else { 1 }
+    l.sheets < most || (l.sheets == most && l.y <= y.end(a) + 0.01)
+}
+
+/// How far down the last sheet lines may go.
+fn Try.end(y: Try, a: Air) -> f64 { if y.height > y.look.paper.height { y.height - y.look.paper.height - a.top.min(y.look.air[1].top) } else { y.height - a.top.min(y.look.air[2].top) } }
+
+/// The page `height` points tall that says the most of `order`, whose ids run from the most important.
+pub fn Press.fit(mut p: Press, doc: resume.Doc, order: Vec<str>, look: Layout, accent: u32, height: f64) -> Fitted needs { Sys, mac.Cf } {
+    if p.measured.len() > KEPT { p.forget() }
+    let shape = p.shape(doc, look, accent, height)
+    let all = p.try_on(doc, order, order.len(), look, shape, accent, height.min(look.paper.height))
+    // A second sheet has to be needed, and tall enough to hold something.
+    let two = height >= look.paper.height + SECOND && !p.fits(all, 1.0)
+    if two {
+        shape.split = true
+        all = p.try_on(doc, order, order.len(), look, shape, accent, height)
+    }
+    let tall = if two { height } else { height.min(look.paper.height) }
+    all.height = tall
+    let shown = order.len()
+    if !p.fits(all, 0.0) {
+        let lo: u64 = 0
+        let hi = order.len()
+        while lo + 1 < hi {
+            let mid = (lo + hi) / 2
+            if p.fits(p.try_on(doc, order, mid, look, shape, accent, tall), 0.0) { lo = mid } else { hi = mid }
+        }
+        shown = lo
+        all = p.try_on(doc, order, lo, look, shape, accent, tall)
+    }
+    let t0 = 0.0
+    let t1 = if two { 2.0 } else { 3.0 }
+    if p.fits(all, t1) { t0 = t1 } else {
+        for _ in 0..10 {
+            let t = (t0 + t1) / 2.0
+            if p.fits(all, t) { t0 = t } else { t1 = t }
+        }
+    }
+    let a = look.at(t0, tall)
+    let placed: Vec<Placed> = []
+    let land = p.set(all.blocks, all.paras, all.rail, look, a, tall, true, mut placed)
+    let spare = all.end(a) - land.y
+    settle(mut placed, all.blocks, land, a, if two { 0.0 } else if shape.slip { spare.max(0.0) * 0.5 } else { 0.0 })
+    if reads_left(doc.contact.name) { for i in 0..placed.len() { placed[i] = mirrored(placed[i], look.paper.width) } }
+    Fitted { blocks: std.mem.take(mut all.blocks), lines: move placed, sheets: land.sheets, shown, spare, height, paper: look.paper }
+}
+
+/// Spreads what is left of a full sheet over the spaces between its entries, so its last line sits on
+/// the margin, and moves a page with little on it `down`.
+priv fn settle(mut lines: Vec<Placed>, blocks: Vec<Block>, land: Landing, a: Air, down: f64) {
+    let gaps = Vec.filled<f64>(land.sheets, 0.0)
+    for pass in 0..2 {
+        let sheet = std.u64.MAX
+        let last: u64 = std.u64.MAX
+        let sum: f64 = 0.0
+        for i in 0..lines.len() {
+            let l = lines[i]
+            if l.sheet != sheet { sheet = l.sheet; sum = 0.0; last = l.block }
+            while last < l.block { last += 1; sum += blocks[last].gap * a.gap }
+            if pass == 0 { gaps[sheet] = sum }
+            else if sheet + 1 < land.sheets && gaps[sheet] > 0.0 { lines[i].y += sum * (land.left[sheet] / gaps[sheet]).max(0.0).min(0.7) }
+            else { lines[i].y += down }
+        }
+    }
+}
+
+/// The same line on a page that reads from the right.
+priv fn mirrored(l: Placed, wide: f64) -> Placed {
+    let x = wide - l.x - l.width
+    Placed { x, rule_x: wide - l.x - l.rule_x - l.rule_width - x, ..l }
+}
+
+priv fn on_page(order: Vec<str>, n: u64) -> Set<str> {
+    let on: Set<str> = Set.new()
+    for i in 0..n { let _ = on.insert(order[i].clone()) }
+    on
+}
+
+/// `5` is `kCGImageAlphaNoneSkipLast`: every pixel opaque, the fourth byte unused.
+priv const OPAQUE: u32 = 5
+priv const RULE: u32 = 0x8C8C8C
+
+/// A line drawn somewhere other than its place: on its way there, or fading.
+@derive(Copy)
+pub struct Ghost { pub line: Placed, pub x: f64, pub y: f64, pub size: f64, pub fade: f64 }
+
+/// Draws `lines` on a sheet `wide` by `tall` points, as a picture `width` pixels wide.
+pub fn Press.paint(mut p: Press, lines: Vec<Ghost>, wide: f64, tall: f64, width: u64) -> mac.Picture needs { Sys, mac.Cf } {
+    let k = width.to_f64() / wide
+    let height = (tall * k).round().max(1.0).to_u64()
+    let rgba = Vec.filled<u8>(width * height * 4, 255)
+    let name = cf_text("kCGColorSpaceSRGB")
+    defer mac.Cf.release(name)
+    let space = Sys.color_space(name)
+    defer mac.Cf.release(space)
+    if Sys.bitmap(mut rgba, width, height, 8, width * 4, space, OPAQUE) is .Some(c) {
+        Sys.scale(c, k, k)
+        for g in lines { p.draw_line(c, g, tall) }
+        mac.Cf.release(c)
+    }
+    mac.Picture { width, height, rgba: move rgba }
+}
+
+fn Press.draw_line(mut p: Press, c: mac.Obj, g: Ghost, tall: f64) needs { Sys, mac.Cf } {
+    let line = p.line(g.line.para, Reach { from: g.line.from, to: g.line.to, x: g.line.start, width: 0.0 })
+    let k = g.size / REF
+    Sys.save(c)
+    if g.fade < 1.0 { Sys.alpha(c, g.fade.max(0.0)) }
+    Sys.shift(c, g.x, tall - g.y)
+    if g.line.rule > 0.0 {
+        let grey = (RULE & 255).to_f64() / 255.0
+        let color = Sys.color(grey, grey, grey, 1.0)
+        Sys.fill_color(c, color)
+        Sys.fill(c, mac.rect(g.line.rule_x, 0.0 - g.line.rule_y - g.line.rule, g.line.rule_width, g.line.rule))
+        mac.Cf.release(color)
+    }
+    Sys.scale(c, k, k)
+    Sys.text_at(c, 0.0, 0.0)
+    Sys.line_draw(line, c)
+    Sys.restore(c)
+}
+
+/// The lines of sheet `at`, each in its place.
+pub fn Fitted.still(f: Fitted, at: u64) -> Vec<Ghost> { [Ghost { line: l, x: l.x, y: l.y, size: l.size, fade: 1.0 } for l in f.lines if l.sheet == at] }
+
+/// A finished sheet.
+pub fn Press.sheet(mut p: Press, f: Fitted, at: u64, width: u64) -> mac.Picture needs { Sys, mac.Cf } { p.paint(f.still(at), f.paper.width, f.paper.sheet(f.height, at), width) }

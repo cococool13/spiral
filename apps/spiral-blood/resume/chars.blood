@@ -1,4 +1,4 @@
-/// The questions the parser and the gate ask about characters, answered for all of Unicode the way
+/// The questions the parser and the edits ask about characters, answered for all of Unicode the way
 /// the first Spiral answered them. Offsets are bytes.
 namespace resume.chars
 

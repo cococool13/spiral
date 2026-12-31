@@ -20,13 +20,44 @@ priv fn read_font(d: Node, names: Map<str, u32>) -> Type needs { ReadSys, Sys, m
     }
     if kind == "Type3" && array_in(d, c"FontMatrix") is .Some(m) { f.scale = matrix_of(numbers_at(m)).a }
     if stream_in(d, c"ToUnicode") is .Some(s) { read_map(mut f, unpacked(s)) }
+    weigh(mut f, d)
     // "ﬁrst" is one character short of "first", and nobody searches for it.
     let joined: Vec<(u32, u64)> = []
     for (code, text) in f.text.entries() { for i in 0..LIGATURES.len() { if text == LIGATURES[i].0 { joined.push((code, i)) } } }
+    let plain: Vec<(u32, str)> = []
+    for (code, text) in f.text.entries() {
+        if text.len() != 3 { continue }
+        let c = std.text.decode_char(text, 0).c
+        if c >= 0x2F00 && c < 0x2F00 + (RADICALS.len() / 3).to_u32() {
+            let at = (c - 0x2F00).to_u64() * 3
+            plain.push((code, RADICALS[at..at + 3].clone()))
+        }
+    }
+    for p in plain { f.text.insert(p.0, p.1.clone()) }
     for j in joined { f.text.insert(j.0, LIGATURES[j.1].1.clone()) }
     f
 }
-priv const LIGATURES: [(str, str); 7] = [("ﬀ", "ff"), ("ﬁ", "fi"), ("ﬂ", "fl"), ("ﬃ", "ffi"), ("ﬄ", "ffl"), ("ﬅ", "st"), ("ﬆ", "st")]
+/// How the letters look, from the name of the font and what the file says about it.
+priv fn weigh(mut f: Type, d: Node) needs { ReadSys } {
+    let below: Option<Node> = .None
+    if array_in(d, c"DescendantFonts") is .Some(list) { let _ = ReadSys.dict_at(list, 0, mut below) }
+    let about = dict_in(below ?? d, c"FontDescriptor")
+    let name = std.text.lower(name_in(d, c"BaseFont"))
+    if about is .Some(a) && name == "" { name = std.text.lower(name_in(a, c"FontName")) }
+    let flags = if about is .Some(a) { (number_in(a, c"Flags") ?? 0.0).max(0.0).min(4.0e9).to_u64() } else { 0 }
+    let weight = if about is .Some(a) { number_in(a, c"FontWeight") ?? 0.0 } else { 0.0 }
+    let light = name.contains("semilight") || name.contains("demilight")
+    for word in ["bold", "black", "heavy", "demi", "cmbx", "medi", "-bd", "semibd"] { f.bold = f.bold || (name.contains(word) && !light && !name.contains("medium")) }
+    f.bold = f.bold || weight >= 600.0 || flags & 262_144 != 0
+    f.italic = name.contains("ital") || name.contains("obli") || name.contains("slant") || flags & 64 != 0
+    for word in ["wingding", "webding", "symbol", "dingbat", "fontawesome", "icons"] { f.pictures = f.pictures || (name.contains(word) && !name.contains("segoe")) }
+}
+
+/// The characters a font maps to the radicals of a dictionary, U+2F00 on, when the page means the words
+/// they are drawn like: "4⽉" for "4月".
+const RADICALS: str = "一丨丶丿乙亅二亠人儿入八冂冖冫几凵刀力勹匕匚匸十卜卩厂厶又口囗土士夂夊夕大女子宀寸小尢尸屮山巛工己巾干幺广廴廾弋弓彐彡彳心戈戶手支攴文斗斤方无日曰月木欠止歹殳毋比毛氏气水火爪父爻爿片牙牛犬玄玉瓜瓦甘生用田疋疒癶白皮皿目矛矢石示禸禾穴立竹米糸缶网羊羽老而耒耳聿肉臣自至臼舌舛舟艮色艸虍虫血行衣襾見角言谷豆豕豸貝赤走足身車辛辰辵邑酉釆里金長門阜隶隹雨靑非面革韋韭音頁風飛食首香馬骨高髟鬥鬯鬲鬼魚鳥鹵鹿麥麻黃黍黑黹黽鼎鼓鼠鼻齊齒龍龜龠"
+
+priv const LIGATURES: [(str, str); 9] = [("\u{f001}", "fi"), ("\u{f002}", "fl"), ("ﬀ", "ff"), ("ﬁ", "fi"), ("ﬂ", "fl"), ("ﬃ", "ffi"), ("ﬄ", "ffl"), ("ﬅ", "st"), ("ﬆ", "st")]
 
 priv fn wide_widths(mut f: Type, d: Node) needs { ReadSys } {
     f.other_width = 1000.0
@@ -213,3 +244,6 @@ priv fn code_of(s: Vec<u8>) -> u32 {
     for c in s { n = n << 8 | c.to_u32() }
     n
 }
+
+priv fn cf_text(text: str) -> mac.Obj needs { Sys } { Sys.text(.None, text, UTF8, false) }
+priv const UTF8: u32 = 0x08000100

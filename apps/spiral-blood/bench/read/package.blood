@@ -1,0 +1,11 @@
+/// Reads a folder of resumes from the command line. Never shipped.
+Package {
+    name: "read_folder"
+    entry: "read_folder.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "paper", allow_ffi: true }
+        Dep { name: "resume" }
+    ]
+}

@@ -16,8 +16,6 @@ const LOG = [
   ["09:41", "Asked GitHub once for a newer build. Turn this off in Settings"],
   ["09:42", "Searched and downloaded wallpapers from the source you picked"],
   ["10:03", "Sent an anonymous usage count. Turn this off in Settings"],
-  ["10:10", "Sent resume bullets to a model, only if you added your own key"],
-  ["10:12", "Downloaded an offline model from Hugging Face, only if you asked for one"],
 ] as const;
 
 export default function PriceBand() {

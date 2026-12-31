@@ -1,0 +1,44 @@
+/// The sheets a page can be printed on.
+namespace press
+
+/// In points.
+@derive(Copy, Eq, Show)
+pub struct Paper { pub width: f64, pub height: f64 }
+
+pub const LETTER: Paper = Paper { width: 612.0, height: 792.0 }
+pub const A4: Paper = Paper { width: 595.276, height: 841.89 }
+
+/// Where printers hold Letter. Everywhere else they hold A4.
+priv const ON_LETTER: [str; 17] = ["US", "CA", "MX", "PR", "PH", "CO", "CL", "VE", "CR", "GT", "SV", "HN", "NI", "PA", "DO", "BZ", "BO"]
+
+/// Heights worth stopping at: three lines, half a page, one page, two.
+pub fn Paper.stops(p: Paper) -> [f64; 4] { [116.0, p.height / 2.0, p.height, p.height * 2.0] }
+
+/// `height` as it was meant when the page was made for the other paper: one whole page stays one whole page.
+pub fn Paper.meant(p: Paper, height: f64) -> f64 {
+    for other in [LETTER, A4] {
+        for i in 0..4u64 { if (other.stops()[i] - height).abs() < 0.5 { return p.stops()[i] } }
+    }
+    height.min(p.height * 2.0)
+}
+
+/// How tall sheet `at` is. The last one ends where the page was dragged to.
+pub fn Paper.sheet(p: Paper, height: f64, at: u64) -> f64 { (height - at.to_f64() * p.height).min(p.height).max(0.0) }
+
+/// The paper of a place, by a locale such as "en_NL" or "zh-Hans_CN@calendar=gregorian".
+fn paper_for(locale: str) -> Paper {
+    let place = locale[(locale.find("_") ?? return LETTER) + 1..]
+    let code = place[..place.find("@") ?? place.len()]
+    if ON_LETTER.any({ r => code == r }) { LETTER } else { A4 }
+}
+
+/// The paper of the region this Mac is set to.
+pub fn paper_here() -> Paper needs { Sys, mac.Cf } {
+    let here = Sys.locale()
+    defer mac.Cf.release(here)
+    let out: [u8; 64] = [0; 64]
+    if !Sys.text_bytes(Sys.locale_name(here), mut out, 64, UTF8) { return LETTER }
+    let n: u64 = 0
+    while n < 63 && out[n] != 0 { n += 1 }
+    paper_for(std.bytes.to_str(out[0..n]) ?? "")
+}

@@ -1,0 +1,108 @@
+/// `readback FONTS OUT CAREER.json...` writes, for each career and height, the page as the screen shows
+/// it, both files, and what the page says.
+namespace readback
+
+/// `HEIGHTS=116,1000` asks for other ones.
+const HEIGHTS: str = "396,792,1584"
+
+@derive(std.Json)
+struct Row { sheet: u64, x: f64, y: f64, width: f64, size: f64, height: f64, beside: bool, text: str }
+@derive(std.Json)
+struct Fact { spot: str, text: str }
+@derive(std.Json)
+struct Page { style: str, height: f64, sheets: u64, facts: Vec<Fact>, rows: Vec<Row>, pdf_ms: f64, word_ms: f64 }
+
+/// A record as the page itself ranks it, with the parts it has no opinion on last.
+fn order(d: resume.Doc) -> Vec<str> {
+    let out: Vec<str> = ["contact"]
+    for k in 0..40 {
+        for r in d.experience {
+            if k == 0 { out.push(r.id.clone()) }
+            if k < r.bullets.len() { out.push(r.bullets[k].id.clone()) }
+        }
+        if k == 0 { for s in d.education { out.push(s.id.clone()) } }
+        if k == 1 {
+            out.push("skills"); out.push("summary")
+            for s in d.education { for b in s.notes { out.push(b.id.clone()) } }
+            for e in d.extras {
+                out.push(e.id.clone())
+                for b in e.lines { out.push(b.id.clone()) }
+                for r in e.entries { out.push(r.id.clone()); for b in r.bullets { out.push(b.id.clone()) } }
+            }
+            out.push("awards")
+        }
+        if k == 2 { for r in d.projects { out.push(r.id.clone()); for b in r.bullets { out.push(b.id.clone()) } } }
+        if k == 3 { for r in d.leadership { out.push(r.id.clone()); for b in r.bullets { out.push(b.id.clone()) } } }
+    }
+    out.push("interests")
+    out
+}
+
+fn numbered(mut lines: Vec<resume.Bullet>, section: str, i: u64) { for k in 0..lines.len() { lines[k].id = resume.bullet_id(section, i, k) } }
+fn named(mut roles: Vec<resume.Role>, section: str, from: u64) {
+    for i in 0..roles.len() { roles[i].id = resume.entry_id(section, from + i); numbered(mut roles[i].bullets, section, from + i) }
+}
+
+/// The records come without ids, which reading a file would have given them.
+fn numbered_all(mut d: resume.Doc) {
+    named(mut d.experience, "exp", 0)
+    named(mut d.projects, "proj", 0)
+    named(mut d.leadership, "lead", 0)
+    for i in 0..d.education.len() { d.education[i].id = resume.entry_id("edu", i); numbered(mut d.education[i].notes, "edu", i) }
+    let n: u64 = 0
+    for i in 0..d.extras.len() {
+        d.extras[i].id = resume.entry_id("more", n)
+        numbered(mut d.extras[i].lines, "more", n)
+        named(mut d.extras[i].entries, "more", n + 1)
+        n += 1 + d.extras[i].entries.len()
+    }
+}
+
+fn ppm(p: mac.Picture) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_str("P6 ${p.width} ${p.height} 255\n")
+    for i in 0..p.width * p.height { for k in 0..3u64 { out.push(p.rgba[i * 4 + k]) } }
+    out
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, resume.Unreadable, press.NoFaces } {
+    provide { press.Sys, mac.Cf, std.sys.Host } {
+        let args = std.os.args()
+        let fonts = args[0].clone()
+        let to = args[1].clone()
+        let paper = if std.sys.Env.var("ON") == .Some("a4") { press.A4 } else { press.LETTER }
+        let p = press.Press.open(fonts)?
+        for file in args.view_of()[2..] {
+            let text = std.text.from_utf8_lossy(std.sys.Fs.read(file)?)
+            let doc = resume.read_stored(std.bytes.of_str("{\"doc\":$text}"), file)?.doc
+            numbered_all(mut doc)
+            let ids = order(doc)
+            let stem = (std.path.file_name(file) ?? file).replace(".json", "")
+            for id in press.STYLES {
+                let look = press.Layout { paper, ..press.style(id) }
+                for tall in (std.sys.Env.var("HEIGHTS") ?? HEIGHTS).split(",") {
+                    let h = (std.num.parse_u64(tall) ?? 792).to_f64()
+                    let f = p.fit(doc, ids, look, press.accent("oxblood"), h * paper.height / 792.0)
+                    let at = std.path.join(to, "$stem-${look.id}-${h.to_u64()}")
+                    let a = std.sys.Clock.now()
+                    let pdf = p.pdf(f, doc)
+                    let b = std.sys.Clock.now()
+                    let word = p.word(f, doc)
+                    let c = std.sys.Clock.now()
+                    std.sys.Fs.write("$at.pdf", pdf)?
+                    std.sys.Fs.write("$at.docx", word)?
+                    let page = Page { style: look.id.clone(), height: h, sheets: f.sheets, facts: [], rows: [], pdf_ms: (b - a).to_f64() / 1_000_000.0, word_ms: (c - b).to_f64() / 1_000_000.0 }
+                    for b in f.blocks {
+                        if b.name == "title" { page.facts.push(Fact { spot: "heading", text: b.says[0].text.clone() }) }
+                        for s in b.says { if !s.spot.is_empty() { page.facts.push(Fact { spot: s.spot.clone(), text: s.text.clone() }) } }
+                    }
+                    for l in f.lines { page.rows.push(Row { sheet: l.sheet, x: l.x, y: l.y, width: l.width, size: l.type_size, height: l.height, beside: !(f.blocks[l.block].place is .Body), text: p.words(f, l) }) }
+                    std.sys.Fs.write("$at.json", std.bytes.of_str(std.json.encode(page)))?
+                    if std.sys.Env.var("PIXELS") is .Some(_) { for s in 0..f.sheets { std.sys.Fs.write("$at-$s.ppm", ppm(p.sheet(f, s, 1224)))? } }
+                }
+            }
+        }
+        p.close()
+    }
+    0
+}
