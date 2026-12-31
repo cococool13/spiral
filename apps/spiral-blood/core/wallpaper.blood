@@ -1,30 +1,8 @@
 namespace core
 
-/// Something the person can act on: `code` picks the sentence, `detail` fills it in.
+/// Something that went wrong: `code` says what, `detail` fills it in.
 @derive(Eq, Show)
 pub struct UserError { pub code: str, pub detail: str = "" }
-
-@derive(Copy, Eq, Show)
-pub enum Categories { All, General, Anime, People }
-
-@derive(Copy, Eq, Show)
-pub enum Sorting { Toplist, Relevance }
-
-@derive(Copy, Eq, Show)
-pub struct Size { pub width: u64, pub height: u64 }
-
-@derive(Eq, Show)
-pub struct Query {
-    pub text: str = ""
-    pub categories: Categories = .All
-    pub sorting: Sorting = .Toplist
-    pub source: SourceFilter = .Wallhaven
-    pub page: u64 = 1
-    /// Ask only for pictures at least as large as the largest screen.
-    pub fit: bool = false
-    /// One of `PALETTE`'s values. Only Wallhaven searches by colour.
-    pub color: Option<str> = .None
-}
 
 /// Who made a picture and on what terms.
 @derive(Eq, Show, std.Json)
@@ -34,7 +12,7 @@ pub struct Credit {
     @std.Json(omit_empty: true) pub page: Option<str> = .None
 }
 
-/// A picture as a source describes it, kept on disk so it can be set again.
+/// A picture and where its files are.
 @derive(Eq, Show, std.Json)
 pub struct Item {
     pub id: str
@@ -46,87 +24,14 @@ pub struct Item {
     @std.Json(omit_empty: true) pub credit: Option<Credit> = .None
 }
 
-@derive(Eq, Show, std.Json)
-pub struct Page {
-    pub v: u64 = 1
-    pub page: u64
-    @std.Json(rename: "lastPage") pub last_page: u64
-    pub items: Vec<Item>
-    /// Ids of sources that did not answer for this page; the rest still show.
-    @std.Json(omit_empty: true) pub unavailable: Vec<str> = []
-}
-
-pub fn Page.at(page: u64, last: u64, move items: Vec<Item>) -> Page {
-    Page { page, last_page: std.num.max(last, page), items: move items }
-}
-
-/// The furthest page any search may ask for.
-pub const MAX_PAGE: u64 = 500
-
-pub const PREFIXES: str = "wnecambsrgtjyof"
-
-pub const LANDSCAPE: str = "16x9,16x10,21x9"
-
-/// One value of Wallhaven's colour filter, with the name a screen reader says.
-pub struct Colour {
-    pub hex: str
-    pub name: str
-}
-
-/// Wallhaven's colour search accepts exactly these values.
-pub const PALETTE: [Colour; 29] = [
-    Colour { hex: "660000", name: "Dark red" }
-    Colour { hex: "990000", name: "Red brown" }
-    Colour { hex: "cc0000", name: "Red" }
-    Colour { hex: "cc3333", name: "Brick" }
-    Colour { hex: "ea4c88", name: "Pink" }
-    Colour { hex: "993399", name: "Purple" }
-    Colour { hex: "663399", name: "Violet" }
-    Colour { hex: "333399", name: "Indigo" }
-    Colour { hex: "0066cc", name: "Blue" }
-    Colour { hex: "0099cc", name: "Sky blue" }
-    Colour { hex: "66cccc", name: "Teal" }
-    Colour { hex: "77cc33", name: "Lime" }
-    Colour { hex: "669900", name: "Green" }
-    Colour { hex: "336600", name: "Forest" }
-    Colour { hex: "666600", name: "Olive" }
-    Colour { hex: "999900", name: "Mustard" }
-    Colour { hex: "cccc33", name: "Yellow green" }
-    Colour { hex: "ffff00", name: "Yellow" }
-    Colour { hex: "ffcc33", name: "Gold" }
-    Colour { hex: "ff9900", name: "Orange" }
-    Colour { hex: "ff6600", name: "Deep orange" }
-    Colour { hex: "cc6633", name: "Rust" }
-    Colour { hex: "996633", name: "Brown" }
-    Colour { hex: "663300", name: "Dark brown" }
-    Colour { hex: "000000", name: "Black" }
-    Colour { hex: "999999", name: "Grey" }
-    Colour { hex: "cccccc", name: "Light grey" }
-    Colour { hex: "ffffff", name: "White" }
-    Colour { hex: "424153", name: "Slate" }
-]
-
-/// A letter from `PREFIXES`, a dash, then letters and digits. Only sources other than Wallhaven
-/// may carry `_` and `-` from their own ids; never `/` or `.`.
+/// A source's letter, a dash, then letters, digits, `_` and `-`; never `/` or `.`.
 pub fn id_ok(id: str) -> bool {
-    if id.len() < 3 || id.len() > 98 || id.byte(1) != '-' { return false }
-    let letter = id.byte(0)
-    let known = false
-    for i in 0..PREFIXES.len() { if PREFIXES.byte(i) == letter { known = true } }
-    if !known { return false }
+    if id.len() < 3 || id.len() > 98 || id.byte(1) != '-' || source_of(id).is_none() { return false }
     for i in 2..id.len() {
         let c = id.byte(i)
-        let extra = letter != 'w' && (c == '_' || c == '-')
-        if !std.text.is_ascii_alnum(c) && !extra { return false }
+        if !std.text.is_ascii_alnum(c) && c != '_' && c != '-' { return false }
     }
     true
-}
-
-/// The item, unless its id is odd or one of its URLs is not on its own source's hosts.
-pub fn Item.checked(move item: Item) -> Option<Item> {
-    if !id_ok(item.id) { return .None }
-    let .Some(s) = source_of(item.id) else { return .None }
-    if s.owns(item.thumb_small) && s.owns(item.thumb_large) && s.owns(item.full) { .Some(move item) } else { .None }
 }
 
 /// `jpg`, `png` or `webp`, from the bytes themselves.
@@ -137,44 +42,4 @@ pub fn image_ext(b: [u8]) -> Option<str> {
         return .Some("webp")
     }
     .None
-}
-
-/// The first page anyone sees: this month's best, sized for the screen.
-pub fn Query.is_home(q: Query) -> bool {
-    q.text.is_empty() && q.categories is .All && q.sorting is .Toplist && q.source is .Wallhaven && q.color.is_none()
-}
-
-/// The search as it may be sent: words trimmed to 120 characters, a real page, a colour Wallhaven
-/// knows.
-pub fn Query.checked(q: Query) -> Query fails { UserError } {
-    if q.page == 0 || q.page > MAX_PAGE { fail UserError { code: "bad_request" } }
-    let out = q.clone()
-    out.text = q.text.trim()
-    if std.text.char_count(out.text) > 120 {
-        let end: u64 = 0
-        for _i in 0..120 { end += std.text.scalar_len(out.text.byte(end)) }
-        out.text = out.text[..end].clone()
-    }
-    if q.color is .Some(raw) {
-        let hex = std.text.ascii_lower_str(raw.trim())
-        if hex.is_empty() { out.color = .None }
-        else if PALETTE.any({ c => c.hex == hex }) { out.color = .Some(hex) }
-        else { fail UserError { code: "bad_request" } }
-    }
-    out
-}
-
-/// The search words, or a subject to show when there are none.
-pub fn Query.text_or(q: Query, subject: str) -> str { if q.text.is_empty() { subject.clone() } else { q.text.clone() } }
-
-/// `Thomas Cole, Distant View of Niagara Falls, 1830`: how a museum's work is credited.
-pub fn work_line(maker: str, title: str, date: Option<str>) -> str {
-    if date is .Some(d) && !d.is_empty() { return "$maker, $title, ${plain_text(d, 40)}" }
-    "$maker, $title"
-}
-
-/// The text under `key`, or nothing when it is missing or not text.
-pub fn text_at(v: std.json.Value, key: str) -> str {
-    if v.get_view(key) is .Some(found) { return found.as_str() ?? "" }
-    ""
 }

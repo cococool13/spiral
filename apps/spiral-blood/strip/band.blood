@@ -30,7 +30,7 @@ pub struct Shot {
     pub huge: str = ""
 }
 
-// In points, as tried and chosen in `demo/strip.blood`.
+// In points.
 priv const TALL: f64 = 168.0
 priv const GAP: f64 = 10.0
 priv const FOOT: f64 = 14.0

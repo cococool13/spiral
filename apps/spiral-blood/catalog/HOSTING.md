@@ -16,7 +16,10 @@ Prices and rules were read the same day.
    The app has no cookie jar, and a challenge would count as a damaged file.
 7. Settings (`prefs/settings_view.blood`) and `collection/app/privacy/page.tsx` name the host. Put a new one there too.
 
-**Order:** upload new groups first, then ship the shelf that names them. Never change or delete a group, because
+8. **`stock-<sha256>.tgz`**, what the app ships besides its code. `stock.sh` makes and sends it, and `stock.sha256` in git
+   says which one a build takes.
+
+**Order:** upload new groups first (`upload.py`), then `stock.sh`, then commit `stock.sha256` and ship. Never change or delete a group, because
 older apps still ask for it. The exception is a picture that has to go: delete its file, purge its address from the
 cache, delete it here and pack again. Older apps then get that picture from its own source.
 

@@ -149,11 +149,7 @@ export default function Landing({ children }: { children: ReactNode }) {
               className="panel"
               hidden={product !== p.id}
             >
-              {p.id === "wallpaper" ? (
-                <WallpaperStage active={product === "wallpaper"} />
-              ) : (
-                <ResumeStage />
-              )}
+              {p.id === "wallpaper" ? <WallpaperStage /> : <ResumeStage />}
             </div>
           ))}
         </section>

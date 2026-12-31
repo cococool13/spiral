@@ -17,58 +17,24 @@ priv shareable service Asked { fn urls() -> Vec<str> }
 priv fn answer(status: i64, body: str) -> mac.Response { mac.Response { status, body: std.bytes.of_str(body) } }
 priv fn moved(to: str) -> mac.Response { mac.Response { status: 302, location: to.clone() } }
 priv fn jpeg() -> mac.Response { mac.Response { status: 200, body: [0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0] } }
-priv fn picture() -> core.Item {
-    core.Item { id: "w-abc", resolution: "1x1", thumb_small: "https://th.wallhaven.cc/s.jpg", thumb_large: "https://th.wallhaven.cc/l.jpg", full: "https://w.wallhaven.cc/f.jpg" }
+/// The `n`th picture, on a host of its own source.
+priv fn wall(n: u64) -> core.Item {
+    let url = "https://upload.wikimedia.org/$n.jpg"
+    core.Item { id: "c-$n", resolution: "1920x1080", thumb_small: url.clone(), thumb_large: url.clone(), full: url }
 }
-priv const PAGE: str = "{\"data\":[],\"meta\":{\"current_page\":1,\"last_page\":1}}"
-
-test "a second search within a day asks nobody, and both requests are logged once" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        let root = t.path()
-        provide { mac.Http.Table([("https://wallhaven.cc/api", answer(200, PAGE))]) } {
-            provide { engine.Net.Live(root.clone()) } {
-                let _ = engine.search(root, core.Query { text: "cat" }, .None)?
-                let _ = engine.search(root, core.Query { text: "cat" }, .None)?
-            }
-            assert Asked.urls().len() == 1
-        }
-        let log = std.sys.Fs.read_text(std.path.join(root, "activity.jsonl"))?
-        assert log.count("\n") == 1
-        assert log.contains("\"host\":\"wallhaven.cc\"")
-        assert !log.contains("cat")
-    }
-}
-
-test "an unreadable answer is not kept" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        let root = t.path()
-        provide { mac.Http.Table([("https://wallhaven.cc/api", answer(200, "<html>"))]) } {
-            provide { engine.Net.Live(root.clone()) } {
-                for _i in 0..2 {
-                    let code = try { let _ = engine.search(root, core.Query {}, .None)?; "ok" } catch { core.UserError { code, .. } => code }
-                    assert code == "bad_answer"
-                }
-            }
-            assert Asked.urls().len() == 2
-        }
-    }
-}
+priv fn need<T>(move found: Option<T>) -> T fails { NotFound } { match move found { .Some(v) => v, .None => fail NotFound {} } }
 
 test "a redirect off the allowlist is refused before it is asked" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("spiral")?
         defer std.test.TempDir.close_quiet(move t)
         let root = t.path()
-        provide { mac.Http.Table([("https://w.wallhaven.cc/f.jpg", moved("https://evil.example/f.jpg"))]) } {
+        provide { mac.Http.Table([("https://upload.wikimedia.org/1.jpg", moved("https://evil.example/f.jpg"))]) } {
             provide { engine.Net.Live(root.clone()) } {
-                let code = try { engine.full(root, picture())? } catch { core.UserError { code, .. } => code }
+                let code = try { engine.ahead(root, wall(1), 1920, 2)? } catch { core.UserError { code, .. } => code }
                 assert code == "bad_request"
             }
-            assert Asked.urls() == ["https://w.wallhaven.cc/f.jpg"]
+            assert Asked.urls() == ["https://upload.wikimedia.org/1.jpg"]
         }
     }
 }
@@ -78,569 +44,17 @@ test "a full picture lands once, and a page pretending to be one does not" {
         let t = std.test.TempDir.with_prefix("spiral")?
         defer std.test.TempDir.close_quiet(move t)
         let root = t.path()
-        provide { mac.Http.Table([("https://w.wallhaven.cc/f.jpg", moved("/g.jpg")), ("https://w.wallhaven.cc/g.jpg", jpeg()), ("https://th.wallhaven.cc/", answer(200, "<html>"))]) } {
+        provide { mac.Http.Table([("https://upload.wikimedia.org/1.jpg", moved("/g.jpg")), ("https://upload.wikimedia.org/g.jpg", jpeg()), ("https://upload.wikimedia.org/2.jpg", answer(200, "<html>"))]) } {
             provide { engine.Net.Live(root.clone()) } {
-                let path = engine.full(root, picture())?
-                assert path == std.path.join(root, "wallpapers/w-abc.jpg")
-                assert engine.full(root, picture())? == path
-                let code = try { let _ = engine.thumb(root, picture(), false)?; "ok" } catch { core.UserError { code, .. } => code }
+                let path = engine.ahead(root, wall(1), 1920, 2)?
+                assert path == std.path.join(root, "staging/1920/c-1.jpg")
+                assert engine.ahead(root, wall(1), 1920, 2)? == path
+                let code = try { let _ = engine.thumb(root, wall(2), false)?; "ok" } catch { core.UserError { code, .. } => code }
                 assert code == "bad_image"
-                engine.prune(root, [path.clone()])
-                assert std.sys.Fs.exists(path)?
-                engine.prune(root, [])
-                assert !std.sys.Fs.exists(path)?
-            }
-            assert Asked.urls().len() == 3
-        }
-    }
-}
-
-test "the forty-first search in a minute waits" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        let root = t.path()
-        provide { mac.Http.Table([("https://wallhaven.cc/api", answer(200, PAGE))]) } {
-            provide { engine.Net.Live(root.clone()) } {
-                let refused: u64 = 0
-                for i in 0..42 {
-                    try { let _ = engine.search(root, core.Query { text: "q$i" }, .None)? } catch { core.UserError { code, .. } => { assert code == "rate_limited"; refused += 1 } }
-                }
-                assert refused >= 1
-            }
-        }
-    }
-}
-
-priv fn fixture(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.read("engine/fixtures/$name")? }
-priv fn recorded(name: str) -> mac.Response needs { std.sys.Fs } fails { std.sys.IoError } { mac.Response { status: 200, body: fixture(name)? } }
-priv fn asked_for(f: core.SourceFilter, text: str, page: u64 = 1) -> core.Query { core.Query { source: f, text: text.clone(), page } }
-priv fn code_of(r: Result<core.Page, core.UserError>) -> str { match r { .Ok(_) => "ok", .Err(e) => e.code.clone() } }
-priv fn ids(items: [core.Item]) -> Vec<str> {
-    let out: Vec<str> = []
-    for i in items { out.push(i.id.clone()) }
-    out
-}
-priv fn wall(n: u64) -> core.Item {
-    core.Item { id: "w-$n", resolution: "1920x1080", thumb_small: "https://th.wallhaven.cc/small/$n.jpg", thumb_large: "https://th.wallhaven.cc/lg/$n.jpg", full: "https://w.wallhaven.cc/full/$n.jpg" }
-}
-priv fn need<T>(move found: Option<T>) -> T fails { NotFound } { match move found { .Some(v) => v, .None => fail NotFound {} } }
-priv fn by_id(items: [core.Item], id: str) -> core.Item fails { NotFound } { items[need(items.find_index({ i => i.id == id }))?].clone() }
-priv const GRADE: core.Size = core.WALLPAPER_GRADE
-priv const KEY: str = "abcdefghijklmnopqrstuvwxyz0123456789ABCD"
-
-test "wallhaven: the recorded colour search parses" {
-    provide { std.sys.Host } {
-        let page = core.wallhaven.parse(fixture("wallhaven_search.json")?)?
-        assert page.items.len() == 3
-        assert page.items[0].id == "w-og7vpm"
-        assert page.items[0].resolution == "3840x2160"
-        assert page.items[0].full.starts_with("https://w.wallhaven.cc/")
-    }
-}
-
-test "nasa: only landscape originals at wallpaper grade survive" {
-    provide { std.sys.Host } {
-        let q = asked_for(.Space, "nebula")
-        let page = core.nasa.parse(fixture("nasa_search.json")?, q, GRADE)?
-        // Four results: 2800x1400 landscape, 1072x708 too small, one without a size, one portrait.
-        assert ids(page.items) == ["n-PIA14417"]
-        let item = page.items[0]
-        assert item.resolution == "2800x1400"
-        assert item.full.ends_with("PIA14417~orig.jpg")
-        assert item.thumb_small.contains("~small")
-        assert item.thumb_large.contains("~medium")
-        let credit = need(item.credit.clone())?
-        assert credit.line == "NASA/JPL-Caltech/Harvard-Smithsonian CfA"
-        assert credit.licence == "Public domain unless the credit names someone else"
-        assert page.last_page == 4
-    }
-}
-
-test "nasa: a blank creator does not hide the photographer" {
-    provide { std.sys.Host } {
-        let text = std.text.from_utf8(fixture("nasa_search.json")?)?
-        let named = "\"secondary_creator\": \"NASA/JPL-Caltech/Harvard-Smithsonian CfA\""
-        assert text.contains(named)
-        for c in [("Bill Ingalls", "Bill Ingalls", "Public domain unless the credit names someone else"), (" ", "NASA/JPL", "Public domain (NASA)")] {
-            let body = text.replace(named, "\"secondary_creator\": \"\", \"photographer\": \"${c.0}\"")
-            let page = core.nasa.parse(std.bytes.of_str(body), asked_for(.Space, "nebula"), GRADE)?
-            let credit = need(page.items[0].credit.clone())?
-            assert credit.line == c.1
-            assert credit.licence == c.2
-        }
-    }
-}
-
-test "every search asks for free pictures of a default subject, on the right page" {
-    let empty = asked_for(.All, "", 2)
-    let nasa = core.nasa.search_url(empty)
-    assert nasa.contains("page=2") && nasa.contains("media_type=image") && nasa.contains("q=")
-    assert !nasa.contains("q=&")
-    let aic = core.aic.search_url(empty)
-    assert aic.contains("is_public_domain") && aic.contains("=true")
-    let cleveland = core.cleveland.search_url(asked_for(.Museums, "", 3))
-    assert cleveland.contains("cc0=1") && cleveland.contains("has_image=1") && cleveland.contains("skip=96")
-    let commons = std.url.parse(core.commons.search_url(asked_for(.Commons, "", 3), GRADE))?.query ?? ""
-    let words = std.url.query_param(commons, "gsrsearch")?
-    assert words.contains("incategory:Featured_pictures_on_Wikimedia_Commons")
-    assert words.contains("filew:>1919")
-    assert std.url.query_param(commons, "gsroffset")? == "100"
-    assert std.url.query_param(commons, "gsrsort")? == "create_timestamp_desc"
-    let fit = core.Query { text: "forest", color: .Some("336600"), fit: true }
-    let wallhaven = core.wallhaven.search_url(fit, .Some(core.Size { width: 3024, height: 1964 }))
-    assert wallhaven.contains("colors=336600") && wallhaven.contains("atleast=3024x1964") && wallhaven.contains("purity=100")
-    assert !core.smithsonian.search_url(empty).contains("api_key")
-}
-
-test "aic: public domain landscapes parse with capped image sizes" {
-    provide { std.sys.Host } {
-        let page = core.aic.parse(fixture("aic_search.json")?, asked_for(.Museums, "landscape"), GRADE)?
-        // 1832x2250 (Bierstadt) is portrait.
-        assert ids(page.items) == ["a-23119", "a-874", "a-90048", "a-68792", "a-138"]
-        let cole = page.items[2]
-        assert cole.resolution == "4000x3098"
-        assert cole.full == "https://www.artic.edu/iiif/2/18092196-50ae-3ff1-9205-1b3110e966c3/full/4000,/0/default.jpg"
-        let credit = need(cole.credit.clone())?
-        assert credit.line.starts_with("Thomas Cole, ")
-        assert credit.licence.starts_with("CC0")
-        assert page.last_page == 166
-    }
-}
-
-test "cleveland: CC0 landscapes use the print JPEG" {
-    provide { std.sys.Host } {
-        let page = core.cleveland.parse(fixture("cleveland_search.json")?, asked_for(.Museums, "landscape"), GRADE)?
-        // 1536x1931 is portrait; 1902x1536 is under wallpaper grade.
-        assert ids(page.items) == ["m-152006", "m-171296", "m-111066", "m-148739"]
-        let first = page.items[0]
-        assert first.resolution == "3400x2603"
-        assert first.full.ends_with("_print.jpg")
-        assert first.thumb_small.ends_with("_web.jpg")
-        let credit = need(first.credit.clone())?
-        assert credit.line.starts_with("Thomas Gainsborough")
-        assert credit.page == .Some("clevelandart.org/art/1984.59")
-        assert page.last_page == 34
-    }
-}
-
-test "bing: two archive pages give fifteen days without duplicates, and a word filters them" {
-    provide { std.sys.Host } {
-        assert (try core.bing.read(std.bytes.of_str("{}"))).is_err()
-        let days = core.bing.read(fixture("bing_archive_0.json")?)?
-        days.append_move(core.bing.read(fixture("bing_archive_7.json")?)?)
-        let page = core.bing.page(days, asked_for(.Bing, ""), GRADE)
-        assert page.items.len() == 15
-        let first = page.items[0]
-        assert first.id == "b-HangingBat_EN-US7714746725"
-        assert first.full == "https://www.bing.com/th?id=OHR.HangingBat_EN-US7714746725_UHD.jpg"
-        assert first.resolution == "3840x2160"
-        assert need(first.credit.clone())?.line.contains("Doug Gimesy")
-        assert page.last_page == 1
-        let autumn = core.bing.page(days, asked_for(.Bing, "autumn"), GRADE)
-        assert autumn.items.len() > 0 && autumn.items.len() < 15
-    }
-}
-
-test "commons: featured pictures carry licence and author and no tracking parameters" {
-    provide { std.sys.Host } {
-        let page = core.commons.parse(fixture("commons_featured.json")?, asked_for(.Commons, ""), GRADE)?
-        assert page.items.len() == 6
-        assert page.last_page == 2
-        assert page.items[0].id == "c-202062422"
-        assert page.items[0].resolution == "8000x4000"
-        for item in page.items {
-            assert !item.full.contains("?")
-            assert !item.thumb_small.contains("utm_")
-            let credit = need(item.credit.clone())?
-            assert credit.licence.starts_with("CC BY")
-            assert !credit.line.contains("<")
-            assert need(credit.page.clone())?.starts_with("commons.wikimedia.org/wiki/File:")
-        }
-    }
-    for ok in ["cc-by-sa-4.0", "cc0", "pd"] { assert core.commons.free(ok) }
-    for no in ["cc-by-nc-sa-4.0", "cc-by-nd-2.0", "fair use", ""] { assert !core.commons.free(no) }
-}
-
-test "esa: both lists keep landscape wallpapers and decode titles" {
-    provide { std.sys.Host } {
-        let webb = core.esa.parse(core.esa.SITES[0], fixture("esa_webb_list.html")?, GRADE)?
-        assert !webb.full
-        let first = by_id(webb.items, "e-webb_weic2425a")?
-        // 8588x5617 comes down to the 4000-wide publication JPEG.
-        assert first.resolution == "4000x2616"
-        assert first.full == "https://cdn.esawebb.org/archives/images/publicationjpg/weic2425a.jpg"
-        assert first.title == .Some("NGC 602 (NIRCam and MIRI image)")
-        // The 30866x38204 portrait of IC 348 is not a wallpaper.
-        assert !webb.items.any({ i => i.id == "e-webb_weic2619a" })
-
-        let hubble = core.esa.parse(core.esa.SITES[1], fixture("esa_hubble_list.html")?, GRADE)?
-        let tapestry = by_id(hubble.items, "e-hubble_heic2007a")?
-        assert tapestry.title == .Some("Tapestry of Blazing Starbirth")
-        assert tapestry.thumb_small.starts_with("https://cdn.esahubble.org/")
-        // 1663x1375 is too small; 6780x7071 is portrait.
-        assert !hubble.items.any({ i => i.id == "e-hubble_heic2017a" || i.id == "e-hubble_heic1501a" })
-
-        let moved = try { let _ = core.esa.parse(core.esa.SITES[0], std.bytes.of_str("<html>moved</html>"), GRADE)?; "ok" } catch { core.UserError { code, .. } => code }
-        assert moved == "unavailable"
-        assert core.esa.credit_line(fixture("esa_webb_detail.html")?)? == "ESA/Webb, NASA & CSA, P. Zeidler, E. Sabbi, A. Nota, M. Zamani (ESA/Webb)"
-    }
-}
-
-test "smithsonian: CC0 landscapes parse with safe ids" {
-    provide { std.sys.Host } {
-        let page = core.smithsonian.parse(fixture("smithsonian_search.json")?, asked_for(.Museums, "mountain"), GRADE)?
-        assert !page.items.is_empty()
-        for item in page.items {
-            assert item.id.starts_with("s-") && !item.id.contains(".")
-            assert item.full.starts_with("https://ids.si.edu/ids/deliveryService?id=")
-            let size = std.text.split_once(item.resolution, "x")?
-            let w = std.text.parse_u64(size.before)?
-            assert w <= 4000 && w > std.text.parse_u64(size.after)?
-            assert need(item.credit.clone())?.licence.starts_with("CC0")
-        }
-        let saam = by_id(page.items, "s-SAAM-1947_13_10_1")?
-        assert saam.full.contains("id=SAAM-1947.13.10_1&max=3000")
-        assert page.last_page == 500
-    }
-}
-
-test "rijks: search, object and image size parse, and the full render is capped" {
-    provide { std.sys.Host } {
-        let found = core.rijks.parse_search(fixture("rijks_search.json")?)?
-        assert found.ids.len() == 3
-        assert found.ids[0] == "https://id.rijksmuseum.nl/20010092"
-        assert found.next.starts_with("eyJ0b2tlbiI6")
-        assert found.total == 348
-
-        let body = fixture("rijks_object.json")?
-        let read = core.rijks.candidate(body)?
-        let c = need(move read)?
-        assert c.number == "AK-MAK-1830"
-        assert c.iiif == "https://iiif.micr.io/tvgDM"
-        assert c.title == "Landscape in China"
-        assert c.maker == "Hashimoto Kansetsu"
-        assert need(c.page.clone())?.starts_with("rijksmuseum.nl/")
-        let closed = std.text.from_utf8(body)?.replace("creativecommons.org/publicdomain/", "example.org/rights/")
-        assert core.rijks.candidate(std.bytes.of_str(closed))?.is_none()
-
-        // The recorded scroll is 6032x12553: portrait, so not a wallpaper.
-        assert core.rijks.size(fixture("rijks_info.json")?)? == core.Size { width: 6032, height: 12553 }
-        assert core.rijks.item(c, core.Size { width: 6032, height: 12553 }, GRADE).is_none()
-        let wide = need(core.rijks.item(c, core.Size { width: 12553, height: 6032 }, GRADE))?
-        assert wide.id == "r-AK-MAK-1830"
-        assert wide.resolution == "4096x1968"
-        assert wide.full == "https://iiif.micr.io/tvgDM/full/4096,/0/default.jpg"
-        assert need(wide.credit.clone())?.line == "Hashimoto Kansetsu, Landscape in China"
-
-        let down = std.bytes.of_str("{\"error\":\"down\"}")
-        assert (try core.rijks.parse_search(down)).is_err()
-        assert (try core.rijks.candidate(down)).is_err()
-    }
-}
-
-test "one source, one request, one log line, and the source is named in it" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        for c in [("nasa", "https://images-api.nasa.gov/", "nasa_search.json", 1u64), ("aic", "https://api.artic.edu/", "aic_search.json", 5), ("cleveland", "https://openaccess-api.clevelandart.org/", "cleveland_search.json", 4), ("commons", "https://commons.wikimedia.org/", "commons_featured.json", 6), ("wallhaven", "https://wallhaven.cc/", "wallhaven_search.json", 3)] {
-            let t = std.test.TempDir.with_prefix("spiral")?
-            defer std.test.TempDir.close_quiet(move t)
-            let root = t.path()
-            provide { mac.Http.Table([(c.1.clone(), recorded(c.2)?)]) } {
-                provide { engine.Net.Live(root.clone()) } {
-                    assert source_page(c.0, core.Query {}, .None)?.items.len() == c.3
-                    assert source_page(c.0, core.Query {}, .None)?.items.len() == c.3
-                }
-                assert Asked.urls().len() == 1
-                let log = engine.activity(root, 5)
-                assert log.len() == 1
-                assert log[0].source == .Some(c.0.clone())
-                assert c.1.contains(need(log[0].host.clone())?)
-            }
-        }
-    }
-}
-
-test "bing: the second load of the day comes from the cache" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        provide { mac.Http.Table([("https://www.bing.com/", recorded("bing_archive_0.json")?)]) } {
-            provide { engine.Net.Live(t.path()) } {
-                for _i in 0..3 { assert engine.search(t.path(), asked_for(.Bing, ""), .None)?.items.len() == 8 }
-                assert Asked.urls().len() == 2
-                assert engine.search(t.path(), asked_for(.Bing, "", 2), .None)?.items.is_empty()
-                assert Asked.urls().len() == 2
-            }
-        }
-    }
-}
-
-test "a page past a source's last one is empty and asks nobody" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        provide { mac.Http.Table([]) } {
-            provide { engine.Net.Live(t.path()) } {
-                for c in [("aic", 167u64), ("nasa", 101), ("commons", 201), ("bing", 2)] {
-                    assert source_page(c.0, asked_for(.All, "sea", c.1), .None)?.items.is_empty()
-                }
-            }
-            assert Asked.urls().is_empty()
-        }
-    }
-}
-
-test "commons: an error inside a 200 answer is a failure and is not kept" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        provide { mac.Http.Table([("https://commons.wikimedia.org/", answer(200, "{\"error\":{\"code\":\"maxlag\",\"info\":\"Waiting for a database\"}}"))]) } {
-            provide { engine.Net.Live(t.path()) } {
-                for hits in 1..3 {
-                    assert code_of(try engine.search(t.path(), asked_for(.Commons, ""), .None)) == "unavailable"
-                    assert Asked.urls().len() == hits
-                }
-                assert engine.activity(t.path(), 1)[0].code == .Some("source_unavailable")
-            }
-        }
-    }
-}
-
-test "esa: a search asks both archives, and a credit reads the picture's page once" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        provide { mac.Http.Table([("https://esawebb.org/images/weic2425a/", recorded("esa_webb_detail.html")?), ("https://esawebb.org/images/", recorded("esa_webb_list.html")?), ("https://esahubble.org/images/", recorded("esa_hubble_list.html")?)]) } {
-            provide { engine.Net.Live(t.path()) } {
-                let page = source_page("esa", core.Query {}, .None)?
-                assert Asked.urls().len() == 2
-                assert page.items.any({ i => i.id == "e-hubble_heic2007a" })
-                let item = by_id(page.items, "e-webb_weic2425a")?
-                for _i in 0..2 {
-                    let credit = need(engine.credit(item))?
-                    assert credit.line.contains("P. Zeidler")
-                    assert credit.licence == "CC BY 4.0"
-                }
-                assert Asked.urls().len() == 3
-                assert engine.activity(t.path(), 1)[0].action == "credit"
-            }
-        }
-    }
-}
-
-test "esa: a missing later page means the archive has run out" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        provide { mac.Http.Table([("https://", answer(404, ""))]) } {
-            provide { engine.Net.Live(t.path()) } {
-                let page = source_page("esa", asked_for(.Space, "comet", 2), .None)?
-                assert page.items.is_empty() && page.last_page == 2
-                assert code_of(try source_page("esa", asked_for(.Space, "comet"), .None)) == "unavailable"
-            }
-        }
-    }
-}
-
-test "rijks: a page asks search, then each object, then each image size, once" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        provide { mac.Http.Table([("https://data.rijksmuseum.nl/", recorded("rijks_search.json")?), ("https://id.rijksmuseum.nl/", recorded("rijks_object.json")?), ("https://iiif.micr.io/", recorded("rijks_info.json")?)]) } {
-            provide { engine.Net.Live(t.path()) } {
-                let page = source_page("rijks", core.Query {}, .None)?
-                // Three objects (the same recorded one); the portrait scroll is dropped.
-                assert page.items.is_empty() && page.last_page == 18
-                let hits = Asked.urls().len()
-                assert hits >= 5
-                let _ = source_page("rijks", core.Query {}, .None)?
-                assert Asked.urls().len() == hits
-            }
-        }
-    }
-}
-
-test "rijks: objects that all fail are an error, and a page past the last token is empty" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        provide { mac.Http.Table([("https://data.rijksmuseum.nl/", recorded("rijks_search.json")?)]) } {
-            provide { engine.Net.Live(t.path()) } {
-                assert code_of(try source_page("rijks", core.Query {}, .None)) == "offline"
-            }
-        }
-        let last = std.text.from_utf8(fixture("rijks_search.json")?)?.replace("\"next\"", "\"after\"")
-        let u = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move u)
-        provide { mac.Http.Table([("https://data.rijksmuseum.nl/", answer(200, last))]) } {
-            provide { engine.Net.Live(u.path()) } {
-                assert source_page("rijks", asked_for(.Museums, "", 6), .None)?.items.is_empty()
-                assert Asked.urls().len() == 1
-            }
-        }
-    }
-}
-
-test "a group shows what answered, names what did not, and asks only those again" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        provide { mac.Http.Table([("https://images-api.nasa.gov/", recorded("nasa_search.json")?)]) } {
-            provide { engine.Net.Live(t.path()) } {
-                // NASA answers; both ESA archives are offline.
-                for hits in [3u64, 5] {
-                    let page = engine.search(t.path(), asked_for(.Space, "nebula"), .None)?
-                    assert page.items.len() == 1
-                    assert page.unavailable == ["esa"]
-                    assert Asked.urls().len() == hits
-                }
-                assert code_of(try engine.search(t.path(), asked_for(.Museums, "sea"), .None)) == "offline"
-            }
-        }
-    }
-}
-
-test "an empty bucket refuses without a request" {
-    provide { std.sys.Host } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        provide { mac.Http.Table([("https://www.bing.com/", answer(200, "{}"))]) } {
-            provide { engine.Net.Live(t.path()) } {
-                for page in 0..3 {
-                    let call = Call { source: "bing", url: "https://www.bing.com/x?idx=$page", rate: core.Rate { requests: 2, seconds: 86_400 } }
-                    let code = try { let _ = Net.get(call)?; "ok" } catch { core.UserError { code, .. } => code }
-                    assert code == if page < 2 { "ok" } else { "rate_limited" }
-                }
-            }
-            assert Asked.urls().len() == 2
-        }
-    }
-}
-
-test "failed requests are logged with their code, not kept, and do not use up the budget" {
-    provide { std.sys.Host } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        provide { mac.Http.Table([]) } {
-            provide { engine.Net.Live(t.path()) } {
-                for _i in 0..6 {
-                    let call = Call { source: "bing", url: "https://www.bing.com/x", rate: core.Rate { requests: 1, seconds: 86_400 } }
-                    let code = try { let _ = ask(call, { b => .Ok(b.len()) })?; "ok" } catch { core.UserError { code, .. } => code }
-                    assert code == "offline"
-                }
-            }
-            assert Asked.urls().len() == 6
-            let last = engine.activity(t.path(), 1)
-            assert last[0].result == "error" && last[0].code == .Some("offline")
-        }
-    }
-}
-
-test "an answer the source cannot read is not kept, and a kept one that no longer reads is asked again" {
-    provide { std.sys.Host } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        provide { mac.Http.Table([("https://www.bing.com/", answer(200, "oops"))]) } {
-            provide { engine.Net.Live(t.path()) } {
-                let call = Call.to("bing", "https://www.bing.com/x")
-                let refused = try ask<u64>(call, { _b => .Err(core.UserError { code: "bad_answer" }) })
-                assert refused.is_err()
-                let line = engine.activity(t.path(), 1)
-                assert line[0].result == "error" && line[0].code == .Some("bad_response")
-                assert ask(call, { b => .Ok(b.len()) })? == 4
-                assert Asked.urls().len() == 2
-                assert (try ask<u64>(call, { _b => .Err(core.UserError { code: "bad_answer" }) })).is_err()
-                assert Asked.urls().len() == 3
-            }
-        }
-    }
-}
-
-test "a kept answer is asked for again after a day, and old ones are swept" {
-    provide { std.sys.Host } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        let dir = answers(t.path())
-        let old = write(dir, cache_name("https://www.bing.com/x"), std.bytes.of_str("old"))?
-        let day_ago = std.time.Timestamp { ns: std.sys.Clock.wall().ns - DAY_NS - 1_000_000_000 }
-        std.sys.Fs.set_times(old, .At { value: day_ago }, .At { value: day_ago })?
-        let recent = write(dir, cache_name("https://www.bing.com/y"), std.bytes.of_str("new"))?
-        provide { mac.Http.Table([]) } {
-            provide { engine.Net.Live(t.path()) } {
-                assert Net.kept("https://www.bing.com/y").is_some()
-                assert Net.kept("https://www.bing.com/x").is_none()
-                assert (try ask(Call.to("bing", "https://www.bing.com/x"), { b => .Ok(b.len()) })).is_err()
-            }
-        }
-        assert !std.sys.Fs.exists(old)?
-        assert std.sys.Fs.exists(recent)?
-    }
-}
-
-test "a Smithsonian key is private, sent only to its API, and never written anywhere else" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        let root = t.path()
-        provide { mac.Http.Table([("https://api.si.edu/", recorded("smithsonian_search.json")?)]) } {
-            provide { engine.Net.Live(root.clone()) } {
-                Net.set_key(.None)?
-                assert !Net.keyed()
-                let bad = try { Net.set_key(.Some("not a key"))?; "ok" } catch { core.UserError { code, .. } => code }
-                assert bad == "bad_key" && !Net.keyed()
-                let _ = source_page("smithsonian", asked_for(.Museums, "one"), .None)?
-                assert Asked.urls()[0].contains("api_key=DEMO_KEY")
-                Net.set_key(.Some("  $KEY  "))?
-                assert Net.keyed()
-                let _ = source_page("smithsonian", asked_for(.Museums, "two"), .None)?
-                assert Asked.urls()[1].contains("api_key=$KEY")
-                let _ = try source_page("nasa", core.Query {}, .None)
-                assert !Asked.urls()[2].contains(KEY)
-            }
-            let path = std.path.join(root, "sources.json")
-            assert std.sys.Fs.read_text(path)? == "{\"smithsonian\":\"$KEY\"}"
-            assert std.sys.Fs.stat(path)?.mode & 0o777 == 0o600
-            assert !std.sys.Fs.read_text(std.path.join(root, "activity.jsonl"))?.contains(KEY)
-            for f in std.sys.Fs.list(answers(root))? { assert !f.name.contains(KEY) }
-
-            provide { engine.Net.Live(root.clone()) } {
-                assert Net.keyed()
-                Net.set_key(.Some(" "))?
-                assert !Net.keyed()
-                assert !std.sys.Fs.exists(path)?
-                // A folder with something in it is in the way: the key cannot be removed.
-                Net.set_key(.Some(KEY))?
-                std.sys.Fs.remove(path)?
-                let _ = write(path, "x", [1])?
-                let stuck = try { Net.set_key(.None)?; "ok" } catch { core.UserError { code, .. } => code }
-                assert stuck == "key_failed" && Net.keyed()
-            }
-        }
-    }
-}
-
-test "staging keeps two full pictures, and setting one reuses the file" {
-    provide { std.sys.Host } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        let root = t.path()
-        provide { mac.Http.Table([("https://", jpeg())]) } {
-            provide { engine.Net.Live(root.clone()) } {
-                for n in 0..3 {
-                    engine.stage(root, wall(n))?
-                    engine.stage(root, wall(n))?
-                }
-                assert Asked.urls().len() == 3
-                assert find(engine.staging(root), "w-0").is_none()
-                let path = engine.full(root, wall(2))?
-                assert path == std.path.join(root, "wallpapers/w-2.jpg")
-                assert std.sys.Fs.exists(path)?
-                assert std.sys.Fs.list(engine.staging(root))?.len() == 1
-                engine.stage(root, wall(2))?
-                assert Asked.urls().len() == 3
-                let outside = try { engine.full(root, core.Item { id: "w-../x", ..wall(1) })? } catch { core.UserError { code, .. } => code }
+                let outside = try { engine.ahead(root, core.Item { id: "c-../x", ..wall(1) }, 1920, 2)? } catch { core.UserError { code, .. } => code }
                 assert outside == "unknown"
             }
+            assert Asked.urls().len() == 3
         }
     }
 }
@@ -651,7 +65,7 @@ test "a picture staged and set at once is downloaded once" {
         defer std.test.TempDir.close_quiet(move t)
         provide { mac.Http.Slow(jpeg()) } {
             provide { engine.Net.Live(t.path()) } {
-                let _ = std.tasks.for_n_bounded(4, 4, { _i => (try Net.asset("https://w.wallhaven.cc/f.jpg", "download", "w-abc")).is_ok() })
+                let _ = std.tasks.for_n_bounded(4, 4, { _i => (try Net.asset("https://upload.wikimedia.org/f.jpg", "download", "c-1")).is_ok() })
             }
             assert Asked.urls().len() == 1
             assert engine.activity(t.path(), 9).len() == 1
@@ -668,50 +82,6 @@ priv layer mac.Http.Slow(move reply: mac.Response): mac.Http, Asked needs { std.
         mac.Response { status: reply.status, body: reply.body.clone() }
     }
     fn urls() -> Vec<str> { asked.with({ mut a => a.clone() }) }
-}
-
-test "prefetch fills the caches for a Wallhaven page and stops when told" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        let root = t.path()
-        provide { mac.Http.Table([("https://wallhaven.cc/api", recorded("wallhaven_search.json")?), ("https://th.wallhaven.cc/", jpeg())]) } {
-            provide { engine.Net.Live(root.clone()) } {
-                engine.prefetch(root, asked_for(.Space, "", 2), .None, false, { => true })
-                engine.prefetch(root, asked_for(.Wallhaven, "", 2), .None, false, { => false })
-                assert Asked.urls().is_empty()
-                engine.prefetch(root, asked_for(.Wallhaven, "", 2), .None, false, { => true })
-                assert Asked.urls().len() == 4
-                let page = engine.search(root, asked_for(.Wallhaven, "", 2), .None)?
-                for item in page.items { let _ = engine.thumb(root, item, false)? }
-                assert Asked.urls().len() == 4
-            }
-        }
-    }
-}
-
-test "the last home page comes back without a request, and a tampered one does not" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let t = std.test.TempDir.with_prefix("spiral")?
-        defer std.test.TempDir.close_quiet(move t)
-        let root = t.path()
-        assert engine.last_page(root).is_none()
-        let items: Vec<core.Item> = []
-        for n in 0..8 { items.push(wall(n)) }
-        engine.save(root, "last_page.json", core.Page.at(1, 4, move items))?
-        let page = need(engine.last_page(root))?
-        assert page.items.len() == 8 && page.items[7].resolution == "1920x1080"
-        engine.save(root, "last_page.json", core.Page.at(1, 4, [core.Item { id: "../../x", ..wall(1) }]))?
-        assert engine.last_page(root).is_none()
-        provide { mac.Http.Table([("https://wallhaven.cc/api", recorded("wallhaven_search.json")?)]) } {
-            provide { engine.Net.Live(root.clone()) } {
-                let _ = engine.search(root, core.Query { text: "cats" }, .None)?
-                assert engine.last_page(root).is_none()
-                let _ = engine.search(root, core.Query {}, .None)?
-                assert need(engine.last_page(root))?.items.len() == 3
-            }
-        }
-    }
 }
 
 test "activity lists newest first, follows the old schema, and clears" {
@@ -742,7 +112,7 @@ test "activity lists newest first, follows the old schema, and clears" {
                 let credit = core.Credit { line: "Ansel", licence: "CC0" }
                 Net.note(engine.applied(core.Item { credit: .Some(credit), ..wall(2) }))
                 let set = engine.activity(root, 1)
-                assert set[0].credit == .Some("Ansel · CC0") && set[0].source == .Some("wallhaven")
+                assert set[0].credit == .Some("Ansel · CC0") && set[0].source == .Some("commons")
             }
         }
     }
@@ -793,7 +163,7 @@ test "thumbnails written at once are all in the ledger, which reaches the disk o
         }
         let ledger = need(load<LedgerFile>(thumbs(root), "ledger.json"))?
         assert ledger.files.len() == 24
-        assert need(ledger.files.lookup_str("w-3.sm.jpg"))?.bytes == 8
+        assert need(ledger.files.lookup_str("c-3.sm.jpg"))?.bytes == 8
     }
 }
 
@@ -803,13 +173,13 @@ test "the ledger follows the folder: gone files leave it, strangers join it, and
         defer std.test.TempDir.close_quiet(move t)
         let dir = thumbs(t.path())
         let victim = write(t.path(), "victim.jpg", [1])?
-        let _ = write(dir, "w-1.sm.jpg", [1, 2, 3])?
-        let _ = write(dir, "w-2.sm.jpg", [1, 2])?
-        let _ = write(dir, "ledger.json", std.bytes.of_str(r#"{"files":{"w-1.sm.jpg":{"bytes":3,"touched":7},"w-9.sm.jpg":{"bytes":900,"touched":8},"../victim.jpg":{"bytes":900,"touched":1}}}"#))?
+        let _ = write(dir, "c-1.sm.jpg", [1, 2, 3])?
+        let _ = write(dir, "c-2.sm.jpg", [1, 2])?
+        let _ = write(dir, "ledger.json", std.bytes.of_str(r#"{"files":{"c-1.sm.jpg":{"bytes":3,"touched":7},"c-9.sm.jpg":{"bytes":900,"touched":8},"../victim.jpg":{"bytes":900,"touched":1}}}"#))?
         let l = Ledger {}
         Ledger.open(mut l, dir)
         assert l.total == 5 && l.files.len() == 2
-        assert Ledger.evict(mut l, 4) == ["w-1.sm.jpg"]
+        assert Ledger.evict(mut l, 4) == ["c-1.sm.jpg"]
         assert l.total == 2
         assert std.sys.Fs.exists(victim)?
     }
@@ -817,13 +187,13 @@ test "the ledger follows the folder: gone files leave it, strangers join it, and
 
 test "a full cache drops the longest unused first, and a touch keeps a picture" {
     let l = Ledger {}
-    for n in 0..10 { Ledger.touch(mut l, "w-$n.sm.jpg", 10, n) }
-    Ledger.touch(mut l, "w-0.sm.jpg", 10, 50)
+    for n in 0..10 { Ledger.touch(mut l, "c-$n.sm.jpg", 10, n) }
+    Ledger.touch(mut l, "c-0.sm.jpg", 10, 50)
     assert l.total == 100
     assert Ledger.evict(mut l, 100).is_empty()
-    assert Ledger.evict(mut l, 80) == ["w-1.sm.jpg", "w-2.sm.jpg", "w-3.sm.jpg"]
+    assert Ledger.evict(mut l, 80) == ["c-1.sm.jpg", "c-2.sm.jpg", "c-3.sm.jpg"]
     assert l.total == 70
-    assert l.files.contains_str("w-0.sm.jpg")
+    assert l.files.contains_str("c-0.sm.jpg")
 }
 
 test "the ledger is written every so many changes and not for each one" {
@@ -858,7 +228,7 @@ test "two downloads of one file both land, and leave nothing else behind" {
         let t = std.test.TempDir.with_prefix("spiral")?
         defer std.test.TempDir.close_quiet(move t)
         let dir = t.path()
-        let landed = std.tasks.for_n_bounded(400, 8, { _i => (try write(dir, "w-a.sm.jpg", std.bytes.of_str("thumb"))).is_ok() })
+        let landed = std.tasks.for_n_bounded(400, 8, { _i => (try write(dir, "c-a.sm.jpg", std.bytes.of_str("thumb"))).is_ok() })
         assert landed.all({ ok => ok })
         assert std.sys.Fs.list(dir)?.len() == 1
     }
@@ -869,14 +239,14 @@ test "a host that asks to be left alone is, and other hosts are not" {
         let t = std.test.TempDir.with_prefix("spiral")?
         defer std.test.TempDir.close_quiet(move t)
         let busy = mac.Response { status: 429, retry_after: "120" }
-        provide { mac.Http.Table([("https://upload.wikimedia.org", move busy), ("https://th.wallhaven.cc", jpeg())]) } {
+        provide { mac.Http.Table([("https://upload.wikimedia.org", move busy), ("https://api.nga.gov", jpeg())]) } {
             provide { engine.Net.Live(t.path().clone()) } {
                 for n in 0..3u64 {
                     let code = try { let _ = engine.Net.asset("https://upload.wikimedia.org/$n.jpg", "thumb", "c-1")?; "ok" } catch { core.UserError { code, .. } => code }
                     assert code == "rate_limited"
                 }
                 assert Asked.urls().len() == 1
-                assert engine.Net.asset("https://th.wallhaven.cc/l.jpg", "thumb", "w-abc")?.len() == 8
+                assert engine.Net.asset("https://api.nga.gov/l.jpg", "thumb", "g-1")?.len() == 8
             }
         }
         assert pause("120") == 120_000_000_000 && pause("Wed, 21 Oct 2026 07:28:00 GMT") == 60_000_000_000 && pause("999999") == 3_600_000_000_000
@@ -906,8 +276,8 @@ test "a source in trouble is not mistaken for a picture that is no good" {
         for status in [500i64, 502, 503, 403] {
             let t = std.test.TempDir.with_prefix("spiral")?
             defer std.test.TempDir.close_quiet(move t)
-            provide { mac.Http.Table([("https://w.wallhaven.cc", answer(status, ""))]) } { provide { engine.Net.Live(t.path()) } {
-                let code = try { let _ = Net.asset("https://w.wallhaven.cc/f.jpg", "download", "w-abc")?; "ok" } catch { core.UserError { code, .. } => code }
+            provide { mac.Http.Table([("https://upload.wikimedia.org", answer(status, ""))]) } { provide { engine.Net.Live(t.path()) } {
+                let code = try { let _ = Net.asset("https://upload.wikimedia.org/f.jpg", "download", "c-1")?; "ok" } catch { core.UserError { code, .. } => code }
                 assert code == "unavailable"
             } }
         }

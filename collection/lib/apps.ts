@@ -12,18 +12,18 @@ export interface SpiralApp {
   sections: { id: string; name: string }[];
 }
 
-const RELEASE = "https://github.com/cococool13/spiral/releases/download/v3.1.0";
+const RELEASE = "https://github.com/cococool13/spiral/releases/download/v3.2.0";
 
 export const apps: SpiralApp[] = [
   {
     slug: "spiral",
     name: "Spiral",
     status: "live",
-    version: "3.1.0",
+    version: "3.2.0",
     brewCask: "spiral-wallpaper",
     downloads: {
       mac: {
-        url: `${RELEASE}/Spiral_3.1.0_universal.dmg`,
+        url: `${RELEASE}/Spiral_3.2.0_universal.dmg`,
         label: "Download for Mac",
       },
       all: "https://github.com/cococool13/spiral/releases/latest",

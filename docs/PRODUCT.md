@@ -33,7 +33,7 @@ stated on screen, and has nothing still running afterwards.
 
 | Module | What it is for |
 | --- | --- |
-| Wallpaper | A wallpaper setter over Wallhaven, museum, space and Commons sources. Click a wallpaper, it downloads and applies. The app quits when the window closes. A Spiral license covers it. |
+| Wallpaper | A band of pictures along the bottom of the real desktop, from Wikimedia Commons, museums and observatories. Rest on one to see it on the desktop, click to keep it, Put back for the old one. Looking is free; keeping needs a license. |
 | Resume | A resume goes in: PDF, Word, text, or a photo of one. A finished page is on screen at once, and it is the whole tool: click a line to change it, answer a question to make it stronger, drag the bottom edge to make it any length. PDF and Word files match it. No fact is allowed to change. Built-in rules do it: no AI, no model and no key. |
 
 ## Positioning
@@ -52,7 +52,7 @@ app restraint. See [`collection/README.md`](../collection/README.md).
 
 Spiral is a desktop window on macOS. `apps/spiral-blood` and `collection` are
 separate projects, not a root workspace. Closing the window quits.
-There is no tray. Nothing runs in the background except Spiral Live, always shown in the menu bar: while a live wallpaper is on (approved 2026-10-26, ships in 2.1), or while Pin wallpaper to all Spaces is on (a switch, off by default).
+There is no tray. Nothing runs in the background except Spiral Live, always shown in the menu bar: while Pin wallpaper to all Spaces is on (a switch, off by default).
 
 Work happens on the person's machine, on their files. Homebrew casks in
 `cococool13/homebrew-tap` are how macOS installs stay current. Releases are
@@ -77,8 +77,8 @@ Shared, and not treated as gaps:
 
 Per module:
 
-- Wallpaper reaches the source you chose when you search or apply. Wallhaven
-  is the default and stays SFW; the others are listed in
+- Wallpaper searches on the Mac. Small pictures come from `pictures.spiralcc.tech`, a few to a
+  file, and the full one from its own source; both are described in
   [`CONTEXT.md`](../apps/spiral-blood/CONTEXT.md). It validates an image before
   writing or applying it, and caches thumbnails locally with a cap the person
   can see. On open the app checks its license, asking Spiral's licensing Worker

@@ -16,9 +16,7 @@ scroll, the same element rises and shrinks into the docked nav (one rAF transfor
 driven only by scroll). Inner pages use the same object at compact scale. Under reduced
 motion the capsule snaps and nothing moves on its own.
 
-**Other moments:** a live WebGL spiral in the "Live" preview (30 fps, half resolution, pauses
-off-screen, on hidden tabs and on the inactive panel, one still frame under reduced motion);
-the footer's embossed red-glass SPIRAL, cropped by the left and bottom edges, lit by an SVG
+**Other moments:** the footer's embossed red-glass SPIRAL, cropped by the left and bottom edges, lit by an SVG
 point light that eases toward the pointer (hover devices only); one ASCII render of the mark,
 rasterised from its own paths, turning at 12 fps (still under reduced motion).
 
@@ -29,8 +27,8 @@ footer.design "Nothin'" (cropped giant wordmark).
 honest ledger) → paper band ($15 once, the four "no"s, the named network log, buy and
 download) → footer. Inner pages: compact toolbar header, one reading column.
 
-**Honesty rules applied:** the version comes from `lib/apps.ts`. Live wallpapers and the new sources are labelled
-"Coming in 2.1" and the live preview is tagged "2.1 preview". Stills are AI images from the
+**Honesty rules applied:** the version comes from `lib/apps.ts`. The Wallpaper section says only what
+the app does today; its live preview went in 3.2. Stills are AI images from the
 prototype, captioned by subject and tagged "Sample still", never credited to NASA or a museum.
 "No device ID" was cut because the licence sends a machine hash. The network log lists only
 calls from `docs/PRODUCT.md`.
@@ -43,6 +41,8 @@ honestly, with every network call named and the unshipped parts labelled. No oth
 starts with its own app's chrome as the main object.
 
 ## App: Nocturnal (Spiral for Mac, 2026-10-26)
+
+History. Since 3.2 Wallpaper is a band on the real desktop; see `apps/spiral-blood/CONTEXT.md`.
 
 Supersedes Proof Plate for the app shell. Built on branch `redesign/red-glass-nocturnal` from prototype C.
 

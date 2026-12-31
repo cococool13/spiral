@@ -74,11 +74,10 @@ header, one reading column. No other section types.
 
 **Hero.** Red slab (`.bezel`) on the `--glass-400` → `--glass-800` light, a dashed
 construction grid behind it, the mark and "Spiral" top left, one headline per product that
-swaps with the capsule, a mono foot line ("Wallpaper and Resume", "Mac and Windows").
+swaps with the capsule, a mono foot line ("Wallpaper and Resume", "For Mac").
 
-**Stage.** The product, switched by the capsule, with an honest ledger beside it. Unshipped
-work says "Coming in 2.1". Sample images say "Sample still". The live preview is WebGL at
-30 fps and half resolution. It pauses off-screen, on hidden tabs and on the inactive panel.
+**Stage.** The product, switched by the capsule, with an honest ledger beside it, of what the
+app does today. Sample images say "Sample still".
 
 **Paper band.** The only light section: `--site-paper` ground, `--site-ink` text. It holds
 "$15" in `--glass-700` display numerals, the four "no"s, the named network log (mono, real
@@ -137,15 +136,9 @@ The capsule is placed, not animated, on first paint. After that it springs to th
 - **Mono rule.** Mono is only for keys, times, paths and licence keys. It is never used for
   labels, captions or status prose.
 
-**Wallpaper.**
-- The grid is the room. Captions state the size ("Fits W × H"), never an internal ID.
-- **Quick look.** Space opens a wallpaper full-bleed. Return sets it, arrows browse, and
-  Space or Esc closes. Focus goes back to the tile. The look names the source page
-  (`wallhaven.cc/w/<id>`).
-- **Toast.** One at a time, centred above the bottom edge. It uses a `--room-paper` ground
-  with `--room` text and one red Undo, enters over `--dur-sheet`, and leaves after 6 s.
-  Undo puts back the wallpaper Spiral set before this one, in this session only.
-- **Activity drawer.** A log in plain language. It names every network call.
+**Wallpaper.** The band on the desktop, not a window: `strip/` and `stage/`, in the words of
+[`CONTEXT.md`](../apps/spiral-blood/CONTEXT.md). The picture is the point, the glass is one small red
+piece over it, and the credit is always there.
 
 **Resume.** The page is the whole tool. A file, a photo or pasted text goes in, and the finished
 page stands in the red room. Click a line to edit it where it is; the words it came from show beside
@@ -160,12 +153,10 @@ the reader was unsure of are marked. Everything can be undone, so nothing asks t
 | ⌘1, ⌘2 | Shell | Switch tool (when both are on) |
 | ⌘, | Shell | Open or close Settings |
 | ← → | Pill capsules | Move between tools |
-| Arrows, Home, End | Wallpaper grid | Move the selection |
-| Return | Grid, quick look | Set as wallpaper |
-| Space | Grid, quick look | Open or close quick look |
-| Esc | Quick look, sheets | Close |
-| `/` | Wallpaper | Focus search |
-| `[` `]` | Wallpaper | Step through recent wallpapers |
+| ← → | The band | Move along the pictures |
+| Return | The band | Keep the picture on the desktop |
+| ⌘Z | The band | Put back |
+| Esc | The band, sheets | Clear the search, or close |
 | ⌘O | Resume | Open a resume |
 | ⌘S, ⌘E | Resume | Save as PDF and Word |
 | ⌥↑ ⌥↓ | Resume | Make the page shorter or longer |
@@ -177,8 +168,8 @@ the reader was unsure of are marked. Everything can be undone, so nothing asks t
 | Both | Capsule | Spring, `transform` only, `--spring-capsule` |
 | Site | Toolbar dock | Scroll-driven transform, smoothstep, no timer |
 | Site | Headline swap | Fade, 14 px rise and blur, 300–450 ms ease-out |
-| Site | Live preview, ASCII mark, wordmark light | Paused when off-screen or hidden |
-| App | Entrances (search, toast, quick look) | One ease-out curve (`--ease-out`), `--dur-sheet` |
+| Site | ASCII mark, wordmark light | Paused when off-screen or hidden |
+| App | Entrances (sheets) | One ease-out curve (`--ease-out`), `--dur-sheet` |
 | App | Hover, press, toggles | `--dur-state` |
 
 Only the capsule and the app toggle spring. Nothing loops except the live preview and the
