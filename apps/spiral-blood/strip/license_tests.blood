@@ -1,0 +1,169 @@
+namespace strip
+
+// The real band and the real glass over a pretend desktop: the wallpaper of this Mac is never set. Clear
+// panes come over its desktop picture for a moment, under everything else, and the band stays hidden.
+
+priv fn hung(start: str) -> std.sync.Mutex<Vec<mac.Screen>> needs { mac.Cf, mac.Ns, mac.DesktopSys } {
+    let out: Vec<mac.Screen> = []
+    mac.with_pool() {
+        let screens = mac.DesktopSys.screens(mac.DesktopSys.screen_class())
+        for i in 0..mac.Ns.count(screens) { out.push(mac.Screen { name: mac.text(mac.DesktopSys.name(mac.Ns.at(screens, i))), index: i, path: start.clone(), scaling: .Some(3), clipping: .Some(true) }) }
+    }
+    std.sync.Mutex.new(move out)
+}
+priv layer Pretend(start: str): mac.Desktop, stage.Choice needs { mac.Cf, mac.Ns, mac.DesktopSys } {
+    let now: std.sync.Mutex<Vec<mac.Screen>> = hung(start)
+    fn capture() -> Vec<mac.Screen> { now.with({ mut s => s.clone() }) }
+    fn set(_path: str, _fit: mac.Fit) -> u64 fails { mac.Refused } { fail mac.Refused { screen: "unused" } }
+    fn restore(screens: [mac.Screen]) -> u64 { now.with({ mut s => s = screens.to_vec() }); screens.len() }
+    fn largest() -> Option<mac.Pixels> { .None }
+    fn read() -> Option<Vec<u8>> { .None }
+    fn write(_bytes: [u8]) {}
+}
+priv layer Unplugged: mac.Http { fn send(_r: mac.Request) -> mac.Response fails { mac.HttpError } { fail .Offline } }
+
+priv bundle Mac = { mac.Cf, mac.Ns, mac.PictureSys, mac.DesktopSys, Sys, stage.Sys }
+
+/// One red picture, 64 by 32, as a BMP.
+priv fn red() -> Vec<u8> {
+    let out: Vec<u8> = [66, 77]
+    for n in [6198u32, 0, 54, 40, 64, 32, 0x0018_0001, 0, 6144, 2835, 2835, 0, 0] { for k in 0..4u32 { out.push(((n >> (k * 8)) & 255).to_u8()) } }
+    for _i in 0..2048 { for b in [0u8, 0, 200] { out.push(b) } }
+    out
+}
+
+/// A band with one picture on it, whole on this Mac.
+priv fn opened(root: str) -> Strip needs { Mac, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let file = std.path.join(root, "c-1.bmp")
+    std.sys.Fs.write(file, red())?
+    let s = open(root)
+    s.stage = .Some(stage.open(root))
+    s.all = [Shot { small: file.clone(), large: file, ..shot(1, "Ada") }]
+    s
+}
+
+/// What the app does between turns, for as long as `more` says and no longer than it could need.
+priv fn go_on(mut s: Strip, more: (Strip) -> bool) needs { Mac, mac.Desktop, stage.Choice, engine.Net, std.sys.Fs, std.sys.Clock } {
+    for _i in 0..600 {
+        s.carry_on()
+        for j in move std.mem.take(mut s.outbox) { if j is .Stage { .. } { if move work(Stock { root: s.root.clone() }, move j) is .Some(d) { s.take(move d) } } }
+        if !more(s) { return }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+}
+/// Long enough for a click to have gone up.
+priv fn a_while(mut s: Strip) needs { Mac, mac.Desktop, stage.Choice, engine.Net, std.sys.Fs, std.sys.Clock } {
+    let until = std.sys.Clock.now() + 400_000_000
+    go_on(mut s) { _s => std.sys.Clock.now() < until }
+}
+priv fn all_show(path: str) -> bool needs { mac.Desktop } { mac.Desktop.capture().all({ d => d.path == path }) }
+/// Nothing for a later start to find.
+priv fn untouched_in(root: str) -> bool needs { std.sys.Fs } {
+    (std.sys.Fs.list(engine.wallpapers(root)) ?? []).is_empty() && !(std.sys.Fs.exists(std.path.join(root, UNFINISHED)) ?? true)
+}
+
+test "without a license a picture can be tried, and a click asks, holds, and leaves the old wallpaper alone" {
+    provide { std.sys.Host, Mac } {
+        let t = std.test.TempDir.with_prefix("strip")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let own = std.path.join(root, "own.bmp")
+        std.sys.Fs.write(own, red())?
+        provide { Pretend(own), Unplugged } { provide { engine.Net.Live(root.clone()) } {
+            assert !mac.Desktop.capture().is_empty()
+            let s = opened(root)?
+            s.heed(.Some(false))
+            // Tried, and moved away from.
+            s.look(s.all[0].clone())
+            a_while(mut s)
+            assert s.on == .Some(1) && s.wish.is_none() && !s.holds()
+            s.unlook()
+            assert s.on.is_none() && all_show(own)
+            // Clicked, and the person goes back: twice, since the first no is not the last.
+            for _i in 0..2 {
+                s.choose(1)
+                assert s.wish.take() is .Some(.Keep) && s.holds()
+                s.heed(.None)
+                a_while(mut s)
+                assert s.holds() && !s.busy() && s.on == .Some(1) && all_show(own) && untouched_in(root)
+                s.heed(.Some(false))
+                assert !s.holds() && s.on.is_none() && s.keep.is_none()
+                a_while(mut s)
+                assert all_show(own) && untouched_in(root)
+            }
+            s.close()
+        } }
+    }
+}
+
+test "a license keeps the picture that was clicked, and Put back still brings the old one" {
+    provide { std.sys.Host, Mac } {
+        let t = std.test.TempDir.with_prefix("strip")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let own = std.path.join(root, "own.bmp")
+        std.sys.Fs.write(own, red())?
+        provide { Pretend(own), Unplugged } { provide { engine.Net.Live(root.clone()) } {
+            let s = opened(root)?
+            s.choose(1)
+            s.heed(.None)
+            a_while(mut s)
+            assert all_show(own)
+            s.heed(.Some(true))
+            assert s.busy() && !s.holds()
+            go_on(mut s) { s => s.busy() }
+            assert s.applied == 1 && s.keep.is_none()
+            assert mac.Desktop.capture().all({ d => stage.ours(root, d.path) && d.path.ends_with("/c-1.heic") })
+            for d in mac.Desktop.capture() { assert std.sys.Fs.exists("${d.path}.before")? }
+            s.put_back()
+            assert all_show(own)
+            s.close()
+        } }
+    }
+}
+
+test "quitting or crashing while asked leaves nothing to put back" {
+    provide { std.sys.Host, Mac } {
+        let t = std.test.TempDir.with_prefix("strip")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let own = std.path.join(root, "own.bmp")
+        std.sys.Fs.write(own, red())?
+        provide { Pretend(own), Unplugged } { provide { engine.Net.Live(root.clone()) } {
+            let s = opened(root)?
+            s.choose(1)
+            s.heed(.None)
+            a_while(mut s)
+            // A crash here: only what is on the desktop and on the disk is left.
+            assert s.holds() && all_show(own) && untouched_in(root)
+            // Told to quit, Spiral does not wait for it.
+            assert !s.busy()
+            s.close()
+            assert all_show(own)
+            let next = opened(root)?
+            next.heed(.Some(true))
+            a_while(mut next)
+            assert !next.busy() && all_show(own)
+            next.close()
+        } }
+    }
+}
+
+test "with a license a click is never asked about, even one from before it was read" {
+    provide { std.sys.Host, Mac } {
+        let t = std.test.TempDir.with_prefix("strip")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let own = std.path.join(root, "own.bmp")
+        std.sys.Fs.write(own, red())?
+        provide { Pretend(own), Unplugged } { provide { engine.Net.Live(root.clone()) } {
+            let s = opened(root)?
+            s.heed(.Some(true))
+            s.choose(1)
+            assert s.wish.is_none() && s.busy()
+            go_on(mut s) { s => s.busy() }
+            assert s.applied == 1 && !all_show(own)
+            s.close()
+        } }
+    }
+}

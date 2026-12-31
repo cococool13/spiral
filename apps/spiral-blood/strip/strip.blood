@@ -2,7 +2,11 @@
 /// move away and the old one is back.
 namespace strip
 
-pub enum Wish { Resume, Settings, Quit }
+pub enum Wish {
+    Resume, Settings, Quit
+    /// A click that needs a license to stay.
+    Keep
+}
 
 /// What the rest of the app has to say on the glass.
 pub struct Around { pub settings: str }
@@ -72,6 +76,8 @@ pub struct Strip {
     cutting: u64 = 0
     sharpening: bool = false
     keep: Option<Keep> = .None
+    /// A click may stay. Until then it is on the glass alone, so nothing has to be undone however it ends.
+    licensed: bool = false
     /// The picture on the desktop is being cut again, from a better copy.
     finishing: bool = false
     finish_at: u64 = 0
@@ -136,7 +142,8 @@ pub fn Strip.enter(mut s: Strip) needs { Sys, stage.Sys, mac.Cf, mac.Ns, mac.Des
     s.entered = true
     if !s.begun { s.appear() }
     s.sheet.enter(!s.begun)
-    s.show()
+    // What was clicked has just been licensed: it stays, and the band is as gone as after any click.
+    if s.waiting() && !s.holds() { s.part(); s.sheet.yield() } else { s.show() }
 }
 
 /// The big window takes the app. A picture only looked at goes.
@@ -153,8 +160,29 @@ pub fn Strip.leave(mut s: Strip) needs { Sys, stage.Sys, mac.Cf, mac.Ns, std.sys
 /// A click is only on the glass so far.
 priv fn Strip.waiting(s: Strip) -> bool { match s.keep { .Some(k) => k.on.is_none(), .None => false } }
 
+/// A click is on the glass until there is a license for it.
+pub fn Strip.holds(s: Strip) -> bool { s.waiting() && !s.licensed }
+
+/// Whether a click may stay, or nothing while that is being found out. One that may not goes, and the old
+/// wallpaper is what was behind it all along.
+pub fn Strip.heed(mut s: Strip, may_keep: Option<bool>) needs { Sys, stage.Sys, mac.Cf, mac.Ns, std.sys.Fs, std.sys.Clock } {
+    let held = s.holds()
+    s.licensed = may_keep == .Some(true)
+    if !held { return }
+    if s.licensed { s.part() } else if may_keep.is_some() {
+        s.forget()
+        s.unlook()
+    }
+}
+
+/// The way back and the credit, once a click is sure to stay.
+priv fn Strip.part(mut s: Strip) needs { Sys, mac.Cf, mac.Ns, std.sys.Clock } {
+    if !s.entered { return }
+    if s.keep is .Some(k) { s.sheet.parting.show(k.shot, s.sheet.desk, std.sys.Clock.now()) }
+}
+
 /// Something the person clicked is still on its way to the desktop.
-pub fn Strip.busy(s: Strip) -> bool { s.waiting() || s.cutting != 0 || !s.ready.is_empty() || s.changing }
+pub fn Strip.busy(s: Strip) -> bool { s.waiting() && s.licensed || s.cutting != 0 || !s.ready.is_empty() || s.changing }
 
 pub fn Strip.close(move s: Strip) needs { Sys, stage.Sys, mac.Cf, std.sys.Clock } {
     let Strip { sheet, stage, .. } = move s
@@ -207,7 +235,7 @@ priv fn Strip.staged(mut s: Strip, act: (mut stage.Stage) -> () from { act }) {
     }
 }
 
-priv fn Strip.unlook(mut s: Strip) needs { stage.Sys, mac.Cf, mac.Ns, std.sys.Clock } {
+pub fn Strip.unlook(mut s: Strip) needs { stage.Sys, mac.Cf, mac.Ns, std.sys.Clock } {
     if s.raised {
         s.raised = false
         s.staged({ g => g.lower() })
@@ -496,10 +524,10 @@ priv fn Strip.forget(mut s: Strip) needs { std.sys.Fs } {
     std.sys.Fs.remove(std.path.join(s.root, UNFINISHED)) catch { std.sys.IoError { .. } => {} }
 }
 
-priv fn Strip.look(mut s: Strip, x: Shot) needs { stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
+pub fn Strip.look(mut s: Strip, x: Shot) needs { stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
     let b = best(x, .Large)
     if b.0.is_empty() { return }
-    if s.waiting() { s.keep_now(false) }
+    if s.holds() { s.forget() } else if s.waiting() { s.keep_now(false) }
     s.on = .Some(x.at)
     s.grade = b.1
     s.looked = std.sys.Clock.now()
@@ -526,17 +554,15 @@ priv fn Strip.send(mut s: Strip, x: Shot, what: Cutting, file: str, grade: Grade
     }
 }
 
-/// Clicked: it is on the desktop at once and stays, and the band goes.
-priv fn Strip.choose(mut s: Strip, at: u64) needs { Sys, stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
+/// Clicked: it is on the desktop at once and stays, with a license, and the band goes.
+pub fn Strip.choose(mut s: Strip, at: u64) needs { Sys, stage.Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
     let .Some(x) = s.held(at) else { return }
     if s.stage.is_none() || best(x, .Huge).0.is_empty() { return }
     if s.on != .Some(at) { s.look(x) }
     s.forget()
-    let now = std.sys.Clock.now()
-    s.keep = .Some(Keep { shot: x.clone(), clicked: now })
+    s.keep = .Some(Keep { shot: x.clone(), clicked: std.sys.Clock.now() })
     s.parted = x.title.clone()
-    let desk = s.sheet.desk
-    s.sheet.parting.show(x, desk, now)
+    if s.licensed { s.part() } else { s.wish = .Some(.Keep) }
     s.go()
 }
 
@@ -559,7 +585,7 @@ priv fn Strip.keep_now(mut s: Strip, last: bool) needs { stage.Sys, mac.Cf, mac.
 
 priv fn Strip.settle_kept(mut s: Strip) needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
     let now = std.sys.Clock.now()
-    if s.keep is .Some(k) && s.stage.is_some() {
+    if s.keep is .Some(k) && s.stage.is_some() && !s.holds() {
         let again = k.on.is_some()
         // The better copy waits until nobody is looking at anything else and the first one is up.
         if !again || s.on.is_none() && s.cutting == 0 && s.ready.is_empty() && !s.changing && now > s.finish_at {
@@ -627,7 +653,7 @@ priv fn Strip.complain(mut s: Strip, why: stage.Failed) needs { Sys, mac.Cf, mac
     s.sheet.speak(line)
 }
 
-priv fn Strip.put_back(mut s: Strip) needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
+pub fn Strip.put_back(mut s: Strip) needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
     s.sheet.parting.hide(std.sys.Clock.now())
     // A click not yet on the desktop is the change to undo.
     let only = s.waiting()

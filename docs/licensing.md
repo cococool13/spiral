@@ -29,6 +29,12 @@ hash, issue time, key id) signed with Ed25519. The app carries only public keys
 (`apps/spiral-blood/guard/key.blood`), so a launch verifies offline and a forged or
 edited key never unlocks.
 
+## When it is asked
+
+Spiral opens on the pictures. Trying one on the desktop needs no license; the first click to keep one opens
+**Activate**, and so do Resume and Settings. There is no trial. The clicked picture is kept once a license is
+there, and the old wallpaper stays when the person goes back, closes or quits.
+
 ## Activate
 
 1. Buyer pastes the key on **Activate**.

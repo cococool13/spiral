@@ -38,7 +38,7 @@ pub fn State.new(move prefs: prefs.State, move desk: desk.State) -> State {
     s
 }
 
-/// The tool in the room, or nothing while the first run, the license or Settings is open.
+/// The tool in the room, or nothing while the license or Settings is open.
 pub fn State.tool(s: State) -> Option<guard.Tool> { if s.prefs.screen() is .Room { .Some(s.prefs.active) } else { .None } }
 
 /// Counts what the tools did since the last turn.
@@ -57,13 +57,15 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             .Checking => {}
             _ => v.scope("prefs", { move m => .Prefs { m } }) { mut v => prefs.draw(s.prefs, mut v) }
         }
-        let covered = if s.tool().is_some() { s.desk.sheet.is_some() } else { screen is .Picker || screen is .Activate }
+        let asked = screen is .Activate
+        // The license screen has a way back to the pictures, for whoever has them.
+        let covered = if asked { !s.prefs.tools.any({ t => t == .Wallpaper }) } else { s.tool().is_some() && s.desk.sheet.is_some() }
         if !covered {
             pill(s, mut v)
             for i in 0..s.prefs.tools.len() {
                 v.key(.Char { ch: '1' + i.to_u32() }, ui.Mods { cmd: true }, .Prefs { m: .Open { tool: s.prefs.tools[i] } })
             }
-            v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Prefs { m: .Settings })
+            if asked { v.key(.Escape, ui.Mods {}, .Prefs { m: .Open { tool: .Wallpaper } }) } else { v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Prefs { m: .Settings }) }
         }
     }
 }
@@ -96,7 +98,7 @@ priv fn bar(s: State, mut v: ui.View<Msg>) {
     })
     let tool = s.tool()
     v.row("pill", ui.Box { style: glass, w: .Hug, h: .Fixed(52.0), gap: 6.0, align: .Center }) { mut v =>
-        kit.well(mut v, "settings", "Settings", "gearshape", s.prefs.screen() is .Settings, .Prefs { m: .Settings })
+        if !(s.prefs.screen() is .Activate) { kit.well(mut v, "settings", "Settings", "gearshape", s.prefs.screen() is .Settings, .Prefs { m: .Settings }) }
         v.stack("tabs", ui.Box { w: .Hug, h: .Fixed(40.0) }) { mut v =>
             for i in 0..s.prefs.tools.len() {
                 if tool == .Some(s.prefs.tools[i]) { capsule(i, mut v) }

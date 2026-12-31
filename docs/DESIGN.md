@@ -130,7 +130,7 @@ The capsule is placed, not animated, on first paint. After that it springs to th
 
 **Type.**
 - UI is the system face. Body and controls are 13–14 px.
-- Bodoni Moda (`--font-serif`, 400) appears only at display moments: the picker heading,
+- Bodoni Moda (`--font-serif`, 400) appears only at display moments: the license heading,
   the drop title ("Drop a *resume*", the one italic word), the quick-look size, and the
   editor heading. It is never used in controls.
 - **Label rule.** Labels and table heads use sentence case, 12 px, weight 600,
@@ -178,7 +178,7 @@ Facts tab shows the locked diff. Export is one action.
 | Site | Toolbar dock | Scroll-driven transform, smoothstep, no timer |
 | Site | Headline swap | Fade, 14 px rise and blur, 300–450 ms ease-out |
 | Site | Live preview, ASCII mark, wordmark light | Paused when off-screen or hidden |
-| App | Entrances (search, toast, quick look, picker) | One ease-out curve (`--ease-out`), `--dur-sheet` |
+| App | Entrances (search, toast, quick look) | One ease-out curve (`--ease-out`), `--dur-sheet` |
 | App | Hover, press, toggles | `--dur-state` |
 
 Only the capsule and the app toggle spring. Nothing loops except the live preview and the
