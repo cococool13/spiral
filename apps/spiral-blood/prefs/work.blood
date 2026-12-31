@@ -5,13 +5,9 @@ priv const NOT_SAVED: str = "That setting did not save. Try again."
 /// Reads what the person chose and asks for the last known license. Never waits for the network.
 pub fn open(here: Here) -> State needs { std.sys.Fs } {
     let settings = guard.Settings.open(here.places)
-    let tools = settings.tools()
-    let (place, chosen, active) = match settings.start() {
-        .Picker { chosen } => (Place.Picker, chosen.clone(), chosen[0])
-        .Open(tool) => (Place.Tool, tools.clone(), tool)
-    }
+    let active = settings.start()
     let s = State {
-        place, chosen, active, remembered: active, tools: settings.tools(), general: settings.general()
+        place: .Tool, active, remembered: active, tools: settings.tools(), general: settings.general()
         stats: guard.Stats.open(here.places.root, STATS_KEY, here.test_run)
         pastes: [
             Paste { provider: .Anthropic, label: "Anthropic" }
@@ -20,7 +16,6 @@ pub fn open(here: Here) -> State needs { std.sys.Fs } {
         ]
         settings
     }
-    if place is .Picker { s.note(.PickerOpened) }
     s.outbox.push(.Peek)
     s.outbox.push(.Art)
     if !here.app.is_empty() { s.outbox.push(.Tidy) }
@@ -48,11 +43,7 @@ pub fn act(here: Here, mut s: State) needs { std.sys.Fs, std.sys.Random, live.Lo
 
 priv fn State.grant(mut s: State, wish: Wish) needs { std.sys.Fs, std.sys.Random, live.LoginItem, mac.Desktop, ui.desktop.Host } {
     match wish {
-        .Choose => {
-            s.keep_tools(s.chosen.clone(), true)
-            if s.save_error.is_empty() { s.place = .Tool }
-        }
-        .Tools { next } => s.keep_tools(next.clone(), false)
+        .Tools { next } => s.keep_tools(next.clone())
         .Save => s.keep_general()
         .KeepName => {
             s.settings.set_rename(.Declined) catch { _ => { s.general_error = "Spiral could not save that choice. Try again."; return } }
@@ -69,14 +60,13 @@ priv fn State.grant(mut s: State, wish: Wish) needs { std.sys.Fs, std.sys.Random
     }
 }
 
-/// `first`: the picker, where every tool is a new choice.
-priv fn State.keep_tools(mut s: State, wanted: [guard.Tool], first: bool) needs { std.sys.Fs } {
+priv fn State.keep_tools(mut s: State, wanted: [guard.Tool]) needs { std.sys.Fs } {
     let before = s.tools.clone()
     s.settings.set_tools(wanted) catch { _ => { s.save_error = "Spiral could not save this choice. Try again."; return } }
     s.save_error = ""
     s.tools = s.settings.tools()
-    for t in s.tools { if first || !before.any({ b => b == t }) { s.stats.note(.ToolChosen(t)) } }
-    if first || !s.tools.any({ t => t == s.active }) { s.active = s.tools[0] }
+    for t in s.tools { if !before.any({ b => b == t }) { s.stats.note(.ToolChosen(t)) } }
+    if !s.tools.any({ t => t == s.active }) { s.active = s.tools[0] }
     // `set_tools` remembers the first tool.
     s.remembered = s.tools[0]
 }

@@ -63,10 +63,9 @@ priv fn send(mut s: State, move m: Msg) {
     let cmds: ui.Cmds<Msg> = ui.Cmds.new()
     update(mut s, move m, mut cmds)
 }
-/// A window past the first run, with an answer about the license when `v` is one.
+/// A window with an answer about the license when `v` is one.
 priv fn fresh(v: Option<guard.LicenseView>) -> State needs { std.sys.Fs } {
     let s = open(here_at("/s"))
-    s.place = .Tool
     s.outbox = []
     s.wishes = []
     if v is .Some(view) { s.take(.License { view: view.clone() }) }
@@ -89,51 +88,70 @@ priv fn name_job(j: Job) -> str {
     }
 }
 
-test "the first run comes before the license, and the license before everything else" {
+/// Everything but a license.
+priv fn refusals() -> Vec<guard.LicenseView> { [.NeedsActivation { offer: .None }, .NeedsActivation { offer: .Some(.Clean) }, .Locked { why: .NoAccess }, .Retry { why: .Network }] }
+
+test "a new person opens on the pictures, and only Resume and Settings ask for a license" {
     provide { std.sys.MemFs } {
         let s = open(here_at("/s"))
-        assert s.screen() is .Picker && names(s.outbox) == "peek art"
-        for v in [guard.LicenseView.NeedsActivation { offer: .None }, guard.LicenseView.Locked { why: .NoAccess }, guard.LicenseView.Retry { why: .Network }] {
+        assert s.screen() is .Room && s.active is .Wallpaper && s.route() is .Wallpaper
+        assert s.tools == [guard.Tool.Wallpaper, guard.Tool.Resume] && names(s.outbox) == "peek art"
+        for v in refusals() {
             s.take(.License { view: v.clone() })
-            s.place = .Picker
-            assert s.screen() is .Picker
-            for place in [Place.Tool, Place.Settings] { s.place = place; assert s.screen() is .Activate && s.route() is .Activate && !s.licensed() }
+            assert s.screen() is .Room && !s.licensed()
+            send(mut s, .Open { tool: .Resume })
+            assert s.screen() is .Activate && s.route() is .Activate
+            send(mut s, .Open { tool: .Wallpaper })
+            send(mut s, .Settings)
+            assert s.screen() is .Activate
+            send(mut s, .Open { tool: .Wallpaper })
+            assert s.screen() is .Room
         }
-        s.license = .None
-        s.place = .Tool
-        assert s.screen() is .Checking && s.route() is .Wallpaper
-        send(mut s, .Settings)
-        assert s.screen() is .Settings
-        send(mut s, .Settings)
-        s.take(.License { view: good() })
-        assert s.screen() is .Room && s.licensed()
     }
 }
 
-test "the picker keeps one tool chosen, saves in order and opens Wallpaper when it is there" {
+test "the first wallpaper kept asks for a license, going back lets it go, and a license keeps it" {
+    provide { std.sys.MemFs } {
+        for v in refusals() {
+            let s = fresh(.Some(v.clone()))
+            assert s.may_keep() == .Some(false)
+            s.asking = true
+            assert s.screen() is .Activate && s.may_keep().is_none()
+            send(mut s, .Open { tool: .Wallpaper })
+            assert s.screen() is .Room && s.may_keep() == .Some(false)
+            s.asking = true
+            s.take(.Refused { line: "No." })
+            assert s.screen() is .Activate && s.may_keep().is_none()
+            s.take(.License { view: good() })
+            assert s.screen() is .Room && s.may_keep() == .Some(true)
+        }
+    }
+}
+
+test "nobody with a license is asked, even by a click that comes before it is read" {
+    provide { std.sys.MemFs } {
+        let s = open(here_at("/s"))
+        s.asking = true
+        assert s.screen() is .Room && s.may_keep().is_none()
+        s.take(.Peeked { view: .Retry { why: .Network } })
+        assert s.screen() is .Room && s.may_keep().is_none()
+        s.take(.Peeked { view: good() })
+        assert s.screen() is .Room && s.may_keep() == .Some(true)
+    }
+}
+
+test "the tool in use is the one that opens next time" {
     provide { std.sys.MemFs, Loaded, live.LoginItem.Memory(.Off, false), Desk("/p.jpg"), ui.desktop.Host.Memory } {
         let here = here_at("/s")
         let s = open(here)
-        assert s.chosen == [guard.Tool.Wallpaper, guard.Tool.Resume]
-        send(mut s, .Choose { tool: .Wallpaper })
-        send(mut s, .Choose { tool: .Resume })
-        send(mut s, .Continue)
-        act(here, mut s)
-        assert s.place is .Picker
-        send(mut s, .Choose { tool: .Resume })
-        send(mut s, .Choose { tool: .Wallpaper })
-        send(mut s, .Continue)
-        act(here, mut s)
-        assert s.place is .Tool && s.active is .Wallpaper && s.tools == [guard.Tool.Wallpaper, guard.Tool.Resume]
         s.take(.License { view: good() })
         send(mut s, .Open { tool: .Resume })
         act(here, mut s)
-        let again = open(here)
-        assert again.place is .Tool && again.active is .Resume
+        assert open(here).active is .Resume
     }
 }
 
-test "a choice that cannot be saved stays on the picker and says so" {
+test "a setting that cannot be saved goes back and says so" {
     provide { std.sys.Host } {
         let t = std.test.TempDir.with_prefix("prefs")?
         defer std.test.TempDir.close_quiet(move t)
@@ -142,13 +160,11 @@ test "a choice that cannot be saved stays on the picker and says so" {
         provide { Loaded, live.LoginItem.Memory(.Off, true), Desk("/p.jpg"), ui.desktop.Host.Memory } {
             let here = here_at(std.path.join(blocked, "root"))
             let s = open(here)
-            send(mut s, .Continue)
-            act(here, mut s)
-            assert s.place is .Picker && s.save_error == "Spiral could not save this choice. Try again."
-            send(mut s, .Choose { tool: .Resume })
-            assert s.save_error.is_empty()
             s.place = .Settings
             s.take(.License { view: good() })
+            send(mut s, .Tool { tool: .Resume })
+            act(here, mut s)
+            assert s.tools.len() == 2 && s.save_error == "Spiral could not save this choice. Try again."
             for m in [Msg.Share, Msg.AtLogin, Msg.AutoCheck] {
                 let before = s.general
                 send(mut s, m.clone())
@@ -169,7 +185,6 @@ test "a slow or missing network never keeps out someone inside the thirty days" 
             own_key(20)
             provide { guard.License.Live(here.shop.clone()) } {
                 let s = open(here)
-                s.place = .Tool
                 let seen = last_known(here)
                 assert Asked.all().is_empty()
                 s.take(.Peeked { view: seen })
@@ -184,7 +199,7 @@ test "a slow or missing network never keeps out someone inside the thirty days" 
             own_key(31)
             provide { guard.License.Live(here.shop.clone()) } {
                 let s = open(here)
-                s.place = .Tool
+                send(mut s, .Open { tool: .Resume })
                 s.take(.Peeked { view: last_known(here) })
                 assert s.screen() is .Checking
                 s.take(.License { view: guard.License.view() })
@@ -299,6 +314,8 @@ test "removing the license asks first, and a failure keeps it" {
         assert s.removing && s.remove_error == "Spiral could not remove the license from this computer. Try again."
         s.take(.Forgot { failed: false, view: .NeedsActivation { offer: .None } })
         assert s.screen() is .Activate
+        send(mut s, .Open { tool: .Wallpaper })
+        assert s.screen() is .Room && s.may_keep() == .Some(false)
     }
 }
 
@@ -408,10 +425,8 @@ test "counts say where they happened, and none leave after opting out or on a te
         let here = here_at("/s")
         let s = open(here)
         act(here, mut s)
-        send(mut s, .Continue)
-        act(here, mut s)
-        let first = counts(mut s)
-        assert first.count("\"picker_opened\"") == 1 && first.count("\"tool_chosen\"") == 2 && first.count("\"$$pathname\":\"picker\"") == 3
+        // Looking at pictures is not counted.
+        assert counts(mut s).is_empty()
         s.take(.License { view: good() })
         send(mut s, .Settings)
         send(mut s, .Show { tab: .Tools })
@@ -438,7 +453,7 @@ test "counts say where they happened, and none leave after opting out or on a te
         let here = here_at("/s")
         here.test_run = true
         let s = open(here)
-        send(mut s, .Continue)
+        s.note(.WallpaperApplied)
         act(here, mut s)
         assert counts(mut s).is_empty()
     }

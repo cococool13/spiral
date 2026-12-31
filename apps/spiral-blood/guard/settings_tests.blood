@@ -9,7 +9,7 @@ priv fn text_at(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(pa
 
 priv const KEPT: str = "{\"schema\":1,\"modules\":[\"wallpaper\"],\"picker_done\":true,\"last_module\":\"wallpaper\",\"launch_at_login\":false,\"auto_update_check\":true,\"rename_choice\":\"pending\"}"
 
-test "the first tools offered follow what was used before" {
+test "the first tools follow what was used before, and a new person starts with pictures" {
     let both: Vec<Tool> = [.Wallpaper, .Resume]
     let cases: [(str, Vec<Tool>); 8] = [
         ("", both.clone())
@@ -25,8 +25,7 @@ test "the first tools offered follow what was used before" {
         provide { std.sys.MemFs } {
             for path in case.0.split(" ") { if path.len() > 0 { lay("/$path", "{}")? } }
             let s = Settings.open(spots("/"))
-            assert s.start() == Start.Picker { chosen: case.1.clone() }
-            assert s.shell.last_module == case.1[0]
+            assert s.tools() == case.1 && s.start() == case.1[0]
             assert s.rename_choice() is .Pending
             assert Settings.open(spots("/")) == s
             assert is_file("/spiral/spiral.json")
@@ -41,7 +40,7 @@ test "the first spiral.json takes over the login and update choices and leaves s
         let s = Settings.open(spots("/"))
         assert text_at("/spiral/settings.json") == old
         assert s.general() == General { launch_at_login: true, auto_update_check: false, fit: .Fit, analytics_opt_out: false }
-        assert s.start() is .Picker { .. }
+        assert s.start() is .Wallpaper
     }
 }
 
@@ -50,18 +49,18 @@ test "a saved spiral.json is not worked out again, and one from before the opt-o
         lay("/spiral/spiral.json", KEPT)?
         lay("/old/resume.json", "{}")?
         let s = Settings.open(spots("/"))
-        assert s.start() == Start.Open(.Wallpaper)
+        assert s.start() is .Wallpaper
         assert s.tools() == [Tool.Wallpaper]
         assert !s.general().analytics_opt_out
         assert text_at("/spiral/spiral.json") == KEPT
     }
 }
 
-test "a broken file is kept aside as .bad and the picker returns" {
+test "a broken file is kept aside as .bad and worked out again" {
     for text in ["{", KEPT.replace("\"last_module\":\"wallpaper\"", "\"last_module\":\"resume\""), KEPT.replace("[\"wallpaper\"]", "[]"), KEPT.replace("\"schema\":1", "\"schema\":2")] {
         provide { std.sys.MemFs } {
             lay("/spiral/spiral.json", text)?
-            assert Settings.open(spots("/")).start() is .Picker { .. }
+            assert Settings.open(spots("/")).start() is .Wallpaper
             assert text_at("/spiral/spiral.json.bad") == text
             assert read_shell("/spiral") is .Some(_)
         }
@@ -90,7 +89,7 @@ test "general settings survive a restart in the files the earlier app reads" {
         assert live.LoginItem.status() is .Enabled
         assert Settings.open(spots("/")).general() == next
         assert text_at("/spiral/settings.json") == "{\n  \"launchAtLogin\": false,\n  \"fitMode\": \"center\",\n  \"autoUpdateCheck\": true\n}\n"
-        assert text_at("/spiral/spiral.json") == "{\n  \"schema\": 1,\n  \"modules\": [\n    \"wallpaper\",\n    \"resume\"\n  ],\n  \"picker_done\": false,\n  \"last_module\": \"wallpaper\",\n  \"launch_at_login\": true,\n  \"auto_update_check\": false,\n  \"analytics_opt_out\": true,\n  \"rename_choice\": \"pending\"\n}\n"
+        assert text_at("/spiral/spiral.json") == "{\n  \"schema\": 1,\n  \"modules\": [\n    \"wallpaper\",\n    \"resume\"\n  ],\n  \"picker_done\": true,\n  \"last_module\": \"wallpaper\",\n  \"launch_at_login\": true,\n  \"auto_update_check\": false,\n  \"analytics_opt_out\": true,\n  \"rename_choice\": \"pending\"\n}\n"
         s.set_general(General { analytics_opt_out: false, ..next })?
         assert !Settings.open(spots("/")).general().analytics_opt_out
     }
@@ -121,19 +120,18 @@ test "a change that cannot be saved, or a login item macOS refuses, changes noth
     }
 }
 
-test "choosing tools finishes the picker, keeps one on, and opens Wallpaper first" {
+test "choosing tools keeps one on, and opens Wallpaper first" {
     provide { std.sys.MemFs } {
         let s = Settings.open(spots("/"))
         let why = try { s.set_tools([])?; "" } catch { e => e.text() }
         assert why == "Keep one tool on."
-        assert s.start() is .Picker { .. }
         s.set_tools([.Resume, .Wallpaper])?
-        assert s.start() == Start.Open(.Wallpaper)
+        assert s.start() is .Wallpaper
         s.opened(.Resume)?
-        assert Settings.open(spots("/")).start() == Start.Open(.Resume)
+        assert Settings.open(spots("/")).start() is .Resume
         s.set_tools([.Resume])?
         s.opened(.Wallpaper)?
-        assert s.start() == Start.Open(.Resume)
+        assert s.start() is .Resume
         s.set_rename(.Declined)?
         assert Settings.open(spots("/")).rename_choice() is .Declined
     }

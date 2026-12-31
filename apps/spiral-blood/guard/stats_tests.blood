@@ -27,7 +27,7 @@ test "a count carries the app, the version and where it happened, and nothing el
         assert id.len() == 32
         let tail = "\"$$process_person_profile\":false,\"$$geoip_disable\":true}}"
         assert Asked.all() == [
-            ("https://us.i.posthog.com/i/v0/e/", "{\"api_key\":\"phc_test\",\"event\":\"picker_opened\",\"distinct_id\":\"$id\",\"properties\":{\"app\":\"spiral\",\"platform\":\"macOS\",\"version\":\"${core.VERSION}\",${places_at("picker")}$tail")
+            ("https://us.i.posthog.com/i/v0/e/", "{\"api_key\":\"phc_test\",\"event\":\"picker_opened\",\"distinct_id\":\"$id\",\"properties\":{\"app\":\"spiral\",\"platform\":\"macOS\",\"version\":\"${core.VERSION}\",${places_at("wallpaper")}$tail")
             ("https://us.i.posthog.com/i/v0/e/", "{\"api_key\":\"phc_test\",\"event\":\"tool_chosen\",\"distinct_id\":\"$id\",\"properties\":{\"app\":\"spiral\",\"platform\":\"macOS\",\"version\":\"${core.VERSION}\",\"tool\":\"resume\",${places_at("settings")}$tail")
         ]
         assert Stats.open("/s", "phc_test", false).kept.id == id

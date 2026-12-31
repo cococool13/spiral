@@ -234,7 +234,7 @@ class Hand:
 
 def visit(h):
     band, ms = h.until(h.band, 10)
-    if not h.check(f"the band came {(time.time() - h.began) * 1000:.0f} ms after launch, picker and all", band): return
+    if not h.check(f"the band came {(time.time() - h.began) * 1000:.0f} ms after launch", band): return
     h.where = band
     mid, low = band["x"] + band["w"] / 2, band["y"] + band["h"] - 14 - 84
     time.sleep(1.5)

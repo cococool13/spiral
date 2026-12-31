@@ -50,8 +50,7 @@ priv layer guard.License.Paid: guard.License {
     fn provider_key(_p: guard.Provider) -> Option<str> { .None }
 }
 
-/// A keychain that says nothing until asked, so the licence above is the only answer and the big window
-/// does not open first to ask for one.
+/// A keychain that says nothing, so the licence above is the only answer.
 priv layer guard.Vault.Shut: guard.Vault {
     fn get(_service: str, _account: str, _ask: guard.Ask) -> Option<str> fails { guard.VaultError } { fail .Locked }
     fn exists(_service: str, _account: str) -> guard.Presence fails { guard.VaultError } { .Locked }
@@ -108,23 +107,18 @@ priv fn Visit.step(mut m: Visit, mut s: app.State, mut r: ui.app.Runner<ui.app.M
     if waited < SETTLE_NS { return }
     match m.stage {
         0 => {
-            m.next(now, "picker", mut r)
-            press(mut s, mut r, .Prefs { m: .Continue })
-            return
-        }
-        1 => {
             if s.tool() is .Some(.Resume) { m.next(now, "resume", mut r) }
             // As long as whoever is on the band takes.
             return
         }
-        2 => {
+        1 => {
             press(mut s, mut r, .Desk { m: .PasteText })
             press(mut s, mut r, .Desk { m: .Write { box: .Paste, stroke: .Type { text: SAMPLE } } })
             press(mut s, mut r, .Desk { m: .ReadPaste })
             m.stage += 1
             return
         }
-        3 => if s.desk.stage is .Editor && !s.desk.pages.is_empty() {
+        2 => if s.desk.stage is .Editor && !s.desk.pages.is_empty() {
             say("resume of ${s.desk.now.draft.doc.contact.name}: ${s.desk.pages.len()} page")
             m.next(now, "editor", mut r)
             press(mut s, mut r, .Prefs { m: .Settings })
