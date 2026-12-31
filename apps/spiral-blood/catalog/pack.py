@@ -6,12 +6,12 @@ Only pictures someone would want on a desktop go in, and each only once. Those w
 (copies.py) go into the files in GROUPS (groups.py), and the first of them beside OUT.bin in `first`, which
 ships inside the app. The app asks the picture's own source for the rest.
 
-SPSHELF3, u32 count, u32 dims, u32 groups, padding to 64, then for every picture, best first: its direction
+SPSHELF3, u32 count, u32 dims, u32 groups, u32 length of the painters at the end, padding to 64, then for every picture, best first: its direction
 as i8, its beauty as u8, where its line starts as u32 (one more at the end), its group as u32 or all ones,
 then every group's name in 16 bytes, and the lines themselves: source, id, file title, author, licence,
 width, height, name, the subject's place across and down and how much of every side to cut off, in thousandths, split by tabs.
 """
-import glob, json, os, shutil, struct, sys
+import glob, json, os, re, shutil, struct, sys, unicodedata
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 import edges, groups, same
@@ -68,6 +68,24 @@ def inner(r, box):
     x, y = round(l * w), round(t * h); r = dict(r, w=round(right * w) - x, h=round(b * h) - y)
     return dict(r, title=f"{file} {x},{y},{r['w']},{r['h']} {own}")
 
+def makers(rows, art):
+    """A line for every famous painter with pictures here: what a search has to say to mean them, and which are theirs.
+    The model knows Monet, but takes Constable for a policeman and Cézanne for a place."""
+    plain = lambda t: "".join(c for c in unicodedata.normalize("NFKD", t.lower()) if not unicodedata.combining(c)); words = lambda t: re.findall(r"[^\W_]+", t)
+    by = [set(words(plain(r["by"]))) for r in rows]; called = [set(words(plain(f"{r['title']} {r.get('name') or ''}"))) for r in rows]; out = []
+    famous = [w.lower().split(" ") for w in open(os.path.join(os.path.dirname(__file__), "famous.txt")).readline().strip().split("|")]
+    for who in famous:
+        first, last = plain(who[0]), set(words(plain(who[-1])))
+        # The David of Caspar David Friedrich is not Jacques-Louis.
+        others = [set(words(plain(o[-1]))) for o in famous if o != who and last <= set(words(plain(" ".join(o[:-1]))))]
+        theirs = [k for k in range(len(rows)) if art[k] and (last <= by[k] and not any(o <= by[k] for o in others) or last | {first} <= called[k])]
+        # "church" alone means a church.
+        alone = sum(last <= c for c in called) - sum(last <= called[k] for k in theirs) < len(theirs)
+        if not theirs or not alone and len(who) == 1: continue
+        key = " ".join(words(who[-1] if alone else f"{who[0]} {who[-1]}"))
+        for k in {key, plain(key)}: out.append("\t".join([k, *map(str, theirs)]))
+    return "\n".join(out).encode()
+
 def main(folder, way, beauty, fit, copies, packed, out, *lists):
     # What is taller than this loses its subject on every screen but a turned one.
     rows = {r["id"]: r for f in lists for r in map(json.loads, open(f)) if r["w"] >= 1.2 * r["h"]}
@@ -84,7 +102,7 @@ def main(folder, way, beauty, fit, copies, packed, out, *lists):
     b = np.load(beauty); s = np.clip((v @ b["way"] + b["off"]) / 3, 0, 1)
     order = np.argsort(-s, kind="stable"); order = order[s[order] >= LEAST]; good = len(order)
     # Commons cannot cut a picture for us, as museums do.
-    paper = dict(zip(f["ids"].tolist(), f["paper"].tolist())); theirs = [i for i in ids[order].tolist() if of(i) == "commons"]
+    paper, art = (dict(zip(f["ids"].tolist(), f[k].tolist())) for k in ("paper", "art")); theirs = [i for i in ids[order].tolist() if of(i) == "commons"]
     with ProcessPoolExecutor(6) as pool: rims = dict(zip(theirs, pool.map(rim, [(f"{folder}/small/{i}.jpg", paper[i]) for i in theirs], chunksize=200)))
     order = order[[rims.get(i, 0) is not None for i in ids[order].tolist()]]; print(good - len(order), "on a mount,", sum(bool(x) for x in rims.values()), "with a rim to cut off"); good = len(order)
     order = order[once(v[order], np.array([rows[i]["w"] for i in ids[order].tolist()]), ids[order].tolist(), folder)]
@@ -107,11 +125,12 @@ def main(folder, way, beauty, fit, copies, packed, out, *lists):
     for i in first: shutil.copy(f"{copies}/{i}.webp", f"{small}/{item(i)}.lg.webp")
     with open(small + "/NOTICE.txt", "w") as f: f.write(groups.NOTICE + "\n" + "".join(f"{item(i)}.lg.webp\t{credit(i)}\n" for i in first))
     at = np.concatenate([[0], np.cumsum([len(l) for l in lines])]).astype("<u4")
+    who = makers([rows[i] for i in ids.tolist()], [art[i] for i in ids.tolist()]); print(who.count(b"\n") + 1, "names of painters")
     pad = -(len(q) * (q.shape[1] + 1)) % 4
     with open(out, "wb") as f:
-        f.write(b"SPSHELF3" + struct.pack("<3I", len(q), q.shape[1], len(names)) + b"\0" * 44)
+        f.write(b"SPSHELF3" + struct.pack("<4I", len(q), q.shape[1], len(names), len(who)) + b"\0" * 40)
         f.write(q.tobytes()); f.write(np.clip(np.round(s * 255), 0, 255).astype(np.uint8).tobytes()); f.write(b"\0" * pad)
-        f.write(at.tobytes()); f.write(np.array(home, "<u4").tobytes()); f.write(bytes.fromhex("".join(names))); f.write(b"".join(lines))
+        f.write(at.tobytes()); f.write(np.array(home, "<u4").tobytes()); f.write(bytes.fromhex("".join(names))); f.write(b"".join(lines)); f.write(who)
     print(len(q), "pictures")
 
 if __name__ == "__main__": main(*sys.argv[1:])

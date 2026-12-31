@@ -1,6 +1,6 @@
 """Decides, for every good picture, whether it belongs on a desktop anyone may see, and where its subject is.
 
-    fit.py LOOK_FOLDER BEAUTY.npz OUT.npz      ids, fit, x, y, paper; goes on from an OUT.npz that is there
+    fit.py LOOK_FOLDER BEAUTY.npz OUT.npz      ids, fit, x, y, paper, art; goes on from an OUT.npz that is there
 
 `x` and `y` are where the model that looks at pictures looks, from 0 to 1, so that a crop keeps it.
 """
@@ -31,6 +31,8 @@ def main(folder, beauty, out):
         with torch.no_grad(): e = model.text_model(input_ids=t).pooler_output.float(); e = (e / e.norm(dim=-1, keepdim=True)).cpu().numpy()
         return ((v - v.mean(0)) @ e.T).max(1)
     paper = like(PAPER) >= 0.04
+    # Painted or drawn. Every painter's own scored above 0.044 but a few, and a namesake's photographs below 0.02.
+    art = like("a painting", "an old print or drawing", "a watercolour") - like("a photograph") >= 0.035
     for most, says in NOT_HERE.items():
         near = like(*says); fit &= near < most; print(f"{(near >= most).sum()} like {says[0]}")
     old = dict(np.load(out)) if os.path.exists(out) else {"ids": np.zeros(0, int), "x": np.zeros(0), "y": np.zeros(0)}
@@ -47,6 +49,6 @@ def main(folder, beauty, out):
         a = a / a.sum((1, 2), keepdim=True).clamp(min=1e-9)
         for i, m in zip(some, a): at[i] = (float((m.sum(0) * grid).sum()), float((m.sum(1) * grid).sum()))
     xy = np.array([at.get(i, (0.5, 0.5)) for i in ids.tolist()], np.float32)
-    np.savez(out, ids=ids, fit=fit, paper=paper, x=xy[:, 0], y=xy[:, 1]); print(len(ids), "good,", (~fit).sum(), "not for everyone;", len(todo), "subjects found")
+    np.savez(out, ids=ids, fit=fit, paper=paper, art=art, x=xy[:, 0], y=xy[:, 1]); print(len(ids), "good,", (~fit).sum(), "not for everyone;", len(todo), "subjects found")
 
 if __name__ == "__main__": main(*sys.argv[1:4])

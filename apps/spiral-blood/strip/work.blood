@@ -104,8 +104,9 @@ pub fn find_all(from: Stock, asks: std.sync.Channel<Ask>, wants: Wants, tell: (m
         let found: Option<Vec<Shot>> = .None
         if find.split(a.text).is_empty() { found = .Some(lay_out(a, shelf, here)) } else if words is .Some(w) {
             let way = w.read(a.text) ?? []
-            let hits = near_enough(way, shelf.near(way, HITS * 2))
-            found = .Some(pick(shelf, here, hits.map({ h => h.at }), HITS))
+            let all = if way.is_empty() { [] } else { shelf.by(find.split(a.text), way).map({ h => h.at }) }
+            for h in near_enough(way, shelf.near(way, HITS * 2)) { if !all.contains(h.at) { all.push(h.at) } }
+            found = .Some(pick(shelf, here, all, HITS))
         }
         shots = found.clone() ?? []
         if move found is .Some(f) { tell(.Found { turn: a.turn, shots: f }) }

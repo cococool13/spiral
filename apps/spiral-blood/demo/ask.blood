@@ -13,7 +13,8 @@ pub fn ask(model: str, shelf: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Cl
         let a = std.sys.Clock.now()
         let way = m.read(q) ?? []
         let b = ms(a)
-        let hits = s.near(way, 50)
+        let hits = s.by(find.split(q), way)
+        for h in s.near(way, 50) { if !hits.any({ x => x.at == h.at }) { hits.push(h) } }
         let c = ms(a) - b
         let ids = ""
         for h in hits { if s.entry(h.at) is .Some(e) { ids = "$ids ${e.id}" } }

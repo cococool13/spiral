@@ -21,12 +21,13 @@ priv fn refused(bytes: Vec<u8>) -> bool {
 priv fn put(mut b: Vec<u8>, x: u64) { for i in 0u64..4 { b.push((x >> i * 8 & 255).to_u8()) } }
 
 /// A shelf file with these rows: direction, beauty, line. `homes` says which of `names` each is in.
-priv fn packed(rows: Vec<(Vec<i8>, u8, str)>, homes: [u64] = [], names: [str] = []) -> Vec<u8> {
+priv fn packed(rows: Vec<(Vec<i8>, u8, str)>, homes: [u64] = [], names: [str] = [], painters: str = "") -> Vec<u8> {
     let mark: [u8] = SHELF
     let b = mark.to_vec()
     put(mut b, rows.len())
     put(mut b, 16)
     put(mut b, names.len())
+    put(mut b, painters.len())
     while b.len() < HEAD { b.push(0) }
     for r in rows { for x in r.0 { b.push(if x < 0 { (x.to_i16() + 256).to_u8() } else { x.to_u8() }) } }
     for r in rows { b.push(r.1) }
@@ -46,6 +47,8 @@ priv fn packed(rows: Vec<(Vec<i8>, u8, str)>, homes: [u64] = [], names: [str] = 
         let line: [u8] = r.2
         for x in line { b.push(x) }
     }
+    let who: [u8] = painters
+    for x in who { b.push(x) }
     b
 }
 
@@ -71,10 +74,11 @@ test "a picture comes back with its credit, and the closest one first" {
             (toward(0, 90), 1u8, "commons\t9\tA pond\tAnn\tCC0\t5000\t3000\t\t500\t500\t0")
             (toward(0, -100), 0u8, "broken")
         ]
-        let s = shelf_at(t.path(), packed(rows))?
+        let s = shelf_at(t.path(), packed(rows, [], [], "frederic church\t1\t0\ncole\t2\t99"))?
         let way = Vec.filled<f32>(16, 0.0)
         way[0] = 1.0
         let order = s.near(way, 3).map({ h => h.at })
+        let named = [s.by(["a", "church"], way), s.by(["church", "frederic"], way), s.by(["cole", "storm"], way)].to_vec().map({ l => l.map({ h => h.at }) })
         let first = s.entry(0)
         let broken = s.entry(3)
         let past = s.entry(4)
@@ -82,6 +86,8 @@ test "a picture comes back with its credit, and the closest one first" {
         let alike = [s.alike(0, 0), s.alike(0, 2), s.alike(0, 1), s.alike(0, 9)]
         s.close()
         assert order == [0, 2, 1]
+        // Closest first, and a place past the end is nobody's.
+        assert named == [[], [0, 1], [2]]
         assert std.f32.abs(alike[0] - 1.0) < 0.001 && alike[1] > 0.99 && alike[2] < 0.1 && alike[3] == 0.0
         assert first == .Some(Entry { at: 0, source: "commons", id: "7", title: "A lake", by: "José", licence: "CC BY 4.0", width: 6000, height: 4000, name: "At dawn", focus_x: 0.25, focus_y: 0.6, border: 0.02, group: "" })
         assert broken == .None && past == .None && short.is_empty()

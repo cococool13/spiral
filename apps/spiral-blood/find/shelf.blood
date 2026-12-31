@@ -7,6 +7,8 @@ pub linear struct Shelf {
     pub count: u64
     pub dims: u64
     groups: u64
+    /// Where the painters' lines start.
+    painters: u64
 }
 
 /// What is known of one picture. `source` and `id` say where it is; the rest is its credit.
@@ -41,8 +43,10 @@ pub fn Shelf.open(move map: std.ReadMap) -> Shelf fails { std.Malformed } {
     let count = if good { u32_at(b, 8).to_u64() } else { 0 }
     let dims = if good { u32_at(b, 12).to_u64() } else { 0 }
     let groups = if good { u32_at(b, 16).to_u64() } else { 0 }
-    let s = Shelf { map: move map, count, dims, groups }
-    if !good || dims % 16 != 0 || s.map.len() < s.lines(0) || s.map.len() != s.lines(s.line(count)) {
+    let last = if good { u32_at(b, 20).to_u64() } else { 0 }
+    let painters = map.len() - std.num.min(last, map.len())
+    let s = Shelf { map: move map, count, dims, groups, painters }
+    if !good || dims % 16 != 0 || s.map.len() < s.lines(0) || painters != s.lines(s.line(count)) {
         s.close()
         fail std.Malformed { at: 0 }
     }
@@ -85,15 +89,40 @@ priv fn thousandths(s: str) -> Option<f64> { .Some((try std.num.parse_u64(s)).ok
 /// matches about as well.
 pub fn Shelf.near(s: Shelf, way: Vec<f32>, most: u64) -> Vec<Hit> needs { std.tasks.Tasks } {
     if way.len() != s.dims || s.count == 0 || most == 0 { return [] }
-    let top: f32 = 0.0
-    for x in way { top = std.num.max(top, std.f32.abs(x)) }
-    let q = way.map({ x => std.f32.round(x / top * 127.0).to_i8() })
+    let q = turned(way)
     let each = s.count / PIECES + 1
     let found = std.tasks.for_n_bounded(PIECES, PIECES, { p => s.scan(q, p * each, std.num.min((p + 1) * each, s.count), most) })
     let all: Vec<Hit> = []
     for list in found { for h in list { all.push(h) } }
     best(mut all, most)
     all
+}
+
+/// The pictures by a painter the search names, closest to `way` first, or none. Who painted a picture is
+/// known from its credit, not from how it looks.
+pub fn Shelf.by(s: Shelf, words: [str], way: Vec<f32>) -> Vec<Hit> {
+    let text = (try s.map.view_of()[s.painters..].to_vec().to_str()).ok() ?? ""
+    let out: Vec<Hit> = []
+    for line in text.lines() {
+        let f = line.split("\t")
+        if !f[0].split(" ").all({ w => words.any({ x => x == w }) }) { continue }
+        let q = turned(way)
+        for i in 1..f.len() {
+            let at = (try std.num.parse_u64(f[i])).ok() ?? s.count
+            if at < s.count { for h in s.scan(q, at, at + 1, 1) { out.push(h) } }
+        }
+        break
+    }
+    let all = out.len()
+    best(mut out, all)
+    out
+}
+
+/// A direction as the shelf holds them.
+priv fn turned(way: Vec<f32>) -> Vec<i8> {
+    let top: f32 = 0.0
+    for x in way { top = std.num.max(top, std.f32.abs(x)) }
+    way.map({ x => std.f32.round(x / top * 127.0).to_i8() })
 }
 
 /// How alike two pictures are: 1 when they are the same.
