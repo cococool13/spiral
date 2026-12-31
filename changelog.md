@@ -1,5 +1,9 @@
 # changelog
 
+## 2026-12-31 — Spiral 3.3.1
+
+After you pick a wallpaper, the app you were using has the keyboard again. Before, typing went nowhere until you clicked its window.
+
 ## 2026-12-31 — Spiral 3.3.0
 
 One click hangs a living painting on your desktop: Van Gogh's Wheat Field with Cypresses, from The Met's own scan, with the paint lit by the sun in your part of the world. The light moves through the day and goes down in the evening. Put back brings your old wallpaper back.

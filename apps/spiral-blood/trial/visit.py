@@ -1,12 +1,12 @@
 """Uses Spiral's band the way a person does, with the real pointer and keys, and looks at it only from
 outside: its windows, its captures and the wallpaper macOS says is chosen. Run it through smoke.sh.
 
-  visit.py <program> <folder> [visit | motion | states | flashes | keys | weight | launches | parting | slow | edge | words | over]
+  visit.py <program> <folder> [visit | motion | states | flashes | keys | weight | launches | parting | slow | edge | words | over | painting | undo | focus]
 
 It moves the pointer, so it starts only after two minutes without anyone at the Mac, and lets go the
 moment someone is back. The desktop ends as it began.
 """
-import ctypes, os, plistlib, re, shutil, signal, subprocess, sys, threading, time
+import ctypes, json, os, plistlib, re, shutil, signal, subprocess, sys, threading, time
 
 cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
 cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
@@ -45,6 +45,19 @@ def front():
     name = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()
     said = subprocess.run(["lsappinfo", "info", "-only", "pid", name], capture_output=True, text=True).stdout
     return int((re.findall(r"\d+", said) or [0])[-1])
+
+
+ax = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+everyone, ask, whose = c(ax, "AXUIElementCreateSystemWide", P), c(ax, "AXUIElementCopyAttributeValue", ctypes.c_int, P, P, P), c(ax, "AXUIElementGetPid", ctypes.c_int, P, P)
+name_of = c(cf, "CFStringCreateWithCString", P, P, ctypes.c_char_p, U)
+
+
+def typing():
+    """The app that gets what is typed. The band can have the keyboard while another app stays in front."""
+    all, what, got, pid = everyone(), name_of(None, b"AXFocusedUIElement", 0x08000100), P(), ctypes.c_int()
+    if ask(all, what, ctypes.byref(got)) == 0 and got.value: whose(got.value, ctypes.byref(pid)); release(got.value)
+    release(what); release(all)
+    return pid.value
 
 
 def idle():
@@ -102,6 +115,7 @@ class Hand:
         self.theirs = front()
         os.mkdir(LOCK)
         self.folder, self.last, self.sent, self.wrong = folder, None, time.time(), []
+        self.painted = False
         self.home, self.before, self.plain = self.pointer(), chosen(), picture()
         subprocess.run(["cp", STORE, os.path.join(folder, "before.plist")])
         if "/spiral-blood/" in self.plain: os.rmdir(LOCK); sys.exit("the desktop still shows a test picture")
@@ -136,16 +150,16 @@ class Hand:
             if steps > 1: time.sleep(pause)
 
     def ours(self):
-        """Keys and clicks go to whatever is in front, so the band has to be."""
+        """Keys go to whoever has the keyboard, so the band has to."""
         self.mine()
-        if not self.band() or front() != self.app.pid: raise RuntimeError(f"the band is not in front, {front()} is")
+        if not self.band() or typing() != self.app.pid: raise RuntimeError(f"the band has no keyboard, {typing()} has it")
 
     def click(self, on=None):
         """On the band, or on another window of Spiral's that lies on top there."""
-        if on:
-            self.mine(); x, y = self.pointer(); top = next(w for w in windows() if w["x"] <= x < w["x"] + w["w"] and w["y"] <= y < w["y"] + w["h"] and w["layer"] < 1000)
-            if top["id"] != on["id"]: raise RuntimeError("something else lies over it")
-        else: self.ours()
+        self.mine(); on = on or self.band(); x, y = self.pointer()
+        top = next(w for w in windows() if w["x"] <= x < w["x"] + w["w"] and w["y"] <= y < w["y"] + w["h"] and w["layer"] < 1000)
+        if not on: raise RuntimeError(f"the band has gone, {front()} is in front")
+        if top["id"] != on["id"]: raise RuntimeError(f"{'its own window' if top in windows(self.app.pid) else 'another app'} lies over it: {top}")
         for kind in (1, 2): self.send(mouse_event(None, kind, Point(*self.last), 0)); time.sleep(.03)
 
     def wheel(self, by, exact=True):
@@ -219,6 +233,7 @@ class Hand:
                 try: os.rename(STORE + ".new", STORE)
                 finally: subprocess.run(["killall", "-KILL", "WallpaperAgent"])
                 time.sleep(3); self.check(f"the visit put back {self.plain} itself", self.same())
+            if self.painted: self.check("no painting is left", no_painting(self.folder))
         finally: os.rmdir(LOCK)
 
     def same(self): return chosen() == self.before
@@ -395,6 +410,18 @@ def parting(h):
     h.check("and undid one click", not h.same()); h.key(Z, CMD); ok, _ = h.until(h.same, 8); h.check("Command+Z undoes the other", ok)
 
 
+def no_painting(folder):
+    """Takes a painting that a visit left hanging down the way Spiral does, login item and all."""
+    if subprocess.run(["pgrep", "-x", "Spiral Live"], capture_output=True).returncode: return True
+    live = os.path.join(folder, "data/live"); os.makedirs(live, exist_ok=True)
+    with open(os.path.join(live, "job.json"), "w") as f: json.dump(dict(keepAfterRestart=False, mode="off", seq=int(time.time() * 1000) + 60000, v=1), f)
+    subprocess.run(["notifyutil", "-p", "app.spiral.wallpaper.live.job"])
+    for _ in range(50):
+        if subprocess.run(["pgrep", "-x", "Spiral Live"], capture_output=True).returncode: return True
+        time.sleep(.1)
+    return False
+
+
 def painting(h):
     """`APP=<Spiral.app>`: the living painting goes up, makes way for a picture, and comes down, with nothing between."""
     band, mid, y = low(h); spot = (band["x"] + 40, band["y"] + 300, 240, 150)
@@ -405,8 +432,10 @@ def painting(h):
     def again(): h.move(mid - 900, band["y"] + band["h"] - 40, 4); h.move(mid - 900, band["y"] + band["h"] + 400, 6); h.until(h.band); time.sleep(.6); h.move(mid, band["y"] - 200, 6)
     def hang():
         h.move(mid + 62, band["y"] + band["h"] - 232, 6); h.click()
-        return h.until(up, 8)
+        there = h.until(up, 8); h.until(lambda: not h.band()); time.sleep(.3)
+        return there
     if live(): sys.exit("Spiral Live runs already")
+    h.painted = True
     h.move(mid, band["y"] - 200); h.shoot("glass")
     w, ms = hang(); h.check(f"one click hung the painting after {ms:.0f} ms", w)
     if not w: return
@@ -438,6 +467,21 @@ def undo(h):
             h.mine(); time.sleep(.004)
         took = (time.time() - t) * 1000
         h.check(f"the old wallpaper was drawn {took:.0f} ms after Command+Z; it changed at {[l[0] for l in looks][:12]}", took < 1600); time.sleep(.8)
+
+
+def focus(h):
+    """Who has the keyboard after the band leaves: by a click, by Escape, and by Escape once more."""
+    def after(name):
+        h.until(lambda: not h.band()); t = time.time(); seen = []
+        while time.time() - t < 3:
+            f = front()
+            if not seen or seen[-1][1] != f: seen.append((round((time.time() - t) * 1000), f))
+            time.sleep(.02)
+        h.check(f"after {name} the app from before has the keyboard {[(ms, 'Spiral' if p == h.app.pid else p) for ms, p in seen]}", seen[-1][1] == h.theirs and typing() != h.app.pid)
+    def again(): h.move(mid, band["y"] - 300, 4); h.move(mid - 900, band["y"] + band["h"] - 40, 4); h.move(mid - 900, band["y"] + band["h"] + 400, 6); h.until(h.band); time.sleep(.6); h.move(mid, band["y"] - 300, 6)
+    band, mid, y = low(h); h.move(mid, band["y"] - 300); h.key(ESC); after("Escape")
+    again(); pick(h, mid - 200, y, band); after("a click")
+    again(); h.key(Z, CMD); h.until(h.same, 8); h.key(ESC); after("Put back and Escape")
 
 
 def slow(h):

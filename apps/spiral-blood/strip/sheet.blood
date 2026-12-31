@@ -63,6 +63,8 @@ priv const REGULAR: i64 = 0
 /// Borderless, and never brings its app to the front.
 priv const QUIET_PANEL: u64 = 128
 priv const FLOATING: i64 = 3
+/// Windows people see, front first, without the desktop.
+priv const ON_SCREEN: u32 = 17
 /// Every Space, still while they slide, not in the window cycle, and beside full screen apps.
 priv const EVERYWHERE: u64 = 337
 priv const ANY: u64 = 0xFFFF_FFFF_FFFF_FFFF
@@ -466,8 +468,26 @@ pub fn Sheet.hide(s: Sheet) needs { Sys } {
     Sys.out(s.window, .None)
 }
 
-/// Gives the keyboard back to whoever had it.
-pub fn Sheet.yield(s: Sheet) needs { Sys } { Sys.deactivate(s.app) }
+/// Gives the keyboard to the app whose window is in front. Spiral has it after it was opened, and macOS
+/// leaves it there until another app is named.
+pub fn Sheet.yield(s: Sheet) needs { Sys, mac.Cf, mac.Ns } {
+    if !Sys.active(s.app) { return }
+    mac.with_pool() {
+        let list = Sys.windows(ON_SCREEN, 0)
+        defer mac.Cf.release(list)
+        for i in 0..mac.Ns.count(list) {
+            let w = mac.Ns.at(list, i)
+            let .Some(level) = mac.Ns.dict_get(w, mac.string("kCGWindowLayer")) else { continue }
+            let .Some(pid) = mac.Ns.dict_get(w, mac.string("kCGWindowOwnerPID")) else { continue }
+            if mac.Ns.int_value(level) != 0 { continue }
+            let .Some(other) = Sys.other(Sys.other_class(), mac.Ns.int_value(pid).to_i32()) else { continue }
+            if Sys.policy_of(other) != REGULAR || Sys.active(other) { continue }
+            Sys.yield_to(s.app, other)
+            let _ = Sys.bring(other, 0)
+            return
+        }
+    }
+}
 
 pub fn Sheet.has_keys(s: Sheet) -> bool needs { Sys } { Sys.is_key(s.window) }
 pub fn Sheet.number(s: Sheet) -> i64 needs { Sys } { Sys.number(s.window) }
