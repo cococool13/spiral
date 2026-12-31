@@ -1,0 +1,33 @@
+/// Hangs one painting for a look, the way a host would: `sun FOLDER TEXTURES`, after unpacking it
+/// there if need be. A third word, a time in seconds since 1970, freezes the light of that moment. End
+/// it with a signal.
+namespace sun
+
+pub extern service TrySys {
+    @objc_class("NSApplication") priv fn app_class() -> mac.Class
+    @objc("sharedApplication") priv fn shared_app(c: mac.Class) -> mac.Obj
+    @objc("setActivationPolicy:") priv fn policy(a: mac.Obj, p: i64) -> bool
+    @objc("run") priv fn run(a: mac.Obj)
+}
+
+priv const ACCESSORY: i64 = 1
+
+pub fn main() -> u8 {
+    provide { std.Unsafe, Everything, mac.PictureSys, TrySys } {
+        let words = std.os.args()
+        if words.len() < 2 { return 2 }
+        let app = TrySys.shared_app(TrySys.app_class())
+        let _ = TrySys.policy(app, ACCESSORY)
+        if !(std.sys.Fs.exists(words[1]) ?? false) {
+            let from = std.sys.Clock.now()
+            if !unpack(words[0], words[1]) { return 1 }
+            std.sys.Stdio.eprintln("unpacked in ${(std.sys.Clock.now() - from) / 1000000} ms")
+        }
+        let .Some(s) = Sun.open(words[0], words[1]) else { return 1 }
+        if words.len() > 2 {
+            let _ = hang(s.keeper, (try std.num.parse_f64(words[2])).ok() ?? now())
+        } else { s.draw() }
+        TrySys.run(app)
+        0
+    }
+}

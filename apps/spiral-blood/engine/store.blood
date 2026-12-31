@@ -5,6 +5,8 @@ pub fn thumbs(root: str) -> str { std.path.join(root, "thumbs") }
 pub fn wallpapers(root: str) -> str { std.path.join(root, "wallpapers") }
 /// Full pictures fetched before they are asked for.
 pub fn staging(root: str) -> str { std.path.join(root, "staging") }
+/// The search model and the shelf of known pictures.
+pub fn catalog(root: str) -> str { std.path.join(root, "catalog") }
 
 priv const EXTENSIONS: [str; 3] = ["jpg", "png", "webp"]
 
@@ -38,30 +40,8 @@ pub fn find(dir: str, stem: str) -> Option<str> needs { std.sys.Fs } {
     .None
 }
 
-/// Deletes set pictures that nothing points at any more.
-pub fn prune(root: str, keep: [str]) needs { std.sys.Fs } {
-    let dir = wallpapers(root)
-    let files = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
-    for f in files {
-        let path = std.path.join(dir, f.name)
-        if f.kind is .File && !keep.any({ k => k == path }) {
-            discard(path)
-        }
-    }
-}
-
 priv fn discard(path: str) needs { std.sys.Fs } {
     try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} }
-}
-
-/// Moves a staged picture among the set ones.
-priv fn promote(staged: str, dir: str) -> Option<str> needs { std.sys.Fs } {
-    try {
-        let path = std.path.join(dir, std.path.file_name(staged)?)
-        std.sys.Fs.make_dir_all(dir)?
-        std.sys.Fs.rename(staged, path)?
-        .Some(path)
-    } catch { std.sys.IoError { .. } | NotFound { .. } => .None }
 }
 
 priv fn keep_newest(dir: str, most: u64) needs { std.sys.Fs } {

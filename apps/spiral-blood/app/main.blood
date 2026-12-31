@@ -2,7 +2,7 @@ namespace app
 
 layer Visitor.Nobody: Visitor {
     fn here() -> bool { false }
-    fn step(mut _s: State, mut _r: ui.app.Runner<ui.app.Main, Msg>) {}
+    fn step(mut _s: State, mut _r: ui.app.Runner<ui.app.Main, Msg>, mut _band: Option<strip.Strip>) {}
 }
 
 /// Waits a moment for a copy that is on its way out, such as the one that installed this update.
@@ -23,7 +23,7 @@ priv fn own_path() -> str needs { std.sys.Env, std.sys.Fs } {
 pub fn main() -> u8 {
     provide {
         std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, std.Unsafe, install.Door
-        mac.Cf, mac.Ns, mac.HttpSys, mac.PictureSys, mac.DesktopSys, mac.DropSys, mac.BellSys
+        mac.Cf, mac.Ns, mac.HttpSys, mac.PictureSys, mac.DesktopSys, mac.DropSys, mac.BellSys, strip.Sys, stage.Sys
         paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys
         guard.BundleSys, guard.MachineSys, guard.KeychainSys, live.HelperSys, live.LoginSys
     } {
@@ -36,12 +36,13 @@ pub fn main() -> u8 {
         let h = Home {
             here: prefs.Here { places, home, art: std.path.join(resources, "art"), app, shop: guard.Shop.here(), test_run }
             fonts: std.path.join(resources, "fonts")
+            catalog: std.path.join(resources, "catalog")
         }
         let .Some(bell) = mac.Bell.open() else { return 2 }
         let .Some(lock) = claim(h.here.places.root) else { bell.close(); return 0 }
         provide { mac.Http.Live, mac.Desktop.Live, live.Helper.Live, live.LoginItem.Live, guard.Vault.Keychain(.None), ui.desktop.Host.Live } {
             provide { guard.License.Live(h.here.shop.clone()), engine.Net.Live(h.here.places.root.clone()) } {
-                provide { Visitor.Nobody } { run(h, bell) }
+                provide { stage.Choice.Live(h.here.home), Visitor.Nobody } { run(h, bell) }
             }
         }
         bell.close()

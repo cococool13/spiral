@@ -1,0 +1,5 @@
+/// Finds pictures by what is in them, on this Mac.
+Package {
+    name: "find"
+    test_caps: [.Fs, .Env]
+}

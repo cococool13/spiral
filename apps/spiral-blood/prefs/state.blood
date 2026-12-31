@@ -11,7 +11,7 @@ pub struct Here {
     pub home: str
     /// The app bundle, or empty when Spiral runs outside one. Renaming, updating and pinning need it.
     pub app: str = ""
-    /// The folder with the picker's pictures and the mark.
+    /// The folder with the tools' pictures and the mark.
     pub art: str
     pub shop: guard.Shop
     pub feed: guard.Feed = guard.Feed.here()
@@ -21,13 +21,11 @@ pub struct Here {
 
 /// What the person asked for.
 @derive(Copy, Eq, Show)
-pub enum Place { Picker, Tool, Settings }
+pub enum Place { Tool, Settings }
 
 /// What the window shows, once the license has had its say.
 @derive(Copy, Eq, Show)
 pub enum Screen {
-    Picker
-    /// The whole window, without the pill.
     Activate
     /// The pill over an empty room.
     Checking
@@ -44,8 +42,6 @@ pub enum Msg {
     Open { tool: guard.Tool }
     /// The gear: opens Settings, or goes back to the tool.
     Settings
-    Choose { tool: guard.Tool }
-    Continue
     ByKey { on: bool }
     KeyEdit { change: ui.FieldChange }
     SubmitKey
@@ -63,7 +59,6 @@ pub enum Msg {
     Share
     AtLogin
     AutoCheck
-    Fit { fit: live.Fit }
     Pin
     Keep
     ClearCache
@@ -134,7 +129,6 @@ pub enum Done {
 
 /// What only the main thread may do. `act` empties these each turn.
 priv enum Wish {
-    Choose
     Tools { next: Vec<guard.Tool> }
     Save
     KeepName
@@ -176,7 +170,8 @@ pub struct State {
     pub save_error: str = ""
     pub outbox: Vec<Job> = []
 
-    pub chosen: Vec<guard.Tool>
+    /// A wallpaper was clicked and waits for a license.
+    pub asking: bool = false
     /// Nothing until the first look.
     pub license: Option<guard.LicenseView> = .None
     /// The real check has answered; before it, a due check is no reason to say anything.
@@ -214,14 +209,19 @@ pub struct State {
 
 pub fn State.licensed(s: State) -> bool { s.license is .Some(.Licensed { .. }) }
 
-/// The license blocks everything but itself, and the first run comes before it.
+/// The license blocks everything but itself and looking at wallpapers.
 pub fn State.screen(s: State) -> Screen {
-    if s.place is .Picker { return .Picker }
+    let looking = s.place is .Tool && s.active is .Wallpaper
     match s.license {
         .Some(.Licensed { .. }) => if s.place is .Settings { .Settings } else { .Room }
-        .Some(_) => .Activate
-        .None => if s.place is .Settings { .Settings } else { .Checking }
+        .Some(_) => if looking && !s.asking { .Room } else { .Activate }
+        .None => if s.place is .Settings { .Settings } else if looking { .Room } else { .Checking }
     }
+}
+
+/// Whether a wallpaper that was clicked stays, or nothing until the license or the person has said so.
+pub fn State.may_keep(s: State) -> Option<bool> {
+    if s.licensed() { .Some(true) } else if s.asking || s.license.is_none() { .None } else { .Some(false) }
 }
 
 /// The pill's update line, or nothing.
@@ -230,7 +230,6 @@ pub fn State.update_ready(s: State) -> str { if s.update is .Some(u) { "Spiral $
 /// What a count says about where it happened.
 pub fn State.route(s: State) -> guard.Route {
     match s.screen() {
-        .Picker => .Picker
         .Activate => .Activate
         .Settings => .Settings
         .Room | .Checking => if s.active is .Resume { .Resume } else { .Wallpaper }
@@ -253,20 +252,16 @@ pub fn next_tools(on: [guard.Tool], tool: guard.Tool) -> Option<Vec<guard.Tool>>
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Open { tool } => {
-            if s.place is .Picker || !s.tools.any({ t => t == tool }) { return }
+            if !s.tools.any({ t => t == tool }) { return }
+            s.asking = false
             s.active = tool
             s.place = .Tool
         }
         .Settings => match s.screen() {
             .Settings => s.place = .Tool
             .Room | .Checking => { s.place = .Settings; s.enter(.General) }
-            .Picker | .Activate => {}
+            .Activate => {}
         }
-        .Choose { tool } => {
-            s.save_error = ""
-            if s.chosen.any({ t => t == tool }) { s.chosen = s.chosen.filter({ t => t != tool }) } else { s.chosen.push(tool) }
-        }
-        .Continue => if s.place is .Picker && !s.chosen.is_empty() { s.save_error = ""; s.wishes.push(.Choose) }
         .ByKey { on } => if !s.form.busy && s.form.by_key != on {
             s.form.by_key = on
             s.form.error = ""
@@ -299,7 +294,6 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Share => { s.general.analytics_opt_out = !s.general.analytics_opt_out; s.save() }
         .AtLogin => { s.general.launch_at_login = !s.general.launch_at_login; s.save() }
         .AutoCheck => { s.general.auto_update_check = !s.general.auto_update_check; s.save() }
-        .Fit { fit } => if fit != s.general.fit { s.general.fit = fit; s.save() }
         .Pin => if s.pinning is .Idle {
             let .Some(p) = s.pin else { return }
             s.pinning = .Pin

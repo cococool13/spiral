@@ -1,5 +1,11 @@
 # changelog
 
+## 2026-12-31 — Spiral 3.2.0
+
+Wallpaper now happens on your desktop. A band of pictures opens along the bottom of the screen; rest on one and your desktop shows it, click to keep it, and Put back brings your old wallpaper back. There are more than 60,000 free pictures from Wikimedia Commons, museums and observatories, each with its credit, and searching them never leaves your Mac.
+
+Wallhaven, NASA, Bing and the other sites the old gallery asked are gone, with their settings. Looking at pictures needs no license; keeping one does. Every picture you set remembers what was there before it, for each screen and Space. The small pictures come from `pictures.spiralcc.tech`, a few to a file, so our host sees a file's name and not what you searched for or chose. The app is larger because the search and the catalog ship inside it.
+
 ## 2026-12-30 — Spiral 3.1.0
 
 Resume is rebuilt around the page. Drop in a PDF, a Word file, text or a photo, and a finished page appears; click any line to change it, and drag the bottom edge to fit two pages, one, half a page or a short bio. There is no AI in it, and your resume stays on your Mac.

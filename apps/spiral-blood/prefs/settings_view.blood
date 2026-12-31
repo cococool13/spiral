@@ -101,13 +101,6 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
         toggle(mut v, "Share anonymous usage stats", !s.general.analytics_opt_out, true, .Share)
     }
     row(mut v, "login", "Launch at login", []) { mut v => toggle(mut v, "Launch at login", s.general.launch_at_login, true, .AtLogin) }
-    row(mut v, "fit", "Wallpaper fit", ["Used the next time you set a wallpaper."]) { mut v =>
-        v.row("fits", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
-            kit.chip(mut v, "fill", "Fill", s.general.fit is .Fill, false, .Fit { fit: .Fill })
-            kit.chip(mut v, "fit", "Fit", s.general.fit is .Fit, false, .Fit { fit: .Fit })
-            kit.chip(mut v, "center", "Center", s.general.fit is .Center, false, .Fit { fit: .Center })
-        }
-    }
     if s.pin is .Some(p) { if p.available { pin(s, p, mut v) } }
     row(mut v, "cache", "Thumbnail cache", [cache_line(s.cache)]) { mut v => kit.quiet(mut v, "clear", "Clear", .ClearCache) }
     if s.models > 0 {
@@ -164,7 +157,7 @@ priv fn pin(s: State, p: guard.PinState, mut v: ui.View<Msg>) {
 
 priv fn tools_tab(s: State, mut v: ui.View<Msg>) {
     trouble(mut v, "error", s.save_error)
-    tool_row(s, mut v, 0, .Wallpaper, "Connects to the source you pick when you search or apply.")
+    tool_row(s, mut v, 0, .Wallpaper, "Searches on this Mac. Gets the pictures it shows from Spiral, Wikimedia Commons, museums and observatories.")
     tool_row(s, mut v, 1, .Resume, "Opens no connection.")
 }
 

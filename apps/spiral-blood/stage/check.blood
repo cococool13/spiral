@@ -1,0 +1,264 @@
+/// `blood run stage -- <full picture> <preview>`: the whole path on the real desktop, about ten
+/// seconds, watched with `screencapture`. The old wallpaper is put back whatever happens.
+/// `hold` as a third argument looks twenty times, reports memory, and waits to be killed.
+namespace stage
+
+priv extern service CheckSys {
+    @objc_class("NSApplication") priv fn app_class() -> mac.Class
+    @objc("sharedApplication") priv fn app(c: mac.Class) -> mac.Obj
+    @objc("setActivationPolicy:") priv fn policy(a: mac.Obj, p: i64) -> bool
+    priv fn turn(mode: mac.Obj, seconds: f64, once: bool) -> i32 = "CFRunLoopRunInMode"
+    priv fn windows(which: u32, under: u32) -> mac.Obj = "CGWindowListCopyWindowInfo"
+}
+
+priv const LOCK: str = "/tmp/spiral-desktop.lock"
+
+/// One capture: when it began and ended in ms, whose window, and its average colour.
+@derive(Copy)
+priv struct Shot { from: f64, to: f64, ours: bool, red: i64, green: i64, blue: i64 }
+
+priv struct Eye { ours: i64, system: i64, folder: str, started: u64 }
+
+priv fn say(line: str) needs { std.sys.Stdio } { try { std.sys.Stdio.write_out("$line\n")? } catch { std.sys.IoError { .. } => {} } }
+priv fn ms(from: u64) -> f64 needs { std.sys.Clock } { (std.sys.Clock.now() - from).to_f64() / 1000000.0 }
+
+priv fn pump(seconds: f64) needs { CheckSys, mac.Cf, mac.Ns } { mac.with_pool() { let _ = CheckSys.turn(mac.string("kCFRunLoopDefaultMode"), seconds, false) } }
+
+/// The window macOS draws the wallpaper in.
+priv fn system_window() -> i64 needs { CheckSys, mac.Cf, mac.Ns } {
+    mac.with_pool() {
+        let list = CheckSys.windows(1, 0)
+        defer mac.Cf.release(list)
+        let found: i64 = 0
+        for i in 0..mac.Ns.count(list) {
+            let w = mac.Ns.at(list, i)
+            let .Some(name) = mac.Ns.dict_get(w, mac.string("kCGWindowName")) else { continue }
+            if !mac.text(name).starts_with("Wallpaper") { continue }
+            if mac.Ns.dict_get(w, mac.string("kCGWindowNumber")) is .Some(n) { found = mac.Ns.int_value(n) }
+        }
+        found
+    }
+}
+
+priv fn Eye.shoot(e: Eye, n: u64, ours: bool) -> Option<Shot> needs { mac.Cf, mac.Ns, mac.PictureSys, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let path = std.path.join(e.folder, "$n.png")
+    let from = ms(e.started)
+    let c = std.sys.command("/usr/sbin/screencapture")
+    c.args = ["-x", "-o", "-l${if ours { e.ours } else { e.system }}", path.clone()]
+    let _ = std.sys.Process.run(c) catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => return .None }
+    let to = ms(e.started)
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .None }
+    std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => {} }
+    let p = mac.cover(bytes, 32, 32) catch { mac.NotAPicture => return .None }
+    let sum: [i64; 3] = [0, 0, 0]
+    for i in 0..1024u64 { for k in 0..3u64 { sum[k] += p.rgba[i * 4 + k].to_i64() } }
+    .Some(Shot { from, to, ours, red: sum[0] / 1024, green: sum[1] / 1024, blue: sum[2] / 1024 })
+}
+
+priv fn apart(a: Shot, b: Shot) -> i64 {
+    std.num.max(std.num.max(std.num.max(a.red - b.red, b.red - a.red), std.num.max(a.green - b.green, b.green - a.green)), std.num.max(a.blue - b.blue, b.blue - a.blue))
+}
+priv fn Shot.line(s: Shot) -> str { "  ${s.from.to_i64()}-${s.to.to_i64()} ms  ${if s.ours { "ours  " } else { "system" }}  ${s.red} ${s.green} ${s.blue}" }
+
+/// Keeps turning the main loop while eight eyes capture without a break, ours and the system's in turn.
+@inline
+priv fn watch(e: Eye, seconds: f64, f: () -> () from { f }) -> Vec<Shot> needs { CheckSys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let shots: std.sync.Channel<Shot> = std.sync.Channel.new(0)
+    let until = ms(e.started) + seconds * 1000.0
+    scope {
+        let eyes = fork {
+            std.tasks.for_n_unordered(8, 8, { i => {
+                std.sys.Clock.sleep(std.time.millis((i * 12).to_i64()))
+                let n: u64 = 0
+                while ms(e.started) < until {
+                    if e.shoot(i * 1000 + n, i % 2 == 0) is .Some(s) { let _ = shots.send(s) }
+                    n += 1
+                }
+            } })
+        }
+        while ms(e.started) < until {
+            f()
+            pump(0.004)
+        }
+        std.tasks.Task.join_ok(move eyes)
+    }
+    shots.close()
+    let out = std.sync.Channel.into_vec(move shots)
+    out.sort_by({ a, b => a.to.cmp(b.to) })
+    out
+}
+
+/// What this process costs the Mac, as Activity Monitor counts it.
+priv fn memory() -> str needs { std.sys.Process } {
+    let c = std.sys.command("/usr/bin/footprint")
+    c.args = ["${std.sys.Process.pid()}"]
+    let out = std.sys.Process.run(c) catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => return "unknown" }
+    for line in out.stdout.lines() {
+        if line.contains("phys_footprint:") { return line.replace("phys_footprint:", "").trim().clone() }
+    }
+    "unknown"
+}
+
+priv fn size_of(path: str) -> (u64, u64) needs { Sys, mac.Cf, mac.Ns, mac.PictureSys } {
+    mac.with_pool() {
+        let .Some(image) = decode(path, 100000) else { return (0, 0) }
+        defer mac.Cf.release(image)
+        (mac.PictureSys.image_width(image), mac.PictureSys.image_height(image))
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, mac.Cf, mac.Ns, mac.PictureSys, mac.DesktopSys, std.Unsafe, Sys, CheckSys } {
+        provide { mac.Desktop.Live, Choice.Live(std.sys.Env.var("HOME") ?? "/") } {
+            let args = std.os.args()
+            if args.len() < 2 { say("usage: stage <full picture> <preview> [hold]"); return 2 }
+            let before = mac.Desktop.capture()
+            let .Some(list) = Choice.read() else { say("macOS's list of wallpapers cannot be read, so the desktop was left alone"); return 2 }
+            let moving = before.any({ s => s.scaling.is_none() })
+            say(if moving { "starting from a moving wallpaper" } else { "starting from a plain picture" })
+            std.sys.Fs.create_dir(LOCK) catch { std.sys.IoError { .. } => { say("another check has the desktop"); return 2 } }
+            defer std.sys.Fs.remove(LOCK) catch { std.sys.IoError { .. } => {} }
+            let size = size_of(args[0])
+            let _ = CheckSys.policy(CheckSys.app(CheckSys.app_class()), 1)
+            let t = std.test.TempDir.with_prefix("stage-check") catch { std.sys.IoError { .. } => return 2 }
+            defer std.test.TempDir.close_quiet(move t)
+            let ok = try visit(t.path(), args[0], Picture { preview: args[1].clone(), width: size.0, height: size.1 }, args.len() > 2)
+            if mac.Desktop.capture() != before {
+                // As a file, one of Apple's own would come back as a plain picture.
+                let _ = try Choice.write(list)
+                pump(1.0)
+            }
+            let same = mac.Desktop.capture() == before && match_lists(list, Choice.read() ?? [])
+            say(if same { "wallpaper is as it was: ${before[0].path}" } else { "WALLPAPER DIFFERS" })
+            if (ok.ok() ?? false) && same { 0 } else { 1 }
+        }
+    }
+}
+
+/// The same choice in every Space, on every display, screen savers included.
+priv fn match_lists(a: [u8], b: [u8]) -> bool needs { mac.Cf, mac.Ns, Sys } {
+    mac.with_pool() {
+        let .Some(x) = parse(a) else { return false }
+        defer mac.Cf.release(x)
+        let .Some(y) = parse(b) else { return false }
+        defer mac.Cf.release(y)
+        alike(x, y)
+    }
+}
+
+priv fn visit(root: str, full: str, picture: Picture, hold: bool) -> bool needs { CheckSys, Sys, Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Failed } {
+    let s = open(root)
+    let e = Eye { ours: Sys.number(s.panes[0].window), system: system_window(), folder: root.clone(), started: std.sys.Clock.now() }
+    pump(0.1)
+    say("${s.panes.len()} screen, ${s.panes[0].place.width}x${s.panes[0].place.height}")
+    if hold {
+        say("memory at rest ${memory()}")
+        for n in 0..20u64 {
+            s.settle(aside(s.look(picture)))?
+            pump(0.05)
+            if n == 0 { say("with a preview ${memory()}") }
+            if s.sharpen(full) is .Some(job) { s.settle(aside(job))? }
+            pump(0.05)
+            if n == 0 { say("with the sharp copy ${memory()}") }
+        }
+        pump(0.5)
+        say("after twenty looks ${memory()}; holding")
+        pump(5.0)
+        s.close()
+        return false
+    }
+    let slowest = 0.0
+    let longest = 0.0
+    for n in 0..12u64 {
+        if n == 0 { say("first look at ${std.sys.Clock.wall().ns / 1000000} ms by the clock") }
+        let from = std.sys.Clock.now()
+        let job = s.look(picture)
+        let call = ms(from)
+        let done = aside(job)
+        let answer = std.sys.Clock.now()
+        s.settle(move done)?
+        slowest = std.num.max(slowest, std.num.max(call, ms(answer)))
+        longest = std.num.max(longest, ms(from))
+        pump(if n == 0 { 0.4 } else { 0.03 })
+    }
+    say("look: at most $slowest ms at once on the main thread, handed to the screen within $longest ms")
+
+    let from = std.sys.Clock.now()
+    if s.sharpen(full) is .Some(job) { s.settle(aside(job))? }
+    say("sharp after ${ms(from)} ms on another thread")
+    pump(0.4)
+
+    let loose = std.path.join(engine.wallpapers(root), "1x1/loose.heic")
+    try {
+        std.sys.Fs.make_dir_all(std.path.join(engine.wallpapers(root), "1x1"))?
+        std.sys.Fs.write(loose, [1])?
+    } catch { std.sys.IoError { .. } => fail .Disk }
+    let clicked = std.sys.Clock.now()
+    let .Some(job) = s.keep(full) else { return false }
+    let done = aside(job)
+    say("copy for the desktop written ${ms(clicked)} ms after the click")
+    let waiting: Option<Done> = .Some(move done)
+    let refused: Option<Failed> = .None
+    let left = 0.0
+    let over = watch(e, 2.5) {
+        if waiting.take() is .Some(d) { s.settle(move d) catch { why => refused = .Some(why) } }
+        if !s.step() && left == 0.0 { left = ms(e.started) }
+    }
+    if refused is .Some(why) { fail why }
+    let sound = handover(over)
+    say("our picture left ${left - ms(e.started) + ms(clicked)} ms after the click")
+    let swept = !(std.sys.Fs.exists(loose) ?? true) && s.kept.any({ k => std.sys.Fs.exists(k) ?? false })
+    say(if swept { "the copy nothing points at was deleted, the one in use was not" } else { "THE COPIES WERE NOT SWEPT" })
+    let pressed = std.sys.Clock.now()
+    s.back()?
+    say("back took ${ms(pressed)} ms")
+    while s.step() { pump(0.01) }
+    pump(0.6)
+    // As Spiral Live does on a Space that comes to the front.
+    let was = mac.Desktop.capture()
+    let pinned = pin(root, full, 1, mac.SCALE_PROPORTIONAL, true)
+    pump(0.6)
+    let up = pinned.changed == was.len() && mac.Desktop.capture() != was
+    s.back()?
+    while s.step() { pump(0.01) }
+    let unpinned = up && mac.Desktop.capture() == was && pins_ended(root) > 1
+    say(if unpinned { "a pin went up and came down, and the wallpaper is the one before it" } else { "THE PIN DID NOT COME DOWN" })
+    s.settle(aside(s.look(picture)))?
+    let missing = false
+    if s.keep("/no/such.jpg") is .Some(job) { s.settle(aside(job)) catch { why => missing = why is .NotAPicture } }
+    say("an unreadable picture ${if missing && !s.step() { "changes nothing" } else { "WAS NOT REFUSED" }}")
+    s.close()
+    sound && missing && swept && unpinned
+}
+
+/// True when macOS's own window already showed the picture before ours went, and nothing between was
+/// another colour.
+priv fn handover(shots: [Shot]) -> bool needs { std.sys.Stdio } {
+    for x in shots { say(x.line()) }
+    let ours = shots.to_vec().filter({ x => x.ours })
+    let system = shots.to_vec().filter({ x => !x.ours })
+    let picture = ours[0]
+    let final = system[system.len() - 1]
+    let drawn: f64 = 0.0
+    for x in system { if drawn == 0.0 && apart(x, final) < 4 { drawn = x.to } }
+    let gone: f64 = 0.0
+    for x in ours { if gone == 0.0 && apart(x, picture) >= 4 { gone = x.from } }
+    say("macOS drew it by ${drawn} ms, ours was whole until ${gone} ms; the two pictures differ by ${apart(picture, final)} of 255")
+    drawn < gone && apart(picture, final) < 4
+}
+
+/// Does the job as the app does: on another thread, with the main loop still turning.
+priv fn aside(job: Job) -> Done needs { CheckSys, Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let answers: std.sync.Channel<Done> = std.sync.Channel.new(0)
+    let done = scope {
+        let worker = fork { let _ = answers.send(work(job)) }
+        let d = loop {
+            pump(0.004)
+            if answers.try_recv() is .Ok(d) { break d }
+        }
+        std.tasks.Task.join_ok(move worker)
+        d
+    }
+    answers.release()
+    done
+}

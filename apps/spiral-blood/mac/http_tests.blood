@@ -3,11 +3,11 @@ namespace mac
 test "a live answer, a redirect left alone, a size cap and a dead host" {
     provide { Cf, Ns, HttpSys } {
             provide { Http.Live } {
-                let ok = Http.send(Request { url: "https://wallhaven.cc/api/v1/search?purity=100" })?
+                let ok = Http.send(Request { url: "https://pictures.spiralcc.tech/0031f73ad66afa76838b0c9b834ba5d2" })?
                 assert ok.status == 200 && ok.body.len() > 1000
                 let moved = Http.send(Request { url: "https://www.github.com/" })?
                 assert moved.status == 301 && moved.location == "https://github.com/"
-                assert (try Http.send(Request { url: "https://wallhaven.cc/api/v1/search", limit: 100 })).err() == .Some(.TooLarge)
+                assert (try Http.send(Request { url: "https://pictures.spiralcc.tech/0031f73ad66afa76838b0c9b834ba5d2", limit: 100 })).err() == .Some(.TooLarge)
                 assert (try Http.send(Request { url: "https://nothing.invalid/" })).err() == .Some(.Offline)
             }
     }
@@ -33,6 +33,41 @@ test "a silent server ends at the stall limit or the total limit, whichever is f
                 assert (try Http.send(Request { url: url.clone(), stall: 1.0 })).err() == .Some(.TimedOut)
                 assert seconds(start) >= 0.9 && seconds(start) < 4.0
             }?
+        }
+    }
+}
+
+priv fn words(b: std.bytes.Bytes) -> str { b.view_of().to_str() catch { std.Malformed { .. } => "" } }
+
+/// Accepts one connection only and answers `count` requests on it. Returns everything that was sent.
+priv fn answer_on_one(l: std.os.Fd, count: u64) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let c = std.sys.Net.accept(l)?
+    defer std.sys.Net.close_quiet(move c)
+    let heard = std.bytes.Bytes.new()
+    for _i in 0..count {
+        let asked = std.bytes.Bytes.new()
+        while !words(asked).contains("\r\n\r\n") { if std.sys.Net.recv_upto(c, mut asked, 4096)? == 0 { return "" } }
+        heard.push_bytes(asked.view_of())
+        std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nSet-Cookie: who=you; Max-Age=9999\r\nCache-Control: max-age=9999\r\nContent-Length: 2\r\n\r\nhi"))?
+    }
+    words(heard)
+}
+
+test "a host asked again answers over the same connection, and is told nothing it said before" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Cf, Ns, HttpSys } {
+        provide { Http.Live } {
+            let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+            defer std.sys.Net.close_quiet(move l)
+            let url = "http://127.0.0.1:${std.sys.Net.local_port(l)?}/a"
+            let heard = ""
+            let got: u64 = 0
+            scope {
+                let other = fork { answer_on_one(l, 3) catch { std.sys.IoError { .. } => "" } }
+                for _i in 0u64..3 { if (try Http.send(Request { url: url.clone(), stall: 2.0 })) is .Ok(r) { got += r.body.len() } }
+                heard = std.tasks.Task.join_ok(move other)
+            }
+            assert got == 6 && heard.count("GET /a") == 3
+            assert !std.text.ascii_lower_str(heard).contains("cookie")
         }
     }
 }

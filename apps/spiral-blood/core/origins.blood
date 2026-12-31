@@ -1,0 +1,54 @@
+/// Where the pictures on the shelf are from: Commons, and the museums and observatories that let anyone use
+/// theirs. `catalog/sources.py` numbers them the same way and `catalog/museums.py` writes their titles.
+namespace core.origins
+
+/// Where one of `SOURCES` keeps its files. A picture's title on the shelf is a few words, and `{1}` is the
+/// first of them; `{w}` is a width in pixels, for those that make any width.
+priv struct Origin { source: str, small: str, large: str, page: str }
+
+/// Every id says where in this list it is from. Add at the end; never move or take one out.
+priv const ORIGINS: [Origin; 7] = [
+    Origin { source: "nga", small: "https://api.nga.gov/iiif/{1}/{2}/{w},/0/default.jpg", large: "https://api.nga.gov/iiif/{1}/{2}/{w},/0/default.jpg", page: "https://www.nga.gov/artworks/{3}" }
+    Origin { source: "met", small: "https://images.metmuseum.org/CRDImages/{1}/web-large/{2}", large: "https://images.metmuseum.org/CRDImages/{1}/original/{2}", page: "https://www.metmuseum.org/art/collection/search/{3}" }
+    Origin { source: "getty", small: "https://media.getty.edu/iiif/image/{1}/{2}/{w},/0/default.jpg", large: "https://media.getty.edu/iiif/image/{1}/{2}/{w},/0/default.jpg", page: "https://www.getty.edu/art/collection/object/{3}" }
+    Origin { source: "ycba", small: "https://images.collections.yale.edu/iiif/2/ycba:{1}/{2}/{w},/0/default.jpg", large: "https://images.collections.yale.edu/iiif/2/ycba:{1}/{2}/{w},/0/default.jpg", page: "https://collections.britishart.yale.edu/catalog/tms:{3}" }
+    Origin { source: "esa", small: "https://cdn.{1}/archives/images/thumb700x/{3}.jpg", large: "https://cdn.{1}/archives/images/{2}/{3}.jpg", page: "https://{1}/images/{3}/" }
+    Origin { source: "eso", small: "https://cdn.eso.org/images/thumb700x/{2}.jpg", large: "https://cdn.eso.org/images/{1}/{2}.jpg", page: "https://www.eso.org/public/images/{2}/" }
+    Origin { source: "fng", small: "https://kokoelma.kansallisgalleria.fi/media-assets/{1}/jpg/500/{2}.jpg", large: "https://kokoelma.kansallisgalleria.fi/media-assets/{1}/jpg/4000/{2}.jpg", page: "https://kokoelma.kansallisgalleria.fi/en/object/{3}" }
+]
+
+priv fn origin(source: str) -> Option<Origin> {
+    for o in ORIGINS { if o.source == source { return .Some(o.clone()) } }
+    .None
+}
+
+pub fn known(source: str) -> bool { source == "commons" || origin(source).is_some() }
+
+/// A picture's id as the rest of Spiral writes it, from its number: a page on Commons below 2^31, and above
+/// it five bits for the place in `ORIGINS` and 26 for the number there.
+pub fn item_id(number: u64) -> str {
+    let place = number >> 26 & 31
+    if number >> 31 == 0 || place == 0 || place > ORIGINS.len() { return "c-$number" }
+    let id = ""
+    if core.source(ORIGINS[place - 1].source) is .Some(s) && s.letter < 128 { id.push_byte(s.letter) }
+    "$id-$number"
+}
+
+priv fn fill(pattern: str, title: str, width: u64) -> str {
+    let out = pattern.replace("{w}", "$width")
+    let words = title.split(" ")
+    for i in 0..words.len() { out = out.replace("{${i + 1}}", words[i]) }
+    out
+}
+
+/// Where a file is, at least `width` pixels across or whole when it is no wider.
+pub fn file_url(source: str, title: str, width: u64, whole: u64) -> str {
+    let .Some(o) = origin(source) else { return core.commons.file_url(title, width, whole) }
+    fill(if width <= core.commons.SMALL { o.small } else { o.large }, title, std.num.min(width, whole))
+}
+
+/// The page that says who made it and how it may be used.
+pub fn page_url(source: str, title: str) -> str {
+    let .Some(o) = origin(source) else { return core.commons.page_url(title) }
+    fill(o.page, title, 0)
+}

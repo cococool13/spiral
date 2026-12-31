@@ -1,0 +1,178 @@
+namespace stage
+
+/// What one screen shows: `part` of a picture in an `IOSurface`. The window server reads it in place,
+/// and it is gone when released. Core Animation keeps every `CGImage` it is given, up to 350 MB of them.
+priv struct Cut { place: Place, surface: mac.Obj, part: Crop = ALL, path: str = "" }
+
+priv const ALL: Crop = Crop { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }
+
+@derive(Copy, Eq, Show)
+priv enum Aim { Look, Sharpen, Keep }
+
+/// Slow work for a thread that is not the main one.
+pub struct Job { turn: u64, keep: u64 = 0, root: str, picture: Picture, file: str, screens: Vec<Place>, aim: Aim }
+
+pub struct Done { turn: u64, keep: u64, aim: Aim, cuts: Result<Vec<Cut>, Failed> }
+
+/// Decodes the picture once and cuts it for each screen. A kept one is also written to disk.
+pub fn work(job: Job) -> Done needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock } {
+    Done { turn: job.turn, keep: job.keep, aim: job.aim, cuts: try cut_all(job) }
+}
+
+priv const PREVIEW: u64 = 1920
+
+priv fn cut_all(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock } fails { Failed } {
+    mac.with_pool() { cut_each(job)? }
+}
+
+priv fn cut_each(job: Job) -> Vec<Cut> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock } fails { Failed } {
+    // A picture only looked at is shown as it is decoded, each screen its part of the same one.
+    if !(job.aim is .Keep) && straight(job.file) is .Some(s) {
+        defer mac.Cf.release(s.surface)
+        return job.screens.map({ p => Cut { place: p.clone(), surface: mac.Cf.retain(s.surface), part: job.picture.crop(p.width, p.height) } })
+    }
+    let side: u64 = 1
+    for s in job.screens { side = std.num.max(side, job.picture.side(s.width, s.height)) }
+    if job.aim is .Look { side = std.num.min(side, PREVIEW) }
+    let kept: Option<mac.Obj> = if job.aim is .Keep { upright(job.file) } else { .None }
+    let .Some(whole) = (if kept is .Some(_) { kept } else { decode(job.file, side) }) else { fail .NotAPicture }
+    defer mac.Cf.release(whole)
+    let cuts: Vec<Cut> = []
+    errdefer release(cuts)
+    let at = stamp()
+    for s in job.screens {
+        let c = job.picture.crop(s.width, s.height)
+        // A preview is drawn no larger than it is; the window server stretches it for nothing.
+        let k = if job.aim is .Look { std.num.min(c.width * mac.PictureSys.image_width(whole).to_f64() / s.width.to_f64(), 1.0) } else { 1.0 }
+        let .Some(surface) = draw(whole, c, std.f64.ceil(s.width.to_f64() * k).to_u64(), std.f64.ceil(s.height.to_f64() * k).to_u64()) else { fail .NotAPicture }
+        cuts.push(Cut { place: s.clone(), surface })
+        if job.aim is .Keep { cuts[cuts.len() - 1].path = write(job, folder_for(job.root, at, s.index), s, surface)? }
+    }
+    cuts
+}
+
+priv fn release(cuts: [Cut]) needs { mac.Cf } { for c in cuts { mac.Cf.release(c.surface) } }
+
+/// Decoded only as it is drawn, and not held after. Nothing for a file that lies on its side; `decode`
+/// turns it. Owned by the caller.
+priv fn upright(path: str) -> Option<mac.Obj> needs { Sys, mac.Cf, mac.Ns } {
+    let .Some(source) = Sys.source(mac.Ns.file_url_with(mac.Ns.url_class(), mac.string(path)), .None) else { return .None }
+    defer mac.Cf.release(source)
+    let .Some(facts) = Sys.facts(source, 0, .None) else { return .None }
+    defer mac.Cf.release(facts)
+    if mac.Ns.dict_get(facts, mac.string("Orientation")) is .Some(o) { if Sys.integer(o) != 1 { return .None } }
+    let options = mac.Ns.new(mac.Ns.dict_class())
+    defer mac.Cf.release(options)
+    mac.Ns.dict_set(options, mac.Ns.number_bool(mac.Ns.number_class(), false), mac.string("kCGImageSourceShouldCache"))
+    Sys.first(source, 0, .Some(options))
+}
+
+/// Decoded and ready to draw, at most `side` pixels on its longer edge. Owned by the caller.
+priv fn decode(path: str, side: u64) -> Option<mac.Obj> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys } {
+    let .Some(source) = Sys.source(mac.Ns.file_url_with(mac.Ns.url_class(), mac.string(path)), .None) else { return .None }
+    defer mac.Cf.release(source)
+    let options = mac.Ns.new(mac.Ns.dict_class())
+    defer mac.Cf.release(options)
+    for key in ["kCGImageSourceCreateThumbnailFromImageAlways", "kCGImageSourceCreateThumbnailWithTransform", "kCGImageSourceShouldCacheImmediately"] {
+        mac.Ns.dict_set(options, mac.Ns.number_bool(mac.Ns.number_class(), true), mac.string(key))
+    }
+    mac.Ns.dict_set(options, mac.Ns.number_int(mac.Ns.number_class(), side.to_i64()), mac.string("kCGImageSourceThumbnailMaxPixelSize"))
+    mac.PictureSys.thumbnail(source, 0, options)
+}
+
+/// The part of `whole` in `c`, drawn to this size. Owned by the caller.
+priv fn draw(whole: mac.Obj, c: Crop, width: u64, height: u64) -> Option<mac.Obj> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys } {
+    let plan = mac.Ns.new(mac.Ns.dict_class())
+    defer mac.Cf.release(plan)
+    for f in [("IOSurfaceWidth", width), ("IOSurfaceHeight", height), ("IOSurfaceBytesPerElement", 4u64), ("IOSurfacePixelFormat", BGRA)] {
+        mac.Ns.dict_set(plan, mac.Ns.number_int(mac.Ns.number_class(), f.1.to_i64()), mac.string(f.0))
+    }
+    let .Some(surface) = Sys.surface(plan) else { return .None }
+    let drawn = paint(surface, width, height) { page =>
+        let w = width.to_f64() / c.width
+        let h = height.to_f64() / c.height
+        mac.PictureSys.quality(page, mac.HIGH)
+        // Core Graphics counts up from the bottom.
+        mac.PictureSys.draw(page, move mac.rect(-c.x * w, -(1.0 - c.y - c.height) * h, w, h), whole)
+    }
+    if drawn { return .Some(surface) }
+    mac.Cf.release(surface)
+    .None
+}
+
+priv const BGRA: u64 = 0x42475241
+/// `kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little`, the same four bytes.
+priv const OPAQUE_BGRX: u32 = 8198
+
+/// Lends the surface to Core Graphics while `f` runs. False when it will not take it.
+priv fn paint(surface: mac.Obj, width: u64, height: u64, f: (mac.Obj) -> () from { f }) -> bool needs { Sys, mac.Cf, mac.Ns, mac.PictureSys } {
+    let space = mac.PictureSys.color_space(mac.string("kCGColorSpaceDisplayP3"))
+    defer mac.Cf.release(space)
+    let said = Sys.space_plan(space)
+    defer mac.Cf.release(said)
+    Sys.describe(surface, mac.string("IOSurfaceColorSpace"), said)
+    let _ = Sys.lock(surface, 0, .None)
+    defer { let _ = Sys.unlock(surface, 0, .None) }
+    let .Some(page) = Sys.bitmap(Sys.pixels(surface), width, height, 8, Sys.row(surface), space, OPAQUE_BGRX) else { return false }
+    defer mac.Cf.release(page)
+    f(page)
+    true
+}
+
+priv const QUALITY: f64 = 0.95
+
+/// The picture's id, whichever copy it is cut from.
+priv fn name_for(file: str) -> str {
+    let name = std.path.file_name(file) ?? "picture"
+    "${name.split(".")[0]}.heic"
+}
+
+/// `wallpapers/<change>-<screen>/<name>.heic`: no two changes or screens share a file, and its name is
+/// still the picture's id.
+priv fn write(job: Job, folder: str, s: Place, surface: mac.Obj) -> str needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs } fails { Failed } {
+    let path = std.path.join(folder, name_for(job.file))
+    std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { .. } => fail .Disk }
+    let url = mac.Ns.file_url_with(mac.Ns.url_class(), mac.string("$path.part"))
+    let .Some(file) = Sys.destination(url, mac.string("public.heic"), 1, .None) else { fail .Disk }
+    defer mac.Cf.release(file)
+    let options = mac.Ns.new(mac.Ns.dict_class())
+    defer mac.Cf.release(options)
+    mac.Ns.dict_set(options, Sys.float(Sys.number_class(), QUALITY), mac.string("kCGImageDestinationLossyCompressionQuality"))
+    sign(options, job.picture)
+    // Read where it is: a snapshot would be 20 MB more.
+    let _ = Sys.lock(surface, 1, .None)
+    defer { let _ = Sys.unlock(surface, 1, .None) }
+    let .Some(feed) = Sys.feed(.None, Sys.pixels(surface), Sys.row(surface) * s.height, .None) else { fail .Disk }
+    defer mac.Cf.release(feed)
+    let space = mac.PictureSys.color_space(mac.string("kCGColorSpaceDisplayP3"))
+    defer mac.Cf.release(space)
+    let .Some(image) = Sys.image(s.width, s.height, 8, 32, Sys.row(surface), space, OPAQUE_BGRX, feed, .None, false, 0) else { fail .Disk }
+    defer mac.Cf.release(image)
+    Sys.add_image(file, image, options)
+    if !Sys.finalize(file) { fail .Disk }
+    std.sys.Fs.rename("$path.part", path) catch { std.sys.IoError { .. } => fail .Disk }
+    path
+}
+
+/// Whose picture it is, in the fields other apps read.
+priv fn sign(options: mac.Obj, p: Picture) needs { mac.Cf, mac.Ns } {
+    for part in [
+        ("{TIFF}", [("Artist", p.maker.clone()), ("Copyright", p.licence.clone())].to_vec())
+        ("{IPTC}", [("Byline", p.maker.clone()), ("CopyrightNotice", p.licence.clone()), ("Credit", p.maker.clone()), ("Source", p.page.clone())].to_vec())
+    ] {
+        let fields = mac.Ns.new(mac.Ns.dict_class())
+        defer mac.Cf.release(fields)
+        for f in part.1 { if !f.1.is_empty() { mac.Ns.dict_set(fields, mac.string(f.1), mac.string(f.0)) } }
+        if part.1.any({ f => !f.1.is_empty() }) { mac.Ns.dict_set(options, fields, mac.string(part.0)) }
+    }
+}
+
+/// The picture filling exactly this many pixels, for a layer to show. Give it back with `mac.Cf.release`.
+/// Any thread.
+pub fn tile(picture: Picture, width: u64, height: u64) -> Option<mac.Obj> needs { Sys, mac.Cf, mac.Ns, mac.PictureSys } {
+    mac.with_pool() {
+        let .Some(whole) = decode(picture.preview, picture.side(width, height)) else { return .None }
+        defer mac.Cf.release(whole)
+        draw(whole, picture.crop(width, height), width, height)
+    }
+}

@@ -1,0 +1,292 @@
+namespace strip
+
+priv fn shot(at: u64, by: str) -> Shot { Shot { at, id: "c-$at", title: "Bird_$at.jpg", by: by.clone(), licence: "CC0", width: 3840, height: 2560 } }
+priv fn row(n: u64) -> Vec<Shot> {
+    let out: Vec<Shot> = []
+    for i in 0..n { out.push(shot(i, "p$i")) }
+    out
+}
+priv fn band(n: u64) -> Band {
+    let b = Band { wide: 1000.0, shown: true, lift: 0.0 }
+    b.fill(row(n))
+    b
+}
+priv fn entry(title: str, width: u64, height: u64) -> find.Entry { find.Entry { at: 0, source: "commons", id: "1", title: title.clone(), by: "A", licence: "CC0", width, height, name: "", focus_x: 0.5, focus_y: 0.5, border: 0.0, group: "" } }
+
+test "a full band goes round and never shows a gap" {
+    let b = band(12)
+    for _i in 0..400 {
+        b.scroll(-97.0, true)
+        let seen = b.seen(0.0)
+        assert seen[0].left <= b.offset + GAP
+        let last = seen[seen.len() - 1]
+        assert last.left + b.shots[last.i].wide() + GAP >= b.offset + b.wide
+        for k in 1..seen.len() { assert std.f64.abs(seen[k].left - seen[k - 1].left - b.shots[seen[k - 1].i].wide() - GAP) < 0.001 }
+    }
+}
+
+test "a few pictures stand in the middle and do not scroll" {
+    let b = band(2)
+    b.scroll(500.0, true)
+    let seen = b.seen(0.0)
+    assert seen.len() == 2
+    let left = seen[0].left - b.offset
+    let right = b.wide - (seen[1].left - b.offset + b.shots[1].wide())
+    assert std.f64.abs(left - right) < 0.001
+}
+
+test "the pointer finds the picture it is on, and nothing between two or above them" {
+    let b = band(12)
+    assert b.under(5.0, 100.0) == .Some(0)
+    assert b.under(b.shots[0].wide() + 5.0, 100.0) == .None
+    assert b.under(b.shots[0].wide() + GAP + 1.0, 100.0) == .Some(1)
+    assert b.under(5.0, FOOT + TALL + 5.0) == .None
+}
+
+test "a picture that will not come closes up, and the one at the pointer stays where it is" {
+    let b = band(12)
+    b.scroll(700.0, true)
+    let under = b.under(500.0, 100.0) ?? 99
+    let at = b.shots[under].at
+    let was = 0.0
+    for s in b.seen(0.0) { if s.i == under { was = s.left - b.offset } }
+    let rest = b.shots.filter({ s => s.at != at + 1 && s.at != at - 1 })
+    b.change(move rest, 500.0)
+    let now = -1.0
+    for s in b.seen(0.0) { if b.shots[s.i].at == at { now = s.left - b.offset } }
+    assert std.f64.abs(now - was) < 0.001
+    let seen = b.seen(0.0)
+    for k in 1..seen.len() { assert std.f64.abs(seen[k].left - seen[k - 1].left - b.shots[seen[k - 1].i].wide() - GAP) < 0.001 }
+}
+
+test "the ends glide, the middle rests, and a hidden band is still" {
+    let b = band(12)
+    for _i in 0..60 { b.step(0.008, .Some(999.0), false) }
+    assert b.speed > 400.0
+    assert b.onward
+    for _i in 0..400 { b.step(0.008, .Some(500.0), false) }
+    assert b.speed == 0.0
+    b.shown = false
+    for _i in 0..200 { b.step(0.008, .Some(999.0), false) }
+    assert b.away()
+    b.shown = true
+    b.step(0.008, .None, true)
+    assert !b.moving()
+}
+
+test "keys bring a picture clear of the end" {
+    let b = band(12)
+    b.reveal(6, true)
+    let x = 0.0
+    for s in b.seen(0.0) { if s.i == 6 { x = s.left - b.offset } }
+    assert x >= 60.0
+    assert x + b.shots[6].wide() <= 940.0
+    assert b.beside(11, 1) == .Some(0)
+    assert band(2).beside(1, 1) == .None
+}
+
+test "what is wanted starts at the pointer and goes on the way the band moves" {
+    let b = band(30)
+    b.scroll(10.0, true)
+    let want = b.wanted(0.0)
+    assert want[0] == 0
+    let seen = b.seen(0.0)
+    assert want[seen.len()] == seen[seen.len() - 1].i + 1
+    let one = want.clone()
+    one.sort()
+    for k in 1..one.len() { assert one[k] != one[k - 1] }
+}
+
+test "nobody's pictures come close together, and none is lost" {
+    let all: Vec<Shot> = []
+    for i in 0..10u64 { all.push(shot(i, "same")) }
+    for i in 10..100u64 { all.push(shot(i, "p$i")) }
+    let out = mixed(move all, 200, { _, _ => false })
+    assert out.len() == 100
+    assert out[0].at == 0
+    let last = 0
+    for i in 1..80 {
+        if out[i].by == "same" {
+            assert i - last > APART
+            last = i
+        }
+    }
+}
+
+test "two of a kind do not lie side by side while there is anything else" {
+    let all: Vec<Shot> = []
+    for i in 0..4u64 { all.push(shot(i, "wave $i")) }
+    for i in 4..40u64 { all.push(shot(i, "p$i")) }
+    let out = mixed(move all, 200, { a, b => a.at < 4 && b.at < 4 })
+    assert out.len() == 40
+    assert out[0].at == 0
+    assert out[1].at >= 4
+    let only: Vec<Shot> = []
+    for i in 0..4u64 { only.push(shot(i, "wave $i")) }
+    assert mixed(move only, 200, { _, _ => true }).map({ s => s.at }) == [0, 1, 2, 3]
+}
+
+test "only a wide picture every Mac reads" {
+    assert fits(entry("A.JPG", 3840, 2160))
+    assert !fits(entry("A.svg", 3840, 2160))
+    assert !fits(entry("A.jpg", 1600, 900))
+    assert !fits(entry("A.jpg", 3000, 4000))
+    assert !fits(entry("A.jpg", 12000, 2000))
+    // A museum's title is no file name, and a source this app has never heard of cannot be asked.
+    assert fits(find.Entry { source: "nga", ..entry("a full 3", 3840, 2160) })
+    assert !fits(find.Entry { source: "later", ..entry("a full 3", 3840, 2160) })
+}
+
+test "credit names the picture, its maker, its licence and its page, and no file name when it has no name" {
+    let s = Shot { title: "Heron_taking off.jpg", name: "Heron taking off", ..shot(3, "Ada") }
+    assert s.spoken() == "Heron taking off, Ada, CC0"
+    assert Shot { name: "", ..s.clone() }.spoken() == "Ada, CC0"
+    assert s.credit().page == .Some("https://commons.wikimedia.org/wiki/File:Heron_taking_off.jpg")
+    let g = Shot { source: "nga", title: "a full 46005", ..shot(3, "Ruisdael") }
+    assert g.credit().page == .Some("https://www.nga.gov/artworks/46005") && g.house() == "National Gallery of Art"
+    let whole = "NASA, ESA, CSA, STScI, J. DePasquale (STScI), A. Koekemoer (STScI), A. Pagan (STScI), M. Zamani"
+    assert Shot { source: "esa", by: whole.clone(), ..shot(4, "") }.maker() == "$whole, CC0"
+}
+
+test "the subject stays in view in the band and on the desktop" {
+    let s = Shot { focus_x: 0.95, focus_y: 0.1, border: 0.03, ..shot(3, "Ada") }
+    for size in [(504u64, 336u64), (436, 336), (3440, 1440), (1080, 1920)] {
+        let c = s.picture("").crop(size.0, size.1)
+        assert c.x <= 0.95 && c.x + c.width >= 0.95 && c.y <= 0.1 && c.y + c.height >= 0.1
+        // The paper around it does not.
+        assert c.x >= 0.03 && c.y >= 0.03 && c.x + c.width <= 0.9701 && c.y + c.height <= 0.9701
+    }
+}
+
+test "a search that matches nothing shows nothing, and a weak tail is left out" {
+    let way: Vec<f32> = [1.0, 0.0, 0.0]
+    let full = 127 * 127
+
+    assert near_enough(way, hits([full * 35 / 100, full * 2 / 10])).is_empty()
+    assert near_enough(way, hits([full * 9 / 10, full * 6 / 10, full * 5 / 10])).len() == 2
+}
+priv fn hits(scores: [i32]) -> Vec<find.Hit> { scores.to_vec().map({ s => find.Hit { at: 0, score: s } }) }
+
+test "a copy that made room for a newer one is not counted on, and the others stay" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("strip")?
+        defer std.test.TempDir.close_quiet(move t)
+        let large = std.path.join(t.path(), "large.jpg")
+        std.sys.Fs.write(large, [1])?
+        let x = Shot { small: "", large: large.clone(), huge: std.path.join(t.path(), "gone.jpg"), ..shot(1, "Ada") }.here()
+        assert x.large == large && x.huge.is_empty() && x.small.is_empty()
+        assert best(x, .Huge) == (large.clone(), Grade.Large)
+    }
+}
+
+test "a band clicked away while it glides has nothing left to move once it is gone" {
+    for still in [false, true] {
+        let b = band(12)
+        for _i in 0..200 { b.step(0.008, .Some(999.0), false) }
+        b.scroll(300.0, false)
+        b.shown = false
+        let turns: u64 = 0
+        while !b.away() { b.step(0.008, .None, still); turns += 1; assert turns < 400 }
+        assert !b.moving()
+    }
+}
+
+test "the ends do not glide by themselves for someone who asked for less motion" {
+    let b = band(12)
+    for _i in 0..60 { b.step(0.008, .Some(999.0), true) }
+    assert b.offset == b.start() && !b.moving()
+}
+
+test "a picture that grows stays clear of the ones beside it" {
+    for width in [1400u64, 3840, 12000] { assert Shot { width, ..shot(1, "Ada") }.wide() * GROW < GAP }
+}
+
+priv fn grouped(at: u64, group: str, small: str = "") -> Shot { Shot { group: group.clone(), small: small.clone(), ..shot(at, "Ada") } }
+
+test "a few groups bring an answer, the best picture's first, and what is here or in no group asks for none" {
+    let shots = [grouped(0, "a"), grouped(1, ""), grouped(2, "b", "here.webp"), grouped(3, "c"), grouped(4, "a"), grouped(5, "d")]
+    let all = groups_for(shots, 40)
+    assert all.map({ g => g.0.clone() }) == ["a", "c", "d"]
+    assert all[0].1.map({ s => s.at }) == [0, 4]
+    // One is here and "a" holds two more.
+    assert groups_for(shots, 3).len() == 1
+    assert groups_for(shots, 1).is_empty()
+}
+
+/// Our host answers nothing, Commons does.
+priv shareable service Asked { fn urls() -> Vec<str> }
+priv layer mac.Http.OnlyCommons: mac.Http, Asked {
+    let asked: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    fn send(r: mac.Request) -> mac.Response fails { mac.HttpError } {
+        asked.with({ mut a => a.push(r.url.clone()) })
+        if !r.url.starts_with("https://upload.wikimedia.org/") { fail .TimedOut }
+        mac.Response { status: 200, body: [0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0] }
+    }
+    fn urls() -> Vec<str> { asked.with({ mut a => a.clone() }) }
+}
+
+test "with our host dead, each picture comes from Commons, and the host is asked once" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("strip")?
+        defer std.test.TempDir.close_quiet(move t)
+        provide { mac.Http.OnlyCommons } {
+            provide { engine.Net.Live(t.path().clone()) } {
+                let from = Stock { root: t.path().clone(), pictures: "https://pictures.test" }
+                for i in 0u64..3 {
+                    let x = grouped(i, "0123456789abcdef0123456789abcdef")
+                    assert own_copy(from, x).is_none()
+                    assert fetch(from.root, x)?.ends_with("/c-$i.lg.jpg")
+                    // Now it is here, whoever it came from.
+                    assert own_copy(from, x).is_some()
+                }
+                // In no group, or with no host of ours: only Commons.
+                assert own_copy(from, grouped(8, "")).is_none()
+                assert own_copy(Stock { root: t.path().clone() }, grouped(9, "00")).is_none()
+            }
+            let asked = Asked.urls()
+            assert asked.len() == 4 && asked[0].starts_with("https://pictures.test/")
+        }
+    }
+}
+
+test "the app brings its own shelf and first pictures, and a good one in the data folder wins" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("strip")?
+        defer std.test.TempDir.close_quiet(move t)
+        let from = Stock { root: std.path.join(t.path(), "data"), shipped: std.path.join(t.path(), "app") }
+        let mine = engine.catalog(from.root)
+        let empty = std.bytes.of_str("SPSHELF3")
+        while empty.len() < 68 { empty.push(if empty.len() == 12 { 16 } else { 0 }) }
+        assert shelf_in(from).is_empty()
+        std.sys.Fs.make_dir_all(std.path.join(from.shipped, "first"))?
+        std.sys.Fs.make_dir_all(mine)?
+        std.sys.Fs.write(std.path.join(from.shipped, "shelf.bin"), empty)?
+        assert shelf_in(from) == from.shipped
+        std.sys.Fs.write(std.path.join(mine, "shelf.bin"), [1, 2, 3])?
+        assert shelf_in(from) == from.shipped
+        std.sys.Fs.write(std.path.join(mine, "shelf.bin"), empty)?
+        assert shelf_in(from) == mine
+        let first = std.path.join(from.shipped, "first/c-7.lg.webp")
+        std.sys.Fs.write(first, [1])?
+        assert Here.look(from).small.get_str("c-7")? == first
+    }
+}
+priv fn shelf_in(from: Stock) -> str needs { std.sys.Fs } {
+    let .Some((shelf, folder)) = open_shelf(from) else { return "" }
+    shelf.close()
+    folder
+}
+
+test "our real host hands over a group whole" {
+    provide { std.sys.Host, std.tasks.PoolTasks, mac.Cf, mac.Ns, mac.HttpSys } {
+        let t = std.test.TempDir.with_prefix("spiral")?
+        defer std.test.TempDir.close_quiet(move t)
+        provide { mac.Http.Live } {
+            provide { engine.Net.Live(t.path().clone()) } {
+                engine.Net.group(engine.PICTURES, "0031f73ad66afa76838b0c9b834ba5d2")?
+                assert engine.Net.thumbs_size() > 50_000
+                assert (try engine.Net.group(engine.PICTURES, "00000000000000000000000000000000")).is_err()
+            }
+        }
+    }
+}

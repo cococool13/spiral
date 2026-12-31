@@ -8,7 +8,10 @@ pub const HELPER_ID: str = "app.spiral.wallpaper.live"
 pub const JOB_CHANGED: str = "app.spiral.wallpaper.live.job"
 
 priv const VERSION: u64 = 1
-priv const PIN: str = "pinStill"
+/// Not what 3.0 wrote: its helper changed each Space without saving what was there, and may still run
+/// after an update. A mode it does not know ends it.
+priv const PIN: str = "pinSpaces"
+priv const OLD_PIN: str = "pinStill"
 priv const LOG_LIMIT: u64 = 1_048_576
 priv const LINE_LIMIT: u64 = 4096
 
@@ -16,15 +19,21 @@ priv const LINE_LIMIT: u64 = 4096
 @std.Json(rename_all: "camelCase")
 pub enum Fit { Fill, Fit, Center }
 
+/// macOS's scaling, and whether the edges may be cut.
+pub fn Fit.placement(f: Fit) -> (i64, bool) { (if f is .Center { mac.SCALE_NONE } else { mac.SCALE_PROPORTIONAL }, f is .Fill) }
+
 @derive(Eq, Show, std.Json)
 pub struct Still { pub fit: Fit, pub path: str }
 
-/// What to keep on every Space. `mode` stays text so a helper meeting a mode it does not know
+/// What Spiral Live is for: a picture to keep on every Space, a painting to hang, or both. `mode` stays text so a helper meeting a mode it does not know
 /// does nothing instead of guessing.
 @derive(Eq, Show, std.Json)
 pub struct Job {
     @std.Json(rename: "keepAfterRestart") pub keep_after_restart: bool
     pub mode: str
+    /// The painting that hangs over the desktop, by the name of its folder. A file from before
+    /// there were paintings has none.
+    @std.Json(omit_empty: true) pub painting: Option<str> = .None
     /// Grows with every write; the helper echoes it, so Spiral knows its change was seen.
     pub seq: u64
     pub still: Option<Still> = .None
@@ -33,18 +42,44 @@ pub struct Job {
 
 pub fn Job.off(seq: u64) -> Job { Job { keep_after_restart: false, mode: "off", seq, v: VERSION } }
 
+priv fn Job.next(before: Option<Job>, seq: u64) -> Job {
+    match before { .Some(b) => Job { seq, ..b.clone() }, .None => Job.off(seq) }
+}
+
 /// A pin of `path`. Whether to keep it after a restart carries over from the job before.
 pub fn Job.pin(before: Option<Job>, seq: u64, path: str, fit: Fit) -> Job {
-    let keep = match before { .Some(b) => b.keep_after_restart, .None => false }
-    Job { keep_after_restart: keep, mode: PIN, seq, still: .Some(Still { fit, path: path.clone() }), v: VERSION }
+    Job { mode: PIN, still: .Some(Still { fit, path: path.clone() }), v: VERSION, ..Job.next(before, seq) }
+}
+
+/// Ends the pin. A painting stays up.
+pub fn Job.unpin(before: Option<Job>, seq: u64) -> Job { Job { painting: Job.next(before, seq).painting, ..Job.off(seq) } }
+
+/// Hangs `painting`, or with none takes down the one that hangs. A pin stays on.
+pub fn Job.hang(before: Option<Job>, seq: u64, painting: Option<str>) -> Job {
+    Job { painting: painting.clone(), v: VERSION, ..Job.next(before, seq) }
+}
+
+/// The painting to hang. A name that could lead out of its folder is no painting.
+pub fn Job.hung(j: Job) -> Option<str> {
+    let name = j.painting?
+    if j.v != VERSION || name.is_empty() || name.starts_with(".") || name.contains("/") { .None } else { .Some(name.clone()) }
 }
 
 /// The picture to keep, or none when there is nothing to do.
 pub fn Job.pinned(j: Job) -> Option<Still> {
-    if j.v != VERSION || j.mode != PIN { return .None }
+    if j.v != VERSION || j.mode != PIN && j.mode != OLD_PIN { return .None }
     let .Some(still) = j.still else { return .None }
     if still.path.starts_with("/") { .Some(still.clone()) } else { .None }
 }
+
+/// True for a pin that only the helper of 3.0 keeps.
+pub fn Job.is_old(j: Job) -> bool { j.mode == OLD_PIN }
+/// The same pin, for this helper.
+pub fn Job.renewed(j: Job, seq: u64) -> Job { Job { seq, mode: if j.is_old() { PIN } else { j.mode.clone() }, ..j.clone() } }
+
+/// The errors that end the helper instead of the job.
+pub const MENU_BAR_FAILED: str = "menu_bar_failed"
+pub const HANG_FAILED: str = "hang_failed"
 
 /// `status.json`: what the helper last did. Never written on a timer.
 @derive(Eq, Show, std.Json)
@@ -54,6 +89,8 @@ pub struct Status {
     pub applied: u64
     pub error: Option<str> = .None
     @std.Json(rename: "loginItem") pub login: Login
+    /// The painting that hangs now.
+    @std.Json(omit_empty: true) pub painting: Option<str> = .None
     pub pid: u32
     pub pinned: Option<str> = .None
     pub running: bool
@@ -63,7 +100,18 @@ pub struct Status {
 pub fn job_path(root: str) -> str { std.path.join(root, "live/job.json") }
 pub fn status_path(root: str) -> str { std.path.join(root, "live/status.json") }
 
+/// What is on disk, less a pin that Put back has ended since.
 pub fn read_job(root: str) -> Option<Job> needs { std.sys.Fs } {
+    let job = written_job(root)?
+    .Some(if put_back(root, job) { Job.unpin(.Some(job.clone()), job.seq) } else { job })
+}
+
+/// True until the job says so too: Put back ended its pin.
+pub fn pin_put_back(root: str) -> bool needs { std.sys.Fs } { match written_job(root) { .Some(job) => put_back(root, job), .None => false } }
+
+priv fn put_back(root: str, job: Job) -> bool needs { std.sys.Fs } { job.pinned().is_some() && job.seq <= stage.pins_ended(root) }
+
+priv fn written_job(root: str) -> Option<Job> needs { std.sys.Fs } {
     try { .Some(std.json.decode_bytes<Job>(std.sys.Fs.read(job_path(root))?)?) } catch { std.sys.IoError { .. } => .None, std.json.Bad { .. } => .None }
 }
 
@@ -74,6 +122,7 @@ pub fn read_status(root: str) -> Option<Status> needs { std.sys.Fs } {
 pub fn write_job(root: str, job: Job) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(std.path.join(root, "live"))?
     std.sys.Fs.write(job_path(root), std.bytes.of_str(std.json.encode(job)))?
+    if job.pinned().is_none() { stage.end_pins(root, job.seq) }
 }
 
 pub fn write_status(root: str, status: Status) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -95,28 +144,15 @@ pub fn root_from(args: [str], variable: Option<str>, home: str) -> str {
 }
 
 @derive(Eq, Show)
-pub enum Decision { Pin(Still), Stop { reason: str } }
+pub enum Decision { Do { pin: Option<Still>, painting: Option<str> }, Stop { reason: str } }
 
 pub fn decide(job: Option<Job>) -> Decision needs { std.sys.Fs } {
     let .Some(j) = job else { return .Stop("no_job") }
-    let .Some(still) = j.pinned() else { return .Stop("unpinned") }
-    if std.sys.Fs.exists(still.path) ?? false { .Pin(still) } else { .Stop("file_missing") }
-}
-
-/// The screens, by position, that do not show the still yet. Setting only these keeps a Space
-/// switch free when nothing changed.
-pub fn to_set(shown: [Option<str>], still: Still) -> Vec<u64> needs { std.sys.Fs } {
-    let want = real(still.path)
-    let out: Vec<u64> = []
-    for i in 0..shown.len() {
-        let same = match shown[i] { .Some(p) => p == still.path || real(p) == want, .None => false }
-        if !same { out.push(i) }
-    }
-    out
-}
-
-priv fn real(path: str) -> str needs { std.sys.Fs } {
-    std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => std.path.normalize(path) }
+    let pin = j.pinned()
+    let painting = j.hung()
+    let there = match pin { .Some(still) => std.sys.Fs.exists(still.path) ?? false, .None => false }
+    if there || painting.is_some() { return .Do { pin: if there { pin } else { .None }, painting } }
+    .Stop(if pin.is_some() { "file_missing" } else { "unpinned" })
 }
 
 /// One line of `activity.jsonl`, the log Spiral and the helper share. Codes, not sentences.

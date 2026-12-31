@@ -1,0 +1,299 @@
+/// A borderless window over each screen's desktop picture and under its icons. Looking draws there
+/// and changes nothing, so the person's own wallpaper is behind it however Spiral ends.
+namespace stage
+
+/// One screen: where it is in points, and its own pixels.
+@derive(Eq, Show)
+priv struct Place { index: u64, name: str, x: f64, y: f64, wide: f64, tall: f64, width: u64, height: u64 }
+
+priv struct Pane { place: Place, window: mac.Obj, layer: mac.Obj }
+
+/// How far a kept picture has come. macOS says it took the picture before it draws it.
+@derive(Copy, Eq, Show)
+priv enum Keeping { No, Cutting, Set { at: u64 }, Taken { at: u64 } }
+
+@derive(Copy, Eq, Show)
+priv enum Glass { Clear, Preview, Sharp }
+
+/// Main thread only. `look`, `sharpen` and `keep` give a job: run it with `work` on another thread and
+/// hand the answer to `settle`.
+pub struct Stage {
+    root: str
+    panes: Vec<Pane> = []
+    /// The same picture over other apps' windows, and when it began to leave, or 0. See `raise`.
+    over: Option<Pane> = .None
+    lowered: u64 = 0
+    picture: Option<Picture> = .None
+    /// Grows with each look, so a late answer for an earlier one is dropped.
+    turn: u64 = 0
+    keeping: Keeping = .No
+    /// The number of the last keep, and those still being cut.
+    keeps: u64 = 0
+    cutting: Vec<u64> = []
+    kept: Vec<str> = []
+    /// The picture leaves the glass once macOS draws what is under it.
+    leaving: bool = false
+    glass: Glass = .Clear
+}
+
+priv const LOOK: f64 = 0.16
+priv const SHARPEN: f64 = 0.25
+/// Measured: macOS draws 4 to 170 ms after it reports the new picture. Both are the same picture,
+/// so staying longer is not seen.
+priv const DRAWN_NS: u64 = 1_000_000_000
+/// macOS never reports it when the person changes Space first.
+priv const PATIENCE_NS: u64 = 3_000_000_000
+
+priv const ABOVE_DESKTOP: i32 = 2
+/// Every Space, still while they slide, and not in the window cycle.
+priv const EVERY_SPACE: u64 = 81
+priv const BUFFERED: u64 = 2
+
+/// Open it after the app's own window. `root` is Spiral's data folder.
+pub fn open(root: str) -> Stage needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
+    let s = Stage { root: root.clone() }
+    s.panes = panes()
+    s
+}
+
+/// The work that shows the picture, from its preview. The desktop itself does not change.
+pub fn Stage.look(mut s: Stage, picture: Picture) -> Job needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
+    s.follow_screens()
+    begin(mut s, picture)
+    s.job(picture, picture.preview, .Look)
+}
+
+priv fn begin(mut s: Stage, picture: Picture) {
+    s.picture = .Some(picture.clone())
+    s.turn += 1
+    s.leaving = false
+    // What is sharp now is the last picture.
+    if s.glass is .Sharp { s.glass = .Preview }
+}
+
+/// The work that makes the picture looked at sharp, or nothing when there is none.
+pub fn Stage.sharpen(s: Stage, full: str) -> Option<Job> { .Some(s.job(s.picture.clone()?, full, .Sharpen)) }
+
+/// The work that makes the picture looked at the wallpaper. It stays up until macOS draws it.
+pub fn Stage.keep(mut s: Stage, full: str) -> Option<Job> {
+    let job = s.job(s.picture.clone()?, full, .Keep)
+    s.keeps += 1
+    job.keep = s.keeps
+    s.cutting.push(job.keep)
+    s.keeping = .Cutting
+    s.leaving = true
+    .Some(move job)
+}
+
+/// Back to what was there. A picture being kept leaves by itself.
+pub fn Stage.away(mut s: Stage) needs { Sys, mac.Cf, mac.Ns } {
+    if s.keeping != .No { s.leaving = true } else { s.clear(LOOK) }
+}
+
+/// Drops every keep that is not on the desktop yet, waiting or being cut, and clears the glass: `settle`
+/// then only deletes what it made. False when there was none.
+pub fn Stage.cancel(mut s: Stage) -> bool needs { Sys, mac.Cf, mac.Ns } {
+    if s.cutting.is_empty() { return false }
+    s.cutting = []
+    s.give_up()
+    true
+}
+
+/// Takes a finished job. A kept picture is set here, and on any failure the old wallpaper is back.
+pub fn Stage.settle(mut s: Stage, move done: Done) needs { Sys, Choice, mac.Cf, mac.Ns, mac.Desktop, std.sys.Fs, std.sys.Clock } fails { Failed } {
+    if done.aim is .Keep {
+        if !s.cutting.contains(done.keep) {
+            if move done.cuts is .Ok(cuts) {
+                drop_pictures(cuts.map({ c => c.path.clone() }))
+                release(cuts)
+            }
+            fail .NothingToUndo
+        }
+        s.cutting = s.cutting.filter({ n => n != done.keep })
+    }
+    let current = done.turn == s.turn && s.picture.is_some()
+    errdefer if done.aim is .Keep || done.aim is .Look && current { s.give_up() }
+    let cuts = (move done.cuts)?
+    defer release(cuts)
+    // A preview can come in after the sharp copy.
+    if current && !(done.aim is .Look && s.glass is .Sharp) {
+        let fresh = done.aim is .Look
+        s.show(if fresh { LOOK } else { SHARPEN }, cuts)
+        s.glass = if fresh { .Preview } else { .Sharp }
+    }
+    if !(done.aim is .Keep) { return }
+    let next = cuts.map({ c => mac.Screen { name: c.place.name.clone(), index: c.place.index, path: c.path.clone(), scaling: .Some(mac.SCALE_PROPORTIONAL), clipping: .Some(true) } })
+    change(s.root, next)?
+    s.wait_for(next.map({ n => n.path.clone() }))
+}
+
+/// Call once a turn. True while the desktop is changing and needs more turns.
+pub fn Stage.step(mut s: Stage) -> bool needs { Sys, Choice, mac.Cf, mac.Ns, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
+    s.follow_screens()
+    let now = std.sys.Clock.now()
+    if s.lowered != 0 && now - s.lowered > FADED_NS { drop_over(mut s) }
+    match s.keeping {
+        .No | .Cutting => {}
+        .Set { at } => {
+            if mac.Desktop.capture().map({ d => d.path.clone() }) == s.kept { s.keeping = .Taken { at: now } } else if now - at > PATIENCE_NS { s.finish() }
+        }
+        .Taken { at } => if now - at > DRAWN_NS { s.finish() }
+    }
+    s.keeping != .No
+}
+
+/// Puts back the wallpaper from before the picture on each screen now. A keep still being cut is the
+/// change to undo, and is only cancelled. Each call goes one change further. A moving one needs macOS to start its agent again, so what is there now stays on the glass meanwhile.
+pub fn Stage.back(mut s: Stage) needs { Sys, Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, std.sys.Fs, std.sys.Clock } fails { Failed } {
+    if s.cancel() { return }
+    s.give_up()
+    let root = s.root.clone()
+    let restarted = step_back(root) { s.cover() } catch { why => { s.give_up(); fail why } }
+    if restarted is .Some(paths) {
+        s.leaving = true
+        s.wait_for(paths)
+    }
+}
+
+/// Takes the glass away. Settle a job that is still out first, or its picture is not kept.
+pub fn Stage.close(move s: Stage) needs { Sys, mac.Cf, std.sys.Clock } {
+    // The window has gone, so nobody waits for this; without it the old wallpaper could show for a moment.
+    if s.keeping is .Set { .. } || s.keeping is .Taken { .. } { std.sys.Clock.sleep(std.time.millis(1000)) }
+    drop_over(mut s)
+    drop_panes(s.panes)
+}
+
+priv fn Stage.job(s: Stage, picture: Picture, file: str, aim: Aim) -> Job {
+    Job { turn: s.turn, root: s.root.clone(), picture: picture.clone(), file: file.clone(), screens: s.panes.map({ p => p.place.clone() }), aim }
+}
+
+/// Holds the glass until macOS draws these.
+priv fn Stage.wait_for(mut s: Stage, paths: [str]) needs { std.sys.Clock } {
+    s.kept = paths.to_vec()
+    s.keeping = .Set { at: std.sys.Clock.now() }
+}
+
+priv fn Stage.finish(mut s: Stage) needs { Sys, Choice, mac.Cf, mac.Ns, std.sys.Fs, std.sys.Clock } {
+    s.keeping = .No
+    if s.leaving { s.clear(LOOK) }
+    sweep(s.root, s.kept, s.panes.map({ p => p.place.name.clone() }))
+}
+
+priv fn Stage.give_up(mut s: Stage) needs { Sys, mac.Cf, mac.Ns } {
+    s.keeping = .No
+    s.clear(0.0)
+}
+
+/// Lays the kept pictures the screens show now on the glass.
+priv fn Stage.cover(mut s: Stage) needs { Sys, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop } {
+    mac.with_pool() {
+        let cuts: Vec<Cut> = []
+        defer release(cuts)
+        for d in mac.Desktop.capture() {
+            if !ours(s.root, d.path) { continue }
+            for p in s.panes {
+                if p.place.index != d.index { continue }
+                let .Some(whole) = decode(d.path, std.num.max(p.place.width, p.place.height)) else { continue }
+                defer mac.Cf.release(whole)
+                if draw(whole, ALL, p.place.width, p.place.height) is .Some(surface) { cuts.push(Cut { place: p.place.clone(), surface }) }
+            }
+        }
+        s.show(0.0, cuts)
+        s.glass = .Sharp
+    }
+}
+
+priv fn Stage.show(s: Stage, seconds: f64, cuts: [Cut]) needs { Sys, mac.Cf, mac.Ns } {
+    repaint(seconds, all_panes(s)) { p =>
+        for c in cuts {
+            if c.place != p.place { continue }
+            Sys.contents(p.layer, .Some(c.surface))
+            // Core Animation counts up from the bottom.
+            Sys.part(p.layer, move mac.rect(c.part.x, 1.0 - c.part.y - c.part.height, c.part.width, c.part.height))
+        }
+    }
+}
+
+priv fn Stage.clear(mut s: Stage, seconds: f64) needs { Sys, mac.Cf, mac.Ns } {
+    s.leaving = false
+    s.picture = .None
+    s.turn += 1
+    if s.glass is .Clear { return }
+    s.glass = .Clear
+    repaint(seconds, all_panes(s)) { p => Sys.contents(p.layer, .None) }
+}
+
+/// One change on every screen in the same frame, faded unless the person asked for less motion.
+priv fn repaint(seconds: f64, panes: [Pane], f: (Pane) -> () from { f }) needs { Sys, mac.Cf, mac.Ns } {
+    mac.with_pool() {
+        Sys.begin(Sys.transaction_class())
+        Sys.still(Sys.transaction_class(), true)
+        let fades = seconds > 0.0 && !Sys.calm(Sys.workspace(Sys.workspace_class()))
+        for p in panes {
+            if fades {
+                let fade = Sys.new(Sys.fade_class())
+                Sys.lasts(fade, seconds)
+                Sys.animate(p.layer, fade, mac.string("fade"))
+                mac.Cf.release(fade)
+            }
+            f(p)
+        }
+        Sys.commit(Sys.transaction_class())
+        Sys.flush(Sys.transaction_class())
+    }
+}
+
+/// Fresh, clear glass when a screen came, went, moved or changed size. The next look fills it.
+priv fn Stage.follow_screens(mut s: Stage) needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
+    if s.panes.map({ p => p.place.clone() }) == places() { return }
+    drop_over(mut s)
+    drop_panes(s.panes)
+    s.panes = panes()
+    s.glass = .Clear
+    s.picture = .None
+    s.turn += 1
+}
+
+priv fn places() -> Vec<Place> needs { mac.Cf, mac.Ns, mac.DesktopSys } {
+    mac.with_pool() {
+        let screens = mac.DesktopSys.screens(mac.DesktopSys.screen_class())
+        let out: Vec<Place> = []
+        for i in 0..mac.Ns.count(screens) {
+            let s = mac.Ns.at(screens, i)
+            let f = mac.DesktopSys.frame(s)
+            let k = mac.DesktopSys.scale(s)
+            out.push(Place { index: i, name: mac.text(mac.DesktopSys.name(s)), x: f.origin.x, y: f.origin.y, wide: f.size.width, tall: f.size.height, width: (f.size.width * k).to_u64(), height: (f.size.height * k).to_u64() })
+        }
+        out
+    }
+}
+
+priv fn panes() -> Vec<Pane> needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys } {
+    let out: Vec<Pane> = []
+    for place in places() { out.push(pane(place, Sys.level_for(ABOVE_DESKTOP).to_i64() + 1, EVERY_SPACE)) }
+    out
+}
+
+priv fn pane(place: Place, level: i64, spaces: u64) -> Pane needs { Sys, mac.Cf } {
+    let window = Sys.init_window(Sys.alloc(Sys.window_class()), move mac.rect(place.x, place.y, place.wide, place.tall), 0, BUFFERED, false)
+    Sys.level(window, level)
+    Sys.ignore_mouse(window, true)
+    Sys.behave(window, spaces)
+    Sys.opaque(window, false)
+    Sys.ground(window, Sys.clear(Sys.color_class()))
+    let view = Sys.view(window)
+    Sys.wants_layer(view, true)
+    let layer = Sys.new(Sys.layer_class())
+    Sys.place(layer, move mac.rect(0.0, 0.0, place.wide, place.tall))
+    Sys.add(Sys.layer(view), layer)
+    Sys.front(window)
+    Pane { place: place.clone(), window, layer }
+}
+
+priv fn drop_panes(panes: [Pane]) needs { Sys, mac.Cf } {
+    for p in panes {
+        Sys.out(p.window, .None)
+        mac.Cf.release(p.layer)
+        mac.Cf.release(p.window)
+    }
+}

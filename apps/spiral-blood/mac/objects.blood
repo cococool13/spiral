@@ -47,21 +47,21 @@ pub shareable extern service Ns {
     @objc_class("NSString") priv fn string_class() -> Class
     @objc("stringWithUTF8String:") priv fn string_utf8(cls: Class, s: std.ffi.CStr) -> Obj
     @objc("UTF8String") priv fn utf8(s: Obj) -> Option<str>
-    @objc_class("NSURL") priv fn url_class() -> Class
-    @objc("URLWithString:") priv fn url_with(cls: Class, s: Obj) -> Option<Obj>
-    @objc("fileURLWithPath:") priv fn file_url_with(cls: Class, s: Obj) -> Obj
-    @objc("path") priv fn url_path(u: Obj) -> Option<Obj>
-    @objc_class("NSNumber") priv fn number_class() -> Class
-    @objc("numberWithInteger:") priv fn number_int(cls: Class, n: i64) -> Obj
-    @objc("numberWithBool:") priv fn number_bool(cls: Class, b: bool) -> Obj
-    @objc("integerValue") priv fn int_value(n: Obj) -> i64
+    @objc_class("NSURL") pub fn url_class() -> Class
+    @objc("URLWithString:") pub fn url_with(cls: Class, s: Obj) -> Option<Obj>
+    @objc("fileURLWithPath:") pub fn file_url_with(cls: Class, s: Obj) -> Obj
+    @objc("path") pub fn url_path(u: Obj) -> Option<Obj>
+    @objc_class("NSNumber") pub fn number_class() -> Class
+    @objc("numberWithInteger:") pub fn number_int(cls: Class, n: i64) -> Obj
+    @objc("numberWithBool:") pub fn number_bool(cls: Class, b: bool) -> Obj
+    @objc("integerValue") pub fn int_value(n: Obj) -> i64
     @objc("boolValue") priv fn bool_value(n: Obj) -> bool
-    @objc_class("NSMutableDictionary") priv fn dict_class() -> Class
-    @objc("new") priv fn new(cls: Class) -> Obj
-    @objc("setObject:forKey:") priv fn dict_set(d: Obj, v: Obj, k: Obj)
-    @objc("objectForKey:") priv fn dict_get(d: Obj, k: Obj) -> Option<Obj>
-    @objc("count") priv fn count(a: Obj) -> u64
-    @objc("objectAtIndex:") priv fn at(a: Obj, i: u64) -> Obj
+    @objc_class("NSMutableDictionary") pub fn dict_class() -> Class
+    @objc("new") pub fn new(cls: Class) -> Obj
+    @objc("setObject:forKey:") pub fn dict_set(d: Obj, v: Obj, k: Obj)
+    @objc("objectForKey:") pub fn dict_get(d: Obj, k: Obj) -> Option<Obj>
+    @objc("count") pub fn count(a: Obj) -> u64
+    @objc("objectAtIndex:") pub fn at(a: Obj, i: u64) -> Obj
 }
 
 @derive(Copy)

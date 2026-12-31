@@ -1,0 +1,26 @@
+namespace sun
+
+priv const CITIES: str = "#codes\tcoordinates\tTZ\tcomments\nUS\t+404251-0740023\tAmerica/New_York\tEastern (most areas)\nAU\t-3352+15113\tAustralia/Sydney\tNew South Wales (most areas)\nUS\t+340308-1181434\tAmerica/Los_Angeles\tPacific\n"
+
+priv fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.001 }
+
+test "a zone's city is read in both ways of writing it" {
+    let ny = city(CITIES, "America/New_York") ?? nowhere(0)
+    assert near(ny.lat, 40.7142) && near(ny.lon, -74.0064)
+    let sydney = city(CITIES, "Australia/Sydney") ?? nowhere(0)
+    assert near(sydney.lat, -33.8667) && near(sydney.lon, 151.2167)
+}
+
+test "an old name finds its city, and a name nobody knows finds none" {
+    let names = "Z America/Los_Angeles -7:52:58 - LMT 1883\nL America/Los_Angeles US/Pacific\n"
+    assert city(CITIES, "US/Pacific") is .None
+    assert near((city(CITIES, real_name(names, "US/Pacific")) ?? nowhere(0)).lat, 34.0522)
+    assert city(CITIES, real_name(names, "Etc/UTC")) is .None
+    assert city(CITIES, "") is .None
+}
+
+test "a zone without a city follows its clock" {
+    assert near(nowhere(0).lon, 0.0)
+    assert near(nowhere(-18000).lon, -75.0)
+    assert near(nowhere(50400).lon, 180.0)
+}

@@ -1,0 +1,91 @@
+namespace stage
+
+pub shareable extern service Sys {
+    @objc_class("NSWindow") priv fn window_class() -> mac.Class
+    @objc_class("NSColor") priv fn color_class() -> mac.Class
+    @objc_class("NSNumber") priv fn number_class() -> mac.Class
+    @objc_class("NSWorkspace") priv fn workspace_class() -> mac.Class
+    @objc_class("CALayer") priv fn layer_class() -> mac.Class
+    @objc_class("CATransition") priv fn fade_class() -> mac.Class
+    @objc_class("CATransaction") priv fn transaction_class() -> mac.Class
+
+    @objc("alloc") priv fn alloc(c: mac.Class) -> mac.Obj
+    @objc("new") priv fn new(c: mac.Class) -> mac.Obj
+    @objc("initWithContentRect:styleMask:backing:defer:") priv fn init_window(w: mac.Obj, move r: mac.Rect, style: u64, backing: u64, later: bool) -> mac.Obj
+    @objc("setLevel:") priv fn level(w: mac.Obj, n: i64)
+    @objc("setIgnoresMouseEvents:") priv fn ignore_mouse(w: mac.Obj, on: bool)
+    @objc("setCollectionBehavior:") priv fn behave(w: mac.Obj, n: u64)
+    @objc("setOpaque:") priv fn opaque(w: mac.Obj, on: bool)
+    @objc("setBackgroundColor:") priv fn ground(w: mac.Obj, c: mac.Obj)
+    @objc("clearColor") priv fn clear(c: mac.Class) -> mac.Obj
+    @objc("contentView") priv fn view(w: mac.Obj) -> mac.Obj
+    @objc("setWantsLayer:") priv fn wants_layer(v: mac.Obj, on: bool)
+    @objc("layer") priv fn layer(v: mac.Obj) -> mac.Obj
+    @objc("orderFrontRegardless") priv fn front(w: mac.Obj)
+    @objc("orderOut:") priv fn out(w: mac.Obj, from: Option<mac.Obj>)
+    @objc("windowNumber") priv fn number(w: mac.Obj) -> i64
+    priv fn level_for(key: i32) -> i32 = "CGWindowLevelForKey"
+
+    @objc("addSublayer:") priv fn add(l: mac.Obj, k: mac.Obj)
+    @objc("setFrame:") priv fn place(l: mac.Obj, move r: mac.Rect)
+    @objc("setContents:") priv fn contents(l: mac.Obj, i: Option<mac.Obj>)
+    @objc("contents") priv fn shown(l: mac.Obj) -> Option<mac.Obj>
+    @objc("contentsRect") priv fn shown_part(l: mac.Obj) -> mac.Rect
+    @objc("setAlphaValue:") priv fn alpha(w: mac.Obj, a: f64)
+    @objc("animator") priv fn animator(w: mac.Obj) -> mac.Obj
+    @objc("doubleValue") priv fn double(n: mac.Obj) -> f64
+    priv fn windows(which: u32, under: u32) -> mac.Obj = "CGWindowListCopyWindowInfo"
+    @objc("setContentsRect:") priv fn part(l: mac.Obj, move r: mac.Rect)
+    @objc("addAnimation:forKey:") priv fn animate(l: mac.Obj, a: mac.Obj, k: mac.Obj)
+    @objc("setDuration:") priv fn lasts(a: mac.Obj, s: f64)
+    @objc("begin") priv fn begin(c: mac.Class)
+    @objc("commit") priv fn commit(c: mac.Class)
+    @objc("flush") priv fn flush(c: mac.Class)
+    @objc("setDisableActions:") priv fn still(c: mac.Class, on: bool)
+    @objc("sharedWorkspace") priv fn workspace(c: mac.Class) -> mac.Obj
+    @objc("accessibilityDisplayShouldReduceMotion") priv fn calm(w: mac.Obj) -> bool
+
+    @objc("numberWithDouble:") priv fn float(c: mac.Class, n: f64) -> mac.Obj
+    priv fn source(u: mac.Obj, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageSourceCreateWithURL"
+    priv fn first(s: mac.Obj, i: u64, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageSourceCreateImageAtIndex"
+    priv fn facts(s: mac.Obj, i: u64, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageSourceCopyPropertiesAtIndex"
+    @objc("integerValue") priv fn integer(n: mac.Obj) -> i64
+    priv fn space_of(i: mac.Obj) -> mac.Obj = "CGImageGetColorSpace"
+    priv fn surface(plan: mac.Obj) -> Option<mac.Obj> = "IOSurfaceCreate"
+    priv fn describe(s: mac.Obj, key: mac.Obj, value: mac.Obj) = "IOSurfaceSetValue"
+    priv fn lock(s: mac.Obj, how: u32, seed: Option<mac.Obj>) -> i32 = "IOSurfaceLock"
+    priv fn unlock(s: mac.Obj, how: u32, seed: Option<mac.Obj>) -> i32 = "IOSurfaceUnlock"
+    priv fn pixels(s: mac.Obj) -> std.ffi.MutPtr<u8> = "IOSurfaceGetBaseAddress"
+    priv fn row(s: mac.Obj) -> u64 = "IOSurfaceGetBytesPerRow"
+    priv fn space_plan(space: mac.Obj) -> mac.Obj = "CGColorSpaceCopyPropertyList"
+    priv fn bitmap(pixels: std.ffi.MutPtr<u8>, w: u64, h: u64, bits: u64, row: u64, space: mac.Obj, info: u32) -> Option<mac.Obj> = "CGBitmapContextCreate"
+    priv fn feed(info: Option<mac.Obj>, pixels: std.ffi.MutPtr<u8>, len: u64, done: Option<mac.Obj>) -> Option<mac.Obj> = "CGDataProviderCreateWithData"
+    priv fn image(w: u64, h: u64, bits: u64, each: u64, row: u64, space: mac.Obj, info: u32, feed: mac.Obj, map: Option<mac.Obj>, smooth: bool, intent: i32) -> Option<mac.Obj> = "CGImageCreate"
+    priv fn destination(u: mac.Obj, kind: mac.Obj, count: u64, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageDestinationCreateWithURL"
+    priv fn add_image(d: mac.Obj, i: mac.Obj, options: mac.Obj) = "CGImageDestinationAddImage"
+    priv fn finalize(d: mac.Obj) -> bool = "CGImageDestinationFinalize"
+
+    // The chip's own JPEG decoder.
+    @objc_class("NSMutableArray") priv fn list_class() -> mac.Class
+    @objc("addObject:") priv fn push(a: mac.Obj, o: mac.Obj)
+    @c_symbol("spiral_stage_decoded") priv fn decoded_imp() -> std.ffi.CFn<fn(mac.Obj, Option<mac.Obj>, i32, u32, Option<mac.Obj>) -> ()>
+    priv fn format(alloc: Option<mac.Obj>, kind: u32, width: i32, height: i32, more: Option<mac.Obj>, mut out: Option<mac.Obj>) -> i32 = "CMVideoFormatDescriptionCreate"
+    priv fn session(alloc: Option<mac.Obj>, format: mac.Obj, which: Option<mac.Obj>, plan: mac.Obj, answer: Answer, mut out: Option<mac.Obj>) -> i32 = "VTDecompressionSessionCreate"
+    priv fn block(alloc: Option<mac.Obj>, bytes: Option<mac.Obj>, len: u64, frees: Option<mac.Obj>, more: Option<mac.Obj>, from: u64, used: u64, how: u32, mut out: Option<mac.Obj>) -> i32 = "CMBlockBufferCreateWithMemoryBlock"
+    priv fn fill(@ptr bytes: [u8], block: mac.Obj, at: u64, len: u64) -> i32 = "CMBlockBufferReplaceDataBytes"
+    priv fn sample(alloc: Option<mac.Obj>, block: mac.Obj, format: mac.Obj, count: i64, times: i64, time: Option<mac.Obj>, sizes: i64, @ptr size: [u64], mut out: Option<mac.Obj>) -> i32 = "CMSampleBufferCreateReady"
+    priv fn decode(s: mac.Obj, sample: mac.Obj, how: u32, frame: Option<mac.Obj>, info: Option<mac.Obj>) -> i32 = "VTDecompressionSessionDecodeFrame"
+    priv fn wait(s: mac.Obj) -> i32 = "VTDecompressionSessionWaitForAsynchronousFrames"
+    priv fn end_session(s: mac.Obj) = "VTDecompressionSessionInvalidate"
+    priv fn surface_of(b: mac.Obj) -> Option<mac.Obj> = "CVPixelBufferGetIOSurface"
+
+    @objc("allKeys") priv fn all_keys(d: mac.Obj) -> mac.Obj
+    priv fn parse(alloc: Option<mac.Obj>, data: mac.Obj, how: u64, format: Option<mac.Obj>, error: Option<mac.Obj>) -> Option<mac.Obj> = "CFPropertyListCreateWithData"
+    priv fn write_list(alloc: Option<mac.Obj>, list: mac.Obj, format: i64, how: u64, error: Option<mac.Obj>) -> Option<mac.Obj> = "CFPropertyListCreateData"
+    priv fn equal(a: mac.Obj, b: mac.Obj) -> bool = "CFEqual"
+    priv fn type_of(o: mac.Obj) -> u64 = "CFGetTypeID"
+    priv fn dict_type() -> u64 = "CFDictionaryGetTypeID"
+    priv fn array_type() -> u64 = "CFArrayGetTypeID"
+    priv fn data_type() -> u64 = "CFDataGetTypeID"
+    priv fn string_type() -> u64 = "CFStringGetTypeID"
+}

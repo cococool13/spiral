@@ -3,15 +3,16 @@
 //
 //   node bundle.mjs
 //
-// Signs ad hoc unless APPLE_SIGNING_IDENTITY names a Developer ID certificate. It never notarizes or
-// uploads. The disk image is one more command, and the app installs itself from it (install/):
+// Needs the network the first time, for what `stock` fetches. Signs ad hoc unless APPLE_SIGNING_IDENTITY
+// names a Developer ID certificate. It never notarizes or uploads. The disk image is one more command, and the app installs itself from it (install/):
 //
 //   mac-dmg build/Spiral.app build/Spiral.dmg --art art/art.jpg
 //
 // Blood keeps its store where BLOOD_DB says.
 
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -39,6 +40,20 @@ function blood(entry, to) {
     return slice;
   });
   run("lipo", ["-create", ...slices, "-output", to]);
+}
+
+/** The search model, the shelf, the first pictures and the painting: one file on our host, made by
+ *  `catalog/stock.sh` and named in git by what is in it. Fetched once and kept in build/. A newer shelf in
+ *  the person's data folder wins over the one that ships. */
+function stock(to) {
+  const sum = readFileSync(join(root, "catalog/stock.sha256"), "utf8").trim();
+  const file = join(build, `stock-${sum}.tgz`);
+  if (!existsSync(file)) run("curl", ["-fsS", "--retry", "3", "-o", file, `https://pictures.spiralcc.tech/stock-${sum}.tgz`]);
+  if (createHash("sha256").update(readFileSync(file)).digest("hex") !== sum) {
+    rmSync(file);
+    throw new Error("the stock that arrived is not the one catalog/stock.sha256 names. Run this again.");
+  }
+  run("tar", ["-xzf", file, "-C", to]);
 }
 
 function plist(at, values) {
@@ -74,6 +89,7 @@ function assemble() {
   const resources = join(app, "Contents/Resources");
   cpSync(join(root, "press/fonts"), join(resources, "fonts"), { recursive: true });
   cpSync(join(root, "prefs/art"), join(resources, "art"), { recursive: true });
+  stock(resources);
 
   plist(join(app, "Contents/Info.plist"), {
     ...shared("Spiral", "app.spiral.wallpaper"),

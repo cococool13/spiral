@@ -1,21 +1,5 @@
 namespace core
 
-/// A URL without its query string (Wikimedia adds tracking parameters).
-pub fn bare(url: str) -> str {
-    for i in 0..url.len() { if url.byte(i) == '?' || url.byte(i) == '#' { return url[..i].clone() } }
-    url.clone()
-}
-
-/// `https://a.b/c/` becomes `a.b/c`: a place a person can read and type.
-pub fn readable(url: str) -> str {
-    let s = bare(url)
-    let from: u64 = 0
-    for start in ["https://", "http://", "www."] { if s[from..].starts_with(start) { from += start.len() } }
-    let end = s.len()
-    while end > from && s.byte(end - 1) == '/' { end -= 1 }
-    s[from..end].clone()
-}
-
 /// Plain text from a short HTML fragment: tags dropped, entities decoded, whitespace collapsed,
 /// at most `max` characters.
 pub fn plain_text(html: str, max: u64) -> str {

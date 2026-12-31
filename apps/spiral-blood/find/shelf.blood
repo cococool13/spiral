@@ -1,0 +1,174 @@
+namespace find
+
+/// Every picture Spiral knows, in one file read in place, best first. `catalog/pack.py` writes it and
+/// holds the format.
+pub linear struct Shelf {
+    map: std.ReadMap
+    pub count: u64
+    pub dims: u64
+    groups: u64
+    /// Where the painters' lines start.
+    painters: u64
+}
+
+/// What is known of one picture. `source` and `id` say where it is; the rest is its credit.
+@derive(Eq, Show)
+pub struct Entry {
+    pub at: u64, pub source: str, pub id: str, pub title: str, pub by: str, pub licence: str
+    pub width: u64, pub height: u64
+    /// What to call it, or empty.
+    pub name: str
+    /// Where its subject is, from 0 to 1.
+    pub focus_x: f64, pub focus_y: f64
+    /// The part of every side that is paper, canvas edge or frame.
+    pub border: f64
+    /// The file on our own host that holds its small copy, or empty when it is in none yet.
+    pub group: str
+}
+
+@derive(Copy, Eq, Show)
+pub struct Hit { pub at: u64, pub score: i32 }
+
+priv const SHELF: str = "SPSHELF3"
+/// How much a picture's beauty can move it in an answer: its whole range is worth this much of a
+/// full match.
+priv const BEAUTY: i32 = 24
+priv const PIECES: u64 = 8
+/// The bytes of a group's name.
+priv const NAME: u64 = 16
+
+pub fn Shelf.open(move map: std.ReadMap) -> Shelf fails { std.Malformed } {
+    let b = map.view_of()
+    let good = map.len() >= HEAD && begins(b, SHELF)
+    let count = if good { u32_at(b, 8).to_u64() } else { 0 }
+    let dims = if good { u32_at(b, 12).to_u64() } else { 0 }
+    let groups = if good { u32_at(b, 16).to_u64() } else { 0 }
+    let last = if good { u32_at(b, 20).to_u64() } else { 0 }
+    let painters = map.len() - std.num.min(last, map.len())
+    let s = Shelf { map: move map, count, dims, groups, painters }
+    if !good || dims % 16 != 0 || s.map.len() < s.lines(0) || painters != s.lines(s.line(count)) {
+        s.close()
+        fail std.Malformed { at: 0 }
+    }
+    s
+}
+
+pub fn Shelf.close(move s: Shelf) {
+    let Shelf { map, .. } = move s
+    let _ = try map.close()
+}
+
+priv fn Shelf.offsets(s: Shelf) -> u64 { HEAD + (s.count * (s.dims + 1) + 3) / 4 * 4 }
+priv fn Shelf.line(s: Shelf, at: u64) -> u64 { u32_at(s.map.view_of(), s.offsets() + at * 4).to_u64() }
+priv fn Shelf.homes(s: Shelf) -> u64 { s.offsets() + (s.count + 1) * 4 }
+priv fn Shelf.lines(s: Shelf, at: u64) -> u64 { s.homes() + s.count * 4 + s.groups * NAME + at }
+
+priv fn Shelf.group(s: Shelf, at: u64) -> str {
+    let b = s.map.view_of()
+    let n = u32_at(b, s.homes() + at * 4).to_u64()
+    if n >= s.groups { return "" }
+    let from = s.homes() + s.count * 4 + n * NAME
+    std.enc.hex_str(b[from..from + NAME])
+}
+
+pub fn Shelf.entry(s: Shelf, at: u64) -> Option<Entry> {
+    if at >= s.count { return .None }
+    let line = (try s.map.view_of()[s.lines(s.line(at))..s.lines(s.line(at + 1))].to_vec().to_str()).ok()?
+    let f = line.split("\t")
+    if f.len() != 11 { return .None }
+    .Some(Entry {
+        at, source: f[0].clone(), id: f[1].clone(), title: f[2].clone(), by: f[3].clone(), licence: f[4].clone()
+        width: (try std.num.parse_u64(f[5])).ok()?, height: (try std.num.parse_u64(f[6])).ok()?
+        name: f[7].clone(), focus_x: thousandths(f[8])?, focus_y: thousandths(f[9])?, border: thousandths(f[10])?, group: s.group(at)
+    })
+}
+
+priv fn thousandths(s: str) -> Option<f64> { .Some((try std.num.parse_u64(s)).ok()?.to_f64() / 1000.0) }
+
+/// The `most` pictures that lie closest to `way`, closest first. A lovelier picture passes one that
+/// matches about as well.
+pub fn Shelf.near(s: Shelf, way: Vec<f32>, most: u64) -> Vec<Hit> needs { std.tasks.Tasks } {
+    if way.len() != s.dims || s.count == 0 || most == 0 { return [] }
+    let q = turned(way)
+    let each = s.count / PIECES + 1
+    let found = std.tasks.for_n_bounded(PIECES, PIECES, { p => s.scan(q, p * each, std.num.min((p + 1) * each, s.count), most) })
+    let all: Vec<Hit> = []
+    for list in found { for h in list { all.push(h) } }
+    best(mut all, most)
+    all
+}
+
+/// The pictures by a painter the search names, closest to `way` first, or none. Who painted a picture is
+/// known from its credit, not from how it looks.
+pub fn Shelf.by(s: Shelf, words: [str], way: Vec<f32>) -> Vec<Hit> {
+    let text = (try s.map.view_of()[s.painters..].to_vec().to_str()).ok() ?? ""
+    let out: Vec<Hit> = []
+    for line in text.lines() {
+        let f = line.split("\t")
+        if !f[0].split(" ").all({ w => words.any({ x => x == w }) }) { continue }
+        let q = turned(way)
+        for i in 1..f.len() {
+            let at = (try std.num.parse_u64(f[i])).ok() ?? s.count
+            if at < s.count { for h in s.scan(q, at, at + 1, 1) { out.push(h) } }
+        }
+        break
+    }
+    let all = out.len()
+    best(mut out, all)
+    out
+}
+
+/// A direction as the shelf holds them.
+priv fn turned(way: Vec<f32>) -> Vec<i8> {
+    let top: f32 = 0.0
+    for x in way { top = std.num.max(top, std.f32.abs(x)) }
+    way.map({ x => std.f32.round(x / top * 127.0).to_i8() })
+}
+
+/// How alike two pictures are: 1 when they are the same.
+pub fn Shelf.alike(s: Shelf, one: u64, other: u64) -> f32 {
+    if one >= s.count || other >= s.count { return 0.0 }
+    let size = std.f32.sqrt(s.dot(one, one).to_f32()) * std.f32.sqrt(s.dot(other, other).to_f32())
+    if size == 0.0 { 0.0 } else { s.dot(one, other).to_f32() / size }
+}
+
+priv fn Shelf.dot(s: Shelf, one: u64, other: u64) -> i32 {
+    let b = s.map.view_of()
+    let sum = std.simd.i32x4.splat(0)
+    let k: u64 = 0
+    while k < s.dims {
+        sum = std.simd.i8x16.sdot(sum, std.simd.i8x16.load(b, HEAD + one * s.dims + k), std.simd.i8x16.load(b, HEAD + other * s.dims + k))
+        k += 16
+    }
+    std.simd.i32x4.reduce_add(sum)
+}
+
+/// Keeps the `most` best, best first. Equals stay in shelf order.
+priv fn best(mut all: Vec<Hit>, most: u64) {
+    all.sort_by({ a, b => if a.score != b.score { b.score.cmp(a.score) } else { a.at.cmp(b.at) } })
+    all.truncate(most)
+}
+
+priv fn Shelf.scan(s: Shelf, q: Vec<i8>, from: u64, to: u64, most: u64) -> Vec<Hit> {
+    let b = s.map.view_of()
+    let out: Vec<Hit> = []
+    let bar = std.i32.MIN
+    for at in from..to {
+        let row = HEAD + at * s.dims
+        let sum = std.simd.i32x4.splat(0)
+        let k: u64 = 0
+        while k < s.dims {
+            sum = std.simd.i8x16.sdot(sum, std.simd.i8x16.load(b, row + k), std.simd.i8x16.load_slice(q, k))
+            k += 16
+        }
+        let score = std.simd.i32x4.reduce_add(sum) + b[HEAD + s.count * s.dims + at].to_i32() * BEAUTY
+        if score <= bar { continue }
+        out.push(Hit { at, score })
+        if out.len() >= most * 4 {
+            best(mut out, most)
+            bar = out[most - 1].score
+        }
+    }
+    best(mut out, most)
+    out
+}

@@ -1,0 +1,336 @@
+/// The slow half: finding, fetching and decoding. None of it runs on the main thread.
+namespace strip
+
+/// How many pictures one search, or none, lays out.
+priv const MOST: u64 = 600
+priv const HITS: u64 = 240
+/// Large copies kept, by width.
+priv const LARGE_KEPT: u64 = 40
+priv const HUGE_KEPT: u64 = 6
+
+/// How many pictures of an answer are brought here: a window of them once typing pauses, and four windows
+/// for whoever stays. Asking for all at every key would cost seven times as much.
+/// The pause is just longer than the time between two letters, 60 to 120 ms: at 100 a search asks for
+/// eight groups before it is typed, at 125 for none.
+priv const WINDOW: u64 = 10
+priv const AHEAD: u64 = 40
+priv const PAUSE: u64 = 125_000_000
+priv const STAY: u64 = 250_000_000
+pub const GETTERS: u64 = 6
+
+/// Where the band's pictures come from, besides their own sources.
+pub struct Stock {
+    /// Spiral's data folder.
+    pub root: str
+    /// `words.bin`, `shelf.bin` and the first pictures, as they came inside the app.
+    pub shipped: str = ""
+    /// Our own host's folder of groups, or empty.
+    pub pictures: str = ""
+}
+
+/// One search. Empty text asks for the shelf itself, best first.
+pub struct Ask { pub turn: u64, pub text: str }
+
+/// How good a copy is.
+@derive(Copy, Eq, Show)
+pub enum Grade { Small, Large, Huge }
+
+@derive(Copy, Eq, Show)
+pub enum Cutting {
+    Look, Sharpen, Keep
+    /// Kept again, from a better copy.
+    Finish
+}
+
+pub enum Job {
+    /// The picture for the band, fetched first when it is not here.
+    Small { shot: Shot, width: u64, height: u64 }
+    Large { shot: Shot, width: u64 }
+    Stage { shot: Shot, what: Cutting, grade: Grade, job: stage.Job }
+    Note { shot: Shot }
+    /// Any picture here, so the first one looked at is not the one that waits for the decoder.
+    Warm { path: str }
+}
+
+pub enum Done {
+    Found { turn: u64, shots: Vec<Shot> }
+    /// `asked` when its own source had to be.
+    Small { at: u64, path: str, tile: Option<mac.Obj>, code: str, asked: bool }
+    Large { at: u64, width: u64, path: str, code: str }
+    Stage { shot: Shot, what: Cutting, grade: Grade, done: stage.Done }
+}
+
+/// A group to bring here, and the pictures in it that a search found.
+pub struct Want { turn: u64, group: str, shots: Vec<Shot> }
+
+/// What the finder wants brought here, for `bring_all`.
+pub struct Wants { pub line: std.sync.Channel<Want>, turn: std.sync.Atomic<u64> }
+
+pub fn Wants.open() -> Wants { Wants { line: std.sync.Channel.new(0), turn: std.sync.Atomic.new(0) } }
+
+/// Brings groups until `wants` closes. Any number of threads may do it at once.
+pub fn bring_all(from: Stock, wants: Wants, tell: (move Done) -> () from { tell }) needs { Sys, engine.Net, stage.Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock } {
+    loop {
+        let w = wants.line.recv() catch { std.sync.ChannelClosed { .. } => return }
+        get(from, w, wants.turn, tell)
+    }
+}
+
+/// Answers searches until `asks` closes, always the newest. The shelf opens first and shows; the model
+/// that reads a search loads after it.
+pub fn find_all(from: Stock, asks: std.sync.Channel<Ask>, wants: Wants, tell: (move Done) -> () from { tell }) needs { Sys, engine.Net, stage.Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    // Nothing is read, and nobody asked, before Wallpaper opens.
+    let ask = newest(asks) catch { std.sync.ChannelClosed { .. } => return }
+    let .Some((shelf, folder)) = open_shelf(from) else { return none(ask, asks, tell) }
+    defer shelf.close()
+    wants.turn.store(ask.turn, .SeqCst)
+    let bare = find.split(ask.text).is_empty()
+    let shots: Vec<Shot> = []
+    if bare {
+        shots = lay_out(ask, shelf, Here.look(from))
+        let first = opening(shots)
+        tell(.Found { turn: ask.turn, shots: shots.clone() })
+        for d in move std.tasks.par_map(first, { j => work(from, j.clone()) }) { if move d is .Some(ready) { tell(move ready) } }
+    }
+    let words = open_words(folder)
+    // Read once now, so the first search does not wait for the disk.
+    if words is .Some(w) { let _ = shelf.near(w.read("light") ?? [], 1) }
+    // Asked while loading, a search is the first to be answered.
+    let next: Option<Ask> = if bare { settle(from, ask.turn, shots, one_more(shots), asks, wants) } else { .Some(ask) }
+    while next is .Some(a) {
+        wants.turn.store(a.turn, .SeqCst)
+        // Pictures have come since the last search.
+        let here = Here.look(from)
+        let found: Option<Vec<Shot>> = .None
+        if find.split(a.text).is_empty() { found = .Some(lay_out(a, shelf, here)) } else if words is .Some(w) {
+            let way = w.read(a.text) ?? []
+            let all = if way.is_empty() { [] } else { shelf.by(find.split(a.text), way).map({ h => h.at }) }
+            for h in near_enough(way, shelf.near(way, HITS * 2)) { if !all.contains(h.at) { all.push(h.at) } }
+            found = .Some(pick(shelf, here, all, HITS))
+        }
+        shots = found.clone() ?? []
+        if move found is .Some(f) { tell(.Found { turn: a.turn, shots: f }) }
+        next = settle(from, a.turn, shots, AHEAD, asks, wants)
+    }
+    // Whatever is still on its way is for nobody.
+    wants.turn.store(std.u64.MAX, .SeqCst)
+    if move words is .Some(w) { w.close() }
+}
+
+/// On opening, one group past what is here: the way to our host is then open before the first search, or
+/// known to be shut.
+priv fn one_more(shots: [Shot]) -> u64 {
+    let here: u64 = 0
+    for s in shots { if !s.small.is_empty() { here += 1 } }
+    std.num.max(AHEAD, here + 1)
+}
+
+/// Waits for the next search, and brings what this one found the longer none comes.
+priv fn settle(from: Stock, turn: u64, shots: [Shot], most: u64, asks: std.sync.Channel<Ask>, wants: Wants) -> Option<Ask> {
+    let groups = if from.pictures.is_empty() { [] } else { groups_for(shots, most) }
+    let sent: u64 = 0
+    for step in [(PAUSE, groups_for(shots, WINDOW).len()), (STAY, groups.len())] {
+        match asks.recv_timeout(step.0) {
+            .Ok(a) => return .Some(latest(a, asks))
+            .Err(.Closed) => return .None
+            .Err(.Timeout) => {}
+        }
+        while sent < std.num.min(step.1, groups.len()) {
+            let _ = wants.line.send(Want { turn, group: groups[sent].0.clone(), shots: groups[sent].1.clone() })
+            sent += 1
+        }
+    }
+    (try newest(asks)).ok()
+}
+
+/// The groups that bring `most` of these pictures here, the best picture's first, each with those of its
+/// pictures that were found. Any of them will do for the band, so fewer groups are needed than pictures.
+pub fn groups_for(shots: [Shot], most: u64) -> Vec<(str, Vec<Shot>)> {
+    let out: Vec<(str, Vec<Shot>)> = []
+    let here: u64 = 0
+    for s in shots { if !s.small.is_empty() { here += 1 } }
+    for s in shots {
+        if here >= most { break }
+        if !s.small.is_empty() || s.group.is_empty() || out.any({ g => g.0 == s.group }) { continue }
+        let with: Vec<Shot> = []
+        for x in shots { if x.small.is_empty() && x.group == s.group { with.push(x.clone()) } }
+        here += with.len()
+        out.push((s.group.clone(), with))
+    }
+    out
+}
+
+/// Brings a group and hands over its pictures, unless another search came. Without it the band asks for
+/// them one by one, as it does for any picture that is not here.
+priv fn get(from: Stock, w: Want, turn: std.sync.Atomic<u64>, tell: (move Done) -> () from { tell }) needs { Sys, engine.Net, stage.Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock } {
+    if turn.load(.SeqCst) != w.turn { return }
+    engine.Net.group(from.pictures, w.group) catch { core.UserError { .. } => return }
+    let (_, scale) = screen_ahead()
+    for s in w.shots {
+        if turn.load(.SeqCst) != w.turn { return }
+        if work(from, small(s, scale)) is .Some(d) { tell(move d) }
+    }
+}
+
+/// The shelf and the folder it is in: the newer one in the data folder, or the one that came with the app.
+priv fn open_shelf(from: Stock) -> Option<(find.Shelf, str)> needs { std.sys.Fs } {
+    for folder in [engine.catalog(from.root), from.shipped.clone()] {
+        let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(std.path.join(folder, "shelf.bin"))) catch { std.sys.IoError { .. } => continue }
+        let shelf = find.Shelf.open(move map) catch { std.Malformed { .. } => continue }
+        return .Some((move shelf, folder.clone()))
+    }
+    .None
+}
+
+/// The pictures the band opens on, decoded while AppKit starts.
+priv fn opening(shots: [Shot]) -> Vec<Job> needs { Sys, mac.Cf } {
+    let (across, scale) = screen_ahead()
+    let out: Vec<Job> = []
+    let x = 0.0
+    for s in shots {
+        if x >= across { break }
+        if s.small.is_empty() { continue }
+        x += s.wide() + GAP
+        out.push(small(s, scale))
+    }
+    out
+}
+
+/// Without a word to go by: the shelf itself, or nothing for marks alone.
+priv fn lay_out(ask: Ask, shelf: find.Shelf, here: Here) -> Vec<Shot> { if ask.text.trim().is_empty() { browse(shelf, here) } else { [] } }
+
+priv fn none(first: Ask, asks: std.sync.Channel<Ask>, tell: (move Done) -> () from { tell }) {
+    let turn = first.turn
+    loop {
+        tell(.Found { turn, shots: [] })
+        turn = (newest(asks) catch { std.sync.ChannelClosed { .. } => return }).turn
+    }
+}
+
+priv fn newest(asks: std.sync.Channel<Ask>) -> Ask fails { std.sync.ChannelClosed } {
+    latest(asks.recv()?, asks)
+}
+
+priv fn latest(first: Ask, asks: std.sync.Channel<Ask>) -> Ask {
+    let ask = first.clone()
+    while asks.try_recv() is .Ok(later) { if later.turn >= ask.turn { ask = later } }
+    ask
+}
+
+priv fn open_words(folder: str) -> Option<find.Words> needs { std.sys.Fs } {
+    let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(std.path.join(folder, "words.bin"))) catch { std.sys.IoError { .. } => return .None }
+    (try find.Words.open(move map)).ok()
+}
+
+/// Leaves out what is only closest because something has to be: over 29,602 pictures 98 of 100 real
+/// searches score above 0.45 of a full match. Letters that mean nothing often do too, and then get what is
+/// closest. What is much further than the best goes as well.
+pub fn near_enough(way: Vec<f32>, move hits: Vec<find.Hit>) -> Vec<find.Hit> {
+    if hits.is_empty() { return hits }
+    let top: f64 = 0.0
+    let sum: f64 = 0.0
+    for x in way {
+        top = std.num.max(top, std.f64.abs(x.to_f64()))
+        sum += x.to_f64() * x.to_f64()
+    }
+    let full = std.f64.sqrt(sum) / top * 127.0 * 127.0
+    let bar = std.num.max(full * 0.4, hits[0].score.to_f64() * 0.6)
+    hits.filter({ h => h.score.to_f64() >= bar })
+}
+
+/// The copies already on this Mac, by the picture's id.
+pub struct Here { pub small: Map<str, str>, large: Map<str, str>, huge: Map<str, str> }
+
+pub fn Here.look(from: Stock) -> Here needs { std.sys.Fs } {
+    let ahead = engine.staging(from.root)
+    let small = names(engine.thumbs(from.root), ".lg.")
+    names(std.path.join(from.shipped, "first"), ".lg.").for_each({ id, path => small.insert(id.clone(), path.clone()) })
+    Here { small, large: names(std.path.join(ahead, "${core.commons.LARGE}"), "."), huge: names(std.path.join(ahead, "${core.commons.HUGE}"), ".") }
+}
+
+priv fn names(folder: str, after: str) -> Map<str, str> needs { std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    for f in std.sys.Fs.list(folder) ?? [] {
+        if f.name.len() > 2 && f.name.byte(1) == '-' { if (try f.name.find(after)) is .Ok(end) { out.insert(f.name[..end].clone(), std.path.join(folder, f.name)) } }
+    }
+    out
+}
+
+priv fn browse(shelf: find.Shelf, here: Here) -> Vec<Shot> {
+    let all: Vec<u64> = []
+    for at in 0..std.num.min(shelf.count, MOST * 3) { all.push(at) }
+    pick(shelf, here, all, MOST)
+}
+
+/// Two pictures closer than this show one thing, taken much the same way.
+priv const ALIKE: f32 = 0.85
+
+/// What a band is made of, whichever way it was found.
+priv fn pick(shelf: find.Shelf, here: Here, all: [u64], most: u64) -> Vec<Shot> { mixed(gather(shelf, here, all, most * 2), most, { a, b => shelf.alike(a.at, b.at) > ALIKE }) }
+
+priv fn gather(shelf: find.Shelf, here: Here, all: [u64], most: u64) -> Vec<Shot> {
+    let out: Vec<Shot> = []
+    for at in all {
+        if out.len() == most { break }
+        let .Some(e) = shelf.entry(at) else { continue }
+        if !fits(e) { continue }
+        let id = core.origins.item_id((try std.num.parse_u64(e.id)).ok() ?? 0)
+        out.push(Shot { at, small: here.small.get_str(id) ?? "", large: here.large.get_str(id) ?? "", huge: here.huge.get_str(id) ?? "", id, source: e.source, title: e.title, name: core.plain_text(e.name, 72), by: e.by, licence: e.licence, width: e.width, height: e.height, focus_x: e.focus_x, focus_y: e.focus_y, border: e.border, group: e.group })
+    }
+    out
+}
+
+priv fn Shot.item(s: Shot, width: u64) -> core.Item {
+    let url = core.origins.file_url(s.source, s.title, width, s.width)
+    core.Item { id: s.id.clone(), resolution: "${s.width}x${s.height}", thumb_small: url.clone(), thumb_large: url.clone(), full: url, title: if s.name.is_empty() { .None } else { .Some(s.name.clone()) }, credit: .Some(s.credit()) }
+}
+
+pub fn Shot.picture(s: Shot, preview: str) -> stage.Picture {
+    stage.Picture { preview: preview.clone(), width: s.width, height: s.height, focus_x: s.focus_x, focus_y: s.focus_y, border: s.border, maker: s.by.clone(), licence: s.licence.clone(), page: s.page() }
+}
+
+/// One job, on any thread but the main one.
+pub fn work(from: Stock, move job: Job) -> Option<Done> needs { engine.Net, stage.Sys, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock } {
+    match move job {
+        .Small { shot, width, height } => {
+            let path = shot.small.clone()
+            let code = ""
+            let asked = false
+            if path.is_empty() || !(std.sys.Fs.exists(path) ?? false) {
+                path = own_copy(from, shot) ?? ""
+                if path.is_empty() {
+                    asked = true
+                    path = try { fetch(from.root, shot)? } catch { core.UserError { code: why, .. } => { code = why; "" } }
+                }
+            }
+            let tile: Option<mac.Obj> = if path.is_empty() { .None } else { stage.tile(shot.picture(path), width, height) }
+            if tile.is_none() && code.is_empty() { code = "bad_image" }
+            .Some(.Small { at: shot.at, path, tile, code, asked })
+        }
+        .Large { shot, width } => {
+            let code = ""
+            let path = try { engine.ahead(from.root, shot.item(width), width, if width == core.commons.LARGE { LARGE_KEPT } else { HUGE_KEPT })? } catch { core.UserError { code: why, .. } => { code = why; "" } }
+            .Some(.Large { at: shot.at, width, path, code })
+        }
+        .Stage { shot, what, grade, job } => .Some(.Stage { shot, what, grade, done: stage.work(job) })
+        .Note { shot } => {
+            engine.Net.note(engine.applied(shot.item(core.commons.SMALL)))
+            .None
+        }
+        .Warm { path } => { stage.warm(path); .None }
+    }
+}
+
+/// The small copy that is here already or comes from our own host.
+priv fn own_copy(from: Stock, shot: Shot) -> Option<str> needs { engine.Net, std.sys.Fs } {
+    let stem = "${shot.id}.lg"
+    if engine.find(engine.thumbs(from.root), stem) is .Some(path) { return .Some(path) }
+    if shot.group.is_empty() { return .None }
+    engine.Net.group(from.pictures, shot.group) catch { core.UserError { .. } => return .None }
+    engine.find(engine.thumbs(from.root), stem)
+}
+
+priv fn fetch(root: str, shot: Shot) -> str needs { engine.Net, std.sys.Fs } fails { core.UserError } {
+    let _ = engine.thumb(root, shot.item(core.commons.SMALL), true)?.len()
+    engine.find(engine.thumbs(root), "${shot.id}.lg") ?? ""
+}

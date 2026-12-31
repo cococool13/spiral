@@ -1,15 +1,10 @@
 namespace prefs
 
 priv const MARK_RATIO: f32 = 0.622
-priv const PLATE_W: f32 = 400.0
-/// Below this the picker closes up.
-priv const NARROW: f32 = 980.0
 
-/// The room under the pill, or the whole window for the picker and the license. Draws nothing while
-/// a tool is open.
+/// The room under the pill. Draws nothing while a tool is open.
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     match s.screen() {
-        .Picker => picker(s, mut v)
         .Activate => activate(s, mut v)
         .Checking => v.col("checking", ui.Box { h: .Fill }) { mut v =>
             let unseen = v.style(ui.Style { opacity: 0.0 })
@@ -61,96 +56,7 @@ priv fn label(mut v: ui.View<Msg>, text: str) {
     v.decorative()
 }
 
-// The first run.
-
-priv fn picker(s: State, mut v: ui.View<Msg>) {
-    let narrow = v.width() < NARROW
-    let gap: f32 = if narrow { 24.0 } else { 72.0 }
-    let w = std.num.min(PLATE_W, (v.width() - 80.0 - gap) / 2.0)
-    v.key(.Enter, ui.Mods {}, .Continue)
-    v.col("picker", ui.Box { h: .Fill, gap: if narrow { 28.0 } else { 40.0 }, align: .Center, justify: .Center }) { mut v =>
-        v.col("head", ui.Box { w: .Hug, gap: if narrow { 16.0 } else { 24.0 }, align: .Center }) { mut v =>
-            mark(s, if narrow { 28.0 } else { 40.0 }, mut v)
-            title(mut v, "Which tools do you want?")
-        }
-        let out: f32 = if narrow { 12.0 } else { 20.0 }
-        v.row("plates", ui.Box { w: .Hug, gap: gap - out * 2.0 }) { mut v =>
-            plate(s, mut v, 0, .Wallpaper, "Wallhaven, SFW only. Click to apply.", w, out)
-            plate(s, mut v, 1, .Resume, "PDF or Word out. No fact changes.", w, out)
-        }
-        v.col("foot", ui.Box { w: .Hug, gap: 14.0, align: .Center }) { mut v =>
-            kit.primary(mut v, "continue", "Continue", !s.chosen.is_empty(), .Continue)
-            // One line high either way, so an error moves nothing.
-            if s.save_error.is_empty() {
-                centered_line(mut v, "line", "Change this later in Settings.", kit.brand.room_mute())
-            } else {
-                centered_line(mut v, "line", s.save_error, kit.brand.room_red_text())
-                v.describe_live_polite()
-            }
-        }
-    }
-}
-
 priv fn name_of(t: guard.Tool) -> str { if t is .Resume { "Resume" } else { "Wallpaper" } }
-
-/// One tool. The whole plate is the button; `out` is the room around it for its corner marks.
-priv fn plate(s: State, mut v: ui.View<Msg>, at: u64, tool: guard.Tool, line: str, w: f32, out: f32) {
-    let on = s.chosen.any({ t => t == tool })
-    let h = w * 0.625
-    v.stack(name_of(tool), ui.Box.fixed(w + out * 2.0, h + out * 2.0 + 34.0)) { mut v =>
-        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), radius: 10.0 })
-        v.button_box("hit", "${name_of(tool)}. $line", .Fill, .Fill, hit, .Choose { tool })
-        v.describe_switch(on)
-        let over = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: out, top: out } })
-        v.col("face", ui.Box { style: over, gap: 12.0 }) { mut v =>
-            v.decorative()
-            let ground = v.style(ui.Style { bg: .Some(kit.brand.room_panel()) })
-            v.stack("art", ui.Box { style: ground, w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-                if at < s.plates.len() { v.image("picture", ui.Size { w, h }, s.plates[at]) }
-            }
-            v.col("words", ui.Box { gap: 4.0 }) { mut v =>
-                v.row("name", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                    tick(mut v, on)
-                    let name = v.style(kit.ink(15.0, ui.FACE_SEMIBOLD, kit.brand.room_paper()))
-                    v.text("text", name_of(tool), name)
-                }
-                let small = v.style(kit.ink(12.0, ui.FACE_REGULAR, kit.brand.room_mute()))
-                v.text("line", line, small)
-            }
-        }
-        if on { corners(mut v, w + out * 2.0, h + out * 2.0) }
-    }
-}
-
-priv fn tick(mut v: ui.View<Msg>, on: bool) {
-    let st = v.style(ui.Style {
-        radius: 4.0, border_w: 1.5, border: .Some(if on { kit.brand.room_paper() } else { kit.brand.room_mute() })
-        bg: .Some(if on { kit.brand.room_paper() } else { ui.Color.clear() })
-    })
-    v.stack("tick", ui.Box { style: st, w: .Fixed(16.0), h: .Fixed(16.0) }) { mut v =>
-        if on { v.system_symbol("icon", "checkmark", 16.0, 10.0, ui.FACE_BOLD, .Color { color: kit.brand.room() }) }
-    }
-}
-
-/// Printer's registration marks at the corners of a chosen plate, in a space `w` by `h`.
-priv fn corners(mut v: ui.View<Msg>, w: f32, h: f32) {
-    let arm: f32 = 13.0
-    for i in 0..4 {
-        let left: f32 = if i % 2 == 0 { 0.0 } else { w - arm }
-        let top: f32 = if i < 2 { 0.0 } else { h - arm }
-        bar(mut v, i * 2, left, top + 6.0, arm, 1.0)
-        bar(mut v, i * 2 + 1, left + 6.0, top, 1.0, arm)
-    }
-}
-
-priv fn bar(mut v: ui.View<Msg>, at: u64, left: f32, top: f32, w: f32, h: f32) {
-    let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left, top } })
-    v.row_at("mark", at, ui.Box { style: place }) { mut v =>
-        v.decorative()
-        let ink = v.style(ui.Style { bg: .Some(kit.brand.room_mute()) })
-        v.rect("ink", ui.Box { style: ink, w: .Fixed(w), h: .Fixed(h) })
-    }
-}
 
 // The license.
 

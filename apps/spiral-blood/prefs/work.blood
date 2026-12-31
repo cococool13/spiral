@@ -5,17 +5,12 @@ priv const NOT_SAVED: str = "That setting did not save. Try again."
 /// Reads what the person chose and asks for the last known license. Never waits for the network.
 pub fn open(here: Here) -> State needs { std.sys.Fs } {
     let settings = guard.Settings.open(here.places)
-    let tools = settings.tools()
-    let (place, chosen, active) = match settings.start() {
-        .Picker { chosen } => (Place.Picker, chosen.clone(), chosen[0])
-        .Open(tool) => (Place.Tool, tools.clone(), tool)
-    }
+    let active = settings.start()
     let s = State {
-        place, chosen, active, remembered: active, tools: settings.tools(), general: settings.general()
+        place: .Tool, active, remembered: active, tools: settings.tools(), general: settings.general()
         stats: guard.Stats.open(here.places.root, STATS_KEY, here.test_run)
         settings
     }
-    if place is .Picker { s.note(.PickerOpened) }
     s.outbox.push(.Peek)
     s.outbox.push(.Art)
     if !here.app.is_empty() { s.outbox.push(.Tidy) }
@@ -43,11 +38,7 @@ pub fn act(here: Here, mut s: State) needs { std.sys.Fs, std.sys.Random, live.Lo
 
 priv fn State.grant(mut s: State, wish: Wish) needs { std.sys.Fs, std.sys.Random, live.LoginItem, mac.Desktop, ui.desktop.Host } {
     match wish {
-        .Choose => {
-            s.keep_tools(s.chosen.clone(), true)
-            if s.save_error.is_empty() { s.place = .Tool }
-        }
-        .Tools { next } => s.keep_tools(next.clone(), false)
+        .Tools { next } => s.keep_tools(next.clone())
         .Save => s.keep_general()
         .KeepName => {
             s.settings.set_rename(.Declined) catch { _ => { s.general_error = "Spiral could not save that choice. Try again."; return } }
@@ -55,7 +46,7 @@ priv fn State.grant(mut s: State, wish: Wish) needs { std.sys.Fs, std.sys.Random
         }
         .PinOn => {
             let screens = mac.Desktop.capture()
-            s.outbox.push(.PinOn { picture: if screens.is_empty() { "" } else { screens[0].path.clone() }, fit: s.general.fit })
+            s.outbox.push(.PinOn { picture: if screens.is_empty() { "" } else { screens[0].path.clone() }, fit: .Fill })
         }
         .Go { url } => {
             ui.desktop.Host.open_url(s.stats.checkout_url(url)) catch { _ => s.open_error = "Spiral could not open that page." }
@@ -64,14 +55,13 @@ priv fn State.grant(mut s: State, wish: Wish) needs { std.sys.Fs, std.sys.Random
     }
 }
 
-/// `first`: the picker, where every tool is a new choice.
-priv fn State.keep_tools(mut s: State, wanted: [guard.Tool], first: bool) needs { std.sys.Fs } {
+priv fn State.keep_tools(mut s: State, wanted: [guard.Tool]) needs { std.sys.Fs } {
     let before = s.tools.clone()
     s.settings.set_tools(wanted) catch { _ => { s.save_error = "Spiral could not save this choice. Try again."; return } }
     s.save_error = ""
     s.tools = s.settings.tools()
-    for t in s.tools { if first || !before.any({ b => b == t }) { s.stats.note(.ToolChosen(t)) } }
-    if first || !s.tools.any({ t => t == s.active }) { s.active = s.tools[0] }
+    for t in s.tools { if !before.any({ b => b == t }) { s.stats.note(.ToolChosen(t)) } }
+    if !s.tools.any({ t => t == s.active }) { s.active = s.tools[0] }
     // `set_tools` remembers the first tool.
     s.remembered = s.tools[0]
 }
@@ -89,18 +79,15 @@ priv fn State.keep_general(mut s: State) needs { std.sys.Fs, std.sys.Random, liv
     }
 }
 
-/// Takes one worker answer, on the main thread.
-pub fn settle(move answer: Done, mut s: State, mut w: ui.Window) needs { ui.WindowHost, std.sys.Fs } {
-    if answer is .Art { mark, plates } {
-        if mark is .Some(p) { s.mark = .Some(w.upload_image(p.rgba, p.width, p.height)) }
-        s.plates = plates.map({ p => w.upload_image(p.rgba, p.width, p.height) })
-        return
-    }
-    finish(mut s, move answer)
+/// Hands the window its own pictures.
+pub fn hang(answer: Done, mut s: State, mut w: ui.Window) needs { ui.WindowHost } {
+    let .Art { mark, plates } = answer else { return }
+    if mark is .Some(p) { s.mark = .Some(w.upload_image(p.rgba, p.width, p.height)) }
+    s.plates = plates.map({ p => w.upload_image(p.rgba, p.width, p.height) })
 }
 
-/// Everything `settle` does without a window.
-priv fn finish(mut s: State, move answer: Done) needs { std.sys.Fs } {
+/// Takes any other worker answer, on the main thread.
+pub fn settle(move answer: Done, mut s: State) needs { std.sys.Fs } {
     if answer is .Renamed {
         // The new copy is open already. A choice that is not saved is worked out from the name.
         let _ = (try s.settings.set_rename(.Done)).ok()

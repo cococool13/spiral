@@ -1,0 +1,8 @@
+# curl --data-urlencode query@getty.rq -H 'Accept: application/sparql-results+json' https://data.getty.edu/museum/collection/sparql
+# Paintings and drawings, by the address of their picture list.
+PREFIX crm: <http://www.cidoc-crm.org/cidoc-crm/>
+SELECT DISTINCT ?m WHERE {
+  VALUES ?t { <http://vocab.getty.edu/aat/300033618> <http://vocab.getty.edu/aat/300033973> }
+  ?o a crm:E22_Human-Made_Object ; crm:P2_has_type ?t ; crm:P129i_is_subject_of ?m .
+  FILTER(STRSTARTS(STR(?m), "https://media.getty.edu/iiif/manifest/3/"))
+}

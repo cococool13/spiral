@@ -1,34 +1,20 @@
 namespace engine
 
 priv const MAX_HOPS: u64 = 5
-priv const DAY_NS: i64 = 86_400_000_000_000
-
-/// One question for a source's API.
-pub struct Call {
-    pub source: str
-    pub url: str
-    pub action: str = "search"
-    pub rate: core.Rate
-}
-
-pub fn Call.to(source: str, url: str) -> Call {
-    let rate = if core.source(source) is .Some(s) { s.rate } else { core.Rate { requests: 0 } }
-    Call { source: source.clone(), url: url.clone(), rate }
-}
+/// How long a host that says it is asked too much, and not until when, is left alone; and the longest
+/// any host is.
+priv const PAUSE_S: u64 = 60
+priv const LONGEST_S: u64 = 3600
 
 /// The only door to the network for pictures, and the small files every worker shares: the activity
-/// log, the thumbnail ledger and the person's own key.
+/// log and the thumbnail ledger.
 pub shareable service Net {
-    /// A source's answer from the last day, if it was kept.
-    fn kept(url: str) -> Option<Vec<u8>>
-    /// Asks the source, off its budget. End with `keep` or `refuse`.
-    fn get(call: Call) -> Vec<u8> fails { core.UserError }
-    /// The answer read well: log it and keep it for a day.
-    fn keep(call: Call, bytes: [u8])
-    /// The answer made no sense: log that, and give the request back to the budget.
-    fn refuse(call: Call, code: str)
     /// A picture file, never cached here. Asking twice at once downloads it once.
     fn asset(url: str, action: str, item: str) -> Vec<u8> fails { core.UserError }
+
+    /// Brings the pictures of the group `name`, a file in the folder `base`, into `thumbs/`. Asking twice at
+    /// once brings it once.
+    fn group(base: str, name: str) fails { core.UserError }
 
     fn note(move entry: Activity)
     fn clear_log()
@@ -37,93 +23,52 @@ pub shareable service Net {
     fn touch(name: str, bytes: u64)
     fn thumbs_size() -> u64
     fn clear_thumbs() fails { core.UserError }
-
-    /// True when the person added their own Smithsonian key.
-    fn keyed() -> bool
-    /// Saves the person's own Smithsonian key, or removes it. It never leaves this service except
-    /// inside a request to api.si.edu.
-    fn set_key(key: Option<str>) fails { core.UserError }
 }
-
-@derive(Copy)
-priv struct Bucket { tokens: f64, last: u64 }
-
-priv struct Budget {
-    /// By API host.
-    buckets: Map<str, Bucket> = Map.new()
-    /// Old answers are cleared before the first request, not while the window opens.
-    swept: bool = false
-}
-
-@derive(std.Json)
-priv struct Keys { @std.Json(omit_empty: true) smithsonian: Option<str> = .None }
 
 pub layer Net.Live(move root: str): Net needs { mac.Http, std.sys.Fs, std.sys.Clock } {
-    let budget: std.sync.Mutex<Budget> = std.sync.Mutex.new(Budget {})
+    /// Until when a host, or one group, is left alone.
+    let paused: std.sync.Mutex<Map<str, u64>> = std.sync.Mutex.new(Map.new())
     let log: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     let ledger: std.sync.Mutex<Ledger> = std.sync.Mutex.new(Ledger {})
-    let key: std.sync.Mutex<Option<str>> = held_key(root)
     let flights: std.sync.SingleFlight<str, Vec<u8>, core.UserError> = std.sync.SingleFlight.new()
+    let bringing: std.sync.SingleFlight<str, u64, core.UserError> = std.sync.SingleFlight.new()
     defer end_flights(move flights)
+    defer end_bringing(move bringing)
     defer close_ledger(root, ledger)
-
-    fn kept(url: str) -> Option<Vec<u8>> {
-        let path = std.path.join(answers(root), cache_name(url))
-        if !fresh(path) { return .None }
-        (try std.sys.Fs.read(path)).ok()
-    }
-
-    fn get(call: Call) -> Vec<u8> fails { core.UserError } {
-        let host = host_of(call.url)
-        let own: Option<str> = .None
-        if host == core.smithsonian.HOST { own = key.with({ mut k => k.clone() }) }
-        let rate = if own.is_some() { core.smithsonian.OWN_RATE } else { call.rate }
-        let now = std.sys.Clock.now()
-        let spent = budget.with({ mut b => {
-            if !b.swept {
-                b.swept = true
-                sweep(answers(root))
-            }
-            take(mut b.buckets, host, rate, now)
-        } })
-        if !spent { fail core.UserError { code: "rate_limited" } }
-        let url = call.url.clone()
-        if host == core.smithsonian.HOST { core.param(mut url, "api_key", own ?? core.smithsonian.DEMO_KEY) }
-        fetch(url) catch {
-            core.UserError { code, detail } => {
-                if code != "rate_limited" { budget.with({ mut b => give_back(mut b.buckets, host) }) }
-                let entry = request(call.action, call.source, host, .None, .Err(code.clone()))
-                log.with({ mut _n => append(root, entry) })
-                fail core.UserError { code, detail }
-            }
-        }
-    }
-
-    fn keep(call: Call, bytes: [u8]) {
-        let entry = request(call.action, call.source, host_of(call.url), .None, .Ok(bytes.len()))
-        log.with({ mut _n => append(root, entry) })
-        let _ = try { write(answers(root), cache_name(call.url), bytes)? } catch { core.UserError { .. } => "" }
-    }
-
-    fn refuse(call: Call, code: str) {
-        let host = host_of(call.url)
-        budget.with({ mut b => give_back(mut b.buckets, host) })
-        let entry = request(call.action, call.source, host, .None, .Err(code.clone()))
-        log.with({ mut _n => append(root, entry) })
-    }
 
     fn asset(url: str, action: str, item: str) -> Vec<u8> fails { core.UserError } {
         let .Some(source) = core.source_of(item) else { fail core.UserError { code: "unknown" } }
+        let host = host_of(url)
+        let now = std.sys.Clock.now()
+        if paused.with({ mut p => now < (p.lookup_str(host) ?? 0) }) { fail core.UserError { code: "rate_limited" } }
         let landed = std.sync.SingleFlight.run_cloned(flights, url.clone(), { => {
             let got = try fetch(url)
+            if got is .Err(e) && e.code == "rate_limited" { paused.with({ mut p => { p.insert(host.clone(), now + pause(e.detail)) } }) }
             let result: Result<u64, str> = match got { .Ok(b) => .Ok(b.len()), .Err(e) => .Err(e.code.clone()) }
-            let entry = request(action, source.id, host_of(url), .Some(item.clone()), result)
+            let entry = request(action, source.id, host, .Some(item.clone()), result)
             log.with({ mut _n => append(root, entry) })
             got
         } }) catch { std.tasks.Cancelled { .. } => fail core.UserError { code: "download" } }
         let bytes = match move landed { .Ok(b) => b, .Err(e) => fail e }
         if core.image_ext(bytes).is_none() { fail core.UserError { code: "bad_image" } }
         bytes
+    }
+
+    fn group(base: str, name: str) fails { core.UserError } {
+        let host = host_of(base)
+        let now = std.sys.Clock.now()
+        let resting = paused.with({ mut p => now < std.num.max(p.lookup_str(host) ?? 0, p.lookup_str(name) ?? 0) })
+        if base.is_empty() || resting { fail core.UserError { code: "unavailable" } }
+        let landed = std.sync.SingleFlight.run_cloned(bringing, name.clone(), { => {
+            let got = try bring(root, base, name)
+            if got is .Err(e) && rest(e) is .Some(r) { paused.with({ mut p => { p.insert(if r.1 { host.clone() } else { name.clone() }, std.sys.Clock.now() + r.0) } }) }
+            let result: Result<u64, str> = match got { .Ok(g) => .Ok(g.bytes), .Err(e) => .Err(e.code.clone()) }
+            let entry = request("thumb", "spiral", host, .None, result)
+            log.with({ mut _n => append(root, entry) })
+            if got is .Ok(g) { ledger.with({ mut l => count(root, mut l, g.files) }) }
+            match move got { .Ok(g) => .Ok(g.bytes), .Err(e) => .Err(e) }
+        } }) catch { std.tasks.Cancelled { .. } => fail core.UserError { code: "download" } }
+        if move landed is .Err(e) { fail e }
     }
 
     fn note(move entry: Activity) { log.with({ mut _n => append(root, entry) }) }
@@ -135,13 +80,7 @@ pub layer Net.Live(move root: str): Net needs { mac.Http, std.sys.Fs, std.sys.Cl
     }
 
     fn touch(name: str, bytes: u64) {
-        let now = std.sys.Clock.wall().ns / 1_000_000
-        ledger.with({ mut l => {
-            Ledger.open(mut l, thumbs(root))
-            Ledger.touch(mut l, name, bytes, now.to_u64())
-            for gone in Ledger.evict(mut l, THUMB_CAP) { discard(std.path.join(thumbs(root), gone)) }
-            if Ledger.due(l, now.to_u64()) { Ledger.save(mut l, thumbs(root), now.to_u64()) }
-        } })
+        ledger.with({ mut l => count(root, mut l, [(name.clone(), bytes)]) })
     }
 
     fn thumbs_size() -> u64 {
@@ -158,67 +97,24 @@ pub layer Net.Live(move root: str): Net needs { mac.Http, std.sys.Fs, std.sys.Cl
         } })
         if !ok { fail core.UserError { code: "cache_failed" } }
     }
-
-    fn keyed() -> bool { key.with({ mut k => k.is_some() }) }
-
-    fn set_key(wanted: Option<str>) fails { core.UserError } {
-        let clean: Option<str> = .None
-        if wanted is .Some(raw) && !raw.trim().is_empty() {
-            clean = core.smithsonian.clean_key(raw)
-            if clean.is_none() { fail core.UserError { code: "bad_key" } }
-        }
-        let ok = key.with({ mut k => {
-            let saved = write_key(root, clean)
-            if saved { k = clean.clone() }
-            saved
-        } })
-        if !ok { fail core.UserError { code: "key_failed" } }
-    }
 }
 
-priv fn held_key(root: str) -> std.sync.Mutex<Option<str>> needs { std.sys.Fs } { std.sync.Mutex.new(read_key(root)) }
-
 priv fn end_flights(move f: std.sync.SingleFlight<str, Vec<u8>, core.UserError>) { std.sync.SingleFlight.release(move f) }
+
+priv fn end_bringing(move f: std.sync.SingleFlight<str, u64, core.UserError>) { std.sync.SingleFlight.release(move f) }
 
 priv fn close_ledger(root: str, ledger: std.sync.Mutex<Ledger>) needs { std.sys.Fs, std.sys.Clock } {
     let now = std.sys.Clock.wall().ns / 1_000_000
     ledger.with({ mut l => { if l.unsaved > 0 { Ledger.save(mut l, thumbs(root), now.to_u64()) } } })
 }
 
-/// Asks `call`, unless the last day's answer still reads. `parse` decides whether an answer is any
-/// good; one it refuses is never kept.
-pub fn ask<T>(call: Call, parse: ([u8]) -> Result<T, core.UserError>) -> T needs { Net } fails { core.UserError } {
-    if Net.kept(call.url) is .Some(bytes) {
-        if parse(bytes) is .Ok(answer) { return answer }
-    }
-    let bytes = Net.get(call)?
-    match move parse(bytes) {
-        .Ok(answer) => {
-            Net.keep(call, bytes)
-            answer
-        }
-        .Err(e) => {
-            Net.refuse(call, e.code)
-            fail e
-        }
-    }
-}
-
-/// Refills evenly and spends one request, or says there is none left.
-priv fn take(mut b: Map<str, Bucket>, host: str, rate: core.Rate, now: u64) -> bool {
-    let most = rate.requests.to_f64()
-    let held = b.lookup_str(host) ?? Bucket { tokens: most, last: now }
-    // Another worker may have read the clock later and got here first.
-    let passed = if now > held.last { now - held.last } else { 0 }
-    let tokens = std.num.min(most, held.tokens + passed.to_f64() * most / (rate.seconds.to_f64() * 1_000_000_000.0))
-    let ok = tokens >= 1.0
-    b.insert(host.clone(), Bucket { tokens: if ok { tokens - 1.0 } else { tokens }, last: std.num.max(now, held.last) })
-    ok
-}
-
-/// The next `take` caps this at the budget.
-priv fn give_back(mut b: Map<str, Bucket>, host: str) {
-    let _ = b.modify(host.clone(), { mut held => { held.tokens += 1.0 } })
+/// Files just used, and the room they need made.
+priv fn count(root: str, mut l: Ledger, files: [(str, u64)]) needs { std.sys.Fs, std.sys.Clock } {
+    let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    Ledger.open(mut l, thumbs(root))
+    for f in files { Ledger.touch(mut l, f.0, f.1, now) }
+    for gone in Ledger.evict(mut l, THUMB_CAP) { discard(std.path.join(thumbs(root), gone)) }
+    if Ledger.due(l, now) { Ledger.save(mut l, thumbs(root), now) }
 }
 
 /// Follows redirects only from one allowed host to another. What is sent is the URL as it was
@@ -235,7 +131,9 @@ priv fn fetch(url: str) -> Vec<u8> needs { mac.Http } fails { core.UserError } {
             _ => fail core.UserError { code: "download" }
         }
         if r.status >= 200 && r.status < 300 { return r.body }
-        if r.status == 429 { fail core.UserError { code: "rate_limited" } }
+        if r.status == 429 || r.status == 503 && !r.retry_after.is_empty() { fail core.UserError { code: "rate_limited", detail: r.retry_after } }
+        // The server, not this file.
+        if r.status >= 500 || r.status == 403 { fail core.UserError { code: "unavailable" } }
         if r.status == 404 { fail core.UserError { code: "missing" } }
         if r.status < 300 || r.status >= 400 || r.location.is_empty() { fail core.UserError { code: "download" } }
         let next = std.url.resolve(at, r.location) catch { std.Malformed { .. } => fail core.UserError { code: "download" } }
@@ -244,41 +142,10 @@ priv fn fetch(url: str) -> Vec<u8> needs { mac.Http } fails { core.UserError } {
     fail core.UserError { code: "download" }
 }
 
+/// `Retry-After` in nanoseconds. A date, which it may also be, counts as not said.
+priv fn pause(said: str) -> u64 {
+    let seconds = (try std.num.parse_u64(said.trim())).ok() ?? PAUSE_S
+    std.num.clamp(seconds, 1, LONGEST_S) * 1_000_000_000
+}
+
 priv fn host_of(url: str) -> str { try { std.url.parse(url)?.host } catch { std.Malformed { .. } => "?" } }
-
-priv fn answers(root: str) -> str { std.path.join(root, "source-cache") }
-
-/// FNV-1a over the URL, so a cache file's name never shows a search word.
-priv fn cache_name(url: str) -> str {
-    let h: u64 = 0xcbf2_9ce4_8422_2325
-    for i in 0..url.len() { h = (h ^ url.byte(i).to_u64()).wrapping_mul(0x0000_0100_0000_01b3) }
-    "$h.bin"
-}
-
-/// True for a file written within the last day.
-priv fn fresh(path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
-    let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
-    let age = std.sys.Clock.wall().ns - stat.modified.ns
-    age >= 0 && age < DAY_NS
-}
-
-priv fn sweep(dir: str) needs { std.sys.Fs, std.sys.Clock } {
-    let files = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
-    for f in files {
-        let path = std.path.join(dir, f.name)
-        if f.kind is .File && !fresh(path) { discard(path) }
-    }
-}
-
-/// `sources.json`: the person's own optional keys, readable by them alone.
-priv fn read_key(root: str) -> Option<str> needs { std.sys.Fs } {
-    let keys = load<Keys>(root, "sources.json")?
-    if keys.smithsonian is .Some(raw) { core.smithsonian.clean_key(raw) } else { .None }
-}
-
-priv fn write_key(root: str, key: Option<str>) -> bool needs { std.sys.Fs } {
-    try {
-        if key.is_some() { save(root, "sources.json", Keys { smithsonian: key.clone() })? } else { std.sys.Fs.remove(std.path.join(root, "sources.json"))? }
-        true
-    } catch { std.sys.IoError { kind, .. } => key.is_none() && kind is .NotFound }
-}

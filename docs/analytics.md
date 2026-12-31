@@ -14,11 +14,11 @@ Nothing is sent when the person opted out (Settings, "Share anonymous usage stat
 
 | Event | When |
 | --- | --- |
-| `picker_opened` | The tool picker is shown |
+| `picker_opened` | Settings > Tools is opened |
 | `tool_chosen` | A tool is turned on. `tool` is `wallpaper` or `resume` |
 | `activated` | Once per install. `activation` is `first_wallpaper_applied` or `first_resume_exported`, whichever comes first |
 
-Every event carries `app`, `platform`, `version`, and the part of the app in front (`picker`, `wallpaper`, `resume`, `settings` or `activate`) in place of a URL. The id is random and tied to nothing. No event makes a person profile or looks up a place. Discarding the IP address is the PostHog project setting "Discard client IP data".
+Every event carries `app`, `platform`, `version`, and the part of the app in front (`wallpaper`, `resume`, `settings` or `activate`) in place of a URL. The id is random and tied to nothing. No event makes a person profile or looks up a place. Discarding the IP address is the PostHog project setting "Discard client IP data".
 
 No event carries an email, a name, a file name, a path, document text, a wallpaper title or id, a search, a hostname or a license key.
 

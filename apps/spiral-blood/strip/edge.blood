@@ -1,0 +1,24 @@
+/// The bottom edge of the screen, where resting the pointer brings the band back.
+namespace strip
+
+pub struct Edge {
+    x: f64 = -1.0
+    since: u64 = 0
+    /// The band went while the pointer was here, so it has to leave before it can ask again.
+    spent: bool = false
+}
+
+pub fn Edge.spend(mut e: Edge) { e.spent = true }
+/// The pointer was not here a moment ago.
+pub fn Edge.fresh(e: Edge) -> bool { e.x < 0.0 }
+
+/// How long the pointer has been still at `at` along the edge, in milliseconds. Nothing when it is not there to ask.
+pub fn Edge.rested(mut e: Edge, at: Option<f64>, now: u64) -> Option<f64> {
+    let .Some(x) = at else { e = Edge {}; return .None }
+    if e.spent { return .None }
+    if std.f64.abs(x - e.x) > 3.0 {
+        e.x = x
+        e.since = now
+    }
+    .Some((now - e.since).to_f64() / 1.0e6)
+}

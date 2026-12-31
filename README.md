@@ -37,4 +37,4 @@ node bundle.mjs     # build/Spiral.app, for Apple silicon and Intel
 
 Follow [the release instructions in AGENTS.md](AGENTS.md). After publishing a Mac build, update the [Homebrew cask](https://github.com/cococool13/homebrew-tap) with the version and checksum from that release.
 
-[MIT license](LICENSE). Wallpapers from [Wallhaven](https://wallhaven.cc). Spiral is independent of Wallhaven.
+[MIT license](LICENSE). Wallpapers come from Wikimedia Commons, museums and observatories, each under its own licence, shown with the picture. Spiral is independent of them.

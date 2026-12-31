@@ -1,0 +1,239 @@
+/// Everything macOS remembers about wallpapers: one property list for every Space, display and screen
+/// saver, which WallpaperAgent reads as it starts. It is the only way to put a moving wallpaper back.
+/// Apple does not document it, so a list that is not shaped as expected is never written.
+namespace stage
+
+pub service Choice {
+    /// The list, or nothing where it could not be written back later.
+    fn read() -> Option<Vec<u8>>
+    /// Replaces the list and has macOS read it. The desktop is bare for about a quarter of a second.
+    fn write(bytes: [u8]) fails { std.sys.IoError }
+}
+
+pub layer Choice.Live(home: str): Choice needs { std.sys.Fs, std.sys.Process } {
+    let store: str = std.path.join(home, "Library/Application Support/com.apple.wallpaper/Store")
+    fn read() -> Option<Vec<u8>> {
+        let probe = std.path.join(store, ".spiral")
+        try {
+            std.sys.Fs.write(probe, [])?
+            std.sys.Fs.remove(probe)?
+            .Some(std.sys.Fs.read(std.path.join(store, "Index.plist"))?)
+        } catch { std.sys.IoError { .. } => .None }
+    }
+    fn write(bytes: [u8]) fails { std.sys.IoError } {
+        let new = std.path.join(store, ".spiral")
+        std.sys.Fs.write(new, bytes.to_vec())?
+        // Held still, the agent cannot write its own list over this one before it is ended. A shell does
+        // it, so the agent is not left held when Spiral ends half way.
+        let c = std.sys.command("/bin/sh")
+        c.args = ["-c", "/usr/bin/killall -STOP WallpaperAgent; /bin/mv -f \"$$1\" \"$$2\"; done=$$?; /usr/bin/killall -KILL WallpaperAgent; exit $$done", "sh", new.clone(), std.path.join(store, "Index.plist")]
+        let out = std.sys.Process.run_status(c)?
+        if !(out.status is .Code(0)) { fail std.sys.IoError { kind: .Denied, path: new } }
+    }
+}
+
+/// What one Space, display or both shows. `Linked` is a wallpaper that is also the screen saver.
+priv struct Spot { at: str, it: mac.Obj }
+
+priv fn get(d: mac.Obj, key: str) -> Option<mac.Obj> needs { mac.Ns, Sys } {
+    if Sys.type_of(d) != Sys.dict_type() { return .None }
+    mac.Ns.dict_get(d, mac.string(key))
+}
+priv fn words(o: Option<mac.Obj>) -> Option<str> needs { mac.Ns, Sys } {
+    let s = o?
+    if Sys.type_of(s) == Sys.string_type() { .Some(mac.text(s)) } else { .None }
+}
+priv fn Spot.desktop(n: Spot) -> Option<mac.Obj> needs { mac.Ns, Sys } {
+    let own = get(n.it, "Desktop")
+    if own.is_some() { own } else { get(n.it, "Linked") }
+}
+priv fn Spot.saver(n: Spot) -> Option<mac.Obj> needs { mac.Ns, Sys } {
+    let own = get(n.it, "Idle")
+    if own.is_some() { own } else { get(n.it, "Linked") }
+}
+
+/// The list as objects that can be changed. Owned by the caller.
+priv fn parse(bytes: [u8]) -> Option<mac.Obj> needs { mac.Cf, Sys } {
+    let data = mac.Cf.data(.None, bytes)
+    defer mac.Cf.release(data)
+    Sys.parse(.None, data, MUTABLE, .None, .None)
+}
+priv const MUTABLE: u64 = 1
+priv const BINARY: i64 = 200
+
+priv fn keys(d: mac.Obj) -> Vec<str> needs { mac.Ns, Sys } {
+    let all = Sys.all_keys(d)
+    let out: Vec<str> = []
+    for i in 0..mac.Ns.count(all) { out.push(mac.text(mac.Ns.at(all, i))) }
+    out
+}
+
+/// Every place a wallpaper is chosen, or nothing when the list is not the shape this was written for.
+priv fn spots(root: mac.Obj) -> Option<Vec<Spot>> needs { mac.Ns, Sys } {
+    let out: Vec<Spot> = []
+    for name in ["AllSpacesAndDisplays", "SystemDefault"] { out.push(Spot { at: name.clone(), it: get(root, name)? }) }
+    let displays = get(root, "Displays")?
+    if Sys.type_of(displays) != Sys.dict_type() { return .None }
+    for d in keys(displays) { out.push(Spot { at: "Displays/$d", it: get(displays, d)? }) }
+    let spaces = get(root, "Spaces")?
+    if Sys.type_of(spaces) != Sys.dict_type() { return .None }
+    for s in keys(spaces) {
+        let space = get(spaces, s)?
+        if get(space, "Default") is .Some(n) { out.push(Spot { at: "Spaces/$s/Default", it: n }) }
+        let .Some(theirs) = get(space, "Displays") else { continue }
+        if Sys.type_of(theirs) != Sys.dict_type() { return .None }
+        for d in keys(theirs) { out.push(Spot { at: "Spaces/$s/Displays/$d", it: get(theirs, d)? }) }
+    }
+    let shown = false
+    for s in out {
+        let _ = words(get(s.it, "Type"))?
+        for key in ["Desktop", "Idle", "Linked"] {
+            let .Some(entry) = get(s.it, key) else { continue }
+            let first = first_choice(entry)?
+            let _ = words(get(first, "Provider"))?
+            shown = shown || key != "Idle"
+        }
+    }
+    if shown { .Some(move out) } else { .None }
+}
+
+priv fn first_choice(entry: mac.Obj) -> Option<mac.Obj> needs { mac.Ns, Sys } {
+    let list = get(get(entry, "Content")?, "Choices")?
+    if Sys.type_of(list) != Sys.array_type() || mac.Ns.count(list) == 0 { return .None }
+    .Some(mac.Ns.at(list, 0))
+}
+
+/// Alike in all but when they were set. Settings are lists inside data, written in any order.
+priv fn alike(a: mac.Obj, b: mac.Obj) -> bool needs { mac.Cf, mac.Ns, Sys } {
+    if Sys.equal(a, b) { return true }
+    let kind = Sys.type_of(a)
+    if kind != Sys.type_of(b) { return false }
+    if kind == Sys.data_type() {
+        let .Some(x) = parse(mac.bytes(a)) else { return false }
+        defer mac.Cf.release(x)
+        let .Some(y) = parse(mac.bytes(b)) else { return false }
+        defer mac.Cf.release(y)
+        return alike(x, y)
+    }
+    if kind == Sys.array_type() {
+        if mac.Ns.count(a) != mac.Ns.count(b) { return false }
+        for i in 0..mac.Ns.count(a) { if !alike(mac.Ns.at(a, i), mac.Ns.at(b, i)) { return false } }
+        return true
+    }
+    if kind != Sys.dict_type() || mac.Ns.count(a) != mac.Ns.count(b) { return false }
+    for k in keys(a) {
+        if k == "LastSet" || k == "LastUse" { continue }
+        let .Some(x) = get(a, k) else { return false }
+        let .Some(y) = get(b, k) else { return false }
+        if !alike(x, y) { return false }
+    }
+    true
+}
+
+/// The file a choice shows, when it is a plain picture.
+priv fn file_of(entry: mac.Obj) -> Option<str> needs { mac.Cf, mac.Ns, Sys } {
+    let settings = get(first_choice(entry)?, "Configuration")?
+    if Sys.type_of(settings) != Sys.data_type() { return .None }
+    let inside = parse(mac.bytes(settings))?
+    defer mac.Cf.release(inside)
+    let address = words(get(get(inside, "url")?, "relative"))?
+    mac.Ns.url_path(mac.Ns.url_with(mac.Ns.url_class(), mac.string(address))?).map({ move p => mac.text(p) })
+}
+
+/// Every picture file the list points at, or nothing when it cannot be read with certainty.
+priv fn files_in(list: [u8]) -> Option<Vec<str>> needs { mac.Cf, mac.Ns, Sys } {
+    mac.with_pool() {
+        let .Some(root) = parse(list) else { return .None }
+        defer mac.Cf.release(root)
+        let .Some(all) = spots(root) else { return .None }
+        let out: Vec<str> = []
+        for s in all { if s.desktop() is .Some(d) { if file_of(d) is .Some(f) { out.push(f) } } }
+        .Some(move out)
+    }
+}
+
+/// The entry in `all` that decided what `at` showed: its own, or the one macOS falls back on.
+priv fn decided(all: [Spot], at: str) -> Option<u64> needs { mac.Ns, Sys } {
+    let own = all.find_index({ s => s.at == at && s.desktop().is_some() })
+    if own.is_some() { return own }
+    let parts = at.split("/")
+    let next: Vec<str> = []
+    if parts.len() == 4 { next.push("Spaces/${parts[1]}/Default"); next.push("Displays/${parts[3]}") }
+    next.push("AllSpacesAndDisplays")
+    next.push("SystemDefault")
+    for n in next {
+        let i = all.find_index({ s => s.at == n && s.desktop().is_some() })
+        if i.is_some() { return i }
+    }
+    .None
+}
+
+/// `now` with every place that shows one of `kept` as it was in `saved`. Nothing when no place does.
+priv fn undone(saved: [u8], now: [u8], kept: [str]) -> Option<Vec<u8>> needs { mac.Cf, mac.Ns, Sys } {
+    mac.with_pool() {
+        let .Some(old) = parse(saved) else { return .None }
+        defer mac.Cf.release(old)
+        let .Some(new) = parse(now) else { return .None }
+        defer mac.Cf.release(new)
+        let .Some(before) = spots(old) else { return .None }
+        let .Some(after) = spots(new) else { return .None }
+        let found = false
+        let same = true
+        for s in after {
+            if s.desktop() is .Some(d) {
+                if shows(d, kept) { found = true } else {
+                    let was = match decided(before, s.at) { .Some(i) => before[i].desktop(), .None => Option<mac.Obj>.None }
+                    if !holds(was, d) { same = false }
+                }
+            }
+            if s.saver() is .Some(i) { if !shows(i, kept) && !before.any({ b => holds(b.saver(), i) }) { same = false } }
+        }
+        if !found { return .None }
+        // Nothing else changed since, so the list goes back whole.
+        if same { return .Some(saved.to_vec()) }
+        for s in after {
+            let .Some(d) = s.desktop() else { continue }
+            if !shows(d, kept) { continue }
+            let .Some(from) = decided(before, s.at) else { return .None }
+            if before[from].desktop() is .Some(was) {
+                mac.Ns.dict_set(s.it, was, mac.string(if get(s.it, "Desktop").is_some() { "Desktop" } else { "Linked" }))
+            }
+        }
+        let .Some(data) = Sys.write_list(.None, new, BINARY, 0, .None) else { return .None }
+        defer mac.Cf.release(data)
+        .Some(mac.bytes(data))
+    }
+}
+
+priv fn shows(entry: mac.Obj, kept: [str]) -> bool needs { mac.Cf, mac.Ns, Sys } {
+    match file_of(entry) { .Some(f) => kept.any({ k => k == f }), .None => false }
+}
+
+/// True when setting the file `path` again brings all of the choice back: a picture of the person's,
+/// not one of a folder that takes turns, or one of macOS's own that changes with the day.
+priv fn plain(list: [u8], path: str) -> bool needs { mac.Cf, mac.Ns, Sys } {
+    mac.with_pool() {
+        let .Some(root) = parse(list) else { return false }
+        defer mac.Cf.release(root)
+        let found = false
+        for s in spots(root) ?? [] {
+            let .Some(d) = s.desktop() else { continue }
+            if file_of(d) != .Some(path.clone()) { continue }
+            if turns(d) { return false }
+            found = true
+        }
+        found
+    }
+}
+
+priv fn turns(entry: mac.Obj) -> bool needs { mac.Ns, Sys } {
+    let .Some(content) = get(entry, "Content") else { return true }
+    match get(content, "Shuffle") { .Some(s) => words(.Some(s)) != .Some("$$null"), .None => false }
+}
+
+priv fn holds(entry: Option<mac.Obj>, other: mac.Obj) -> bool needs { mac.Cf, mac.Ns, Sys } {
+    let .Some(e) = entry else { return false }
+    let .Some(a) = get(e, "Content") else { return false }
+    let .Some(b) = get(other, "Content") else { return false }
+    alike(a, b)
+}

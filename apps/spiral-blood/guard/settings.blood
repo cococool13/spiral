@@ -23,6 +23,7 @@ priv struct Looks {
 priv struct Shell {
     pub schema: u32
     pub modules: Vec<Tool>
+    /// Only for Spiral 3.1 and before, which asked which tools were wanted and will not read the file without it.
     pub picker_done: bool
     pub last_module: Tool
     pub launch_at_login: bool
@@ -57,10 +58,6 @@ pub struct General {
     pub analytics_opt_out: bool
 }
 
-/// What the window opens on.
-@derive(Eq, Show)
-pub enum Start { Picker { chosen: Vec<Tool> }, Open(Tool) }
-
 /// A choice that was not kept. Everything stays as it was.
 @derive(Copy, Eq, Show)
 pub enum SettingsError {
@@ -86,8 +83,7 @@ pub struct Settings {
 
 priv const BOTH: [Tool; 2] = [.Wallpaper, .Resume]
 
-/// Reads both files. A missing or broken `spiral.json` is worked out again from what is on disk
-/// and the person is asked which tools they want.
+/// Reads both files. A missing or broken `spiral.json` is worked out again from what is on disk.
 pub fn Settings.open(at: Places) -> Settings needs { std.sys.Fs } {
     let shell = read_shell(at.root)
     // Looked at first: a broken file is still a sign that Wallpaper was used.
@@ -97,7 +93,7 @@ pub fn Settings.open(at: Places) -> Settings needs { std.sys.Fs } {
     let used_resume = is_dir(at.old_resume)
     let modules: Vec<Tool> = if used_wallpaper == used_resume { [.Wallpaper, .Resume] } else if used_wallpaper { [.Wallpaper] } else { [.Resume] }
     let derived = Shell {
-        schema: 1, last_module: modules[0], modules, picker_done: false, launch_at_login: looks.launch_at_login
+        schema: 1, last_module: modules[0], modules, picker_done: true, launch_at_login: looks.launch_at_login
         auto_update_check: looks.auto_update_check, rename_choice: .Pending
     }
     let s = Settings { root: at.root.clone(), shell: derived, looks }
@@ -106,9 +102,8 @@ pub fn Settings.open(at: Places) -> Settings needs { std.sys.Fs } {
     s
 }
 
-pub fn Settings.start(s: Settings) -> Start {
-    if s.shell.picker_done { .Open(s.shell.last_module) } else { .Picker { chosen: s.shell.modules.clone() } }
-}
+/// The tool to open on.
+pub fn Settings.start(s: Settings) -> Tool { s.shell.last_module }
 
 pub fn Settings.tools(s: Settings) -> Vec<Tool> { s.shell.modules.clone() }
 pub fn Settings.rename_choice(s: Settings) -> RenameChoice { s.shell.rename_choice }
@@ -152,11 +147,10 @@ priv fn Settings.keep_general(mut s: Settings, next: General) needs { std.sys.Fs
     s.looks = looks
 }
 
-/// Turns tools on and finishes the picker.
 pub fn Settings.set_tools(mut s: Settings, wanted: [Tool]) needs { std.sys.Fs } fails { SettingsError } {
     let modules = in_order(wanted)
     if modules.is_empty() { fail SettingsError.NoTool }
-    s.keep(Shell { last_module: modules[0], modules, picker_done: true, ..s.shell.clone() })?
+    s.keep(Shell { last_module: modules[0], modules, ..s.shell.clone() })?
 }
 
 /// Remembers which tool to open next time.

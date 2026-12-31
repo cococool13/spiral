@@ -1,0 +1,69 @@
+/// Our own small copies of the shelf's pictures, a few that look alike to a file, so whoever serves them
+/// sees a file's name and never a search or a picture. `catalog/groups.py` makes them and holds the format.
+namespace engine
+
+/// The folder on the web the files are in. When it cannot be reached each picture's own source is asked.
+pub const PICTURES: str = "https://pictures.spiralcc.tech"
+
+priv const GROUP: str = "SPGROUP1"
+priv const GROUP_LIMIT: u64 = 4_194_304
+/// Seconds without a byte before Commons is asked instead.
+priv const GROUP_STALL: f64 = 3.0
+/// How long a host that cannot be reached is left alone. Finding out takes no time, so not for long.
+priv const AWAY_S: u64 = 5
+
+/// One picture of a file: its number, and where its bytes are.
+priv struct Copy { id: u64, from: u64, to: u64 }
+
+/// What is in a file, or nothing when it is not the one its name says.
+priv fn copies(name: str, b: [u8]) -> Option<Vec<Copy>> {
+    let mark: [u8] = GROUP
+    if std.enc.hex_str(std.crypto.sha256(b)[..16]) != name || b.len() < 16 || b[..8] != mark { return .None }
+    let count = number(b, 8)
+    let at = 16 + count * 8 + number(b, 12)
+    if at > b.len() { return .None }
+    let out: Vec<Copy> = []
+    for i in 0..count {
+        let to = at + number(b, 20 + i * 8)
+        if to > b.len() { return .None }
+        out.push(Copy { id: number(b, 16 + i * 8), from: at, to })
+        at = to
+    }
+    .Some(out)
+}
+
+priv fn number(b: [u8], at: u64) -> u64 { b[at].to_u64() | b[at + 1].to_u64() << 8 | b[at + 2].to_u64() << 16 | b[at + 3].to_u64() << 24 }
+
+/// Gets one file and puts each of its pictures in `thumbs/`, as if it had come from its source by itself.
+/// Returns what was written, and how long the file was. Nothing sent says who asks.
+priv fn bring(root: str, base: str, name: str) -> Brought needs { mac.Http, std.sys.Fs } fails { core.UserError } {
+    let r = mac.Http.send(mac.Request { url: "$base/$name", headers: [("User-Agent", "Spiral"), ("Accept-Language", "*")], limit: GROUP_LIMIT, stall: GROUP_STALL }) catch {
+        mac.HttpError.Offline => fail core.UserError { code: "offline" }
+        mac.HttpError.TooLarge => fail core.UserError { code: "bad_group" }
+        _ => fail core.UserError { code: "unavailable" }
+    }
+    if r.status == 404 { fail core.UserError { code: "missing" } }
+    if r.status != 200 { fail core.UserError { code: "unavailable", detail: r.retry_after } }
+    let .Some(list) = copies(name, r.body) else { fail core.UserError { code: "bad_group" } }
+    let files: Vec<(str, u64)> = []
+    for c in list {
+        let bytes = r.body.view_of()[c.from..c.to]
+        let .Some(ext) = core.image_ext(bytes) else { continue }
+        let file = "${core.origins.item_id(c.id)}.lg.$ext"
+        let _ = write(thumbs(root), file, bytes)?
+        files.push((file, bytes.len()))
+    }
+    Brought { files, bytes: r.body.len() }
+}
+
+priv struct Brought { files: Vec<(str, u64)>, bytes: u64 }
+
+/// How long who failed this way is left alone, and whether that is the whole host or this one file.
+priv fn rest(e: core.UserError) -> Option<(u64, bool)> {
+    match e.code {
+        "offline" => .Some((AWAY_S * 1_000_000_000, true))
+        "unavailable" => .Some((pause(e.detail), true))
+        "missing" | "bad_group" => .Some((LONGEST_S * 1_000_000_000, false))
+        _ => .None
+    }
+}

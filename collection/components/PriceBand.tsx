@@ -14,7 +14,7 @@ const LOG = [
     "Checked your license with Spiral’s server. If you activate by email, that sends your email and a code",
   ],
   ["09:41", "Asked GitHub once for a newer build. Turn this off in Settings"],
-  ["09:42", "Searched and downloaded wallpapers from the source you picked"],
+  ["09:42", "Downloaded the pictures you looked at. Your searches stay on your Mac"],
   ["10:03", "Sent an anonymous usage count. Turn this off in Settings"],
 ] as const;
 

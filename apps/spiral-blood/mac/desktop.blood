@@ -33,11 +33,11 @@ pub service Desktop {
 pub extern service DesktopSys {
     @objc_class("NSWorkspace") priv fn workspace_class() -> Class
     @objc("sharedWorkspace") priv fn shared(cls: Class) -> Obj
-    @objc_class("NSScreen") priv fn screen_class() -> Class
-    @objc("screens") priv fn screens(cls: Class) -> Obj
-    @objc("localizedName") priv fn name(s: Obj) -> Obj
-    @objc("frame") priv fn frame(s: Obj) -> Rect
-    @objc("backingScaleFactor") priv fn scale(s: Obj) -> f64
+    @objc_class("NSScreen") pub fn screen_class() -> Class
+    @objc("screens") pub fn screens(cls: Class) -> Obj
+    @objc("localizedName") pub fn name(s: Obj) -> Obj
+    @objc("frame") pub fn frame(s: Obj) -> Rect
+    @objc("backingScaleFactor") pub fn scale(s: Obj) -> f64
     @objc("desktopImageURLForScreen:") priv fn picture(w: Obj, s: Obj) -> Option<Obj>
     @objc("desktopImageOptionsForScreen:") priv fn options(w: Obj, s: Obj) -> Option<Obj>
     @objc("setDesktopImageURL:forScreen:options:error:") priv fn set_picture(w: Obj, u: Obj, s: Obj, o: Obj, mut e: Option<Obj>) -> bool
@@ -49,8 +49,8 @@ pub extern service DesktopSys {
 /// Whether the person asked macOS for less movement.
 pub fn still() -> bool needs { DesktopSys } { DesktopSys.less_motion(DesktopSys.shared(DesktopSys.workspace_class())) }
 
-priv const SCALE_NONE: i64 = 2
-priv const SCALE_PROPORTIONAL: i64 = 3
+pub const SCALE_NONE: i64 = 2
+pub const SCALE_PROPORTIONAL: i64 = 3
 
 /// The saved screen for a live one: same name and position, else same name, else same position,
 /// else the only one saved.
@@ -88,27 +88,30 @@ priv fn place(path: str, screen: Obj, name: str, scaling: Option<i64>, clipping:
     }
 }
 
-pub layer Desktop.Live: Desktop needs { Cf, Ns, DesktopSys, std.Unsafe } {
-    fn capture() -> Vec<Screen> {
-        with_pool() {
-            let out: Vec<Screen> = []
-            let ws = DesktopSys.shared(DesktopSys.workspace_class())
-            let screens = DesktopSys.screens(DesktopSys.screen_class())
-            for i in 0..Ns.count(screens) {
-                let s = Ns.at(screens, i)
-                let .Some(url) = DesktopSys.picture(ws, s) else { continue }
-                let .Some(path) = Ns.url_path(url) else { continue }
-                let scaling: Option<i64> = .None
-                let clipping: Option<bool> = .None
+/// Every screen, one that macOS will not name a picture for included.
+priv fn shown() -> Vec<Screen> needs { Cf, Ns, DesktopSys, std.Unsafe } {
+    with_pool() {
+        let out: Vec<Screen> = []
+        let ws = DesktopSys.shared(DesktopSys.workspace_class())
+        let screens = DesktopSys.screens(DesktopSys.screen_class())
+        for i in 0..Ns.count(screens) {
+            let s = Ns.at(screens, i)
+            let one = Screen { name: text(DesktopSys.name(s)), index: i, path: "" }
+            if DesktopSys.picture(ws, s) is .Some(url) { if Ns.url_path(url) is .Some(path) {
+                one.path = text(path)
                 if DesktopSys.options(ws, s) is .Some(o) {
-                    if Ns.dict_get(o, DesktopSys.scaling_key().read()) is .Some(n) { scaling = .Some(Ns.int_value(n)) }
-                    if Ns.dict_get(o, DesktopSys.clipping_key().read()) is .Some(b) { clipping = .Some(Ns.bool_value(b)) }
+                    if Ns.dict_get(o, DesktopSys.scaling_key().read()) is .Some(n) { one.scaling = .Some(Ns.int_value(n)) }
+                    if Ns.dict_get(o, DesktopSys.clipping_key().read()) is .Some(b) { one.clipping = .Some(Ns.bool_value(b)) }
                 }
-                out.push(Screen { name: text(DesktopSys.name(s)), index: i, path: text(path), scaling, clipping })
-            }
-            out
+            } }
+            out.push(one)
         }
+        out
     }
+}
+
+pub layer Desktop.Live: Desktop needs { Cf, Ns, DesktopSys, std.Unsafe } {
+    fn capture() -> Vec<Screen> { shown() }
 
     fn set(path: str, fit: Fit) -> u64 fails { Refused } {
         with_pool() {
@@ -127,13 +130,16 @@ pub layer Desktop.Live: Desktop needs { Cf, Ns, DesktopSys, std.Unsafe } {
     fn restore(screens: [Screen]) -> u64 fails { Refused } {
         with_pool() {
             let live = DesktopSys.screens(DesktopSys.screen_class())
+            // A screen that shows this already is left alone: setting a moving one's stand-in would stop it.
+            let now = shown()
             let changed: u64 = 0
             for i in 0..Ns.count(live) {
                 let s = Ns.at(live, i)
                 let name = text(DesktopSys.name(s))
                 let .Some(at) = match_screen(screens, name, i) else { continue }
-                place(screens[at].path, s, label(name, i), screens[at].scaling, screens[at].clipping)?
                 changed += 1
+                if screens[at] == now[i] { continue }
+                place(screens[at].path, s, label(name, i), screens[at].scaling, screens[at].clipping)?
             }
             if changed == 0 { fail Refused { screen: "this Mac" } }
             changed

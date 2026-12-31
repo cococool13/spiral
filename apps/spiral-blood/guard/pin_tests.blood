@@ -2,7 +2,7 @@ namespace guard
 
 /// How the pretend helper behaves when it is opened or told.
 @derive(Copy, Eq, Show)
-priv enum Mood { Good, Silent, NoRoom, WontOpen }
+priv enum Mood { Good, Silent, NoRoom, WontOpen, Old }
 
 priv shareable service Calls { fn calls() -> Vec<str> }
 /// A Spiral Live that answers in its own `status.json`, and never opens anything.
@@ -12,7 +12,7 @@ priv layer Fake(root: str, mood: Mood, up: bool): live.Helper, Calls needs { std
     fn running() -> bool { alive.with({ mut r => r }) }
     fn tell() {
         seen.with({ mut s => s.push("tell") })
-        if alive.with({ mut r => r }) { let on = respond(root, mood); alive.with({ mut r => r = on }) }
+        if alive.with({ mut r => r }) { let on = respond(root, mood, true); alive.with({ mut r => r = on }) }
     }
     fn open(app: str, _root: str) fails { live.NotOpened } {
         seen.with({ mut s => s.push("open ${std.path.file_name(app) ?? ""}") })
@@ -23,13 +23,19 @@ priv layer Fake(root: str, mood: Mood, up: bool): live.Helper, Calls needs { std
     fn calls() -> Vec<str> { seen.with({ mut s => s.clone() }) }
 }
 
-priv fn respond(root: str, mood: Mood) -> bool needs { std.sys.Fs } {
+priv fn respond(root: str, mood: Mood, up: bool = false) -> bool needs { std.sys.Fs } {
     let .Some(job) = live.read_job(root) else { return false }
     if mood is .Silent { return true }
-    let on = job.pinned().is_some() && !(mood is .NoRoom)
-    let error: Option<str> = if mood is .NoRoom { .Some("menu_bar_failed") } else { .None }
+    // The helper of 3.0 knew one mode for a pin, until this one is opened.
+    if mood is .Old && !job.is_old() && up {
+        let _ = (try live.write_status(root, live.Status { ack: job.seq, applied: 1, login: .Off, pid: 1, running: false })).ok()
+        return false
+    }
+    let painting = if job.hung() == .Some("torn") { Option<str>.None } else { job.hung() }
+    let on = (job.pinned().is_some() || painting.is_some()) && !(mood is .NoRoom)
+    let error: Option<str> = if mood is .NoRoom { .Some(live.MENU_BAR_FAILED) } else if job.hung() != painting { .Some(live.HANG_FAILED) } else { .None }
     let login: live.Login = if job.keep_after_restart { .Enabled } else { .Off }
-    let _ = (try live.write_status(root, live.Status { ack: job.seq, applied: 1, error, login, pid: 1, running: on })).ok()
+    let _ = (try live.write_status(root, live.Status { ack: job.seq, applied: 1, error, login, painting: if on { painting } else { .None }, pid: 1, running: on })).ok()
     on
 }
 
@@ -79,6 +85,33 @@ test "pinning opens the helper, waits for it, and a second pin only tells it" {
         }
         let log = text_at(std.path.join(p.root, "activity.jsonl"))
         assert log.contains("\"action\":\"pin\",\"actor\":\"app\"") && log.contains("\"action\":\"unpin\"") && log.contains("\"action\":\"resumed\"")
+    }
+}
+
+test "a painting goes up and comes down beside a pin, and one that fails is forgotten" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let p = spot(t.path())?
+        let one = picture(t.path(), "one")?
+        provide { std.sys.Clock.Test } {
+            provide { Fake(p.root, .Good, false) } {
+                p.take_down()?
+                assert p.hanging() is .None && Calls.calls().is_empty()
+                p.hang("wheat-field")?
+                assert p.hanging() == .Some("wheat-field") && !p.state().pinned
+                assert p.pin(one, .Fill)?.pinned
+                assert p.hanging() == .Some("wheat-field")
+                assert !p.unpin()?.pinned
+                assert p.hanging() == .Some("wheat-field")
+                p.take_down()?
+                assert p.hanging() is .None && !p.state().running
+                let why: Option<PinError> = try { p.hang("torn")?; .None } catch { e => .Some(e) }
+                assert why == .Some(PinError.NotHung)
+                let .Some(left) = live.read_job(p.root) else { assert false; return }
+                assert left.hung() is .None
+            }
+        }
     }
 }
 
@@ -192,6 +225,69 @@ test "a new wallpaper moves the pin only when one is on, and keeps the login cho
         assert job.seq > 5 && job.keep_after_restart
         assert job.pinned() == .Some(live.Still { fit: .Fit, path: path_of(job) })
         assert path_of(job).starts_with("${pinned_folder(p.root)}/") && path_of(job).ends_with("/w.jpg")
+    }
+}
+
+test "after Put back the pin is off, Spiral Live is told, and the next pin is on" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let p = spot(t.path())?
+        let one = picture(t.path(), "one")?
+        provide { std.sys.Clock.Test } {
+            provide { Fake(p.root, .Good, false) } {
+                assert p.pin(one, .Fill)?.pinned
+                // Put back on a clock that ran ahead.
+                stage.end_pins(p.root, 9_000_000_000_000)
+                assert !p.state().pinned && p.state().running
+                p.follow(one, .Fill)
+                assert !p.state().pinned && !p.state().running
+                assert Calls.calls() == ["open Spiral Live.app", "tell"]
+                // A click while nothing is pinned pins nothing.
+                p.follow(one, .Fill)
+                assert !p.state().pinned && Calls.calls().len() == 2
+                assert p.pin(one, .Fill)?.pinned
+            }
+        }
+    }
+}
+
+test "after an update the helper of 3.0 ends and this one takes its pin over" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let p = spot(t.path())?
+        let still = std.path.join(pinned_folder(p.root), "5/w.jpg")
+        lay(still, "one")?
+        live.write_job(p.root, live.Job { mode: "pinStill", keep_after_restart: true, ..live.Job.pin(.None, 5, still, .Fill) })?
+        provide { std.sys.Clock.Test } {
+            provide { Fake(p.root, .Old, true) } {
+                assert p.resume()?.running
+                assert Calls.calls() == ["tell", "open Spiral Live.app"]
+            }
+        }
+        let .Some(job) = live.read_job(p.root) else { assert false; return }
+        assert !job.is_old() && job.keep_after_restart && path_of(job) == still
+    }
+}
+
+test "a pinned click is the same file on each screen, so nothing on the desktop has to change" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("guard")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let (one, two) = (std.path.join(root, "wallpapers/7-0/w.heic"), std.path.join(root, "wallpapers/7-1/w.heic"))
+        lay(one, "one")?
+        lay(two, "two")?
+        lay(std.path.join(root, "wallpapers/8-1/w.heic"), "another click")?
+        let job = write_pin(root, .None, one, .Fill)?
+        assert std.sys.Fs.stat(path_of(job))?.inode == std.sys.Fs.stat(one)?.inode
+        let folder = std.path.parent(path_of(job))?
+        assert std.sys.Fs.stat(std.path.join(folder, "1-w.heic"))?.inode == std.sys.Fs.stat(two)?.inode
+        assert std.sys.Fs.list(folder)?.len() == 2
+        // The next pin takes over the room of this one's other cuts, and not of the click.
+        let _ = write_pin(root, .Some(job), picture(root, "three")?, .Fill)?
+        assert text_at(two) == "two" && text_at(std.path.join(folder, "1-w.heic")) == "three"
     }
 }
 

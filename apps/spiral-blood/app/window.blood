@@ -4,18 +4,20 @@ namespace app
 priv const WORKERS: u64 = 8
 
 /// Where this copy of Spiral keeps and finds its files.
-pub struct Home { pub here: prefs.Here, pub fonts: str }
+pub struct Home { pub here: prefs.Here, pub fonts: str, pub catalog: str = "" }
 
 priv fn resume_folder(h: Home) -> str { std.path.join(h.here.places.root, "resume") }
 
-priv fn work(h: Home, move job: Job) -> Option<Done> needs { paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys, guard.License, guard.Vault, guard.BundleSys, live.Helper, engine.Net, mac.Http, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+priv fn stock(h: Home) -> strip.Stock { strip.Stock { root: h.here.places.root.clone(), shipped: h.catalog.clone(), pictures: engine.PICTURES } }
+
+priv fn work(h: Home, move job: Job) -> Option<Done> needs { strip.Sys, stage.Sys, paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys, guard.License, guard.Vault, guard.BundleSys, live.Helper, engine.Net, mac.Http, mac.Cf, mac.Ns, mac.PictureSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let pin = guard.Pin { root: h.here.places.root.clone(), helper: guard.helper_app(h.here.app) }
     match move job {
-        .Wall { j } => wall.work(pin, move j).map({ move d => .Wall { d } })
+        .Strip { j } => strip.work(stock(h), move j).map({ move d => .Strip { d } })
         .Desk { j } => desk.work(resume_folder(h), h.fonts, move j).map({ move d => .Desk { d } })
         .Prefs { j } => prefs.work(h.here, move j).map({ move d => .Prefs { d } })
         .Resume => { let _ = (try pin.resume()).ok(); .None }
-        .Follow { picture, fit } => { pin.follow(picture, fit); .None }
+        .Follow { picture } => { pin.follow(picture, .Fill); .None }
     }
 }
 
@@ -24,21 +26,27 @@ pub service Visitor {
     /// Keeps turns coming when nothing happens.
     fn here() -> bool
     /// Runs once a turn, after everything else.
-    fn step(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>)
+    fn step(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, mut band: Option<strip.Strip>)
 }
 
-/// Opens the window and runs until it closes.
-pub fn run(h: Home, bell: mac.Bell) needs { Visitor, mac.DropSys, mac.DesktopSys, ui.WindowHost, ui.desktop.Host, paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys, guard.License, guard.Vault, guard.BundleSys, live.Helper, live.LoginItem, engine.Net, mac.Http, mac.Desktop, mac.Cf, mac.Ns, mac.PictureSys, mac.BellSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+/// How long a picture that was clicked may hold Spiral open after it was told to quit.
+priv const LAST_NS: u64 = 16_000_000_000
+
+/// Opens Spiral and runs until it is closed: the band on the desktop for Wallpaper, the window for the rest.
+pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage.Choice, mac.DesktopSys, mac.DropSys, ui.WindowHost, ui.desktop.Host, paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys, guard.License, guard.Vault, guard.BundleSys, live.Helper, live.LoginItem, engine.Net, mac.Http, mac.Desktop, mac.Cf, mac.Ns, mac.PictureSys, mac.BellSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let root = h.here.places.root.clone()
     let watched = Visitor.here()
     let settings = prefs.open(h.here)
     // After the settings, which look at the old folder to learn what was used.
     let _ = (try guard.adopt(h.here.places)).ok()
-    let s = State.new(move settings, wall.open(root), desk.open(resume_folder(h), h.fonts))
-    s.wall.fit = s.prefs.general.fit
+    let s = State.new(move settings, desk.open(resume_folder(h), h.fonts))
     let dropping = false
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
     let done: std.sync.Channel<Done> = std.sync.Channel.new(0)
+    let asks: std.sync.Channel<strip.Ask> = std.sync.Channel.new(0)
+    let wants = strip.Wants.open()
+    // Which of the two loops an answer has to wake.
+    let banded: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
     scope {
         let team = fork {
             std.tasks.for_n_unordered(WORKERS, WORKERS, { _i =>
@@ -46,53 +54,109 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, mac.DropSys, mac.DesktopSys
                     let job = jobs.recv() catch { _ => return }
                     if work(h, move job) is .Some(answer) {
                         let _ = done.send(move answer)
-                        bell.ring()
+                        wake(banded, bell)
                     }
                 }
             })
         }
+        let finder = fork {
+            strip.find_all(stock(h), asks, wants, { move d => {
+                let _ = done.send(.Strip { d })
+                wake(banded, bell)
+            } })
+        }
+        let getters = fork {
+            std.tasks.for_n_unordered(strip.GETTERS, strip.GETTERS, { _i =>
+                strip.bring_all(stock(h), wants, { move d => {
+                    let _ = done.send(.Strip { d })
+                    wake(banded, bell)
+                } })
+            })
+        }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
-        while r.next(
-            mut s
-            { s, mut sh => {
-                sh.window(ui.app.MAIN, "Spiral", 1280.0, 940.0)
-                sh.fd(bell.ends.read, .Rang)
-                if s.wall.waits() || s.desk.waits() { sh.every("wall", std.time.seconds(1), .Tick) }
-                if watched { sh.every("watched", std.time.millis(100), .Tick) }
-            } }
-            { _w, s, mut v => draw(s, mut v) }
-            { mut s, move m, mut cmds => update(mut s, move m, mut cmds) }
-        ) {
-            let changed = s.rang
-            if s.rang {
-                s.rang = false
-                bell.hush()
+        let band: Option<strip.Strip> = .None
+        // Pictures for the window, which come before there is one.
+        let later: Vec<prefs.Done> = []
+        let applied: u64 = 0
+        let open = true
+        // The license is looked up while the rest opens.
+        s.send(jobs)
+        while open {
+            let changed = false
+            if s.tool() is .Some(.Wallpaper) {
+                if move band.take() is .Some(b) {
+                    if !banded.load(.SeqCst) {
+                        banded.store(true, .SeqCst)
+                        // One more turn of the window, to hide it.
+                        if r.is_open(ui.app.MAIN) {
+                            r.wake_now()
+                            open = turn(mut r, mut s, bell, false, false, watched)
+                        }
+                    }
+                    b.enter()
+                    b.run(strip.Around { settings: if s.prefs.update_ready().is_empty() { "Settings" } else { s.prefs.update_ready() } })
+                    match b.wish.take() {
+                        .Some(.Resume) => tell(mut s, .Open { tool: .Resume })
+                        .Some(.Settings) => tell(mut s, .Settings)
+                        .Some(.Quit) => open = false
+                        .Some(.Keep) => s.prefs.asking = true
+                        .None => {}
+                    }
+                    band = .Some(move b)
+                } else {
+                    // Found, and its first pictures decoded, while AppKit starts.
+                    let _ = asks.send(strip.first_ask())
+                    band = .Some(strip.open(root))
+                    let _ = jobs.send(.Resume)
+                }
+            } else {
+                let busy = false
+                if move band.take() is .Some(b) {
+                    if banded.load(.SeqCst) { b.leave() }
+                    b.carry_on()
+                    busy = b.busy()
+                    band = .Some(move b)
+                }
+                if banded.load(.SeqCst) {
+                    banded.store(false, .SeqCst)
+                    // For an answer that woke the band as it left.
+                    bell.ring()
+                    r.invalidate_all()
+                }
+                open = turn(mut r, mut s, bell, true, busy, watched)
+                if s.rang {
+                    s.rang = false
+                    changed = true
+                    bell.hush()
+                }
+            }
+            while done.try_recv() is .Ok(answer) {
+                changed = true
+                match move answer {
+                    .Strip { d } => if move band.take() is .Some(b) {
+                        b.take(move d)
+                        band = .Some(move b)
+                    }
+                    .Desk { d } => desk.settle(move d, mut s.desk)
+                    .Prefs { d } => if d is .Art { .. } { later.push(move d) } else { prefs.settle(move d, mut s.prefs) }
+                }
             }
             r.with_window(ui.app.MAIN, { mut w => {
-                while done.try_recv() is .Ok(answer) {
-                    changed = true
-                    match move answer {
-                        .Wall { d } => wall.settle(root, move d, mut s.wall, mut w)
-                        .Desk { d } => desk.settle(move d, mut s.desk)
-                        .Prefs { d } => prefs.settle(move d, mut s.prefs, mut w)
-                    }
-                }
-                match s.tool() {
-                    .Some(.Wallpaper) => {
-                        if !s.looked {
-                            s.looked = true
-                            let _ = jobs.send(.Resume)
-                        }
-                        changed = wall.act(root, mut s.wall, mut w) || changed
-                    }
-                    .Some(.Resume) => changed = desk.act(mut s.desk, mut w) || changed
-                    .None => {}
-                }
+                for d in move std.mem.take(mut later) { prefs.hang(d, mut s.prefs, mut w) }
+                if s.tool() is .Some(.Resume) { changed = desk.act(mut s.desk, mut w) || changed }
             } })
-            if s.wall.applied > s.applied {
-                let screens = mac.Desktop.capture()
-                if !screens.is_empty() { let _ = jobs.send(.Follow { picture: screens[0].path.clone(), fit: s.wall.fit }) }
+            if move band.take() is .Some(b) {
+                s.weigh(mut b)
+                for a in move std.mem.take(mut b.asks) { let _ = asks.send(move a) }
+                for j in move std.mem.take(mut b.outbox) { let _ = jobs.send(.Strip { j: move j }) }
+                if b.applied > applied {
+                    applied = b.applied
+                    s.prefs.note(.WallpaperApplied)
+                    let screens = mac.Desktop.capture()
+                    if !screens.is_empty() { let _ = jobs.send(.Follow { picture: screens[0].path.clone() }) }
+                }
+                band = .Some(move b)
             }
             // Only while a resume can be opened, so macOS sends the file back at any other time.
             let wanted = s.tool() is .Some(.Resume) && s.desk.ready()
@@ -103,21 +167,81 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, mac.DropSys, mac.DesktopSys
             if dropping { changed = s.desk.dragged(mac.dragged()) || changed }
             s.count()
             prefs.act(h.here, mut s.prefs)
-            Visitor.step(mut s, mut r)
-            for j in std.mem.take(mut s.prefs.outbox) { let _ = jobs.send(.Prefs { j: j.clone() }) }
-            for j in std.mem.take(mut s.desk.outbox) { let _ = jobs.send(.Desk { j: j.clone() }) }
-            if s.looked { for j in std.mem.take(mut s.wall.outbox) { let _ = jobs.send(.Wall { j: j.clone() }) } }
+            Visitor.step(mut s, mut r, mut band)
+            s.send(jobs)
             if changed {
                 r.invalidate_all()
                 // Whatever changed after this turn was drawn is drawn now, not at the next event.
-                r.wake_now()
+                if s.tool() is .Some(.Resume) { r.wake_now() }
             }
-            if s.prefs.quit { r.request_quit() }
+            if s.prefs.quit { open = false }
+        }
+        if move band is .Some(b) {
+            let told = std.sys.Clock.now()
+            banded.store(true, .SeqCst)
+            b.leave()
+            // A click made before the license was looked up may still be a paid one.
+            while (b.busy() || b.holds() && s.prefs.license.is_none()) && std.sys.Clock.now() - told < LAST_NS {
+                b.run(strip.Around { settings: "" })
+                for j in move std.mem.take(mut b.outbox) { let _ = jobs.send(.Strip { j: move j }) }
+                while done.try_recv() is .Ok(answer) {
+                    match move answer {
+                        .Strip { d } => b.take(move d)
+                        .Prefs { d } => prefs.settle(move d, mut s.prefs)
+                        .Desk { .. } => {}
+                    }
+                }
+                s.weigh(mut b)
+                s.send(jobs)
+            }
+            b.close()
         }
         jobs.close()
+        asks.close()
         std.tasks.Task.join_ok(move team)
+        std.tasks.Task.join_ok(move finder)
+        wants.line.close()
+        std.tasks.Task.join_ok(move getters)
     }
     let _ = desk.close(resume_folder(h), mut s.desk)
     jobs.release()
     done.release()
+    asks.release()
+    wants.line.release()
+}
+
+priv fn wake(banded: std.sync.Atomic<bool>, bell: mac.Bell) needs { strip.Sys, mac.Cf, mac.BellSys } { if banded.load(.SeqCst) { strip.nudge() } else { bell.ring() } }
+
+/// One turn of the big window. False when it was closed.
+priv fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, bell: mac.Bell, visible: bool, busy: bool, watched: bool) -> bool needs { ui.WindowHost } {
+    r.next(
+        mut s
+        { s, mut sh => {
+            sh.window_with(ui.app.MAIN, "Spiral", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1280.0, h: 940.0 }, visible } })
+            sh.fd(bell.ends.read, .Rang)
+            if busy { sh.every("busy", std.time.millis(30), .Tick) }
+            if s.desk.waits() { sh.every("desk", std.time.seconds(1), .Tick) }
+            if watched { sh.every("watched", std.time.millis(100), .Tick) }
+        } }
+        { _w, s, mut v => draw(s, mut v) }
+        { mut s, move m, mut cmds => update(mut s, move m, mut cmds) }
+    )
+}
+
+/// Hands the workers what the tools want done.
+priv fn State.send(mut s: State, jobs: std.sync.Channel<Job>) {
+    for j in std.mem.take(mut s.prefs.outbox) { let _ = jobs.send(.Prefs { j: j.clone() }) }
+    for j in std.mem.take(mut s.desk.outbox) { let _ = jobs.send(.Desk { j: j.clone() }) }
+}
+
+/// A picture that was clicked stays with a license, waits while one is asked for, and goes without.
+priv fn State.weigh(mut s: State, mut b: strip.Strip) needs { strip.Sys, stage.Sys, mac.Cf, mac.Ns, std.sys.Fs, std.sys.Clock } {
+    b.heed(s.prefs.may_keep())
+    if !b.holds() { s.prefs.asking = false }
+}
+
+/// Does what a button on the band asks of the rest.
+pub fn tell(mut s: State, move m: prefs.Msg) {
+    let own: ui.Cmds<prefs.Msg> = ui.Cmds.new()
+    prefs.update(mut s.prefs, move m, mut own)
 }

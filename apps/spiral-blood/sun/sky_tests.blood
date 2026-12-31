@@ -1,0 +1,98 @@
+namespace sun
+
+priv struct Seen { name: str, unix: f64, at: Place, bearing: f64, height: f64 }
+
+/// JPL Horizons, without refraction, in degrees.
+priv fn published() -> Vec<Seen> { [
+    Seen { name: "New York", unix: 1782061200.0, at: Place { lat: 40.7142, lon: -74.006 }, bearing: 181.631695, height: 72.716873 }
+    Seen { name: "London", unix: 1773993600.0, at: Place { lat: 51.5083, lon: -0.1275 }, bearing: 112.663681, height: 16.897027 }
+    Seen { name: "Tokyo", unix: 1797895800.0, at: Place { lat: 35.6544, lon: 139.7447 }, bearing: 135.464705, height: 15.866094 }
+    Seen { name: "Sydney", unix: 1797818400.0, at: Place { lat: -33.8667, lon: 151.2167 }, bearing: 351.183785, height: 79.455812 }
+    Seen { name: "Quito", unix: 1790182800.0, at: Place { lat: -0.2167, lon: -78.5 }, bearing: 92.094431, height: 88.424013 }
+    Seen { name: "Tromso, midnight sun", unix: 1782081900.0, at: Place { lat: 69.65, lon: 18.95 }, bearing: 359.744257, height: 3.084506 }
+    Seen { name: "Longyearbyen, polar night", unix: 1797850800.0, at: Place { lat: 78.0, lon: 16.0 }, bearing: 181.39381, height: -11.442954 }
+    Seen { name: "Cape Town", unix: 1782027000.0, at: Place { lat: -33.9167, lon: 18.4167 }, bearing: 46.49816, height: 15.796317 }
+    Seen { name: "Mumbai", unix: 1777638600.0, at: Place { lat: 18.9667, lon: 72.8667 }, bearing: 281.787596, height: 13.077463 }
+    Seen { name: "Honolulu", unix: 1784241000.0, at: Place { lat: 21.3069, lon: -157.8583 }, bearing: 91.931163, height: 88.231717 }
+    Seen { name: "Buenos Aires", unix: 1775851200.0, at: Place { lat: -34.6, lon: -58.45 }, bearing: 294.05582, height: 18.121406 }
+    Seen { name: "Reykjavik", unix: 1771076700.0, at: Place { lat: 64.15, lon: -21.85 }, bearing: 180.872343, height: 12.949503 }
+    Seen { name: "McMurdo", unix: 1768046400.0, at: Place { lat: -77.8333, lon: 166.6 }, bearing: 194.377933, height: 10.144674 }
+    Seen { name: "Singapore", unix: 1917473400.0, at: Place { lat: 1.2833, lon: 103.85 }, bearing: 95.316902, height: 9.130693 }
+] }
+
+priv const NEW_YORK: Place = Place { lat: 40.7142, lon: -74.006 }
+priv const SYDNEY: Place = Place { lat: -33.8667, lon: 151.2167 }
+priv const TROMSO: Place = Place { lat: 69.65, lon: 18.95 }
+/// Midnight UTC on 2026-06-21 and 2026-12-21.
+priv const JUNE: f64 = 1782000000.0
+priv const DECEMBER: f64 = 1797811200.0
+
+priv fn rad(d: f64) -> f64 { d / 360.0 * TURN }
+
+test "the sun is where JPL says, in fourteen places" {
+    let wrong: Vec<str> = []
+    for s in published() {
+        let k = sky(s.unix, s.at)
+        // The angle between the two directions: a bearing alone means little near the zenith.
+        let (h, b) = (rad(s.height), rad(s.bearing))
+        let cos = std.f64.sin(h) * std.f64.sin(k.height) + std.f64.cos(h) * std.f64.cos(k.height) * std.f64.cos(b - k.bearing)
+        let off = std.f64.acos(std.num.clamp(cos, -1.0, 1.0)) * 360.0 / TURN
+        if off > 0.05 { wrong.push("${s.name} by $off") }
+    }
+    assert wrong == []
+}
+
+test "morning comes from the left and evening from the right, on both halves of the world" {
+    // 07:00 and 18:00 by the clock there.
+    for (at, morning, evening) in [(NEW_YORK, JUNE + 39600.0, JUNE + 79200.0), (SYDNEY, DECEMBER - 14400.0, DECEMBER + 25200.0)] {
+        let (m, e) = (light(sky(morning, at)), light(sky(evening, at)))
+        assert m.x < -0.5 && e.x > 0.5
+        assert m.r > m.b && e.r > e.b
+        assert m.y < 0.0 && e.y < 0.0
+    }
+}
+
+test "noon is high and white, night is dim and blue" {
+    let noon = light(sky(JUNE + 61200.0, NEW_YORK))
+    assert noon.z > 0.85 && noon.b > 0.75
+    let night = light(sky(JUNE + 18000.0, NEW_YORK))
+    assert night.r < 0.1 && night.b > night.r && night.x > 0.0
+}
+
+priv fn draws(from: f64, at: Place) -> u64 {
+    let (t, n) = (from, 0u64)
+    let l = light(sky(t, at))
+    while t < from + 86400.0 {
+        t += until(t, at, l)
+        let next = light(sky(t, at))
+        if apart(l, next) >= SEEN {
+            l = next
+            n += 1
+        }
+    }
+    n
+}
+
+test "it draws only when the light has moved: some hundred times a day, never in the polar night" {
+    let day = draws(JUNE, NEW_YORK)
+    assert day > 100 && day < 600
+    assert draws(DECEMBER, Place { lat: 78.0, lon: 16.0 }) == 0
+    let bright = draws(JUNE, TROMSO)
+    assert bright > 100 && bright < 800
+}
+
+test "the night asks for one look in half an hour" {
+    let t = JUNE + 18000.0
+    let l = light(sky(t, NEW_YORK))
+    assert apart(l, light(sky(t + 1800.0, NEW_YORK))) == 0.0
+    assert until(t, NEW_YORK, l) == LOOK
+}
+
+test "a wait ends at the first change worth seeing" {
+    let t = JUNE + 41000.0
+    let l = light(sky(t, NEW_YORK))
+    let s = until(t, NEW_YORK, l)
+    assert s > 5.0 && s < LOOK
+    assert apart(l, light(sky(t + s, NEW_YORK))) >= SEEN
+    assert apart(l, light(sky(t + s - 5.0, NEW_YORK))) < SEEN
+}

@@ -1,0 +1,292 @@
+/// Where the pictures are, and how they move. Nothing here draws or waits, so all of it is tested.
+namespace strip
+
+/// A picture on the shelf, with what is already on this Mac of it.
+@derive(Eq, Show, std.Json)
+pub struct Shot {
+    /// Its place on the shelf.
+    pub at: u64
+    pub id: str
+    /// Whose it is, one of `core.SOURCES`.
+    pub source: str = "commons"
+    /// Its file there, which its addresses are worked out from.
+    pub title: str
+    /// What to call it, or empty.
+    pub name: str = ""
+    pub by: str
+    pub licence: str
+    pub width: u64
+    pub height: u64
+    /// Where its subject is, from 0 to 1.
+    pub focus_x: f64 = 0.5
+    pub focus_y: f64 = 0.5
+    /// The part of every side that is no picture.
+    pub border: f64 = 0.0
+    /// The file on our own host its small copy is in, or empty.
+    pub group: str = ""
+    /// Files on disk, or empty.
+    pub small: str = ""
+    pub large: str = ""
+    pub huge: str = ""
+}
+
+// In points.
+priv const TALL: f64 = 168.0
+priv const GAP: f64 = 10.0
+priv const FOOT: f64 = 14.0
+/// How far the band goes down to leave.
+priv const ROOM: f64 = 220.0
+/// How much a picture grows on each side under the pointer. The widest stays inside the gap.
+priv const GROW: f64 = 0.029
+priv const GLIDE: f64 = 900.0
+/// Over the pictures, a line of credit, then the glass.
+priv const CREDIT: f64 = 22.0
+priv const HIGH: f64 = 252.0
+
+pub fn Shot.wide(s: Shot) -> f64 { TALL * std.num.clamp(s.width.to_f64() / s.height.to_f64(), 1.3, 2.0) }
+
+/// A picture in the window: `left` counts from the band's own start and never jumps.
+@derive(Copy, Eq, Show)
+pub struct Seen { pub i: u64, pub left: f64 }
+
+pub struct Band {
+    pub shots: Vec<Shot> = []
+    /// Where each starts, and one more for the end.
+    lefts: Vec<f64> = [0.0]
+    base: f64 = 0.0
+    pub wide: f64 = 0.0
+    pub offset: f64 = 0.0
+    pub speed: f64 = 0.0
+    /// Distance still to go: a wheel's notches or an arrow key.
+    left_to_go: f64 = 0.0
+    pub shown: bool = false
+    pub lift: f64 = ROOM
+    /// The way it last moved, so what comes next is fetched first.
+    pub onward: bool = true
+}
+
+pub fn Band.whole(b: Band) -> f64 { b.lefts[b.shots.len()] }
+/// Goes round when there is more than fills the window. Fewer stand still in the middle.
+pub fn Band.round(b: Band) -> bool { b.whole() > b.wide + TALL * 2.0 }
+pub fn Band.start(b: Band) -> f64 { b.base + std.num.min((b.whole() - GAP - b.wide) / 2.0, 0.0) }
+
+/// How far into its own length the window has moved.
+pub fn Band.gone(b: Band) -> f64 { if b.round() { b.offset - b.base - std.f64.floor((b.offset - b.base) / b.whole()) * b.whole() } else { 0.0 } }
+
+priv fn Band.lay(mut b: Band, move shots: Vec<Shot>) {
+    b.shots = shots
+    b.lefts = [0.0]
+    let x = 0.0
+    for s in b.shots {
+        x += s.wide() + GAP
+        b.lefts.push(x)
+    }
+}
+
+/// New pictures, from the first.
+pub fn Band.fill(mut b: Band, move shots: Vec<Shot>) {
+    b.lay(move shots)
+    b.halt()
+    b.base = 0.0
+    b.offset = b.start()
+}
+
+/// The same pictures with some gone or back. The one at `x` stays where it is, and the rest close up.
+pub fn Band.change(mut b: Band, move shots: Vec<Shot>, x: f64) {
+    let held: Option<Seen> = .None
+    let nearest = 1.0e9
+    for s in b.seen(0.0) {
+        let from = s.left - b.offset
+        let far = std.num.max(std.num.max(from - x, x - from - b.shots[s.i].wide()), 0.0)
+        if far < nearest && shots.any({ n => n.at == b.shots[s.i].at }) {
+            nearest = far
+            held = .Some(s)
+        }
+    }
+    let at = if held is .Some(h) { b.shots[h.i].at } else { 0 }
+    b.lay(move shots)
+    if held is .Some(h) { if b.find(at) is .Some(i) { b.base = h.left - b.lefts[i] } }
+    if !b.round() || held.is_none() { b.offset = b.start() }
+}
+
+pub fn Band.find(b: Band, at: u64) -> Option<u64> { b.shots.find_index({ s => s.at == at }) }
+
+priv fn Band.halt(mut b: Band) {
+    b.speed = 0.0
+    b.left_to_go = 0.0
+}
+
+/// The pictures in the window, and those up to `more` points past each side, left to right.
+pub fn Band.seen(b: Band, more: f64) -> Vec<Seen> { b.between(b.offset - more, b.offset + b.wide + more) }
+
+priv fn Band.between(b: Band, from: f64, to: f64) -> Vec<Seen> {
+    let out: Vec<Seen> = []
+    let n = b.shots.len()
+    if n == 0 || b.wide <= 0.0 { return out }
+    let round = b.round()
+    let turn = if round { std.f64.floor((from - b.base) / b.whole()) } else { 0.0 }
+    // The last one that starts at or before `from`.
+    let low: u64 = 0
+    let high = n
+    while high - low > 1 {
+        let mid = (low + high) / 2
+        if b.base + b.lefts[mid] + turn * b.whole() <= from { low = mid } else { high = mid }
+    }
+    let i = low
+    while out.len() < n {
+        let left = b.base + b.lefts[i] + turn * b.whole()
+        if left >= to { break }
+        if left + b.shots[i].wide() > from { out.push(Seen { i, left }) }
+        i += 1
+        if i == n {
+            if !round { break }
+            i = 0
+            turn += 1.0
+        }
+    }
+    out
+}
+
+pub fn Band.scroll(mut b: Band, by: f64, exact: bool) {
+    if by == 0.0 { return }
+    b.onward = by > 0.0
+    if exact {
+        b.left_to_go = 0.0
+        b.move_by(by)
+    } else { b.left_to_go += by }
+}
+
+priv fn Band.move_by(mut b: Band, by: f64) {
+    if b.round() { b.offset += by; return }
+    let end = std.num.max(b.base + b.whole() - GAP - b.wide, b.start())
+    b.offset = std.num.clamp(b.offset + by, b.start(), end)
+}
+
+/// Brings picture `i` into view, clear of the ends, where the band glides.
+pub fn Band.reveal(mut b: Band, i: u64, still: bool) {
+    let x = b.base + b.lefts[i] - b.offset
+    if b.round() { x -= std.f64.floor((x + b.whole() / 2.0) / b.whole()) * b.whole() }
+    let edge = b.wide * 0.06 + GAP
+    let past = x + b.shots[i].wide() + edge - b.wide
+    let by = if x < edge { x - edge } else if past > 0.0 { past } else { 0.0 }
+    b.speed = 0.0
+    if by != 0.0 { b.onward = by > 0.0 }
+    if still { b.move_by(by) } else { b.left_to_go = by }
+}
+
+priv fn toward(from: f64, to: f64, rate: f64, seconds: f64) -> f64 { from + (to - from) * (1.0 - std.f64.exp(-rate * seconds)) }
+
+/// One frame. `x` is the pointer over the band, or nothing. `still` is for less motion.
+pub fn Band.step(mut b: Band, seconds: f64, x: Option<f64>, still: bool) {
+    // Near either end, the band glides on by itself.
+    let end = b.wide * 0.06
+    let near: Option<f64> = if still { .None } else { x }
+    let want = match near {
+        .Some(at) if b.shown && b.round() && at < end => -GLIDE * (1.0 - std.num.max(at, 0.0) / end)
+        .Some(at) if b.shown && b.round() && at > b.wide - end => GLIDE * (1.0 - std.num.max(b.wide - at, 0.0) / end)
+        _ => 0.0
+    }
+    b.speed = toward(b.speed, want, 7.0, seconds)
+    if want == 0.0 && std.f64.abs(b.speed) < 2.0 { b.speed = 0.0 }
+    if want != 0.0 { b.onward = want > 0.0 }
+    let more = b.left_to_go - toward(b.left_to_go, 0.0, 14.0, seconds)
+    b.left_to_go -= more
+    if std.f64.abs(b.left_to_go) < 0.5 {
+        more += b.left_to_go
+        b.left_to_go = 0.0
+    }
+    if b.speed != 0.0 || more != 0.0 { b.move_by(b.speed * seconds + more) }
+    // At rest, whole points keep the pictures crisp.
+    if b.speed == 0.0 && b.left_to_go == 0.0 { b.offset = std.f64.round(b.offset) }
+    let goal = if b.shown { 0.0 } else { ROOM }
+    b.lift = if still { goal } else { toward(b.lift, goal, if b.shown { 11.0 } else { 9.0 }, seconds) }
+    if std.f64.abs(goal - b.lift) < (if b.shown { 0.3 } else { 1.0 }) { b.lift = goal }
+    if b.away() { b.halt() }
+}
+
+/// Gone at once, with nothing left to move.
+pub fn Band.put_away(mut b: Band) {
+    b.shown = false
+    b.lift = ROOM
+    b.halt()
+}
+
+pub fn Band.moving(b: Band) -> bool { b.speed != 0.0 || b.left_to_go != 0.0 || b.lift != (if b.shown { 0.0 } else { ROOM }) }
+pub fn Band.away(b: Band) -> bool { !b.shown && b.lift == ROOM }
+
+/// The picture at a point of the window, up from its bottom.
+pub fn Band.under(b: Band, x: f64, y: f64) -> Option<u64> {
+    if !b.shown || y < FOOT - 2.0 - b.lift || y > FOOT + TALL - b.lift { return .None }
+    for s in b.seen(0.0) {
+        let at = x - s.left + b.offset
+        if at >= 0.0 && at < b.shots[s.i].wide() { return .Some(s.i) }
+    }
+    .None
+}
+
+/// The pictures worth having ready, in the order they are wanted: in view from `x` outward, then what
+/// comes next the way it moves, then a little of what just went.
+pub fn Band.wanted(b: Band, x: f64) -> Vec<u64> {
+    let near = b.seen(0.0)
+    near.sort_by({ p, q => std.f64.abs(p.left - b.offset - x).cmp(std.f64.abs(q.left - b.offset - x)) })
+    let out = near.map({ s => s.i })
+    let right = b.between(b.offset + b.wide, b.offset + b.wide * (if b.onward { 1.8 } else { 1.2 })).map({ s => s.i })
+    let left = b.between(b.offset - b.wide * (if b.onward { 0.2 } else { 0.8 }), b.offset).map({ s => s.i })
+    left.reverse()
+    for i in if b.onward { right.clone() } else { left.clone() } { if !out.contains(i) { out.push(i) } }
+    for i in if b.onward { left } else { right } { if !out.contains(i) { out.push(i) } }
+    out
+}
+
+/// The picture `by` places from `i`, going round.
+pub fn Band.beside(b: Band, i: u64, by: i64) -> Option<u64> {
+    let n = b.shots.len().to_i64()
+    if n == 0 { return .None }
+    let to = i.to_i64() + by
+    if !b.round() && (to < 0 || to >= n) { return .None }
+    .Some(((to % n + n) % n).to_u64())
+}
+
+/// A picture that fills a desktop without losing most of itself, in a form every Mac reads.
+pub fn fits(e: find.Entry) -> bool {
+    let name = std.text.ascii_lower_str(e.title)
+    let known = [".jpg", ".jpeg", ".png", ".webp"]
+    // Every file of the others is a JPEG.
+    let read = if e.source == "commons" { known.to_vec().any({ k => name.ends_with(k) }) } else { core.origins.known(e.source) }
+    read && e.width >= 1920 && e.width * 4 >= e.height * 5 && e.width * 2 <= e.height * 7
+}
+
+priv const APART: u64 = 8
+
+/// Best first still, but pictures that look alike come well apart, and so do one person's.
+pub fn mixed(move shots: Vec<Shot>, most: u64, alike: (Shot, Shot) -> bool) -> Vec<Shot> {
+    let out: Vec<Shot> = []
+    let left = shots
+    while out.len() < most && !left.is_empty() {
+        let recent = out.view_of()[out.len() - std.num.min(APART, out.len())..]
+        // Someone else's picture of something else; or else, of something else; or else the best left.
+        let other: Option<u64> = .None
+        for i in 0..left.len() {
+            let twin = false
+            let by = false
+            for r in recent {
+                if alike(r, left[i]) { twin = true; break }
+                by = by || r.by == left[i].by
+            }
+            if twin { continue }
+            if !by { other = .Some(i); break }
+            if other is .None { other = .Some(i) }
+        }
+        out.push(left.remove(other ?? 0) catch { std.NotFound { .. } => break })
+    }
+    out
+}
+
+/// ESA and ESO want their whole credit shown: `catalog/museums.py` lists no picture with a longer one.
+pub fn Shot.maker(s: Shot) -> str { "${core.plain_text(if s.by.is_empty() { "Unknown" } else { s.by.clone() }, if s.source == "commons" { 60 } else { 100 })}, ${s.licence}" }
+/// All of its credit in one line, as VoiceOver says it.
+pub fn Shot.spoken(s: Shot) -> str { if s.name.is_empty() { s.maker() } else { "${s.name}, ${s.maker()}" } }
+pub fn Shot.credit(s: Shot) -> core.Credit { core.Credit { line: s.by.clone(), licence: s.licence.clone(), page: .Some(s.page()) } }
+pub fn Shot.page(s: Shot) -> str { core.origins.page_url(s.source, s.title) }
+/// Who has it, by name.
+pub fn Shot.house(s: Shot) -> str { core.source_name(s.source) }
