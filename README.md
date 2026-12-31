@@ -4,7 +4,7 @@ Set wallpapers and turn a resume into a typeset PDF or Word document. Spiral is 
 
 ## Install
 
-Published download is Spiral **v3.3.0** on macOS. [Download the DMG](https://github.com/cococool13/spiral/releases/latest), open it, and double-click Spiral to install it. The Mac build is signed and notarized.
+Published download is Spiral **v3.3.1** on macOS. [Download the DMG](https://github.com/cococool13/spiral/releases/latest), open it, and double-click Spiral to install it. The Mac build is signed and notarized.
 
 With Homebrew, the `spiral-wallpaper` cask installs both Wallpaper and Resume.
 
