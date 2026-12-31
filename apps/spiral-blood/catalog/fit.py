@@ -14,7 +14,8 @@ GOOD = 1.5 / 3
 # How much more than most pictures one may look like these.
 NOT_HERE = {0.10: ["a nude person", "a naked woman", "a painting of a nude woman"],
             0.11: ["a dead animal", "a bloody wound", "a corpse"],
-            0.125: ["a close-up of a spider", "a close-up of an insect face", "a cockroach"]}
+            0.125: ["a close-up of a spider", "a close-up of an insect face", "a cockroach"],
+            0.13: ["a framed painting hanging on a wall", "a painting in an ornate gold frame"]}
 
 def main(folder, beauty, out):
     b = np.load(beauty); good = {i for i, s in zip(b["ids"].tolist(), b["b"].tolist()) if s >= GOOD}
