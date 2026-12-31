@@ -7,7 +7,9 @@ pub struct Shot {
     /// Its place on the shelf.
     pub at: u64
     pub id: str
-    /// Its file on Commons, which its addresses are worked out from.
+    /// Whose it is, one of `core.SOURCES`.
+    pub source: str = "commons"
+    /// Its file there, which its addresses are worked out from.
     pub title: str
     /// What to call it, or empty.
     pub name: str = ""
@@ -247,7 +249,9 @@ pub fn Band.beside(b: Band, i: u64, by: i64) -> Option<u64> {
 pub fn fits(e: find.Entry) -> bool {
     let name = std.text.ascii_lower_str(e.title)
     let known = [".jpg", ".jpeg", ".png", ".webp"]
-    e.source == "commons" && known.to_vec().any({ k => name.ends_with(k) }) && e.width >= 1920 && e.width * 4 >= e.height * 5 && e.width * 2 <= e.height * 7
+    // Every file of the others is a JPEG.
+    let read = if e.source == "commons" { known.to_vec().any({ k => name.ends_with(k) }) } else { core.origins.known(e.source) }
+    read && e.width >= 1920 && e.width * 4 >= e.height * 5 && e.width * 2 <= e.height * 7
 }
 
 priv const APART: u64 = 8
@@ -276,7 +280,11 @@ pub fn mixed(move shots: Vec<Shot>, most: u64, alike: (Shot, Shot) -> bool) -> V
     out
 }
 
-pub fn Shot.maker(s: Shot) -> str { "${core.plain_text(if s.by.is_empty() { "Unknown" } else { s.by.clone() }, 60)}, ${s.licence}" }
+/// ESA and ESO want their whole credit shown: `catalog/museums.py` lists no picture with a longer one.
+pub fn Shot.maker(s: Shot) -> str { "${core.plain_text(if s.by.is_empty() { "Unknown" } else { s.by.clone() }, if s.source == "commons" { 60 } else { 100 })}, ${s.licence}" }
 /// All of its credit in one line, as VoiceOver says it.
 pub fn Shot.spoken(s: Shot) -> str { if s.name.is_empty() { s.maker() } else { "${s.name}, ${s.maker()}" } }
-pub fn Shot.credit(s: Shot) -> core.Credit { core.Credit { line: s.by.clone(), licence: s.licence.clone(), page: .Some(core.commons.page_url(s.title)) } }
+pub fn Shot.credit(s: Shot) -> core.Credit { core.Credit { line: s.by.clone(), licence: s.licence.clone(), page: .Some(s.page()) } }
+pub fn Shot.page(s: Shot) -> str { core.origins.page_url(s.source, s.title) }
+/// Who has it, by name.
+pub fn Shot.house(s: Shot) -> str { core.source_name(s.source) }

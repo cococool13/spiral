@@ -132,6 +132,9 @@ test "only a wide picture every Mac reads" {
     assert !fits(entry("A.jpg", 1600, 900))
     assert !fits(entry("A.jpg", 3000, 4000))
     assert !fits(entry("A.jpg", 12000, 2000))
+    // A museum's title is no file name, and a source this app has never heard of cannot be asked.
+    assert fits(find.Entry { source: "nga", ..entry("a full 3", 3840, 2160) })
+    assert !fits(find.Entry { source: "later", ..entry("a full 3", 3840, 2160) })
 }
 
 test "credit names the picture, its maker, its licence and its page, and no file name when it has no name" {
@@ -139,6 +142,10 @@ test "credit names the picture, its maker, its licence and its page, and no file
     assert s.spoken() == "Heron taking off, Ada, CC0"
     assert Shot { name: "", ..s.clone() }.spoken() == "Ada, CC0"
     assert s.credit().page == .Some("https://commons.wikimedia.org/wiki/File:Heron_taking_off.jpg")
+    let g = Shot { source: "nga", title: "a full 46005", ..shot(3, "Ruisdael") }
+    assert g.credit().page == .Some("https://www.nga.gov/artworks/46005") && g.house() == "National Gallery of Art"
+    let whole = "NASA, ESA, CSA, STScI, J. DePasquale (STScI), A. Koekemoer (STScI), A. Pagan (STScI), M. Zamani"
+    assert Shot { source: "esa", by: whole.clone(), ..shot(4, "") }.maker() == "$whole, CC0"
 }
 
 test "the subject stays in view in the band and on the desktop" {

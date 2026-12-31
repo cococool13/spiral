@@ -605,7 +605,7 @@ pub fn Sheet.list(s: Sheet, shots: [(Shot, f64)]) needs { Sys, mac.Cf, mac.Ns } 
         defer mac.Cf.release(all)
         Sys.push(all, s.glass)
         for p in shots { s.tell_of(all, "AXButton", p.0.spoken(), "${p.0.at}", move mac.rect(p.1, FOOT, p.0.wide(), TALL)) }
-        if !s.noted.is_empty() { s.tell_of(all, "AXLink", "Picture's page on Wikimedia Commons", "", move mac.rect(s.credit_x, CREDIT_Y, s.credit_wide, CREDIT_TALL)) }
+        if !s.noted.is_empty() { s.tell_of(all, "AXLink", "Picture's own page", "", move mac.rect(s.credit_x, CREDIT_Y, s.credit_wide, CREDIT_TALL)) }
         Sys.set_children(s.view, all)
     }
 }

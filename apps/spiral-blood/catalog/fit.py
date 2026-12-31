@@ -18,10 +18,10 @@ NOT_HERE = {0.10: ["a nude person", "a naked woman", "a painting of a nude woman
             0.13: ["a framed painting hanging on a wall", "a painting in an ornate gold frame"]}
 
 def main(folder, beauty, out):
-    b = np.load(beauty); good = {i for i, s in zip(b["ids"].tolist(), b["b"].tolist()) if s >= GOOD}
+    b = np.load(beauty)
     f = [np.load(p) for p in sorted(glob.glob(folder + "/[0-9]*.npz"))]
     ids = np.concatenate([p["ids"] for p in f]); v = np.concatenate([p["v"] for p in f]).astype(np.float32)
-    keep = np.array([i in good for i in ids.tolist()]); ids, v = ids[keep], v[keep]
+    keep = v @ b["way"] + b["off"] >= GOOD * 3; ids, v = ids[keep], v[keep]
     model = SiglipModel.from_pretrained(MODEL, dtype=torch.float16, attn_implementation="eager").to("mps").eval()
     words, prepare = AutoTokenizer.from_pretrained(MODEL), AutoImageProcessor.from_pretrained(MODEL)
     fit = np.ones(len(ids), bool)

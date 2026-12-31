@@ -157,7 +157,7 @@ priv fn pin(s: State, p: guard.PinState, mut v: ui.View<Msg>) {
 
 priv fn tools_tab(s: State, mut v: ui.View<Msg>) {
     trouble(mut v, "error", s.save_error)
-    tool_row(s, mut v, 0, .Wallpaper, "Searches on this Mac. Gets the pictures it shows from Spiral and Wikimedia Commons.")
+    tool_row(s, mut v, 0, .Wallpaper, "Searches on this Mac. Gets the pictures it shows from Spiral, Wikimedia Commons, museums and observatories.")
     tool_row(s, mut v, 1, .Resume, "Opens no connection.")
 }
 

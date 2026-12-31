@@ -42,8 +42,8 @@ pub struct Strip {
     came_at: u64 = 0
     /// Where the band was before the search.
     home: f64 = 0.0
-    calls: Calls = Calls {}
-    /// When Commons was asked, lately.
+    calls: Phones = Phones {}
+    /// When a source was asked for a picture, lately.
     spent: Vec<u64> = []
     typed_at: u64 = 0
     said: str = ""
@@ -305,7 +305,7 @@ pub fn Strip.act(mut s: Strip, move e: In) needs { Sys, stage.Sys, stage.Choice,
         .Settings => s.wish = .Some(.Settings)
         .Back => s.put_back()
         .Kept => {
-            open_page(core.commons.page_url(s.parted))
+            open_page(s.parted)
             s.sheet.parting.hide(std.sys.Clock.now())
         }
         .Reopen => if !s.band.shown { s.show() }
@@ -371,7 +371,7 @@ priv fn Strip.point(mut s: Strip, i: u64) needs { Sys, mac.Cf, mac.Ns, std.sys.C
 }
 
 priv fn Strip.open_credit(s: Strip, at: u64) needs { Sys, mac.Cf, mac.Ns } {
-    if s.shot(at) is .Some(x) { open_page(core.commons.page_url(x.title)) }
+    if s.shot(at) is .Some(x) { open_page(x.page()) }
 }
 
 /// For `trial`: the search as if typed, and how much of the band is drawn for what is typed now, up to 1.
@@ -480,7 +480,7 @@ priv fn Strip.held(mut s: Strip, at: u64) -> Option<Shot> needs { std.sys.Fs } {
     .Some(x)
 }
 
-/// The copy that fills the biggest screen, of the ones Commons makes.
+/// The copy that fills the biggest screen, of the sizes there are.
 priv fn needed(s: Shot) -> Grade needs { mac.Desktop } {
     let screen = mac.Desktop.largest() ?? mac.Pixels { width: 1920, height: 1080 }
     if s.width > core.commons.LARGE && s.picture("").side(screen.width, screen.height) > core.commons.LARGE { .Huge } else { .Large }
@@ -571,7 +571,7 @@ pub fn Strip.choose(mut s: Strip, at: u64) needs { Sys, stage.Sys, mac.Cf, mac.N
     if s.on != .Some(at) { s.look(x) }
     s.forget()
     s.keep = .Some(Keep { shot: x.clone(), clicked: std.sys.Clock.now() })
-    s.parted = x.title.clone()
+    s.parted = x.page()
     if s.licensed { s.part() } else { s.wish = .Some(.Keep) }
     s.go()
 }
@@ -601,7 +601,7 @@ priv fn Strip.settle_kept(mut s: Strip) needs { Sys, stage.Sys, stage.Choice, ma
         if !again || s.on.is_none() && s.cutting == 0 && s.ready.is_empty() && !s.changing && now > s.finish_at {
             let x = Keep { shot: k.shot.here(), ..k.clone() }
             s.keep = .Some(x.clone())
-            match x.next(x.hope(needed(x.shot), s.refused), !s.calls.why.is_empty(), now) {
+            match x.next(x.hope(needed(x.shot), s.refused), !s.calls.at(x.shot.source).why.is_empty(), now) {
                 .Wait => {}
                 .Enough => s.forget()
                 // On another Space, or after the person chose something else, it is not up to Spiral.
@@ -693,9 +693,10 @@ pub fn Strip.take(mut s: Strip, move d: Done) needs { Sys, stage.Sys, stage.Choi
             s.came_at = std.sys.Clock.now()
             s.coming = true
         }
-        .Small { at, path, tile, code, asked: commons } => {
+        .Small { at, path, tile, code, asked: away } => {
+            let source = s.source_of(at)
             s.small_out.retain({ a => a != at })
-            if commons { s.spent.push(std.sys.Clock.now()) }
+            if away { s.spent.push(std.sys.Clock.now()) }
             let asked = match s.shot(at) { .Some(x) => x.small.is_empty(), .None => true }
             let new = match s.shot(at) { .Some(x) => x.small != path, .None => false }
             s.know(at, .Small, path)
@@ -706,14 +707,14 @@ pub fn Strip.take(mut s: Strip, move d: Done) needs { Sys, stage.Sys, stage.Choi
                     draw(0.0) { layer.fill(.Some(image)) }
                 } else { mac.Cf.release(image) }
             } else { for k in 0..s.slots.len() { if s.slots[k].at == .Some(at) { s.slots[k].holding = .Nothing } } }
-            // One that was here says nothing about Commons unless it had to be sent for again.
-            let poor = (asked || !code.is_empty()) && s.calls.hear(code, std.sys.Clock.now())
+            // One that was here says nothing about its source unless it had to be sent for again.
+            let poor = (asked || !code.is_empty()) && s.calls.hear(source, code, std.sys.Clock.now())
             if poor { s.all.retain({ x => x.at != at }) }
             if new || !code.is_empty() { s.relist() }
         }
         .Large { at, width, path, code } => {
             s.large_out.retain({ p => !(p.0 == at && p.1 == width) })
-            if s.calls.hear(code, std.sys.Clock.now()) { s.refused.push((at, width)) } else if !path.is_empty() { s.know(at, if width == core.commons.LARGE { .Large } else { .Huge }, path) }
+            if s.calls.hear(s.source_of(at), code, std.sys.Clock.now()) { s.refused.push((at, width)) } else if !path.is_empty() { s.know(at, if width == core.commons.LARGE { .Large } else { .Huge }, path) }
         }
         .Stage { shot, what, grade, done } => {
             s.cutting -= 1
@@ -786,7 +787,7 @@ priv fn Strip.swap(mut s: Strip) needs { Sys, stage.Sys, mac.Cf, mac.Ns, std.sys
     let ready = first.all({ at => s.slots.any({ x => x.at == .Some(at) && x.holding is .Picture }) })
     let full = ahead.whole() >= s.band.wide || !s.all.any({ x => x.small.is_empty() })
     let waited = since(s.came_at)
-    let enough = s.band.shots.is_empty() || waited >= (if s.calls.why == "offline" { FEW_WAIT } else { NONE_WAIT }) || full && (ready || waited >= SWAP)
+    let enough = s.band.shots.is_empty() || waited >= (if s.best_calls().why == "offline" { FEW_WAIT } else { NONE_WAIT }) || full && (ready || waited >= SWAP)
     if !enough { s.hold(first); return }
     s.coming = false
     let back = ahead.offset
@@ -868,8 +869,6 @@ priv fn Strip.fetch(mut s: Strip) needs { mac.Desktop, Sys, std.sys.Clock } {
             s.send_small(x)
         }
     }
-    let room = s.calls.room(s.small_out.len() + s.large_out.len(), now)
-    if room == 0 { return }
     if s.keep is .Some(k) {
         let hope = k.hope(needed(k.shot), s.refused)
         if !(hope is .Small) { s.want(k.shot, hope, LARGE_ASKS + 1) }
@@ -879,16 +878,16 @@ priv fn Strip.fetch(mut s: Strip) needs { mac.Desktop, Sys, std.sys.Clock } {
         if since(s.looked) > HUGE_AFTER && needed(x) is .Huge { s.want(x, .Huge, LARGE_ASKS) }
     } }
     if s.band.away() || !s.text.is_empty() && since(s.typed_at) < TYPED { return }
-    for _i in 0..SMALL_ASKS { if s.small_out.len() < SMALL_ASKS && s.may_ask() { s.reach() } }
+    for _i in 0..SMALL_ASKS { if s.small_out.len() < SMALL_ASKS { s.reach() } }
     // Then the one the pointer may rest on next, the way it is going.
-    if !s.calls.why.is_empty() || s.on.is_none() || since(s.rested) < AHEAD_AFTER || std.f64.abs(s.band.speed) > 200.0 { return }
+    if s.on.is_none() || since(s.rested) < AHEAD_AFTER || std.f64.abs(s.band.speed) > 200.0 { return }
     let .Some(i) = s.band.find(s.on ?? 0) else { return }
     if s.spent.len() < AHEAD_ASKS && s.band.beside(i, if s.band.onward { 1 } else { -1 }) is .Some(n) { s.want(s.band.shots[n].clone(), .Large, LARGE_ASKS) }
 }
 
 /// Sends for the best pictures that are not here yet, until the band reaches well past its window.
 priv fn Strip.reach(mut s: Strip) needs { Sys, std.sys.Clock } {
-    let lacking = s.all.find_index({ x => x.small.is_empty() && !s.small_out.contains(x.at) })
+    let lacking = s.all.find_index({ x => x.small.is_empty() && !s.small_out.contains(x.at) && s.may_ask(x.source) })
     let .Some(i) = lacking else { return }
     let ready = if s.coming { 0.0 } else { s.band.whole() }
     // What the band's length will be once those asked for are in.
@@ -907,13 +906,30 @@ priv fn Strip.send_small(mut s: Strip, x: Shot) {
 
 pub fn small(x: Shot, scale: f64) -> Job { .Small { shot: x.clone(), width: std.f64.round(x.wide() * scale).to_u64(), height: std.f64.round(TALL * scale).to_u64() } }
 
-/// One request finds out whether Commons can be reached again.
-priv fn Strip.may_ask(s: Strip) -> bool needs { std.sys.Clock } { s.calls.room(s.small_out.len() + s.large_out.len(), std.sys.Clock.now()) > 0 }
+/// One request finds out whether a source can be reached again.
+priv fn Strip.may_ask(s: Strip, source: str) -> bool needs { std.sys.Clock } {
+    let c = s.calls.at(source)
+    if c.why.is_empty() { return true }
+    let out: u64 = 0
+    for at in s.small_out { if s.source_of(at) == source { out += 1 } }
+    for p in s.large_out { if s.source_of(p.0) == source { out += 1 } }
+    c.room(out, std.sys.Clock.now()) > 0
+}
+
+/// Why the best picture found cannot come, or empty.
+priv fn Strip.trouble(s: Strip) -> str {
+    if s.all.is_empty() { "" } else { s.best_calls().line(s.all[0].house()) }
+}
+
+/// How asking goes where the best picture found is from.
+priv fn Strip.best_calls(s: Strip) -> Calls { if s.all.is_empty() { Calls {} } else { s.calls.at(s.all[0].source) } }
+
+priv fn Strip.source_of(s: Strip, at: u64) -> str { if s.shot(at) is .Some(x) { x.source } else { "commons" } }
 
 priv fn Strip.want(mut s: Strip, x: Shot, grade: Grade, most: u64) needs { std.sys.Clock } {
     let width = width_of(grade)
     let here = if grade is .Large { !x.large.is_empty() } else { !x.huge.is_empty() }
-    if here || s.large_out.len() >= most || s.large_out.contains((x.at, width)) || s.refused.contains((x.at, width)) || !s.may_ask() { return }
+    if here || s.large_out.len() >= most || s.large_out.contains((x.at, width)) || s.refused.contains((x.at, width)) || !s.may_ask(x.source) { return }
     s.large_out.push((x.at, width))
     s.spent.push(std.sys.Clock.now())
     s.outbox.push(.Large { shot: x.clone(), width })
@@ -978,7 +994,7 @@ pub fn told(t: Told) -> str {
 
 priv fn Strip.glass(mut s: Strip, around: Around) needs { Sys, mac.Cf, mac.Ns, std.sys.Clock } {
     let line = if !s.problem.is_empty() { s.problem.clone() } else if !s.answered { "" } else {
-        told(Told { none: s.all.is_empty(), away: s.lacking(), last: s.coming && !s.band.shots.is_empty(), words: !s.text.is_empty(), waited: since(s.came_at), line: s.calls.line() })
+        told(Told { none: s.all.is_empty(), away: s.lacking(), last: s.coming && !s.band.shots.is_empty(), words: !s.text.is_empty(), waited: since(s.came_at), line: s.trouble() })
     }
     if line != s.said {
         s.said = line.clone()

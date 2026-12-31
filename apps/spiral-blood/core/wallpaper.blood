@@ -63,7 +63,7 @@ pub fn Page.at(page: u64, last: u64, move items: Vec<Item>) -> Page {
 /// The furthest page any search may ask for.
 pub const MAX_PAGE: u64 = 500
 
-pub const PREFIXES: str = "wnecambsr"
+pub const PREFIXES: str = "wnecambsrgtjyof"
 
 pub const LANDSCAPE: str = "16x9,16x10,21x9"
 

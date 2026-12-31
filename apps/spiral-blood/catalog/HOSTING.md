@@ -18,7 +18,7 @@ Prices and rules were read the same day.
 
 **Order:** upload new groups first, then ship the shelf that names them. Never change or delete a group, because
 older apps still ask for it. The exception is a picture that has to go: delete its file, purge its address from the
-cache, delete it here and pack again. Older apps then get that picture from Commons.
+cache, delete it here and pack again. Older apps then get that picture from its own source.
 
 ## What it costs a month
 
@@ -54,7 +54,7 @@ Sources: [R2 prices](https://developers.cloudflare.com/r2/pricing/),
 Serving these copies fits CC BY and CC BY-SA, on my reading of the licences. It is not legal advice.
 
 - **Sharing and shrinking are allowed.** Every version grants copying and distribution, and the changes another format needs.
-- **Credit travels with the copy.** Each group starts with title, maker, licence, licence address and Commons page. Versions 2.0
+- **Credit travels with the copy.** Each group starts with title, maker, licence, licence address and the picture's own page. Versions 2.0
   and 3.0 want the licence's address with every copy, so a notice beside the files alone would not do.
 - **The change is stated.** `NOTICE.txt` says the copies were made smaller and saved as WebP. Version 4.0 asks for that.
 - **Share-alike holds either way.** The copies stay under the picture's own licence, even if someone calls a small copy an

@@ -184,3 +184,26 @@ test "a Commons file is found from its title alone" {
     assert !core.commons.file_url("a.jpg", 3840, 3840).contains("/thumb/")
     assert core.commons.page_url("A b?.jpg") == "https://commons.wikimedia.org/wiki/File:A_b%3F.jpg"
 }
+
+test "a picture's number says whose it is, and its title where it is" {
+    assert core.origins.item_id(1234567) == "c-1234567"
+    // As catalog/sources.py numbers them.
+    assert core.origins.item_id(2214638517) == "g-2214638517"
+    assert core.origins.item_id(2483027968 + 5) == "e-2483027973"
+    // A place nobody has yet.
+    assert core.origins.item_id(4294967295) == "c-4294967295"
+    let nga = "00209fb1-64a2-4961-9ccc-8c6c06117df2 12,40,7700,5900 46005"
+    assert core.origins.file_url("nga", nga, 3840, 7700) == "https://api.nga.gov/iiif/00209fb1-64a2-4961-9ccc-8c6c06117df2/12,40,7700,5900/3840,/0/default.jpg"
+    // Never wider than it is.
+    assert core.origins.file_url("nga", nga, 9000, 7700).contains("/7700,/")
+    assert core.origins.page_url("nga", nga) == "https://www.nga.gov/artworks/46005"
+    let webb = "esawebb.org large weic2208a"
+    assert core.origins.file_url("esa", webb, 500, 4000) == "https://cdn.esawebb.org/archives/images/thumb700x/weic2208a.jpg"
+    assert core.origins.file_url("esa", webb, 3840, 4000) == "https://cdn.esawebb.org/archives/images/large/weic2208a.jpg"
+    assert core.origins.page_url("commons", "A b.jpg") == core.commons.page_url("A b.jpg")
+    for s in ["nga", "met", "getty", "ycba", "esa", "eso", "fng"] {
+        assert core.origins.known(s)
+        assert hosts(core.origins.file_url(s, "esahubble.org b 3", 500, 4000))
+    }
+    assert !core.origins.known("elsewhere")
+}
