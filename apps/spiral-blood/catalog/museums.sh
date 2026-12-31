@@ -61,7 +61,7 @@ for d in ("small", "copies"):
 PY
     [ -e $C/fit.npz ] || cp $COMMONS/fit.npz $C/fit.npz
     $P catalog/fit.py $C/both $COMMONS/beauty.npz $C/fit.npz
-    lists=; for f in some featured commons best themes wanted; do lists="$lists $COMMONS/$f.jsonl"; done
+    lists=; for f in some featured commons best themes wanted asked; do lists="$lists $COMMONS/$f.jsonl"; done
     $P catalog/pack.py $C/both $COMMONS/words.bin.way.npz $COMMONS/beauty.npz $C/fit.npz $C/both/copies $C/groups $C/shelf.bin $lists $C/list/*.jsonl ;;
 count) for f in $C/list/*.jsonl; do s=$(basename $f .jsonl); echo "$s: $(wc -l < $f) listed$([ -e $C/list/$s.done ] && echo ', all of them')"; done; echo "$(ls $C/raw | grep -c 'jpg$') fetched" ;;
 *) sed -n 2,9p "$0"; exit 2 ;;
