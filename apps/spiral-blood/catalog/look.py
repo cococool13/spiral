@@ -58,7 +58,9 @@ def load(todo, done, raw, said, out):
         except OSError: out["damaged"] += 1; continue
         if r["source"] in SKY: box = (0, 0, 1, 1) if edges.whole(image) else None
         else: box = edges.inside(image)
-        if box is None or (box != (0, 0, 1, 1) and r["source"] not in PARTS): out["edges"] += 1; continue
+        if box and r["source"] in PARTS: box = (box[0] + edges.RIM, box[1] + edges.RIM, box[2] - edges.RIM, box[3] - edges.RIM)
+        elif box and (box != (0, 0, 1, 1) or r["source"] not in SKY and edges.rough(image)): box = None
+        if not box: out["edges"] += 1; continue
         w, h = image.size; r["box"] = box; done.put((r, image.crop((round(box[0] * w), round(box[1] * h), round(box[2] * w), round(box[3] * h)))))
     done.put(None)
 
