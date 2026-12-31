@@ -30,7 +30,7 @@ pub service Visitor {
     /// Keeps turns coming when nothing happens.
     fn here() -> bool
     /// Runs once a turn, after everything else.
-    fn step(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>)
+    fn step(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, mut band: Option<strip.Strip>)
 }
 
 /// How long a picture that was clicked may hold Spiral open after it was told to quit.
@@ -171,7 +171,7 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage
             if dropping { changed = s.desk.dragged(mac.dragged()) || changed }
             s.count()
             prefs.act(h.here, mut s.prefs)
-            Visitor.step(mut s, mut r)
+            Visitor.step(mut s, mut r, mut band)
             s.send(jobs)
             if changed { r.invalidate_all() }
             if s.prefs.quit { open = false }

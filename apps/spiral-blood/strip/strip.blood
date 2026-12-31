@@ -113,8 +113,9 @@ priv const TYPED: f64 = 250.0
 /// rest, so what is only fetched ahead leaves some of them for what is looked at.
 priv const BURST_NS: u64 = 11_000_000_000
 priv const AHEAD_ASKS: u64 = 6
-/// How long the last pictures stay for a search with too few here to fill the band, and until the glass
-/// says that those for a search with none are on their way.
+/// How long the last pictures stay for a search with too few here to fill the band: a moment without a
+/// connection, and otherwise as long as our host takes, so a full band does not shrink to two pictures and
+/// grow again. Then the glass says that those for a search with none are on their way.
 priv const FEW_WAIT: f64 = 250.0
 priv const NONE_WAIT: f64 = 1000.0
 /// How often a better copy looks whether its picture is still up.
@@ -261,17 +262,15 @@ priv fn Strip.shot(s: Strip, at: u64) -> Option<Shot> {
 pub fn Strip.run(mut s: Strip, around: Around) needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
     let events = s.sheet.wait(s.patience(), s.there > 0.5 && s.band.shown)
     let frame = false
-    let typed = false
     for e in move events {
         match e {
             .Frame => frame = true
-            .Typed => typed = true
             .Scroll { by, exact } => if s.band.shown { s.band.scroll(by, exact) }
             _ => s.act(move e)
         }
     }
     if !s.entered { s.carry_on(); return }
-    if typed || s.text.is_empty() != s.sheet.text().is_empty() { s.read_field() }
+    if s.text.is_empty() != s.sheet.text().is_empty() { s.read_field() }
     if s.band.shown || !s.band.away() { s.move_on(frame) } else { s.watch_edge() }
     s.carry_on()
     if s.band.away() { return }
@@ -298,7 +297,8 @@ priv fn Strip.patience(s: Strip) -> f64 needs { std.sys.Clock } {
     0.1
 }
 
-priv fn Strip.act(mut s: Strip, move e: In) needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
+/// One thing the person did. `trial` says it from inside, where there is no pointer and no keyboard.
+pub fn Strip.act(mut s: Strip, move e: In) needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
     match e {
         .Quit => s.wish = .Some(.Quit)
         .Resume => s.wish = .Some(.Resume)
@@ -352,6 +352,7 @@ priv fn Strip.act_on_band(mut s: Strip, move e: In) needs { Sys, stage.Sys, mac.
         }
         .Pressed { at } => s.choose(at)
         .Credit => if s.aim is .Some(at) { s.open_credit(at) }
+        .Typed => s.read_field()
         _ => {}
     }
 }
@@ -371,6 +372,15 @@ priv fn Strip.point(mut s: Strip, i: u64) needs { Sys, mac.Cf, mac.Ns, std.sys.C
 
 priv fn Strip.open_credit(s: Strip, at: u64) needs { Sys, mac.Cf, mac.Ns } {
     if s.shot(at) is .Some(x) { open_page(core.commons.page_url(x.title)) }
+}
+
+/// For `trial`: the search as if typed, and how much of the band is drawn for what is typed now, up to 1.
+pub fn Strip.write(s: Strip, text: str) needs { Sys, mac.Cf, mac.Ns } { s.sheet.set_text(text) }
+pub fn Strip.laid(s: Strip) -> f64 {
+    if !s.answered || s.coming || s.came_at < s.typed_at { return 0.0 }
+    let wide = 0.0
+    for v in s.band.seen(0.0) { if s.slots.any({ x => x.at == .Some(s.band.shots[v.i].at) && x.holding is .Picture }) { wide += s.band.shots[v.i].wide() + GAP } }
+    std.num.min(wide / s.band.wide, 1.0)
 }
 
 priv fn Strip.read_field(mut s: Strip) needs { Sys, mac.Cf, mac.Ns, std.sys.Clock } {
@@ -776,7 +786,7 @@ priv fn Strip.swap(mut s: Strip) needs { Sys, stage.Sys, mac.Cf, mac.Ns, std.sys
     let ready = first.all({ at => s.slots.any({ x => x.at == .Some(at) && x.holding is .Picture }) })
     let full = ahead.whole() >= s.band.wide || !s.all.any({ x => x.small.is_empty() })
     let waited = since(s.came_at)
-    let enough = s.band.shots.is_empty() || waited >= FEW_WAIT || full && (ready || waited >= SWAP)
+    let enough = s.band.shots.is_empty() || waited >= (if s.calls.why == "offline" { FEW_WAIT } else { NONE_WAIT }) || full && (ready || waited >= SWAP)
     if !enough { s.hold(first); return }
     s.coming = false
     let back = ahead.offset

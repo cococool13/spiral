@@ -10,9 +10,11 @@ priv const HUGE_KEPT: u64 = 6
 
 /// How many pictures of an answer are brought here: a window of them once typing pauses, and four windows
 /// for whoever stays. Asking for all at every key would cost seven times as much.
+/// The pause is just longer than the time between two letters, 60 to 120 ms: at 100 a search asks for
+/// eight groups before it is typed, at 125 for none.
 priv const WINDOW: u64 = 10
 priv const AHEAD: u64 = 40
-priv const PAUSE: u64 = 150_000_000
+priv const PAUSE: u64 = 125_000_000
 priv const STAY: u64 = 250_000_000
 pub const GETTERS: u64 = 6
 
