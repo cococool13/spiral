@@ -94,6 +94,24 @@ pub fn Shelf.near(s: Shelf, way: Vec<f32>, most: u64) -> Vec<Hit> needs { std.ta
     all
 }
 
+/// How alike two pictures are: 1 when they are the same.
+pub fn Shelf.alike(s: Shelf, one: u64, other: u64) -> f32 {
+    if one >= s.count || other >= s.count { return 0.0 }
+    let size = std.f32.sqrt(s.dot(one, one).to_f32()) * std.f32.sqrt(s.dot(other, other).to_f32())
+    if size == 0.0 { 0.0 } else { s.dot(one, other).to_f32() / size }
+}
+
+priv fn Shelf.dot(s: Shelf, one: u64, other: u64) -> i32 {
+    let b = s.map.view_of()
+    let sum = std.simd.i32x4.splat(0)
+    let k: u64 = 0
+    while k < s.dims {
+        sum = std.simd.i8x16.sdot(sum, std.simd.i8x16.load(b, HEAD + one * s.dims + k), std.simd.i8x16.load(b, HEAD + other * s.dims + k))
+        k += 16
+    }
+    std.simd.i32x4.reduce_add(sum)
+}
+
 /// Keeps the `most` best, best first. Equals stay in shelf order.
 priv fn best(mut all: Vec<Hit>, most: u64) {
     all.sort_by({ a, b => if a.score != b.score { b.score.cmp(a.score) } else { a.at.cmp(b.at) } })

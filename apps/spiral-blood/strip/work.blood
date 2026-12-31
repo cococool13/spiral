@@ -259,8 +259,11 @@ priv fn browse(shelf: find.Shelf, here: Here) -> Vec<Shot> {
     pick(shelf, here, all, MOST)
 }
 
+/// Two pictures closer than this show one thing, taken much the same way.
+priv const ALIKE: f32 = 0.85
+
 /// What a band is made of, whichever way it was found.
-priv fn pick(shelf: find.Shelf, here: Here, all: [u64], most: u64) -> Vec<Shot> { mixed(gather(shelf, here, all, most * 2), most) }
+priv fn pick(shelf: find.Shelf, here: Here, all: [u64], most: u64) -> Vec<Shot> { mixed(gather(shelf, here, all, most * 2), most, { a, b => shelf.alike(a.at, b.at) > ALIKE }) }
 
 priv fn gather(shelf: find.Shelf, here: Here, all: [u64], most: u64) -> Vec<Shot> {
     let out: Vec<Shot> = []

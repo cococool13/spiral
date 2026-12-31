@@ -101,7 +101,7 @@ test "nobody's pictures come close together, and none is lost" {
     let all: Vec<Shot> = []
     for i in 0..10u64 { all.push(shot(i, "same")) }
     for i in 10..100u64 { all.push(shot(i, "p$i")) }
-    let out = mixed(move all, 200)
+    let out = mixed(move all, 200, { _, _ => false })
     assert out.len() == 100
     assert out[0].at == 0
     let last = 0
@@ -111,6 +111,19 @@ test "nobody's pictures come close together, and none is lost" {
             last = i
         }
     }
+}
+
+test "two of a kind do not lie side by side while there is anything else" {
+    let all: Vec<Shot> = []
+    for i in 0..4u64 { all.push(shot(i, "wave $i")) }
+    for i in 4..40u64 { all.push(shot(i, "p$i")) }
+    let out = mixed(move all, 200, { a, b => a.at < 4 && b.at < 4 })
+    assert out.len() == 40
+    assert out[0].at == 0
+    assert out[1].at >= 4
+    let only: Vec<Shot> = []
+    for i in 0..4u64 { only.push(shot(i, "wave $i")) }
+    assert mixed(move only, 200, { _, _ => true }).map({ s => s.at }) == [0, 1, 2, 3]
 }
 
 test "only a wide picture every Mac reads" {

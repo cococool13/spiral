@@ -7,7 +7,7 @@ compare, and keeps a smaller copy of the promising ones for judging by eye.
 Two pictures at a time, as Wikimedia asks. Stop it and start it whenever: it goes on from where it was. It
 stops by itself when the disk is nearly full.
 """
-import glob, http.client, io, json, os, queue, shutil, sys, threading, time, urllib.parse
+import fcntl, glob, http.client, io, json, os, queue, shutil, sys, threading, time, urllib.parse
 import numpy as np, torch
 from PIL import Image
 from transformers import AutoImageProcessor, SiglipVisionModel
@@ -18,6 +18,11 @@ from copies import save as copy
 MODEL = "google/siglip2-so400m-patch16-256"
 SIDE, BATCH, SHARD = 288, 32, 1024
 hold = [0.0]
+
+def alone():
+    """Waits until nothing else here is fetching pictures. The two connections are for all of us together."""
+    global turn
+    turn = open(os.path.join(os.path.dirname(__file__), "../build/catalog/fetching"), "w"); fcntl.flock(turn, fcntl.LOCK_EX)
 
 def fetch(todo, done):
     lines = {}
@@ -36,7 +41,7 @@ def fetch(todo, done):
     done.put(None)
 
 def main(src, folder, beauty, follow):
-    taste = dict(np.load(beauty))
+    alone(); taste = dict(np.load(beauty))
     for d in ("small", "copies"): os.makedirs(f"{folder}/{d}", exist_ok=True)
     seen = {int(i) for f in glob.glob(folder + "/[0-9]*.npz") for i in np.load(f)["ids"]}
     model = SiglipVisionModel.from_pretrained(MODEL, dtype=torch.float16).to("mps").eval(); prepare = AutoImageProcessor.from_pretrained(MODEL)

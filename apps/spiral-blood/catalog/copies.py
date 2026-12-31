@@ -36,7 +36,8 @@ def main(shelf, look, out, *lists):
     with ThreadPoolExecutor(6) as pool: list(pool.map(local, want))
     print(f"{len(want)} wanted, {len(want) - len(ask)} were here, {len(ask)} to ask Commons for", flush=True)
     if not ask or "--here" in sys.argv: return
-    from look import fetch
+    from look import alone, fetch
+    alone()
     ask = set(ask); todo, done = queue.Queue(), queue.Queue(64); ended = got = 0
     for f in lists:
         for r in map(json.loads, open(f)):

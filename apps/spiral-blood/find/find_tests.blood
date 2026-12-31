@@ -79,8 +79,10 @@ test "a picture comes back with its credit, and the closest one first" {
         let broken = s.entry(3)
         let past = s.entry(4)
         let short = s.near([1.0], 3)
+        let alike = [s.alike(0, 0), s.alike(0, 2), s.alike(0, 1), s.alike(0, 9)]
         s.close()
         assert order == [0, 2, 1]
+        assert std.f32.abs(alike[0] - 1.0) < 0.001 && alike[1] > 0.99 && alike[2] < 0.1 && alike[3] == 0.0
         assert first == .Some(Entry { at: 0, source: "commons", id: "7", title: "A lake", by: "José", licence: "CC BY 4.0", width: 6000, height: 4000, name: "At dawn", focus_x: 0.25, focus_y: 0.6, group: "" })
         assert broken == .None && past == .None && short.is_empty()
     }
