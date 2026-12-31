@@ -2,8 +2,8 @@
 /// sees a file's name and never a search or a picture. `catalog/groups.py` makes them and holds the format.
 namespace engine
 
-/// The folder on the web the files are in. While it is empty nobody but Commons is asked.
-pub const PICTURES: str = ""
+/// The folder on the web the files are in. When it cannot be reached Commons is asked for each picture.
+pub const PICTURES: str = "https://pictures.spiralcc.tech"
 
 priv const GROUP: str = "SPGROUP1"
 priv const GROUP_LIMIT: u64 = 4_194_304

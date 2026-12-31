@@ -3,11 +3,11 @@ namespace mac
 test "a live answer, a redirect left alone, a size cap and a dead host" {
     provide { Cf, Ns, HttpSys } {
             provide { Http.Live } {
-                let ok = Http.send(Request { url: "https://wallhaven.cc/api/v1/search?purity=100" })?
+                let ok = Http.send(Request { url: "https://pictures.spiralcc.tech/0031f73ad66afa76838b0c9b834ba5d2" })?
                 assert ok.status == 200 && ok.body.len() > 1000
                 let moved = Http.send(Request { url: "https://www.github.com/" })?
                 assert moved.status == 301 && moved.location == "https://github.com/"
-                assert (try Http.send(Request { url: "https://wallhaven.cc/api/v1/search", limit: 100 })).err() == .Some(.TooLarge)
+                assert (try Http.send(Request { url: "https://pictures.spiralcc.tech/0031f73ad66afa76838b0c9b834ba5d2", limit: 100 })).err() == .Some(.TooLarge)
                 assert (try Http.send(Request { url: "https://nothing.invalid/" })).err() == .Some(.Offline)
             }
     }

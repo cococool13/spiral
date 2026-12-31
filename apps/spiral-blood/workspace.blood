@@ -1,4 +1,4 @@
 Workspace {
-    members: ["mac", "core", "engine", "resume", "paper", "words", "guard", "live", "install", "kit", "wall", "desk", "prefs", "app", "trial", "demo", "find", "stage", "sun", "strip"]
+    members: ["mac", "core", "engine", "resume", "paper", "words", "guard", "live", "install", "kit", "desk", "prefs", "app", "trial", "demo", "find", "stage", "sun", "strip"]
     toolchain: "0.0.25"
 }

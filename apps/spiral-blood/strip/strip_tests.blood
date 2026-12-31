@@ -267,3 +267,17 @@ priv fn shelf_in(from: Stock) -> str needs { std.sys.Fs } {
     shelf.close()
     folder
 }
+
+test "our real host hands over a group whole" {
+    provide { std.sys.Host, std.tasks.PoolTasks, mac.Cf, mac.Ns, mac.HttpSys } {
+        let t = std.test.TempDir.with_prefix("spiral")?
+        defer std.test.TempDir.close_quiet(move t)
+        provide { mac.Http.Live } {
+            provide { engine.Net.Live(t.path().clone()) } {
+                engine.Net.group(engine.PICTURES, "0031f73ad66afa76838b0c9b834ba5d2")?
+                assert engine.Net.thumbs_size() > 50_000
+                assert (try engine.Net.group(engine.PICTURES, "00000000000000000000000000000000")).is_err()
+            }
+        }
+    }
+}

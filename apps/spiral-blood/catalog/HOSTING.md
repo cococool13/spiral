@@ -1,21 +1,20 @@
 # Hosting the picture groups
 
-Nothing here is set up. `PICTURES` in `engine/groups.blood` is empty, so the app asks Commons for each picture.
-Prices and rules were read on 30 December 2026.
+Set up on 30 December 2026: bucket `spiral-pictures`, at `https://pictures.spiralcc.tech` (`PICTURES` in
+`engine/groups.blood`). `upload.py` sends what a shelf needs. Run it before that shelf ships.
+Prices and rules were read the same day.
 
-## What to make
+## What is there
 
 1. **An R2 bucket**, Standard storage, holding only the group files and `NOTICE.txt` from `pack.py`'s GROUPS folder.
 2. **A domain of its own on it**, such as `pictures.spiralcc.tech`. The `r2.dev` address has no cache. Leave `r2.dev` off.
-3. **Headers, set on each file at upload.** Groups: `Cache-Control: public, max-age=31536000, immutable` and
-   `Content-Type: application/octet-stream`. `NOTICE.txt`: `text/plain; charset=utf-8` and `max-age=3600`.
-4. **One cache rule** for that host: eligible for cache, edge time from the file's own header. It is needed because
-   Cloudflare caches by file ending and groups have none. Cache only good answers, so a 404 is not kept.
+3. **`Content-Type` set on each file at upload.** Groups: `application/octet-stream`. `NOTICE.txt`: `text/plain`.
+4. **One cache rule** for that host, all but `NOTICE.txt`: kept for a year at the edge and in the app, errors not
+   kept. It is needed because Cloudflare caches by file ending and groups have none.
 5. **Smart Tiered Cache** on, so one data centre near the bucket answers for the rest.
 6. **No Worker, no Logpush, no analytics script.** Check with `curl` that no bot challenge or cookie comes back.
    The app has no cookie jar, and a challenge would count as a damaged file.
-7. Put the address in `PICTURES`, without a slash at the end, and name the new host in Settings
-   (`prefs/settings_view.blood`, `prefs/view.blood`) and in `collection/app/privacy/page.tsx`, which say Commons only.
+7. Settings (`prefs/settings_view.blood`) and `collection/app/privacy/page.tsx` name the host. Put a new one there too.
 
 **Order:** upload new groups first, then ship the shelf that names them. Never change or delete a group, because
 older apps still ask for it. The exception is a picture that has to go: delete its file, purge its address from the

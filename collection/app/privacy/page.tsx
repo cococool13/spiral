@@ -11,24 +11,6 @@ export const metadata: Metadata = {
   openGraph: { ...OPEN_GRAPH, url: "/privacy/" },
 };
 
-const SOURCES = [
-  ["Wallhaven", "wallhaven.cc"],
-  ["NASA", "images-api.nasa.gov, images-assets.nasa.gov"],
-  ["ESA", "esawebb.org, esahubble.org"],
-  [
-    "Wikimedia Commons",
-    "commons.wikimedia.org, upload.wikimedia.org, thumb.wikimedia.org",
-  ],
-  ["Art Institute of Chicago", "api.artic.edu, www.artic.edu"],
-  [
-    "Cleveland Museum of Art",
-    "openaccess-api.clevelandart.org, openaccess-cdn.clevelandart.org",
-  ],
-  ["Rijksmuseum", "data.rijksmuseum.nl, id.rijksmuseum.nl, iiif.micr.io"],
-  ["Smithsonian", "api.si.edu, ids.si.edu"],
-  ["Bing daily", "www.bing.com"],
-] as const;
-
 export default function PrivacyPage() {
   return (
     <>
@@ -47,18 +29,18 @@ export default function PrivacyPage() {
             <h2>Wallpaper</h2>
             <div>
               <p>
-                Spiral asks a picture source when you browse, search, preview or apply.
-                Wallhaven, safe-for-work only, is the one it opens with. The others are
-                asked only after you pick them. Each source sees your IP address and your
-                search words.
+                Searches run on your computer, and your search words never leave it. The
+                small pictures come from <code>pictures.spiralcc.tech</code>, eight or so
+                to a file, so our host sees your IP address and the name of a file, not
+                what you searched for or picked. We keep no log of it.
               </p>
-              <ul className="my-5">
-                {SOURCES.map(([name, hosts]) => (
-                  <li key={name}>
-                    {name}: <code>{hosts}</code>
-                  </li>
-                ))}
-              </ul>
+              <p>
+                When you rest on a picture or set it, the full picture comes from
+                Wikimedia Commons: <code>commons.wikimedia.org</code>,{" "}
+                <code>upload.wikimedia.org</code> and <code>thumb.wikimedia.org</code>. It
+                sees your IP address and which picture that was. Small pictures come from
+                there too when our host does not answer.
+              </p>
               <p>
                 Spiral checks that a download is an image before it saves or applies it.
                 Thumbnails stay on your disk behind a cap you can see in Settings.
