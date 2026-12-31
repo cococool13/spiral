@@ -34,12 +34,11 @@ def main(shelf, folder):
     print(f"{len(have)} on the host, {len(todo)} to send", flush=True)
     def put(name):
         kind = "text/plain; charset=utf-8" if name == "NOTICE.txt" else "application/octet-stream"
-        for _ in range(3):
+        for wait in (10, 60, 300, 0):
             r = cf("put", name, "--file", f"{folder}/{name}", "--content-type", kind)
             if r.returncode == 0: return
-            time.sleep(5)
+            if wait: print(name, (r.stderr or r.stdout).strip()[:200], flush=True); time.sleep(wait)
         failed.append((name, (r.stderr or r.stdout)[:200]))
-        if len(failed) > 20: raise SystemExit
     with ThreadPoolExecutor(20) as pool:
         for k, _ in enumerate(pool.map(put, ["NOTICE.txt", *todo]), 1):
             if k % 500 == 0: print(k, "sent", flush=True)
