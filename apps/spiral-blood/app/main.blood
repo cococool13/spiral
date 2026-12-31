@@ -19,7 +19,7 @@ layer words.Keys.Vault: words.Keys needs { guard.License } {
 
 layer Visitor.Nobody: Visitor {
     fn here() -> bool { false }
-    fn step(mut _s: State, mut _r: ui.app.Runner<ui.app.Main, Msg>) {}
+    fn step(mut _s: State, mut _r: ui.app.Runner<ui.app.Main, Msg>, mut _band: Option<strip.Strip>) {}
 }
 
 /// The offline model has no key.

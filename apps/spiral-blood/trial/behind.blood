@@ -1,0 +1,125 @@
+/// `BEHIND=<picture>`: the band used from inside, for a Mac whose screen is locked. No pointer, no keys and
+/// no change to the desktop: the wallpaper is a stand-in that starts as that picture. `behind.py` writes one
+/// order at a time to `$TRIAL/do`, and `eyes.m` draws what the windows hold.
+namespace trial
+
+priv struct Orders {
+    folder: str
+    /// What is being typed, how much of it is, and how fast.
+    text: str = "", sent: u64 = 0, least: u64 = 0, most: u64 = 0, next: u64 = 0
+    /// Since when a band is waited for.
+    since: u64
+    begun: bool = false
+    undo: u64 = 0
+}
+
+priv fn orders(folder: str) -> std.sync.Mutex<Orders> needs { std.sys.Clock } { std.sync.Mutex.new(Orders { folder: folder.clone(), since: std.sys.Clock.now() }) }
+
+pub layer app.Visitor.Orders(move folder: str): app.Visitor needs { ui.WindowHost, strip.Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let now: std.sync.Mutex<Orders> = orders(folder)
+    fn here() -> bool { true }
+    fn step(mut s: app.State, mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut band: Option<strip.Strip>) {
+        if move band.take() is .Some(b) {
+            if now.with({ mut o => o.step(mut b) }) { s.prefs.quit = true }
+            band = .Some(move b)
+        } else if (std.sys.Fs.read_text(std.path.join(folder, "do")) catch { _ => "" }).trim() == "continue" {
+            std.sys.Fs.remove(std.path.join(folder, "do")) catch { _ => {} }
+            press(mut s, mut r, .Prefs { m: .Continue })
+        }
+    }
+}
+
+/// True when it was told to quit.
+priv fn Orders.step(mut o: Orders, mut b: strip.Strip) -> bool needs { strip.Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let now = std.sys.Clock.now()
+    if o.sent < o.text.len() {
+        strip.nudge()
+        if now < o.next { return false }
+        o.sent += 1
+        o.next = now + (o.least + o.sent * 37 % (o.most - o.least + 1)) * 1_000_000
+        b.write(o.text[..o.sent])
+        b.act(.Typed)
+        o.since = now
+        o.begun = false
+        if o.sent == o.text.len() { say("typed") }
+        return false
+    }
+    if o.undo != 0 {
+        strip.nudge()
+        if now < o.undo { return false }
+        o.undo = 0
+        say("undo, being cut: ${b.busy()}")
+        b.act(.Back)
+    }
+    if o.since != 0 {
+        let part = b.laid()
+        if part > 0.0 && !o.begun {
+            say("first ${(now - o.since) / 1_000_000}")
+            o.begun = true
+        }
+        if part > 0.9 {
+            say("laid ${(now - o.since) / 1_000_000}")
+            o.since = 0
+        }
+    }
+    let path = std.path.join(o.folder, "do")
+    let order = std.sys.Fs.read_text(path) catch { _ => return false }
+    std.sys.Fs.remove(path) catch { _ => {} }
+    let words = order.trim().split(" ")
+    match words[0] {
+        // `type <least> <most ms between letters> <text>`
+        "type" => {
+            o.text = order.trim()[words[0].len() + words[1].len() + words[2].len() + 3..].clone()
+            o.sent = 0
+            o.least = ((try std.num.parse_i64(words[1])).ok() ?? 0).to_u64()
+            o.most = ((try std.num.parse_i64(words[2])).ok() ?? 0).to_u64()
+            o.next = 0
+            strip.nudge()
+        }
+        "left" => b.act(.Left), "right" => b.act(.Right), "up" => b.act(.Up), "down" => b.act(.Down)
+        "return" => b.act(.Return), "escape" => b.act(.Escape), "back" => b.act(.Back), "reopen" => b.act(.Reopen)
+        // `undo <ms>`: a click, and Command+Z that long after it.
+        "undo" => {
+            b.act(.Return)
+            o.undo = now + ((try std.num.parse_i64(words[1])).ok() ?? 0).to_u64() * 1_000_000
+        }
+        "move" => b.act(.Move), "click" => b.act(.Click)
+        "quit" => return true
+        _ => say("no such order: $order")
+    }
+    false
+}
+
+/// The screens there are, each with the stand-in picture. `$TRIAL/desk` names what the first shows.
+pub layer mac.Desktop.Painted(move folder: str, under: str): mac.Desktop needs { mac.Desktop, std.sys.Fs } {
+    let now: std.sync.Mutex<Vec<mac.Screen>> = painted(folder, under)
+    fn capture() -> Vec<mac.Screen> { now.with({ mut s => s.clone() }) }
+    fn set(_path: str, _fit: mac.Fit) -> u64 fails { mac.Refused } { fail mac.Refused { screen: "unused" } }
+    fn restore(screens: [mac.Screen]) -> u64 fails { mac.Refused } {
+        now.with({ mut s => {
+            for i in 0..s.len() {
+                let .Some(at) = mac.match_screen(screens, s[i].name, i) else { continue }
+                s[i] = mac.Screen { name: s[i].name.clone(), index: i, ..screens[at].clone() }
+            }
+            hang(folder, s)
+        } })
+        screens.len()
+    }
+    fn largest() -> Option<mac.Pixels> { mac.Desktop.largest() }
+}
+
+priv fn hang(folder: str, all: [mac.Screen]) needs { std.sys.Fs } {
+    if !all.is_empty() { std.sys.Fs.write(std.path.join(folder, "desk"), std.bytes.of_str(all[0].path)) catch { _ => {} } }
+}
+
+priv fn painted(folder: str, under: str) -> std.sync.Mutex<Vec<mac.Screen>> needs { mac.Desktop, std.sys.Fs } {
+    let all = mac.Desktop.capture().map({ s => mac.Screen { name: s.name.clone(), index: s.index, path: under.clone(), scaling: .Some(3), clipping: .Some(true) } })
+    hang(folder, all)
+    std.sync.Mutex.new(move all)
+}
+
+/// macOS's own list is neither read nor written.
+pub layer stage.Choice.Unread: stage.Choice {
+    fn read() -> Option<Vec<u8>> { .None }
+    fn write(_bytes: [u8]) fails { std.sys.IoError } {}
+}

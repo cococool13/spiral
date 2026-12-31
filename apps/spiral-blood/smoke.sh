@@ -1,6 +1,7 @@
 #!/bin/sh
 # One visit in the real app: first run, the band on the real desktop, resume, Settings. trial/visit.py
 # moves the real pointer, so nobody may be at the Mac. SHELF holds words.bin and shelf.bin. Captures land in build/trial.
+# While the Mac is locked, trial/behind.py uses the band from inside instead, with a stand-in for the desktop.
 set -e
 cd "$(dirname "$0")"
 node brand.mjs
