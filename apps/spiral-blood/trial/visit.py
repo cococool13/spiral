@@ -395,6 +395,51 @@ def parting(h):
     h.check("and undid one click", not h.same()); h.key(Z, CMD); ok, _ = h.until(h.same, 8); h.check("Command+Z undoes the other", ok)
 
 
+def painting(h):
+    """`APP=<Spiral.app>`: the living painting goes up, makes way for a picture, and comes down, with nothing between."""
+    band, mid, y = low(h); spot = (band["x"] + 40, band["y"] + 300, 240, 150)
+    def live(): return int((subprocess.run(["pgrep", "-x", "Spiral Live"], capture_output=True, text=True).stdout.split() or [0])[0])
+    def up():
+        pid = live(); w = next((w for w in windows(pid) if w["layer"] < 0), None) if pid else None
+        return w if w and all(a > 250 for a in pixels(w["x"] + 400, w["y"] + 400, 64, 1, w["id"])[3::4]) else None
+    def again(): h.move(mid - 900, band["y"] + band["h"] - 40, 4); h.move(mid - 900, band["y"] + band["h"] + 400, 6); h.until(h.band); time.sleep(.6); h.move(mid, band["y"] - 200, 6)
+    def hang():
+        h.move(mid + 62, band["y"] + band["h"] - 232, 6); h.click()
+        return h.until(up, 8)
+    if live(): sys.exit("Spiral Live runs already")
+    h.move(mid, band["y"] - 200); h.shoot("glass")
+    w, ms = hang(); h.check(f"one click hung the painting after {ms:.0f} ms", w)
+    if not w: return
+    time.sleep(1); h.shoot("painting", w); h.check("macOS keeps the old wallpaper", h.same())
+    again(); h.shoot("glass-painted")
+    h.move(mid - 200, y, 8, .004); h.until(h.desk); time.sleep(.5)
+    before = time.time(); h.click(); frames = film(h, 5, *spot); names = kept(h)
+    h.check("a picture was kept instead, and the painting is down", names and not up())
+    light = [sum(f[1::4]) / (len(f) // 4) for _, f in frames]
+    jumps = [(round(frames[i][0] - before, 2), round(light[i - 1]), round(light[i])) for i in range(1, len(light) - 1) if abs(light[i] - light[i - 1]) > 6]
+    h.check(f"no flash in {len(frames)} frames of it {jumps}", not jumps)
+    again(); h.key(Z, CMD); ok, ms = h.until(h.same, 8); h.check(f"Command+Z put the old desktop back after {ms:.0f} ms", ok)
+    time.sleep(.8); h.shoot("glass-after")
+    w, ms = hang(); h.check(f"it hung again after {ms:.0f} ms", w)
+    again(); h.key(Z, CMD); gone, ms = h.until(lambda: not live(), 8); h.check(f"Command+Z took it down after {ms:.0f} ms", gone)
+    h.check("and the old wallpaper is there", h.same())
+
+
+def undo(h):
+    """How long after Command+Z the old wallpaper is really on the screen. For one of Apple's moving ones the glass stays a second (`DRAWN_NS`) and fades."""
+    band, mid, y = low(h); spot = (band["x"] + 40, band["y"] + 60, 200, 1); plain = pixels(*spot)
+    for i in range(3):
+        pick(h, mid - 200 + i * 300, y, band); h.until(lambda: kept(h) and not h.band(), 8); time.sleep(2.5)
+        h.move(mid - 900, band["y"] + band["h"] - 40, 4); h.move(mid - 900, band["y"] + band["h"] + 400, 6); h.until(h.band); time.sleep(.6); h.move(mid, band["y"] - 200, 6); time.sleep(.3)
+        if pixels(*spot) == plain: h.check("the kept picture is on the screen", False)
+        h.key(Z, CMD); t = time.time(); looks = []
+        while time.time() - t < 6 and (now := pixels(*spot)) != plain:
+            if not looks or looks[-1][1] != now: looks.append((round((time.time() - t) * 1000), now))
+            h.mine(); time.sleep(.004)
+        took = (time.time() - t) * 1000
+        h.check(f"the old wallpaper was drawn {took:.0f} ms after Command+Z; it changed at {[l[0] for l in looks][:12]}", took < 1600); time.sleep(.8)
+
+
 def slow(h):
     """`NET=slow`: a click on a picture only a small copy of is here, and the band back before the rest is."""
     band, mid, y = low(h); pick(h, mid - 200, y, band); at = time.time()

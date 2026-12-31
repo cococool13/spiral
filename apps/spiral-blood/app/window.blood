@@ -18,6 +18,14 @@ priv fn work(h: Home, move job: Job) -> Option<Done> needs { strip.Sys, stage.Sy
         .Prefs { j } => prefs.work(h.here, move j).map({ move d => .Prefs { d } })
         .Resume => { let _ = (try pin.resume()).ok(); .None }
         .Follow { picture } => { pin.follow(picture, .Fill); .None }
+        .Easel { what } => {
+            let was = pin.hanging().is_some()
+            let why = try {
+                match what { .Look => {}, .Hang => pin.hang(PAINTING)?, .TakeDown => pin.take_down()? }
+                ""
+            } catch { e => e.text() }
+            .Some(.Hung { what, was, up: pin.hanging().is_some(), why })
+        }
     }
 }
 
@@ -29,6 +37,9 @@ pub service Visitor {
     fn step(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, mut band: Option<strip.Strip>)
 }
 
+/// The one that ships, in `Resources/paintings`.
+priv const PAINTING: str = "wheat-field"
+
 /// How long a picture that was clicked may hold Spiral open after it was told to quit.
 priv const LAST_NS: u64 = 16_000_000_000
 
@@ -36,6 +47,7 @@ priv const LAST_NS: u64 = 16_000_000_000
 pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage.Choice, mac.DesktopSys, mac.DropSys, ui.WindowHost, ui.desktop.Host, paper.Sys, paper.ReadSys, paper.ScanSys, press.Sys, guard.License, guard.Vault, guard.BundleSys, live.Helper, live.LoginItem, engine.Net, mac.Http, mac.Desktop, mac.Cf, mac.Ns, mac.PictureSys, mac.BellSys, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let root = h.here.places.root.clone()
     let watched = Visitor.here()
+    let easel = std.sys.Fs.exists(guard.helper_app(h.here.app)) ?? false
     let settings = prefs.open(h.here)
     // After the settings, which look at the old folder to learn what was used.
     let _ = (try guard.adopt(h.here.places)).ok()
@@ -95,7 +107,7 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage
                         }
                     }
                     b.enter()
-                    b.run(strip.Around { settings: if s.prefs.update_ready().is_empty() { "Settings" } else { s.prefs.update_ready() } })
+                    b.run(strip.Around { settings: if s.prefs.update_ready().is_empty() { "Settings" } else { s.prefs.update_ready() }, easel })
                     match b.wish.take() {
                         .Some(.Resume) => tell(mut s, .Open { tool: .Resume })
                         .Some(.Settings) => tell(mut s, .Settings)
@@ -139,6 +151,10 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage
                         band = .Some(move b)
                     }
                     .Desk { d } => desk.settle(move d, mut s.desk)
+                    .Hung { what, was, up, why } => if move band.take() is .Some(b) {
+                        b.hung(what, was, up, why)
+                        band = .Some(move b)
+                    }
                     .Prefs { d } => if d is .Art { .. } { later.push(move d) } else { prefs.settle(move d, mut s.prefs) }
                 }
             }
@@ -150,6 +166,7 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage
                 s.weigh(mut b)
                 for a in move std.mem.take(mut b.asks) { let _ = asks.send(move a) }
                 for j in move std.mem.take(mut b.outbox) { let _ = jobs.send(.Strip { j: move j }) }
+                if b.easel.take() is .Some(what) { let _ = jobs.send(.Easel { what }) }
                 if b.applied > applied {
                     applied = b.applied
                     s.prefs.note(.WallpaperApplied)
@@ -184,10 +201,12 @@ pub fn run(h: Home, bell: mac.Bell) needs { Visitor, strip.Sys, stage.Sys, stage
             while (b.busy() || b.holds() && s.prefs.license.is_none()) && std.sys.Clock.now() - told < LAST_NS {
                 b.run(strip.Around { settings: "" })
                 for j in move std.mem.take(mut b.outbox) { let _ = jobs.send(.Strip { j: move j }) }
+                if b.easel.take() is .Some(what) { let _ = jobs.send(.Easel { what }) }
                 while done.try_recv() is .Ok(answer) {
                     match move answer {
                         .Strip { d } => b.take(move d)
                         .Prefs { d } => prefs.settle(move d, mut s.prefs)
+                        .Hung { what, was, up, why } => b.hung(what, was, up, why)
                         .Desk { .. } => {}
                     }
                 }
