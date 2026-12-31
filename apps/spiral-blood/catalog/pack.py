@@ -13,7 +13,7 @@ width, height, name, and the subject's place across and down in thousandths, spl
 """
 import glob, json, os, shutil, struct, sys
 import numpy as np
-import groups
+import groups, same
 from names import name
 from sources import item, of
 
@@ -22,15 +22,22 @@ SHIPPED = 96     # two screenfuls on the widest screen, several on a laptop: 3 M
 SAME = 0.965     # how alike two pictures are when they are one, or two shots of one moment
 WIDE = 3840      # what fills a large screen; a museum's own file has to be this wide
 
-def once(v, wide):
+def once(v, wide, ids, folder):
     """Which of `v`, best first, are not like a better one. Of two that are alike, the file that fills a screen stands in."""
-    keep = np.ones(len(v), bool); at = np.arange(len(v)); wide = np.minimum(wide, WIDE)
+    keep = np.ones(len(v), bool); at = np.arange(len(v)); wide = np.minimum(wide, WIDE); new = np.array([of(i) != "commons" for i in ids])
+    path = lambda n: f"{folder}/small/{ids[n]}.jpg"
     for a in range(0, len(v), 1024):
         near = v[a:a + 1024] @ v[:a + 1024].T
         for n in range(len(near)):
             k = a + n; like = near[n, :k] * keep[:k]
-            if not k or like.max() <= SAME: continue
-            keep[k] = False; j = int(like.argmax())
+            if not k: continue
+            j = int(like.argmax())
+            if like[j] <= SAME:
+                # The same work from two places is less alike than that, so a museum's picture gets a closer look.
+                some = np.flatnonzero((like > same.NEAR) & (new[k] | new[:k])); some = some[np.argsort(-like[some])][:40]
+                j = next((int(x) for x in some if same.same(path(at[x]), path(k))), None)
+                if j is None: continue
+            keep[k] = False
             if wide[k] > wide[at[j]]: at[j] = k
     return at[keep]
 
@@ -56,7 +63,7 @@ def main(folder, way, beauty, fit, copies, packed, out, *lists):
     f = np.load(fit); spot = {i: (x, y) for i, x, y, ok in zip(f["ids"].tolist(), f["x"], f["y"], f["fit"]) if ok}
     keep = np.array([i in spot for i in ids.tolist()]); ids, v, d = ids[keep], v[keep], d[keep]
     b = np.load(beauty); s = np.clip((v @ b["way"] + b["off"]) / 3, 0, 1)
-    order = np.argsort(-s, kind="stable"); order = order[s[order] >= LEAST]; good = len(order); order = order[once(v[order], np.array([rows[i]["w"] for i in ids[order].tolist()]))]
+    order = np.argsort(-s, kind="stable"); order = order[s[order] >= LEAST]; good = len(order); order = order[once(v[order], np.array([rows[i]["w"] for i in ids[order].tolist()]), ids[order].tolist(), folder)]
     print(len(ids), "to choose from,", good, "good,", good - len(order), "of them again")
     ids, d, s = ids[order], d[order], s[order]
     clip = np.quantile(np.abs(d), 0.9995); q = np.clip(np.round(d / clip * 127), -127, 127).astype(np.int8)
