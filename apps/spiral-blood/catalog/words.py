@@ -1,11 +1,13 @@
 """Trains the small model that reads a search on the Mac.
 
-    words.py teach OUT.npz N          reads N captions with the big model (SigLIP 2, Apache 2.0)
-    words.py train TAUGHT.npz LOOK_FOLDER FIT.npz OUT.bin
+    words.py teach OUT.npz N                  reads N captions with the big model (SigLIP 2, Apache 2.0)
+    words.py teach-names OUT.npz LIST.jsonl...  reads what Commons calls places, artists and things, and famous.txt
+    words.py train TAUGHT.npz,TAUGHT.npz... LOOK_FOLDER FIT.npz OUT.bin
 
 The small model learns to put the good pictures (FIT.npz has their ids) in the order the big one does, in
 their own strongest directions.
-Captions: Conceptual Captions, "may be freely used for any purpose" (Google LLC).
+Captions: Conceptual Captions, "may be freely used for any purpose" (Google LLC). They have every proper name
+taken out, so names are taught apart.
 
 It has no word list. A word is the sum of what its letters hash to, so it reads misspellings and
 words it never saw, and Blood can run it with nothing but arithmetic.
@@ -83,6 +85,40 @@ def teach(out, n):
         if i % 25600 == 0: print(i, f"{i/(time.time()-start):.0f} a second", flush=True)
     np.savez(out, t=np.array(c), v=np.concatenate(v))
 
+KEEPING = re.compile(r"(?i)\d{3}|^(cc|pd|gfdl|self|files?|images?|media|photos? |pictures? |taken|quality|featured|valued|author|pages|with |all |creative|exif|public domain|iso |f-number|lens|canon|nikon|sony)|wiki|flickr|licen[cs]e|template|upload|taken with|by user|photographs by|needing|metadata|geograph|cropped|unsplash|unidentified|commons|bot\b")
+
+def slip(rng, t):
+    """A slip of the finger: a letter lost, doubled, swapped with the next, or wrong."""
+    at = [i for i in range(1, len(t) - 1) if t[i].isalpha()]
+    if len(at) < 3: return t
+    i = int(rng.choice(at)); k = rng.integers(4)
+    return t[:i] + (t[i + 1:], t[i] + t[i:], t[i + 1] + t[i] + t[i + 2:], chr(97 + rng.integers(26)) + t[i + 1:])[k]
+
+def teach_names(out, *lists):
+    from collections import Counter
+    rng = np.random.default_rng(11); count = Counter()
+    for f in lists:
+        for r in map(json.loads, open(f)):
+            for c in {c.strip() for c in r["cats"].split("|")}:
+                if not c or len(c) > 70 or KEEPING.search(c): continue
+                count[c] += 1
+                # "Boulders in Yosemite National Park" also names the park.
+                for part in re.split(r" (?:in|of|by|at|from|on|near) (?:the )?| \(|\)", c)[1:]:
+                    if len(part) > 3: count[part] += 1
+    said = [c for c, n in count.most_common(260000) if n > 1]
+    famous = [n for l in open(__file__.replace("words.py", "famous.txt")).read().splitlines() for n in l.split("|")]
+    ways = ["{}", "{}", "{} at night", "{} in autumn", "{} in winter", "{} in the rain", "{} in fog", "{} at sunrise", "{} at sunset", "a painting of {}", "a painting by {}", "{} painting", "in the style of {}", "{} from above", "a quiet morning in {}", "{} wallpaper", "old {}", "{} landscape", "{} in spring", "{} skyline"]
+    meant = said + [w.format(n) for n in famous for w in ways] * 4
+    meant += [w.format(n) for n in (said[i] for i in rng.integers(0, 20000, 60000)) for w in (ways[rng.integers(2, len(ways))],)]
+    typed = list(meant)
+    for i in rng.permutation(len(meant))[:len(meant) // 5]: typed[i] = slip(rng, meant[i])
+    # What was meant is what the big model reads; what was typed is what the small one sees.
+    once = sorted(set(meant)); place = {t: i for i, t in enumerate(once)}; ask = big(); v = []; start = time.time()
+    for i in range(0, len(once), 256):
+        v.append(ask(once[i:i + 256]))
+        if i % 51200 == 0: print(i, len(once), f"{i/(time.time()-start):.0f} a second", flush=True)
+    np.savez(out, t=np.array(typed), v=np.concatenate(v)[[place[m] for m in meant]])
+
 def directions(folder, fit, k):
     f = [np.load(p) for p in sorted(glob.glob(folder + "/[0-9]*.npz"))]; good = np.load(fit)["ids"]
     v = np.concatenate([p["v"][np.isin(p["ids"], good)] for p in f]).astype(np.float32)
@@ -90,7 +126,7 @@ def directions(folder, fit, k):
     return v, mean, d[:k]
 
 def train(taught, folder, fit, out, dims=384, steps=60000, size=512):
-    d = np.load(taught); texts, t = d["t"], d["v"].astype(np.float32)
+    d = [np.load(f) for f in taught.split(",")]; texts = np.concatenate([f["t"] for f in d]); t = np.concatenate([f["v"] for f in d]).astype(np.float32)
     pictures, mean, way = directions(folder, fit, dims); small = (pictures - mean) @ way.T
     want = t @ way.T; want /= np.linalg.norm(want, axis=1, keepdims=True)
     x = torch.tensor(read(texts)); goal = torch.tensor(want); held = 4000
@@ -136,4 +172,5 @@ def write(m, out):
 
 if __name__ == "__main__":
     if sys.argv[1] == "teach": teach(sys.argv[2], int(sys.argv[3]))
+    elif sys.argv[1] == "teach-names": teach_names(*sys.argv[2:])
     else: train(*sys.argv[2:6])
