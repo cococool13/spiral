@@ -18,7 +18,7 @@ priv const PAUSE: u64 = 125_000_000
 priv const STAY: u64 = 250_000_000
 pub const GETTERS: u64 = 6
 
-/// Where the band's pictures come from, besides Commons.
+/// Where the band's pictures come from, besides their own sources.
 pub struct Stock {
     /// Spiral's data folder.
     pub root: str
@@ -54,7 +54,7 @@ pub enum Job {
 
 pub enum Done {
     Found { turn: u64, shots: Vec<Shot> }
-    /// `asked` when Commons had to be.
+    /// `asked` when its own source had to be.
     Small { at: u64, path: str, tile: Option<mac.Obj>, code: str, asked: bool }
     Large { at: u64, width: u64, path: str, code: str }
     Stage { shot: Shot, what: Cutting, grade: Grade, done: stage.Done }
@@ -250,7 +250,7 @@ pub fn Here.look(from: Stock) -> Here needs { std.sys.Fs } {
 priv fn names(folder: str, after: str) -> Map<str, str> needs { std.sys.Fs } {
     let out: Map<str, str> = Map.new()
     for f in std.sys.Fs.list(folder) ?? [] {
-        if f.name.starts_with("c-") { if (try f.name.find(after)) is .Ok(end) { out.insert(f.name[..end].clone(), std.path.join(folder, f.name)) } }
+        if f.name.len() > 2 && f.name.byte(1) == '-' { if (try f.name.find(after)) is .Ok(end) { out.insert(f.name[..end].clone(), std.path.join(folder, f.name)) } }
     }
     out
 }
@@ -273,19 +273,19 @@ priv fn gather(shelf: find.Shelf, here: Here, all: [u64], most: u64) -> Vec<Shot
         if out.len() == most { break }
         let .Some(e) = shelf.entry(at) else { continue }
         if !fits(e) { continue }
-        let id = "c-${e.id}"
-        out.push(Shot { at, small: here.small.get_str(id) ?? "", large: here.large.get_str(id) ?? "", huge: here.huge.get_str(id) ?? "", id, title: e.title, name: core.plain_text(e.name, 72), by: e.by, licence: e.licence, width: e.width, height: e.height, focus_x: e.focus_x, focus_y: e.focus_y, group: e.group })
+        let id = core.origins.item_id((try std.num.parse_u64(e.id)).ok() ?? 0)
+        out.push(Shot { at, small: here.small.get_str(id) ?? "", large: here.large.get_str(id) ?? "", huge: here.huge.get_str(id) ?? "", id, source: e.source, title: e.title, name: core.plain_text(e.name, 72), by: e.by, licence: e.licence, width: e.width, height: e.height, focus_x: e.focus_x, focus_y: e.focus_y, group: e.group })
     }
     out
 }
 
 priv fn Shot.item(s: Shot, width: u64) -> core.Item {
-    let url = core.commons.file_url(s.title, width, s.width)
+    let url = core.origins.file_url(s.source, s.title, width, s.width)
     core.Item { id: s.id.clone(), resolution: "${s.width}x${s.height}", thumb_small: url.clone(), thumb_large: url.clone(), full: url, title: if s.name.is_empty() { .None } else { .Some(s.name.clone()) }, credit: .Some(s.credit()) }
 }
 
 pub fn Shot.picture(s: Shot, preview: str) -> stage.Picture {
-    stage.Picture { preview: preview.clone(), width: s.width, height: s.height, focus_x: s.focus_x, focus_y: s.focus_y, maker: s.by.clone(), licence: s.licence.clone(), page: core.commons.page_url(s.title) }
+    stage.Picture { preview: preview.clone(), width: s.width, height: s.height, focus_x: s.focus_x, focus_y: s.focus_y, maker: s.by.clone(), licence: s.licence.clone(), page: s.page() }
 }
 
 /// One job, on any thread but the main one.

@@ -1,6 +1,18 @@
-/// Whether Commons answers, and how long to leave it alone when it does not.
+/// Whether each source answers, and how long to leave it alone when it does not. The others go on.
 namespace strip
 
+/// What is known of every source that was asked, by its id.
+pub struct Phones { of: Map<str, Calls> = Map.new() }
+
+pub fn Phones.at(p: Phones, source: str) -> Calls { p.of.lookup_str(source) ?? Calls {} }
+pub fn Phones.hear(mut p: Phones, source: str, code: str, now: u64) -> bool {
+    let c = p.at(source)
+    let poor = c.hear(code, now)
+    p.of.insert(source.clone(), c)
+    poor
+}
+
+@derive(Eq, Show)
 pub struct Calls {
     /// Why nobody can be asked for pictures now, or empty.
     pub why: str = ""
@@ -45,12 +57,13 @@ pub fn Calls.room(c: Calls, out: u64, now: u64) -> u64 {
     if now < c.until || out > 0 { 0 } else { 1 }
 }
 
-pub fn Calls.line(c: Calls) -> str {
+/// `whose` is who was asked.
+pub fn Calls.line(c: Calls, whose: str) -> str {
     match c.why {
         "" => ""
         "offline" => "No connection"
-        "rate_limited" => "Wikimedia Commons asked for a short rest"
+        "rate_limited" => "$whose asked for a short rest"
         "disk" => "The disk is full"
-        _ => "Wikimedia Commons is not answering"
+        _ => "$whose is not answering"
     }
 }

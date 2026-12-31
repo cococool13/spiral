@@ -16,12 +16,13 @@ SIZE = 8
 FRONT = 600  # what the band opens on (MOST in strip/work.blood), kept together in its own order
 NONE = 0xFFFFFFFF
 
-NOTICE = """These files hold small copies of pictures from Wikimedia Commons, for the search in Spiral
-(https://spiralcc.tech). Each copy was made smaller and saved again as WebP. Nothing else was changed.
+NOTICE = """These files hold small copies of pictures from Wikimedia Commons, museums and observatories,
+for the search in Spiral (https://spiralcc.tech). Each copy was made smaller and saved again as WebP. Of some paintings the
+paper or canvas edge around them was left off. Nothing else was changed.
 
 Every picture belongs to its maker and is shared under its own licence: CC0, public domain, CC BY or
 CC BY-SA. Each group file starts with a list of its pictures: title, maker, licence, the licence's address and
-the picture's page on Commons. For pictures in files of their own, that list ends this notice. The licence of a picture covers its copy here too. Spiral adds no terms and claims
+the picture's own page. For pictures in files of their own, that list ends this notice. The licence of a picture covers its copy here too. Spiral adds no terms and claims
 no rights. The makers do not endorse Spiral, and the pictures come without warranty.
 
 CC BY      https://creativecommons.org/licenses/by/4.0/     (and /1.0/, /2.0/, /2.5/, /3.0/)

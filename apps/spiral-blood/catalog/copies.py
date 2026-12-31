@@ -35,6 +35,7 @@ def main(shelf, look, out, *lists):
         save(image.convert("RGB"), f"{out}/{i}.webp")
     with ThreadPoolExecutor(6) as pool: list(pool.map(local, want))
     print(f"{len(want)} wanted, {len(want) - len(ask)} were here, {len(ask)} to ask Commons for", flush=True)
+    if away := [i for i in ask if i >> 31]: print(len(away), "are not from Commons: look.py --raw makes those"); ask = [i for i in ask if not i >> 31]
     if not ask or "--here" in sys.argv: return
     from look import alone, fetch
     alone()

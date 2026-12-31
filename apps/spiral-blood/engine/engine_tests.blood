@@ -933,12 +933,13 @@ test "a group puts its pictures with the others, counted, and asks for nothing b
         let t = std.test.TempDir.with_prefix("spiral")?
         defer std.test.TempDir.close_quiet(move t)
         let root = t.path()
-        let (name, bytes) = grouped([7, 8])
+        let (name, bytes) = grouped([7, 8, 2214638517])
         provide { mac.Http.Table([(OURS, mac.Response { status: 200, body: bytes })]) } {
             provide { engine.Net.Live(root.clone()) } {
                 assert bring_code(name) == "ok"
+                assert engine.find(engine.thumbs(root), "g-2214638517.lg").is_some()
                 assert engine.find(engine.thumbs(root), "c-7.lg").is_some() && engine.find(engine.thumbs(root), "c-8.lg").is_some()
-                assert engine.Net.thumbs_size() == 16
+                assert engine.Net.thumbs_size() == 24
             }
             assert Asked.urls() == ["$OURS/$name"]
         }

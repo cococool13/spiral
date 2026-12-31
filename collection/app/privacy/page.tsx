@@ -35,11 +35,17 @@ export default function PrivacyPage() {
                 what you searched for or picked. We keep no log of it.
               </p>
               <p>
-                When you rest on a picture or set it, the full picture comes from
-                Wikimedia Commons: <code>commons.wikimedia.org</code>,{" "}
-                <code>upload.wikimedia.org</code> and <code>thumb.wikimedia.org</code>. It
-                sees your IP address and which picture that was. Small pictures come from
-                there too when our host does not answer.
+                When you rest on a picture or set it, the full picture comes from whoever
+                shares it: Wikimedia Commons (<code>commons.wikimedia.org</code>,{" "}
+                <code>upload.wikimedia.org</code> and <code>thumb.wikimedia.org</code>),
+                the National Gallery of Art (<code>api.nga.gov</code>), The Met (
+                <code>images.metmuseum.org</code> and <code>images2.metmuseum.org</code>),
+                Getty (<code>media.getty.edu</code>), the Yale Center for British Art (
+                <code>images.collections.yale.edu</code>), the Finnish National Gallery (
+                <code>kokoelma.kansallisgalleria.fi</code>), ESA (
+                <code>cdn.esahubble.org</code> and <code>cdn.esawebb.org</code>) or ESO (
+                <code>cdn.eso.org</code>). That one sees your IP address and which picture
+                it was. Small pictures come from there too when our host does not answer.
               </p>
               <p>
                 Spiral checks that a download is an image before it saves or applies it.

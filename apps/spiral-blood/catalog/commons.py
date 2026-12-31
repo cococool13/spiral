@@ -8,7 +8,7 @@ Keeps to Wikimedia's robot policy: one list request at a time and under 200 a mi
 import gzip, html, json, os, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 API = "https://commons.wikimedia.org/w/api.php"
-AGENT = {"User-Agent": "SpiralCatalog/1.0 (+https://spiralcc.tech)", "Accept-Encoding": "gzip"}
+AGENT = {"User-Agent": "SpiralCatalog/1.0 (https://spiralcc.tech)", "Accept-Encoding": "gzip"}
 FREE = re.compile(r"^(cc0|cc-zero|pd|public domain|cc[- ]by(-sa)?[- ]\d)", re.I)
 asked = 0.0
 gate = threading.Event(); gate.set()

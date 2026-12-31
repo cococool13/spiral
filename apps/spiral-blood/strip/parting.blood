@@ -56,7 +56,7 @@ pub fn Parting.show(mut p: Parting, shot: Shot, desk: Desk, now: u64) needs { Sy
         let wide = std.f64.ceil(Sys.size(words).width) + 20.0
         Sys.title(p.credit, words)
         mac.Cf.release(words)
-        Sys.set_label(p.credit, mac.string("${shot.spoken()}. Opens its page on Wikimedia Commons"))
+        Sys.set_label(p.credit, mac.string("${shot.spoken()}. Opens its page at ${shot.house()}"))
         let first = std.f64.ceil(Sys.wants(p.back).width) + 20.0
         let all = first + wide + 16.0
         p.spot = mac.rect(std.f64.round(desk.free.origin.x + (desk.free.size.width - all) / 2.0), desk.free.origin.y + PILL_Y, all, PILL)

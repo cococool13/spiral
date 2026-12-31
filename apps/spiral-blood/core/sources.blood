@@ -25,7 +25,7 @@ pub struct Source {
     pub own_key: bool = false
 }
 
-pub const SOURCES: [Source; 9] = [
+pub const SOURCES: [Source; 15] = [
     // Wallhaven allows 45 a minute; stay under it.
     Source {
         id: "wallhaven", letter: 'w', name: "Wallhaven", rate: Rate { requests: 40 }
@@ -73,6 +73,36 @@ pub const SOURCES: [Source; 9] = [
         id: "rijks", letter: 'r', name: "Rijksmuseum", rate: Rate { requests: 30 }
         hosts: [Host { name: "data.rijksmuseum.nl" }, Host { name: "id.rijksmuseum.nl" }, Host { name: "iiif.micr.io" }]
         licence: "Public-domain paintings from the Rijksmuseum."
+    }
+    Source {
+        id: "nga", letter: 'g', name: "National Gallery of Art", rate: Rate { requests: 30 }
+        hosts: [Host { name: "api.nga.gov" }]
+        licence: "Open access images, released CC0 by the National Gallery of Art, Washington."
+    }
+    Source {
+        id: "met", letter: 't', name: "The Metropolitan Museum of Art", rate: Rate { requests: 30 }
+        hosts: [Host { name: "images.metmuseum.org" }, Host { name: "images2.metmuseum.org" }]
+        licence: "Open Access works, released CC0 by The Metropolitan Museum of Art."
+    }
+    Source {
+        id: "getty", letter: 'j', name: "Getty Museum", rate: Rate { requests: 30 }
+        hosts: [Host { name: "media.getty.edu" }]
+        licence: "CC0. Digital images courtesy of Getty's Open Content Program."
+    }
+    Source {
+        id: "ycba", letter: 'y', name: "Yale Center for British Art", rate: Rate { requests: 30 }
+        hosts: [Host { name: "images.collections.yale.edu" }]
+        licence: "Public-domain works, released CC0 by the Yale Center for British Art."
+    }
+    Source {
+        id: "eso", letter: 'o', name: "ESO", rate: Rate { requests: 30 }
+        hosts: [Host { name: "cdn.eso.org" }]
+        licence: "CC BY 4.0. The full credit line is shown with every image."
+    }
+    Source {
+        id: "fng", letter: 'f', name: "Finnish National Gallery", rate: Rate { requests: 30 }
+        hosts: [Host { name: "kokoelma.kansallisgalleria.fi" }]
+        licence: "Public-domain works, released CC0 by the Finnish National Gallery."
     }
 ]
 
