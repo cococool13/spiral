@@ -167,3 +167,71 @@ test "with a license a click is never asked about, even one from before it was r
         } }
     }
 }
+
+/// The painting's side of a turn, as the app answers it.
+priv fn answer(mut s: Strip, up: bool) -> Option<Easel> needs { Mac, mac.Desktop, stage.Choice, std.sys.Fs, std.sys.Clock } {
+    let what = s.easel.take()?
+    s.hung(what, !up, up, "")
+    .Some(what)
+}
+
+test "the painting asks for a license, goes up, makes way for a picture, and Put back takes it down" {
+    provide { std.sys.Host, Mac } {
+        let t = std.test.TempDir.with_prefix("strip")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let own = std.path.join(root, "own.bmp")
+        std.sys.Fs.write(own, red())?
+        provide { Pretend(own), Unplugged } { provide { engine.Net.Live(root.clone()) } {
+            let s = opened(root)?
+            // Without a license it asks, and going back forgets it.
+            s.heed(.Some(false))
+            s.act(.Paint)
+            assert s.wish.take() is .Some(.Keep) && s.holds() && s.easel.is_none()
+            s.heed(.Some(false))
+            assert !s.holds() && s.easel.is_none()
+            // A license that comes while it waits hangs it.
+            s.act(.Paint)
+            assert s.wish.take() is .Some(.Keep)
+            s.heed(.None)
+            s.heed(.Some(true))
+            assert !s.holds() && s.busy()
+            // An older look answered late does not count.
+            s.hung(.Look, false, false, "")
+            assert s.busy() && answer(mut s, true) == .Some(.Hang)
+            assert !s.busy() && s.painted && all_show(own)
+            // The picture is kept, and stays on the glass until the painting is down.
+            s.choose(1)
+            go_on(mut s) { s => s.easel.is_none() }
+            a_while(mut s)
+            assert s.easing && s.changing && s.applied == 0 && !all_show(own)
+            assert answer(mut s, false) == .Some(.TakeDown)
+            go_on(mut s) { s => s.busy() }
+            assert s.applied == 1 && !s.painted
+            s.put_back()
+            assert all_show(own) && s.easel.is_none()
+            go_on(mut s) { s => s.busy() }
+            // Put back with only the painting up leaves the wallpaper alone.
+            s.act(.Paint)
+            assert answer(mut s, true) == .Some(.Hang)
+            s.put_back()
+            assert answer(mut s, false) == .Some(.TakeDown) && !s.busy() && all_show(own)
+            // One that would not hang says so and leaves nothing up.
+            s.act(.Paint)
+            let _ = s.easel.take()
+            s.hung(.Hang, false, false, "No.")
+            assert !s.painted && !s.busy()
+            // Taken down from the menu bar: Put back undoes the picture under it.
+            s.choose(1)
+            go_on(mut s) { s => s.busy() }
+            assert !all_show(own)
+            s.act(.Paint)
+            assert answer(mut s, true) == .Some(.Hang)
+            s.put_back()
+            assert s.easel.take() == .Some(.TakeDown)
+            s.hung(.TakeDown, false, false, "")
+            assert all_show(own)
+            s.close()
+        } }
+    }
+}

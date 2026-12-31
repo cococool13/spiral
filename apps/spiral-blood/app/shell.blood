@@ -15,12 +15,16 @@ pub enum Job {
     Resume
     /// Moves the pin to the picture now on the desktop.
     Follow { picture: str }
+    /// The living painting, for the band.
+    Easel { what: strip.Easel }
 }
 
 pub enum Done {
     Strip { d: strip.Done }
     Desk { d: desk.Done }
     Prefs { d: prefs.Done }
+    /// Whether the painting hung before, whether it does now, and what went wrong.
+    Hung { what: strip.Easel, was: bool, up: bool, why: str }
 }
 
 pub struct State {

@@ -214,7 +214,7 @@ pub fn main() -> u8 {
         let _ = (try std.sys.Fs.make_dir_all(old)).ok()
         let _ = (try std.sys.Fs.write(std.path.join(old, "old.gguf"), std.Vec.filled(3_000_000, 0))).ok()
         let h = app.Home {
-            here: prefs.Here { places: guard.places(.Some(root.clone()), "/tmp"), home: "/tmp", art: "prefs/art", shop: guard.Shop { device: "trial" }, test_run: true }
+            here: prefs.Here { places: guard.places(.Some(root.clone()), "/tmp"), home: "/tmp", app: std.sys.Env.var("APP") ?? "", art: "prefs/art", shop: guard.Shop { device: "trial" }, test_run: true }
             fonts: "press/fonts"
             catalog: std.sys.Env.var("CATALOG") ?? ""
         }

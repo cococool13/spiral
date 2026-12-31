@@ -9,7 +9,15 @@ pub enum Wish {
 }
 
 /// What the rest of the app has to say on the glass.
-pub struct Around { pub settings: str }
+pub struct Around {
+    pub settings: str
+    /// This copy of Spiral can hang a living painting.
+    pub easel: bool = false
+}
+
+/// What Spiral Live has to do about the living painting. Each is answered with `hung`.
+@derive(Copy, Eq, Show)
+pub enum Easel { Look, Hang, TakeDown }
 
 priv enum Holding { Nothing, Asked, Picture }
 /// One layer and the picture it holds.
@@ -90,6 +98,16 @@ pub struct Strip {
     can_back: bool = false
     look_back: u64 = 0
 
+    pub easel: Option<Easel> = .None
+    /// The living painting hangs over the wallpaper.
+    painted: bool = false
+    /// It was asked for, and there is no license yet.
+    wanted: bool = false
+    /// Spiral Live is hanging it or taking it down. A picture just kept stays on the glass meanwhile.
+    easing: bool = false
+    /// It comes down for Put back, not for a picture.
+    undoing: bool = false
+
     had_keys: bool = false
     running: bool = false
     last_due: f64 = 0.0
@@ -162,7 +180,7 @@ pub fn Strip.leave(mut s: Strip) needs { Sys, stage.Sys, mac.Cf, mac.Ns, std.sys
 priv fn Strip.waiting(s: Strip) -> bool { match s.keep { .Some(k) => k.on.is_none(), .None => false } }
 
 /// A click is on the glass until there is a license for it.
-pub fn Strip.holds(s: Strip) -> bool { s.waiting() && !s.licensed }
+pub fn Strip.holds(s: Strip) -> bool { (s.waiting() || s.wanted) && !s.licensed }
 
 /// Whether a click may stay, or nothing while that is being found out. One that may not goes, and the old
 /// wallpaper is what was behind it all along.
@@ -170,7 +188,10 @@ pub fn Strip.heed(mut s: Strip, may_keep: Option<bool>) needs { Sys, stage.Sys, 
     let held = s.holds()
     s.licensed = may_keep == .Some(true)
     if !held { return }
-    if s.licensed { s.part() } else if may_keep.is_some() {
+    if s.licensed {
+        if s.wanted { s.ease(.Hang) } else { s.part() }
+    } else if may_keep.is_some() {
+        s.wanted = false
         s.forget()
         s.unlook()
     }
@@ -183,7 +204,37 @@ priv fn Strip.part(mut s: Strip) needs { Sys, mac.Cf, mac.Ns, std.sys.Clock } {
 }
 
 /// Something the person clicked is still on its way to the desktop.
-pub fn Strip.busy(s: Strip) -> bool { s.waiting() && s.licensed || s.cutting != 0 || !s.ready.is_empty() || s.changing }
+pub fn Strip.busy(s: Strip) -> bool { s.waiting() && s.licensed || s.cutting != 0 || !s.ready.is_empty() || s.changing || s.easing }
+
+// The living painting.
+
+priv fn Strip.paint_desk(mut s: Strip) needs { Sys, stage.Sys, mac.Cf, mac.Ns, std.sys.Fs, std.sys.Clock } {
+    if s.painted || s.easing { return }
+    if s.waiting() { s.forget() }
+    if s.licensed { s.ease(.Hang) } else {
+        s.wanted = true
+        s.wish = .Some(.Keep)
+    }
+    s.go()
+}
+
+priv fn Strip.ease(mut s: Strip, what: Easel) {
+    s.wanted = false
+    s.easing = true
+    s.easel = .Some(what)
+}
+
+/// Spiral Live's answer: whether the painting hangs now, and a sentence when it could not do as it was told.
+pub fn Strip.hung(mut s: Strip, what: Easel, was: bool, up: bool, why: str) needs { Sys, stage.Sys, stage.Choice, mac.Cf, mac.Ns, mac.PictureSys, mac.Desktop, mac.DesktopSys, std.sys.Fs, std.sys.Clock } {
+    // Asked before something else was: that answer is the one that counts.
+    if what is .Look && s.easing { return }
+    let undoing = std.mem.replace(mut s.undoing, false)
+    s.easing = false
+    s.painted = up
+    if !why.is_empty() { s.tell(why); return }
+    // Taken down from the menu bar since, so the change to undo is the one before it.
+    if undoing && !was && !up { s.put_back() }
+}
 
 pub fn Strip.close(move s: Strip) needs { Sys, stage.Sys, mac.Cf, std.sys.Clock } {
     let Strip { sheet, stage, .. } = move s
@@ -216,6 +267,7 @@ priv fn Strip.show(mut s: Strip) needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys, st
     s.held_for = ""
     s.paint()
     s.sheet.show()
+    if s.easel.is_none() && !s.easing { s.easel = .Some(.Look) }
 }
 
 /// The band goes down. What was only looked at goes too; what was clicked stays.
@@ -304,6 +356,7 @@ pub fn Strip.act(mut s: Strip, move e: In) needs { Sys, stage.Sys, stage.Choice,
         .Resume => s.wish = .Some(.Resume)
         .Settings => s.wish = .Some(.Settings)
         .Back => s.put_back()
+        .Paint => s.paint_desk()
         .Kept => {
             open_page(s.parted)
             s.sheet.parting.hide(std.sys.Clock.now())
@@ -570,6 +623,7 @@ pub fn Strip.choose(mut s: Strip, at: u64) needs { Sys, stage.Sys, mac.Cf, mac.N
     if s.stage.is_none() || best(x, .Huge).0.is_empty() { return }
     if s.on != .Some(at) { s.look(x) }
     s.forget()
+    s.wanted = false
     s.keep = .Some(Keep { shot: x.clone(), clicked: std.sys.Clock.now() })
     s.parted = x.page()
     if s.licensed { s.part() } else { s.wish = .Some(.Keep) }
@@ -618,11 +672,13 @@ priv fn Strip.settle_kept(mut s: Strip) needs { Sys, stage.Sys, stage.Choice, ma
                 if s.hand_in(move done).is_none() { s.changing = true }
             } else if s.settle(move done) {
                 s.changing = true
+                if s.painted { s.ease(.TakeDown) }
                 s.outbox.push(.Note { shot: x })
             } else if s.keep is .Some(k) { if k.shot.id == x.id { s.forget() } }
         }
     }
-    if s.stage.is_none() || since(s.stepped) < (if s.changing { 30.0 } else { 250.0 }) || s.band.moving() { return }
+    // The glass shows what was kept until the painting in front of it is down.
+    if s.stage.is_none() || s.easing || since(s.stepped) < (if s.changing { 30.0 } else { 250.0 }) || s.band.moving() { return }
     s.stepped = std.sys.Clock.now()
     let busy = false
     s.staged({ g => { busy = g.step() } })
@@ -658,6 +714,10 @@ priv fn Strip.complain(mut s: Strip, why: stage.Failed) needs { Sys, mac.Cf, mac
         .Moving => "macOS could not put your moving wallpaper back, so it was not replaced"
         .Refused { screen } => "macOS did not change the wallpaper on $screen"
     }
+    s.tell(line)
+}
+
+priv fn Strip.tell(mut s: Strip, line: str) needs { Sys, mac.Cf, mac.Ns, mac.DesktopSys, std.sys.Clock } {
     if !s.band.shown && s.entered { s.show() }
     s.problem = line.clone()
     s.sheet.speak(line)
@@ -669,6 +729,12 @@ pub fn Strip.put_back(mut s: Strip) needs { Sys, stage.Sys, stage.Choice, mac.Cf
     let only = s.waiting()
     s.forget()
     if only { s.unlook(); return }
+    if s.painted {
+        if !s.easing { s.ease(.TakeDown) }
+        s.undoing = true
+        s.unlook()
+        return
+    }
     s.on = .None
     let why: Option<stage.Failed> = .None
     // The stage drops what is still being cut and stops there. When that is only a better copy, what it was
@@ -1001,7 +1067,7 @@ priv fn Strip.glass(mut s: Strip, around: Around) needs { Sys, mac.Cf, mac.Ns, s
         if !line.is_empty() { s.sheet.speak(line) }
     }
     draw(0.0) {
-        s.sheet.glass(s.can_back, around.settings, line, s.band.lift, s.there)
+        s.sheet.glass(s.can_back || s.painted, around.easel && !s.painted, around.settings, line, s.band.lift, s.there)
         let shown: Option<u64> = if s.browsing() && s.band.shown { s.aim } else { .None }
         let place: Option<u64> = match shown { .Some(at) => s.band.find(at), .None => .None }
         if place is .Some(i) {

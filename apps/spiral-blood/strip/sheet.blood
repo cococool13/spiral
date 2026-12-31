@@ -10,7 +10,7 @@ pub enum In {
     Left, Right, Up, Down, Return, Escape
     /// The field's text may have changed.
     Typed
-    Back, Resume, Settings, Quit
+    Back, Paint, Resume, Settings, Quit
     /// The credit of the picture just kept.
     Kept
     /// The Dock icon was clicked.
@@ -82,6 +82,7 @@ priv const SETTINGS: i16 = 5
 priv const QUIT: i16 = 6
 priv const REOPEN: i16 = 7
 priv const PRESSED: i16 = 8
+priv const PAINT: i16 = 9
 priv const CREDITS: i64 = -1
 
 priv const PILL: f64 = 36.0
@@ -229,7 +230,7 @@ priv fn glass_button(hand: mac.Obj, name: str, what: i16) -> mac.Obj needs { Sys
 
 /// What the first pictures do not need. It takes as long as everything before it but the app itself.
 priv fn Sheet.furnish(mut s: Sheet) needs { Sys, mac.Cf, mac.Ns } {
-    for b in [("Put back", BACK), ("Settings", SETTINGS)] {
+    for b in [("Put back", BACK), ("Living painting", PAINT), ("Settings", SETTINGS)] {
         let made = glass_button(s.hand, b.0, b.1)
         Sys.add_view(s.glass, made)
         s.buttons.push(made)
@@ -515,8 +516,8 @@ pub fn Tile.fill(t: Tile, image: Option<mac.Obj>) needs { Sys, mac.Cf } {
 
 /// The glass: which buttons it has, one sentence after the search, how far it has gone down, and how much
 /// of it is there. The sentence makes room to the right, so what is typed stays where it is.
-pub fn Sheet.glass(mut s: Sheet, back: bool, settings: str, note: str, lift: f64, there: f64) needs { Sys, mac.Cf, mac.Ns } {
-    let key = "$back $settings $note"
+pub fn Sheet.glass(mut s: Sheet, back: bool, painting: bool, settings: str, note: str, lift: f64, there: f64) needs { Sys, mac.Cf, mac.Ns } {
+    let key = "$back $painting $settings $note"
     if key != s.said || s.glass_wide == 0.0 {
         s.said = key
         let x = PAD + FIELD
@@ -532,11 +533,11 @@ pub fn Sheet.glass(mut s: Sheet, back: bool, settings: str, note: str, lift: f64
             s.note_wide = wide + 16.0
             x += s.note_wide
         }
-        for i in 0..2u64 {
-            let on = i == 1 || back
+        for i in 0..3u64 {
+            let on = [back, painting, true][i]
             Sys.hide(s.buttons[i], !on)
             if !on { continue }
-            let t = rich(if i == 1 { settings.clone() } else { "Put back" }, 13.0, 0.23, color(kit.brand.on_glass(), 1.0), false)
+            let t = rich(["Put back", "Living painting", settings.clone()][i], 13.0, 0.23, color(kit.brand.on_glass(), 1.0), false)
             let wide = std.f64.ceil(Sys.size(t).width) + 20.0
             Sys.title(s.buttons[i], t)
             mac.Cf.release(t)
@@ -651,7 +652,7 @@ priv fn Sheet.take(s: Sheet, e: mac.Obj, solid: bool, mut out: Vec<In>) needs { 
     let kind = Sys.kind(e)
     if kind == POSTED && Sys.two(e) == OURS {
         out.push(match Sys.sub(e) {
-            2 => .Frame, 3 => .Back, 4 => .Kept, 5 => .Settings, 6 => .Quit, 7 => .Reopen
+            2 => .Frame, 3 => .Back, 4 => .Kept, 5 => .Settings, 6 => .Quit, 7 => .Reopen, 9 => .Paint
             8 => if Sys.one(e) < 0 { .Credit } else { .Pressed { at: Sys.one(e).to_u64() } }
             _ => .Nudge
         })

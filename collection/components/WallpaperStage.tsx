@@ -76,6 +76,10 @@ export default function WallpaperStage() {
         <li>Rest on a picture and your desktop shows it. Click to keep it.</li>
         <li>Command+Z puts your old wallpaper back.</li>
         <li>
+          One click hangs Van Gogh&rsquo;s Wheat Field with Cypresses, lit by the sun in
+          your part of the world.
+        </li>
+        <li>
           More than 60,000 free pictures from Wikimedia Commons, museums and
           observatories, each with its credit. Search happens on your Mac.
         </li>

@@ -1,5 +1,11 @@
 # changelog
 
+## 2026-12-31 — Spiral 3.3.0
+
+One click hangs a living painting on your desktop: Van Gogh's Wheat Field with Cypresses, from The Met's own scan, with the paint lit by the sun in your part of the world. The light moves through the day and goes down in the evening. Put back brings your old wallpaper back.
+
+The button is on the red glass over the pictures, next to Settings. Keeping another picture takes the painting down. While it hangs, a small helper shows in the menu bar with the painting's credit, and it comes back after a restart. It needs a license, like keeping a picture does.
+
 ## 2026-12-31 — Spiral 3.2.0
 
 Wallpaper now happens on your desktop. A band of pictures opens along the bottom of the screen; rest on one and your desktop shows it, click to keep it, and Put back brings your old wallpaper back. There are more than 60,000 free pictures from Wikimedia Commons, museums and observatories, each with its credit, and searching them never leaves your Mac.
