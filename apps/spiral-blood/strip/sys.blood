@@ -37,7 +37,12 @@ pub shareable extern service Sys {
     @objc("setActivationPolicy:") priv fn policy(a: mac.Obj, p: i64) -> bool
     @objc("finishLaunching") priv fn launched(a: mac.Obj)
     @objc("activateIgnoringOtherApps:") priv fn activate(a: mac.Obj, on: bool)
-    @objc("deactivate") priv fn deactivate(a: mac.Obj)
+    @objc("isActive") priv fn active(a: mac.Obj) -> bool
+    @objc("yieldActivationToApplication:") priv fn yield_to(a: mac.Obj, other: mac.Obj)
+    @objc_class("NSRunningApplication") priv fn other_class() -> mac.Class
+    @objc("runningApplicationWithProcessIdentifier:") priv fn other(c: mac.Class, pid: i32) -> Option<mac.Obj>
+    @objc("activationPolicy") priv fn policy_of(a: mac.Obj) -> i64
+    @objc("activateWithOptions:") priv fn bring(a: mac.Obj, how: u64) -> bool
     @objc("delegate") priv fn delegate(a: mac.Obj) -> Option<mac.Obj>
     @objc("setDelegate:") priv fn set_delegate(a: mac.Obj, d: Option<mac.Obj>)
     @objc("mainMenu") priv fn main_menu(a: mac.Obj) -> Option<mac.Obj>
