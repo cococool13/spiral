@@ -62,7 +62,9 @@ def met(seen, objects):
     wide = re.compile(r"([\d.]+)\s*[x×]\s*([\d.]+)\s*cm")
     def rank(r):
         k, d = r["Classification"], r["Department"]
-        if k.startswith("Paintings") or d == "European Paintings": return 0
+        # Asian and Indian paintings nearly all lie on mounts, which this source cannot cut off.
+        if d in ("European Paintings", "The American Wing", "Robert Lehman Collection", "Modern and Contemporary Art") and (k.startswith("Paintings") or d == "European Paintings"): return 0
+        if k.startswith("Paintings"): return 1
         if d == "Asian Art" and k.startswith("Prints"): return 1
         if k.startswith("Photographs"): return 2
         if d == "The American Wing" and k.startswith("Drawings"): return 3
