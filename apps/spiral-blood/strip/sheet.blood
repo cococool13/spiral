@@ -60,6 +60,7 @@ pub struct Sheet {
 pub struct Tile { layer: mac.Obj }
 
 priv const REGULAR: i64 = 0
+priv const NEVER_IN_FRONT: i64 = 2
 /// Borderless, and never brings its app to the front.
 priv const QUIET_PANEL: u64 = 128
 priv const FLOATING: i64 = 3
@@ -479,9 +480,10 @@ pub fn Sheet.yield(s: Sheet) needs { Sys, mac.Cf, mac.Ns } {
             let w = mac.Ns.at(list, i)
             let .Some(level) = mac.Ns.dict_get(w, mac.string("kCGWindowLayer")) else { continue }
             let .Some(pid) = mac.Ns.dict_get(w, mac.string("kCGWindowOwnerPID")) else { continue }
-            if mac.Ns.int_value(level) != 0 { continue }
+            let .Some(alpha) = mac.Ns.dict_get(w, mac.string("kCGWindowAlpha")) else { continue }
+            if mac.Ns.int_value(level) != 0 || Sys.float(alpha) == 0.0 { continue }
             let .Some(other) = Sys.other(Sys.other_class(), mac.Ns.int_value(pid).to_i32()) else { continue }
-            if Sys.policy_of(other) != REGULAR || Sys.active(other) { continue }
+            if Sys.policy_of(other) == NEVER_IN_FRONT || Sys.active(other) { continue }
             Sys.yield_to(s.app, other)
             let _ = Sys.bring(other, 0)
             return
