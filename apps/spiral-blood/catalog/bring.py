@@ -3,7 +3,7 @@
     bring.py RAW LIST.jsonl...      RAW gets ID.jpg; goes on from what is there
 
 A source that fails six times in a row, or says to wait for more than ten minutes, is left alone until the
-next run, and the others go on.
+next run, and the others go on. With a nearly full disk all wait until there is room.
 """
 import http.client, io, json, os, shutil, sys, threading, time, urllib.parse
 from PIL import Image
@@ -11,13 +11,16 @@ from commons import AGENT
 from sources import PACE
 
 KEEP = 8e9  # bytes left free on the disk
+ROOM = 5e8  # and so much more before it goes on
 
 def one(source, rows, raw):
     line, bad, got, at = {}, 0, 0, 0.0; pace = PACE[source]
     for r in rows:
         to = f"{raw}/{r['id']}.jpg"
         if os.path.exists(to) or os.path.exists(to + ".gone"): continue
-        if shutil.disk_usage(raw).free < KEEP: print(source, "stops: the disk is nearly full", flush=True); break
+        if shutil.disk_usage(raw).free < KEEP:
+            print(source, "waits: the disk is nearly full", flush=True)
+            while shutil.disk_usage(raw).free < KEEP + ROOM: time.sleep(60)
         u = urllib.parse.urlsplit(r["thumb"]); time.sleep(max(0, at + pace - time.time())); at = time.time()
         try:
             for _ in range(3):  # the Met keeps its small copies on a second host
